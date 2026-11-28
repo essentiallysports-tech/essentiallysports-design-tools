@@ -1,0 +1,662 @@
+'use strict';
+// Brief intelligence, shared by Generate (es-generate.js) and Design from a
+// brief (brief-design.js). Before 2026-11-28 both pipelines went straight from
+// the brief to a template: a list brief with no facts in ES coverage ("make a
+// listicle of 7 people top 7 nfl players currently") came back as a Cover
+// with no photo and a note asking the editor to "swap in the list". This
+// module makes each run do what a designer would:
+//
+//   1. understand()   read the ask first: format (listicle / comparison /
+//                     stats / quote / result / timeline / announcement...),
+//                     the number of items N, sport, position, subjects and
+//                     timeframe ("currently" = this season). Code heuristics
+//                     first; a cheap model read only when the code is unsure.
+//                     Explicit asks ("listicle", "top 7", "vs", "quote") lock
+//                     the template family; Cover only for real headline or
+//                     announcement briefs, never as a fallback for a list.
+//   2. researchGaps() fill the facts the ask needs and ES coverage can't give
+//                     (a current top-N, this season's numbers, an exact quote)
+//                     with ONE web-grounded call through the Vercel AI Gateway
+//                     (feature "design-research", cheapest Claude tier with
+//                     web search, capped per call, cached 6 h per brief).
+//   3. build*()       a complete design straight from the research, used when
+//                     the writer misses the ask (never a placeholder).
+//   4. checkDesigns() the self-check before anything is returned: template
+//                     matches the ask, N rows, no placeholder or "swap in"
+//                     text, no empty photo slot. critic() is the cheap model
+//                     second look (light tier), once per run.
+//   5. rowPhotos()    a verified photo per list row (ES photo pool through
+//                     the asset service, caption-evidence check of
+//                     _photo-verify.js; the paid vision check is skipped for
+//                     row thumbnails, so rows cost $0).
+//
+// Pure code + injected deps: no network of its own (tests mock every call).
+
+const director = require('./_creative-director.js');
+const { findSport } = require('./_lint-spec.js');
+
+const VERSION = '2026-11-28-iq1';
+const clean = value => String(value ?? '')
+  .replace(/<[^>]*>/g, ' ')
+  .replace(/[‐-―−]/g, '-')
+  .replace(/[’‘]/g, "'")
+  .replace(/[“”]/g, '"')
+  .replace(/\s+/g, ' ')
+  .trim();
+const squash = text => ` ${String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9]+/g, ' ').trim()} `;
+const within = (value, max) => {
+  const text = clean(value);
+  return text && text.length <= max ? text : '';
+};
+
+// ─── Templates by family ───────────────────────────────────────────────────
+// primary: the templates that answer the ask (best first). allowed: what may
+// also appear when the family is locked (a second option). Social Media
+// template ids (Generate's ten + the brief's Timeline).
+const FAMILIES = {
+  listicle: { primary: ['listicle-type-2', 'listicle-type-1'], allowed: ['listicle-type-2', 'listicle-type-1'] },
+  comparison: { primary: ['stats-double-ent', 'double-entity-quote'], allowed: ['stats-double-ent', 'double-entity-quote', 'cover'] },
+  stats: { primary: ['player-stat-line', 'stats-single-ent'], allowed: ['player-stat-line', 'stats-single-ent', 'cover'] },
+  quote: { primary: ['quote', 'long-quote', 'double-entity-quote'], allowed: ['quote', 'long-quote', 'double-entity-quote'] },
+  result: { primary: ['team-record'], allowed: ['team-record', 'cover', 'player-stat-line'] },
+  timeline: { primary: ['asap-template-1'], allowed: ['asap-template-1', 'cover'] },
+  announcement: { primary: ['cover'], allowed: ['cover', 'quote', 'long-quote'] },
+};
+const PHOTO_TEMPLATES = new Set(['cover', 'quote', 'long-quote', 'stats-single-ent', 'player-stat-line', 'team-record', 'asap-template-1']);
+const LIST_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2']);
+
+// ─── Reading the ask (code) ────────────────────────────────────────────────
+const NUMBER_WORDS = { three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const NUM = '(\\d{1,2}|three|four|five|six|seven|eight|nine|ten)';
+const toNumber = word => (/^\d+$/.test(word) ? Number(word) : NUMBER_WORDS[String(word).toLowerCase()] || null);
+
+// Positions say the sport even when the brief doesn't ("top 5 QBs").
+const POSITIONS = [
+  { re: /\b(?:qbs?|quarterbacks?)\b/i, label: 'QBs', single: 'QB', full: 'quarterbacks', sport: 'NFL' },
+  { re: /\b(?:wrs?|wide receivers?|receivers?)\b/i, label: 'WRs', single: 'WR', full: 'wide receivers', sport: 'NFL' },
+  { re: /\b(?:rbs?|running backs?|rushers?)\b/i, label: 'RBs', single: 'RB', full: 'running backs', sport: 'NFL' },
+  { re: /\b(?:tes?|tight ends?)\b/i, label: 'TEs', single: 'TE', full: 'tight ends', sport: 'NFL' },
+  { re: /\b(?:edge rushers?|pass rushers?|defensive ends?)\b/i, label: 'Edge Rushers', single: 'EDGE', full: 'edge rushers', sport: 'NFL' },
+  { re: /\b(?:cbs?|cornerbacks?)\b/i, label: 'CBs', single: 'CB', full: 'cornerbacks', sport: 'NFL' },
+  { re: /\b(?:point guards?)\b/i, label: 'Point Guards', single: 'PG', full: 'point guards', sport: 'NBA' },
+  { re: /\b(?:centers?|centres?)\b/i, label: 'Centers', single: 'C', full: 'centers', sport: '' },
+  { re: /\b(?:pitchers?|aces)\b/i, label: 'Pitchers', single: 'P', full: 'pitchers', sport: 'MLB' },
+  { re: /\b(?:goalies?|goaltenders?)\b/i, label: 'Goalies', single: 'G', full: 'goalies', sport: 'NHL' },
+  { re: /\b(?:coaches?|head coaches?)\b/i, label: 'Coaches', single: 'HC', full: 'head coaches', sport: '' },
+  { re: /\b(?:teams?)\b/i, label: 'Teams', single: 'Team', full: 'teams', sport: '', teams: true },
+];
+const LEAGUES = [
+  { re: /\bnfl\b|\bfootball\b(?!\s+club)/i, sport: 'NFL' },
+  { re: /\bwnba\b/i, sport: 'WNBA' },
+  { re: /\bnba\b|\bbasketball\b/i, sport: 'NBA' },
+  { re: /\bmlb\b|\bbaseball\b/i, sport: 'MLB' },
+  { re: /\bnhl\b|\bhockey\b/i, sport: 'NHL' },
+  { re: /\bcollege football\b|\bcfb\b|\bncaaf\b/i, sport: 'CFB' },
+  { re: /\bf1\b|\bformula (?:1|one)\b/i, sport: 'F1' },
+  { re: /\bnascar\b/i, sport: 'NASCAR' },
+  { re: /\btennis\b|\batp\b|\bwta\b/i, sport: 'Tennis' },
+  { re: /\bgolf\b|\bpga\b|\bliv\b/i, sport: 'Golf' },
+  { re: /\bufc\b|\bmma\b/i, sport: 'UFC' },
+];
+
+// Lists pasted into the brief: "1. Name - Team" / "#1 Name (Team) 1,200 YDS".
+function parseListBrief(brief) {
+  const lines = String(brief || '').split('\n').map(line => line.trim()).filter(Boolean);
+  const rows = [];
+  let title = '';
+  lines.forEach(line => {
+    const match = line.match(/^(?:#\s?)?(\d{1,2})\s*[.):-]\s*(.+)$/) || line.match(/^#(\d{1,2})\s+(.+)$/);
+    if (!match) { if (!rows.length && !title) title = clean(line); return; }
+    const rest = clean(match[2]);
+    // Name first, then the value after a dash, comma, colon or bracket.
+    const split = rest.match(/^(.+?)\s*(?:\s[-–—:|]\s|,\s|\(|\t)\s*(.+?)\)?$/);
+    const entity = clean(split ? split[1] : rest);
+    const value = clean(split ? split[2] : '');
+    if (entity) rows.push({ rank: String(Number(match[1])), entity, value });
+  });
+  return rows.length >= 3 ? { title, rows: rows.slice(0, 10) } : null;
+}
+
+// Capitalised names (people or teams), plus known single surnames the brief
+// types in lower case ("mahomes vs allen"). Leagues, months and filler are out.
+const NAME_STOP = new Set(('a an the and or but of in on at to for with from by as is are was were be top best make create design give post listicle list ranking rankings rank ranked quote quotes stats stat vs versus win wins loss beat beats '
+  + 'nfl nba wnba mlb nhl ncaa cfb ufc pga f1 nascar qb qbs wr wrs rb rbs te tes cb cbs season week today currently right now this year his her their new '
+  + 'january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday i me my we our').split(' '));
+function subjectsIn(text) {
+  const out = [];
+  const source = String(text || '').replace(/[“”"]([^“”"]*)[“”"]/g, ' ');
+  for (const match of source.matchAll(/\b[A-Z][a-zA-Z'.-]+(?:\s+[A-Z][a-zA-Z'.-]+){0,2}/g)) {
+    const words = match[0].split(/\s+/).filter(word => !NAME_STOP.has(word.toLowerCase().replace(/'s$/, '')));
+    const name = words.filter(word => !/^[A-Z]{2,4}$/.test(word)).join(' ').replace(/'s$/, '');
+    if (name.length >= 3 && !out.some(n => squash(n) === squash(name))) out.push(name);
+  }
+  return out.slice(0, 4);
+}
+
+// The season a "currently" means on a date (US leagues).
+function seasonFor(sport, now = new Date()) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  if (['NBA', 'NHL', 'CBB Men', 'CBB Women'].includes(sport)) {
+    const start = month >= 10 ? year : year - 1;
+    return `${start}-${String(start + 1).slice(2)}`;
+  }
+  if (['MLB', 'WNBA', 'NASCAR', 'F1', 'Golf', 'Tennis'].includes(sport)) return String(month >= 3 ? year : year - 1);
+  // NFL / CFB: the season starts in September and ends in February.
+  return String(month >= 8 ? year : year - 1);
+}
+
+const ANNOUNCE_RE = /\b(?:announc\w*|official(?:ly)?|breaking|signs?|signed|signing|traded?|trades|re-?signs?|extension|hired|fired|named|retir(?:es|ed|ing|ement)|returns?|joins?|welcome|confirmed|launch\w*|cover image|cover post|headline post|headline)\b/i;
+const SCORE_RE = /(?:^|[^\d/.-])(\d{1,3})\s?[-–]\s?(\d{1,3})(?![\d/.-])/;
+
+// -> the ask. Pure, synchronous.
+function readIntent(brief, { now = new Date() } = {}) {
+  const text = clean(brief);
+  // The ask lives in the opening words (or a Trend brief's "Headline:" line);
+  // a pasted story further down ("...out of the top 10") never sets the format.
+  const labelled = String(brief || '').match(/^\s*headline\s*:\s*(.+)$/im);
+  const t = (labelled ? clean(labelled[1]) : text.slice(0, 220)).toLowerCase();
+  const why = [];
+  const pasted = parseListBrief(brief);
+  const quoted = (String(brief || '').match(/["“]([^"”]{4,})["”]/) || [])[1] || '';
+  const instruction = /^(?:make|create|do|design|give|build|need|want|can you|could you|please|i need|i want|show)\b/i.test(t) || /\b(?:make|create|design)\s+(?:a|an|me)\b/i.test(t);
+
+  // N: "top 7", "7 people", "list of 7", "listicle of 7", "7 best".
+  const nMatch = t.match(new RegExp(`\\b(?:top|best|worst|biggest|greatest)\\s+${NUM}\\b`))
+    || t.match(new RegExp(`\\b(?:list(?:icle)?|ranking|countdown)\\s+of\\s+${NUM}\\b`))
+    || t.match(new RegExp(`\\b${NUM}\\s+(?:best|greatest|top|biggest|worst|players|people|teams|qbs|quarterbacks|stars|names|moments|rookies)\\b`));
+  let n = nMatch ? toNumber(nMatch[1]) : null;
+  if (pasted) n = pasted.rows.length;
+  if (n !== null) n = Math.max(3, Math.min(10, n));
+
+  const position = POSITIONS.find(p => p.re.test(t)) || null;
+  let sport = (LEAGUES.find(l => l.re.test(t)) || {}).sport || '';
+  // A team named in the brief, but never a word of a person's full name
+  // ("Angel Reese" is not the Angels).
+  const people = (text.match(/\b[A-Z][a-z'.-]+\s+[A-Z][a-z'.-]+(?:\s+[A-Z][a-z'.-]+)?/g) || []).filter(name => !director.teamInText(name, sport) || name.split(' ').length > 1 && !/\b(?:city|bay|new|los|san|st\.?|green|kansas|tampa|las)\b/i.test(name));
+  const teamText = people.reduce((acc, name) => acc.replace(name, ' '), text);
+  const teamHit = director.teamInText(teamText, sport);
+  if (!sport && teamHit?.sport) sport = teamHit.sport;
+  if (!sport && position?.sport) sport = position.sport;
+  sport = findSport(sport) || sport;
+  const subjects = subjectsIn(text).filter(name => !teamHit || !squash(name).includes(squash(teamHit.team)));
+  const current = /\b(?:currently|current|right now|now|this season|this year|today|so far|at the moment|in (?:20\d\d))\b/.test(t);
+  const versus = /\b(?:vs\.?|versus|head[- ]to[- ]head|h2h|compared? (?:to|with)|comparison|or)\b/.test(t)
+    && /\b(?:vs\.?|versus|head[- ]to[- ]head|h2h|compar\w+)\b/.test(t);
+  const score = text.match(SCORE_RE);
+  const statWords = (t.match(/\b\d{1,4}(?:\.\d+)?\s*(?:pts|points|reb|rebounds|ast|assists|yds|yards|td|tds|touchdowns|int|ints|sacks|hr|rbi|goals|saves|k|strikeouts)\b/g) || []).length;
+
+  let format = 'open';
+  let locked = false;
+  if (pasted) { format = 'listicle'; locked = true; why.push('a pasted ranking'); }
+  else if (/\blisticle\b|\branking\b|\brankings\b|\brank(?:ed)?\b|\bcountdown\b|\blist of\b/.test(t) || n !== null && /\b(?:top|best|worst|biggest|greatest)\b/.test(t)) {
+    format = 'listicle'; locked = true; why.push(/\blisticle\b/.test(t) ? 'asks for a listicle' : n ? `asks for a top ${n}` : 'asks for a ranking');
+  } else if (/\bquotes?\b|\bsaid\b|\bsays\b|\bwords\b/.test(t) || quoted && /\b(?:said|says|told|after the game)\b/.test(t)) {
+    format = 'quote'; locked = /\bquotes?\b/.test(t); why.push('asks for a quote');
+  } else if (versus && (subjects.length >= 2 || /\bvs\.?\b|\bversus\b/.test(t))) {
+    format = 'comparison'; locked = true; why.push('compares two sides');
+  } else if (statWords >= 3) {
+    format = 'stats'; locked = false; why.push(`gives ${statWords} stats`);
+  } else if (score && /\b(?:win|wins|won|beat|beats|defeat\w*|loss|loses|lost|final|victory|rout\w*|edge[sd]?|score|record)\b/.test(t)) {
+    format = 'result'; locked = true; why.push(`a result (${score[1]}-${score[2]})`);
+  } else if (statWords >= 2 || /\b(?:stat line|box score|stats? (?:post|card)|stats? for|numbers)\b/.test(t)) {
+    format = 'stats'; locked = /\bstat/.test(t); why.push('asks for stats');
+  } else if (/\btimeline\b|\bthrough the years\b|\bcareer in\b|\bjourney\b/.test(t)) {
+    format = 'timeline'; locked = /\btimeline\b/.test(t); why.push('asks for a timeline');
+  } else if (ANNOUNCE_RE.test(t) || /\bcover\b/.test(t)) {
+    format = 'announcement'; locked = /\bcover\b/.test(t); why.push('a headline or announcement');
+  } else if (quoted) {
+    format = 'quote'; why.push('has a quote in it');
+  }
+
+  // What the list is of: "QBs", "NFL Players", "Teams".
+  const what = position ? position.label : /\bteams?\b/.test(t) ? 'Teams' : 'Players';
+  const season = sport || position ? seasonFor(sport || position?.sport || 'NFL', now) : seasonFor('NFL', now);
+  const needsItems = format === 'listicle' && !pasted;
+  // Facts the ask needs that the brief does not give.
+  const needs = [];
+  if (needsItems) needs.push('items');
+  if (format === 'comparison' && statWords < 4) needs.push('h2h-stats');
+  // Only an explicit ask pays for a web check ("Mahomes said..." in a news
+  // brief is not a request for a quote card).
+  if (format === 'stats' && locked && statWords < 3) needs.push('stats');
+  if (format === 'quote' && locked && !quoted) needs.push('quote');
+  const topic = format === 'listicle'
+    ? `top ${n || 5} ${sport ? `${sport} ` : ''}${position ? position.full : what.toLowerCase()} ${current ? `(${season} season, right now)` : ''}`.replace(/\s+/g, ' ').trim()
+    : text.slice(0, 160);
+  // What ES search should look for (not the instruction words).
+  const esQuery = subjects[0] || (teamHit?.team) || [sport, position ? position.full : format === 'listicle' ? what.toLowerCase() : ''].filter(Boolean).join(' ') || text.split(' ').slice(0, 4).join(' ');
+  return {
+    version: VERSION,
+    format,
+    locked,
+    n: format === 'listicle' ? (n || (pasted ? pasted.rows.length : 5)) : null,
+    nAsked: n !== null,
+    sport,
+    position: position ? position.single : '',
+    positionLabel: position ? position.label : '',
+    what,
+    team: teamHit?.team || '',
+    subjects,
+    timeframe: current ? 'current' : '',
+    season,
+    quoted,
+    pasted,
+    instruction,
+    needs,
+    topic,
+    esQuery,
+    confidence: format === 'open' ? 'low' : 'high',
+    why,
+    source: 'rules',
+  };
+}
+
+// The template family for an ask: { primary, allowed } (empty = any).
+function family(intent) {
+  return FAMILIES[intent?.format] || { primary: [], allowed: [] };
+}
+
+// Which templates a run may use. Locked asks keep their family; the editor's
+// own picks win when they overlap, otherwise the picks stand as given.
+function lockTypes(intent, picked = [], known = null) {
+  const fam = family(intent);
+  const ok = type => !known || known.includes(type);
+  if (!intent?.locked || !fam.allowed.length) return picked;
+  const allowed = fam.allowed.filter(ok);
+  if (!picked.length) return allowed;
+  const both = picked.filter(type => allowed.includes(type));
+  return both.length ? both : picked;
+}
+
+// ─── Reading the ask (model, only when the code is unsure) ────────────────
+const MODEL_FORMATS = ['listicle', 'comparison', 'stats', 'quote', 'result', 'timeline', 'announcement', 'open'];
+async function understand(brief, { aiText = null, track = null, now = new Date(), timeoutMs = 3500 } = {}) {
+  const intent = readIntent(brief, { now });
+  // A link or a named subject already says what the post is about.
+  if (intent.confidence === 'high' || !aiText || !intent.instruction || /https?:\/\//.test(String(brief)) || intent.subjects.length) return { intent, cost: 0 };
+  try {
+    const reply = await aiText({
+      tier: 'light',
+      system: 'You read a design brief for a sports social post and say what it asks for. Reply with JSON only.',
+      messages: [{ role: 'user', content: `Brief: ${clean(brief).slice(0, 600)}\nToday: ${now.toISOString().slice(0, 10)}\nReply: {"format": one of ${MODEL_FORMATS.join('|')}, "n": number of list items or null, "sport": "NFL|NBA|WNBA|MLB|NHL|CFB|..." or "", "subjects": ["people or teams named"], "current": true if it means this season}` }],
+      json: true, maxTokens: 200, timeoutMs, track,
+    });
+    const parsed = extractJson(reply.text) || {};
+    const format = MODEL_FORMATS.includes(parsed.format) ? parsed.format : 'open';
+    const next = { ...intent, source: 'model', confidence: format === 'open' ? 'low' : 'medium' };
+    if (format !== 'open') {
+      next.format = format;
+      next.why = [...intent.why, `read as ${format} by the model`];
+      if (format === 'listicle') {
+        const n = Number(parsed.n);
+        next.n = Number.isFinite(n) && n >= 3 ? Math.min(10, Math.round(n)) : 5;
+        next.needs = ['items'];
+        next.topic = `top ${next.n} ${parsed.sport || intent.sport || ''} ${intent.what.toLowerCase()}`.replace(/\s+/g, ' ').trim();
+      }
+      if (format === 'comparison' && !next.needs.includes('h2h-stats')) next.needs.push('h2h-stats');
+      if (format === 'quote' && !intent.quoted && !next.needs.includes('quote')) next.needs.push('quote');
+    }
+    const sport = findSport(parsed.sport);
+    if (sport && !next.sport) { next.sport = sport; next.season = seasonFor(sport, now); }
+    const subjects = (Array.isArray(parsed.subjects) ? parsed.subjects : []).map(s => within(s, 60)).filter(Boolean);
+    if (!next.subjects.length && subjects.length) next.subjects = subjects.slice(0, 4);
+    if (parsed.current === true) next.timeframe = 'current';
+    return { intent: next, cost: Number(reply.cost) || 0 };
+  } catch (error) {
+    return { intent, cost: 0 };
+  }
+}
+
+function extractJson(text) {
+  const source = String(text || '').replace(/```(?:json)?/gi, '');
+  const start = source.indexOf('{');
+  const end = source.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(source.slice(start, end + 1)); } catch (error) { return null; }
+}
+
+// ─── Research to fill the gaps (web, through the Gateway) ─────────────────
+const RESEARCH_CACHE = new Map();
+const RESEARCH_TTL_MS = 6 * 60 * 60 * 1000;
+const RESEARCH_MAX_USD = 0.05;
+const clock = { now: () => Date.now() };
+
+function researchKey(intent, day) {
+  return JSON.stringify([VERSION, intent.format, intent.n, intent.sport, intent.position, intent.team, intent.subjects.map(s => s.toLowerCase()), intent.timeframe, intent.season, intent.needs, intent.format === 'quote' || intent.format === 'open' ? squash(intent.topic).trim() : '', day]);
+}
+
+function researchPrompt(intent, now) {
+  const date = now.toISOString().slice(0, 10);
+  const when = intent.timeframe === 'current' || intent.format === 'listicle' ? `right now (the ${intent.season} season, as of ${date})` : `(as of ${date})`;
+  const [a = '', b = ''] = intent.subjects;
+  const lines = [`Today is ${date}. Use web search to find REAL, CURRENT facts for a sports social post. Prefer sources from the last few weeks (ESPN, NFL.com, NBA.com, The Athletic, PFF, CBS Sports, Yahoo Sports, team sites, EssentiallySports).`];
+  if (intent.needs.includes('items')) {
+    lines.push(`Find the top ${intent.n} ${intent.sport ? `${intent.sport} ` : ''}${intent.position ? POSITIONS.find(p => p.single === intent.position)?.full || intent.positionLabel : intent.what.toLowerCase()} ${when}, as ranked by one recent, reputable ranking (a current power ranking, MVP ladder or top-players list). Keep that source's order.`);
+    lines.push('For each: rank, full name, current team (full name, e.g. "Kansas City Chiefs"), and one short real current-season stat or fact (max 26 chars, e.g. "3,412 YDS, 28 TD").');
+  }
+  if (intent.needs.includes('h2h-stats')) lines.push(`Compare ${a || 'the two players'} and ${b || 'their rival'} ${when}: the SAME 4 standard stat labels for both (e.g. YDS, TD, INT, RTG for quarterbacks), values exactly as published, plus each one's current team.`);
+  if (intent.needs.includes('stats')) lines.push(`${a || intent.team || 'The subject'}'s stats ${when}: 3 to 6 standard stat labels with values exactly as published (latest game if the brief is about a game, else season totals), plus the current team.`);
+  if (intent.needs.includes('quote')) lines.push(`An exact, verbatim quote said BY ${a || 'the person in the brief'} about ${clean(intent.topic).slice(0, 120)}, with the date and the article URL. Only words they actually said; if you cannot find one, return "quote": null.`);
+  lines.push('Reply with JSON only (no prose), leaving out anything you could not confirm:');
+  lines.push('{"confidence": "high|medium|low", "asOf": "YYYY-MM-DD", "title": "max 30 chars headline for the list, or empty",'
+    + ' "items": [{"rank": 1, "name": "", "team": "", "value": "", "metric1": "", "metric2": ""}], "metricHeaders": ["", ""],'
+    + ' "players": [{"name": "", "team": "", "stats": [{"value": "", "label": ""}]}],'
+    + ' "quote": {"text": "", "speaker": "", "date": "", "url": ""} or null,'
+    + ' "facts": ["short facts with numbers, each from a source"], "sources": [{"url": "", "title": ""}]}');
+  return lines.join('\n');
+}
+
+const cutText = (value, max) => clean(value).slice(0, max);
+function normaliseResearch(parsed, urls = []) {
+  const sources = [...(Array.isArray(parsed?.sources) ? parsed.sources : []), ...urls]
+    .map(s => (typeof s === 'string' ? { url: s, title: '' } : s))
+    .filter(s => /^https:\/\/[^\s]+$/.test(String(s?.url || '')))
+    .map(s => ({ url: String(s.url).slice(0, 400), title: cutText(s.title, 140) }));
+  const seen = new Set();
+  const items = (Array.isArray(parsed?.items) ? parsed.items : [])
+    .map((item, index) => ({ rank: String(Number(item?.rank) || index + 1), name: cutText(item?.name, 40), team: cutText(item?.team, 40), value: cutText(item?.value, 40), metric1: cutText(item?.metric1, 20), metric2: cutText(item?.metric2, 20) }))
+    .filter(item => item.name && !seen.has(squash(item.name)) && seen.add(squash(item.name)))
+    .slice(0, 10)
+    .map((item, index) => ({ ...item, rank: String(index + 1) }));
+  const players = (Array.isArray(parsed?.players) ? parsed.players : []).slice(0, 2)
+    .map(p => ({ name: cutText(p?.name, 40), team: cutText(p?.team, 40), stats: (Array.isArray(p?.stats) ? p.stats : []).map(s => ({ value: cutText(s?.value, 12), label: cutText(s?.label, 12).toUpperCase() })).filter(s => s.value && s.label).slice(0, 7) }))
+    .filter(p => p.name && p.stats.length);
+  const q = parsed?.quote && typeof parsed.quote === 'object' ? parsed.quote : null;
+  const quote = q && cutText(q.text, 400).length >= 8 ? { text: cutText(q.text, 400).replace(/^["']|["']$/g, ''), speaker: cutText(q.speaker, 60), date: cutText(q.date, 20), url: /^https:\/\//.test(String(q.url || '')) ? String(q.url).slice(0, 400) : '' } : null;
+  const confidence = ['high', 'medium', 'low'].includes(parsed?.confidence) ? parsed.confidence : 'low';
+  const dedupe = new Map(sources.map(s => [s.url, s]));
+  return {
+    confidence: sources.length ? confidence : 'low',
+    asOf: cutText(parsed?.asOf, 10),
+    title: cutText(parsed?.title, 60),
+    items,
+    metricHeaders: (Array.isArray(parsed?.metricHeaders) ? parsed.metricHeaders : []).map(h => cutText(h, 14)).slice(0, 2),
+    players,
+    quote,
+    facts: (Array.isArray(parsed?.facts) ? parsed.facts : []).map(f => cutText(f, 200)).filter(Boolean).slice(0, 10),
+    sources: [...dedupe.values()].slice(0, 6),
+  };
+}
+
+// deps: { aiWebResearch, track, timeoutMs, now }. -> research or null.
+// Never throws: a failed or skipped lookup is null (the design still ships,
+// built from what ES research has, with a note).
+async function researchGaps(intent, { aiWebResearch = null, track = null, timeoutMs = 25000, now = new Date(), maxCostUsd = RESEARCH_MAX_USD } = {}) {
+  if (!intent?.needs?.length || typeof aiWebResearch !== 'function') return null;
+  const key = researchKey(intent, now.toISOString().slice(0, 10));
+  const hit = RESEARCH_CACHE.get(key);
+  if (hit && clock.now() - hit.at < RESEARCH_TTL_MS) return { ...hit.value, cached: true, cost: 0 };
+  try {
+    const res = await aiWebResearch({
+      tier: 'search',
+      system: 'You are the research desk for EssentiallySports, a US sports media brand. You only report facts you found in sources today. Reply with JSON only.',
+      prompt: researchPrompt(intent, now),
+      maxUses: 3,
+      maxTokens: 1800,
+      timeoutMs,
+      maxCostUsd,
+      track,
+    });
+    const value = { ...normaliseResearch(extractJson(res.text) || {}, res.urls || []), model: res.model || '', searches: res.searches || 0 };
+    const useful = value.items.length >= 3 || value.players.length || value.quote || value.facts.length;
+    const out = { ...value, cost: Number(res.cost) || 0, cached: false, useful: Boolean(useful) };
+    if (useful) {
+      if (RESEARCH_CACHE.size > 200) RESEARCH_CACHE.delete(RESEARCH_CACHE.keys().next().value);
+      RESEARCH_CACHE.set(key, { at: clock.now(), value: { ...value, useful: true } });
+    }
+    return out;
+  } catch (error) {
+    return { failed: true, error: String(error?.message || error).slice(0, 160), cost: 0, items: [], players: [], quote: null, facts: [], sources: [], confidence: 'low' };
+  }
+}
+
+// The research as prompt facts (digest) and as fact-check text (corpus): the
+// brand checker only passes numbers and quotes that appear in research.
+function researchText(web, intent) {
+  if (!web || web.failed) return { digest: '', corpus: '' };
+  const lines = [];
+  if (web.items.length) {
+    lines.push(`Ranking (${web.items.length}, in order${web.asOf ? `, as of ${web.asOf}` : ''}):`);
+    web.items.forEach(item => lines.push(`${item.rank}. ${item.name}${item.team ? ` (${item.team})` : ''}${item.value ? ` - ${item.value}` : ''}${item.metric1 ? ` | ${item.metric1}` : ''}${item.metric2 ? ` | ${item.metric2}` : ''}`));
+    if (web.metricHeaders.filter(Boolean).length === 2) lines.push(`Columns: ${web.metricHeaders.join(' | ')}`);
+  }
+  web.players.forEach(p => lines.push(`${p.name}${p.team ? ` (${p.team})` : ''}: ${p.stats.map(s => `${s.value} ${s.label}`).join(', ')}`));
+  if (web.quote) lines.push(`Quote by ${web.quote.speaker || 'the subject'}${web.quote.date ? ` (${web.quote.date})` : ''}: "${web.quote.text}"${web.quote.url ? ` ${web.quote.url}` : ''}`);
+  web.facts.forEach(fact => lines.push(`- ${fact}`));
+  if (!lines.length) return { digest: '', corpus: '' };
+  const season = intent?.season ? `Season: ${intent.season}.` : '';
+  const sources = web.sources.length ? `Sources: ${web.sources.map(s => s.url).join(' ')}` : '';
+  const body = [season, ...lines, sources].filter(Boolean).join('\n');
+  return {
+    digest: `## Web research (current, confidence ${web.confidence})\n${body}`.slice(0, 3000),
+    corpus: body,
+  };
+}
+
+// ─── Designs straight from the research (never a placeholder) ─────────────
+const titleCase = text => clean(text).replace(/\b([a-z])([a-z']*)/g, (m, a, b) => (/^(?:of|the|and|vs|in|on|at|to|a|an|for)$/.test(m) ? m : a.toUpperCase() + b));
+function fitName(name, max) {
+  const text = clean(name);
+  if (text.length <= max) return text;
+  const parts = text.split(' ');
+  const short = `${parts[0][0]}. ${parts.slice(1).join(' ')}`;
+  return short.length <= max ? short : parts[parts.length - 1].slice(0, max);
+}
+const nickname = team => clean(team).split(' ').slice(-1)[0] || '';
+
+// "Top 7 NFL Players\nRight Now" (two lines of max 30).
+function listTitle(intent, web = null) {
+  const n = intent.n || web?.items?.length || 5;
+  const whatLabel = intent.positionLabel || intent.what || 'Players';
+  const first = [`Top ${n}`, intent.sport && !/^(?:NFL|NBA|WNBA|MLB|NHL)\b/.test(whatLabel) ? intent.sport : '', whatLabel].filter(Boolean).join(' ');
+  const second = intent.timeframe === 'current' ? 'Right Now' : `${intent.season} Season`;
+  const line1 = first.length <= 30 ? first : `Top ${n} ${whatLabel}`.slice(0, 30);
+  return `${line1}\n${second}`;
+}
+
+function buildListicle(intent, web) {
+  const items = (web?.items || []).slice(0, intent.n || 10);
+  if (items.length < 3) return null;
+  const headers = (web.metricHeaders || []).filter(Boolean);
+  const table = headers.length === 2 && items.every(item => within(item.metric1, 14) && within(item.metric2, 14));
+  const rows = items.map((item, index) => ({
+    rank: String(index + 1),
+    entity: fitName(item.name, 26),
+    ...(table
+      ? { metric1: within(item.metric1, 14), metric2: within(item.metric2, 14) }
+      : { subtitle: within(item.value, 28) || within(item.team, 28) || nickname(item.team) }),
+    team: item.team || '',
+  }));
+  const fields = { title: listTitle(intent, web), rows };
+  if (table) Object.assign(fields, { entityHeader: intent.position || 'Player', metric1Header: headers[0], metric2Header: headers[1] });
+  return {
+    postType: table ? 'listicle-type-1' : 'listicle-type-2',
+    title: fields.title.replace('\n', ' '),
+    sport: intent.sport || '',
+    team: '',
+    fields,
+    why: `The ${rows.length} the brief asked for, from current research${web.asOf ? ` (as of ${web.asOf})` : ''}.`,
+    sources: (web.sources || []).slice(0, 3),
+    built: 'research',
+  };
+}
+
+// A pasted ranking as a Ranked List, the person's exact names and values.
+function buildPastedList(intent) {
+  const list = intent?.pasted;
+  if (!list) return null;
+  const rows = list.rows.map((row, index) => ({ rank: String(index + 1), entity: fitName(row.entity, 26), subtitle: within(row.value, 28), team: '' }));
+  const title = within(list.title, 30) ? titleCase(list.title) : listTitle({ ...intent, n: rows.length });
+  return { postType: 'listicle-type-2', title: title.replace('\n', ' '), sport: intent.sport || '', team: '', fields: { title, rows }, why: 'Your list, in your order.', sources: [], built: 'pasted' };
+}
+
+const STAT_LABEL_RE = /^(?:PTS|REB|AST|STL|BLK|YDS|TD|TDS|INT|INTS|RTG|QBR|CMP%|COMP%|REC|CAR|SACKS?|TKL|HR|RBI|AVG|ERA|OPS|SO|K|G|A|GOALS|SV%|SAVES|PPG|RPG|APG|FG%|3PM|WINS|W|L)$/;
+function buildComparison(intent, web) {
+  const [a, b] = web?.players || [];
+  if (!a || !b) return null;
+  const labels = a.stats.map(s => s.label).filter(label => b.stats.some(s => s.label === label) && STAT_LABEL_RE.test(label)).slice(0, 4);
+  if (labels.length < 4) return null;
+  const side = p => ({ name: fitName(p.name, 24), stats: labels.map(label => ({ value: within(p.stats.find(s => s.label === label).value, 7), label })) });
+  const sa = side(a);
+  const sb = side(b);
+  if ([sa, sb].some(s => s.stats.some(x => !x.value))) return null;
+  const last = name => clean(name).split(' ').slice(-1)[0];
+  const headline = within(`${last(a.name)} vs ${last(b.name)}`, 30) || 'Head to Head';
+  return { postType: 'stats-double-ent', title: headline, sport: intent.sport || '', team: a.team || '', fields: { headline, a: sa, b: sb }, why: 'Both players, the same four stats, from current research.', sources: (web.sources || []).slice(0, 3), built: 'research' };
+}
+
+function buildQuote(intent, web) {
+  const quote = web?.quote;
+  if (!quote?.text) return null;
+  const text = clean(quote.text).replace(/^["']|["']$/g, '');
+  if (text.length < 20 || text.length > 220) return null;
+  return { postType: 'long-quote', title: text.slice(0, 80), sport: intent.sport || '', team: intent.team || '', fields: { text }, why: `${quote.speaker || 'Their'} own words${quote.date ? ` (${quote.date})` : ''}.`, photoQuery: quote.speaker || intent.subjects[0] || '', sources: quote.url ? [{ url: quote.url, title: '' }] : [], built: 'research' };
+}
+
+function buildFromResearch(intent, web) {
+  if (intent?.format === 'listicle') return intent.pasted ? buildPastedList(intent) : buildListicle(intent, web);
+  if (intent?.format === 'comparison') return buildComparison(intent, web);
+  if (intent?.format === 'quote') return buildQuote(intent, web);
+  return null;
+}
+
+// ─── The self-check ────────────────────────────────────────────────────────
+// Text that hands the work back to the editor, or a template's sample copy.
+const PLACEHOLDER_RE = /\b(?:swap(?:ped)? (?:in|out)|placeholders?|tbd|tba|lorem|ipsum|insert (?:the|a|your|name)|add (?:the|your) (?:list|names?|players?|photo)|replace (?:this|with|the)|fill (?:in|this)|to be (?:added|confirmed|announced)|name here|your (?:text|headline|name) here|player [1-9]\b|team [1-9]\b|xx+|once (?:the|you|it'?s|we|they) (?:list|names?|data|research|stats?)|update (?:the|this) (?:list|names?)|when (?:the|you have the) (?:list|data))\b|\[[^\]\n]{1,30}\]|\{\{/im;
+const SAMPLE_ENTITIES = new Set([' player ', ' team ', ' name ', ' athlete ']);
+
+// Every string the design shows or says (field values, why, title), one per line.
+function stringsIn(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach(item => stringsIn(item, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach(item => stringsIn(item, out));
+  return out;
+}
+const textOf = design => [...stringsIn(design?.fields || {}), design?.why || '', design?.title || ''].join('\n');
+const typeOf = design => String(design?.postType || design?.template || '');
+
+// designs: Generate specs ({ postType, fields, listicle, photo }) or brief
+// options ({ template, fields, listicle }). opts.photoOf(design) -> bool (the
+// photo slot is filled), or null to skip the photo check.
+// -> { ok, problems: [{ index, code, msg }] }
+function checkDesigns(designs, intent, { photoOf = null, notes = [] } = {}) {
+  const problems = [];
+  const fam = family(intent);
+  (Array.isArray(designs) ? designs : []).forEach((design, index) => {
+    const type = typeOf(design);
+    if (intent?.locked && fam.allowed.length && !fam.allowed.includes(type)) problems.push({ index, code: 'family', msg: `${type} does not answer a ${intent.format} brief` });
+    if (PLACEHOLDER_RE.test(textOf(design))) problems.push({ index, code: 'placeholder', msg: 'placeholder or "fill it in later" text' });
+    if (LIST_TEMPLATES.has(type)) {
+      const rows = design.listicle?.rows || design.fields?.rows || [];
+      if (intent?.format === 'listicle' && intent.nAsked && rows.length !== intent.n) problems.push({ index, code: 'count', msg: `${rows.length} rows; the brief asked for ${intent.n}` });
+      if (rows.some(row => SAMPLE_ENTITIES.has(squash(row.entity)))) problems.push({ index, code: 'placeholder', msg: 'a row still has sample text' });
+    }
+    if (photoOf && PHOTO_TEMPLATES.has(type) && !photoOf(design)) problems.push({ index, code: 'empty-photo', msg: `${type} would show an empty photo slot` });
+  });
+  if (designs?.length && fam.primary.length && intent?.locked && !fam.primary.includes(typeOf(designs[0]))) {
+    problems.push({ index: 0, code: 'first', msg: `the first design is ${typeOf(designs[0])}, not a ${intent.format}` });
+  }
+  const badNotes = (notes || []).filter(note => PLACEHOLDER_RE.test(String(note)));
+  if (badNotes.length) problems.push({ index: -1, code: 'note', msg: 'a note asks the editor to finish the design' });
+  return { ok: !problems.length, problems };
+}
+
+// Order designs so the ask's own family leads; drop off-family ones when locked.
+function orderByIntent(designs, intent) {
+  const fam = family(intent);
+  // Unlocked reads only inform the prompt; the writer's own order stands.
+  if (!fam.primary.length || !intent?.locked) return designs;
+  const rank = design => {
+    const at = fam.primary.indexOf(typeOf(design));
+    if (at >= 0) return at;
+    return fam.allowed.includes(typeOf(design)) ? 10 : 20;
+  };
+  const kept = intent.locked ? designs.filter(d => rank(d) < 20) : designs;
+  return kept.map((d, i) => ({ d, i })).sort((x, y) => rank(x.d) - rank(y.d) || x.i - y.i).map(x => x.d);
+}
+
+// The cheap second look: does the top design answer the brief? Light tier.
+// -> { ok, problem, cost } (ok when the critic can't run: code checks stand).
+async function critic(brief, design, intent, { aiText = null, track = null, timeoutMs = 4000 } = {}) {
+  if (!aiText || !design) return { ok: true, problem: '', cost: 0, ran: false };
+  const summary = JSON.stringify({ template: typeOf(design), fields: design.fields, why: design.why || '' }).slice(0, 1600);
+  try {
+    const reply = await aiText({
+      tier: 'light',
+      system: 'You check one planned sports social post against its brief. Reply with JSON only.',
+      messages: [{ role: 'user', content: `Brief: ${clean(brief).slice(0, 500)}\nWhat it asks for: ${intent.format}${intent.n ? `, ${intent.n} items` : ''}${intent.timeframe ? `, ${intent.timeframe} (${intent.season})` : ''}\nDesign: ${summary}\nIs this a complete answer to the brief (right format, right count, real names, no placeholders or instructions to the editor)? Reply {"ok": true|false, "problem": "max 80 chars, empty if ok"}` }],
+      json: true, maxTokens: 120, timeoutMs, track,
+    });
+    const parsed = extractJson(reply.text) || {};
+    return { ok: parsed.ok !== false, problem: cutText(parsed.problem, 100), cost: Number(reply.cost) || 0, ran: true };
+  } catch (error) {
+    return { ok: true, problem: '', cost: 0, ran: false };
+  }
+}
+
+// ─── A photo per list row ─────────────────────────────────────────────────
+// findPhotos(args, ctx): the asset service. ctx.deps.verify = null skips the
+// paid vision check; rows keep only photos the caption evidence verifies.
+// A stored cut-out of the person is preferred (no background on the row).
+// -> rows with photo: { url, cutout, sourceUrl, title } where one was found.
+async function rowPhotos(rows, { findPhotos = null, sport = '', budgetMs = 6000, track = null } = {}) {
+  if (typeof findPhotos !== 'function' || !Array.isArray(rows) || !rows.length) return { rows, found: 0, cost: 0 };
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve('late'), budgetMs); });
+  let cost = 0;
+  const work = rows.map(async row => {
+    if (!row?.entity || row.photo) return row;
+    try {
+      const res = await findPhotos({ person: row.entity, sport, teams: row.team ? [row.team] : [], count: 3, track }, { deps: { verify: null, vision: null } });
+      cost += Number(res?.cost) || 0;
+      if (!res || res.ok === false) return row;
+      const cut = (res.cutouts || []).find(c => /^https:\/\//.test(String(c?.url || '')));
+      const photo = (res.photos || []).find(p => p && p.verified === true && (p.url || p.src) && p.graphic !== true && !['object', 'graphic', 'text', 'crowd', 'venue'].includes(String(p.kind || '')));
+      if (cut) return { ...row, photo: { url: String(cut.url), cutout: true, title: row.entity } };
+      if (photo) return { ...row, photo: { url: String(photo.url || photo.src), cutout: false, sourceUrl: String(photo.sourceUrl || ''), title: cutText(photo.title || row.entity, 120), ...(photo.focus ? { focus: photo.focus } : {}) } };
+    } catch (error) { /* this row stays photo-less (the slot draws nothing) */ }
+    return row;
+  });
+  const settled = await Promise.race([Promise.all(work), deadline.then(() => null)]);
+  clearTimeout(timer);
+  const out = settled || rows;
+  return { rows: out, found: out.filter(row => row.photo).length, cost: Number(cost.toFixed(5)), late: !settled };
+}
+
+// ─── Prompt lines ──────────────────────────────────────────────────────────
+// What the writer is told about the ask (after the cached prompt prefix).
+function promptBlock(intent, web = null) {
+  if (!intent || intent.format === 'open') return '';
+  const fam = family(intent);
+  const lines = [`What the brief asks for (read first, this decides the template): ${intent.format}${intent.n ? ` of exactly ${intent.n} items` : ''}${intent.sport ? `, ${intent.sport}` : ''}${intent.timeframe === 'current' ? `, current (${intent.season} season)` : ''}.`];
+  if (intent.locked && fam.primary.length) lines.push(`- Use ${fam.primary.join(' or ')} for the first design${fam.allowed.length > fam.primary.length ? `; a second option may use ${fam.allowed.filter(t => !fam.primary.includes(t)).join(' or ')}` : ''}. Never answer this brief with a Cover alone.`);
+  if (intent.format === 'listicle' && intent.pasted) lines.push(`- The brief pastes the list: all ${intent.n} rows, in its order, with its exact names and values.`);
+  else if (intent.format === 'listicle') lines.push(`- Exactly ${intent.n} rows, in rank order, real names with their current team (full name) in "team". ${web?.items?.length ? 'Use the ranking in the web research, in that order.' : `No ranking came back from research: use your best knowledge of the ${intent.season} season, real names and current teams only, and no numbers you cannot source (the note tells the editor to check it).`}`);
+  if (intent.format === 'comparison' && web?.players?.length === 2) lines.push('- Head-to-Head: the same 4 stat labels for both players, values exactly as the web research gives them.');
+  if (intent.format === 'quote') lines.push('- Only words the person actually said (in the brief or the research), copied exactly.');
+  lines.push('- Every field is finished copy: never a placeholder, "TBD", sample name or an instruction to the editor (no "swap in", "add the list", "once you have").');
+  return lines.join('\n');
+}
+
+// One plain-English note for the page about what was researched.
+function researchNote(intent, web) {
+  if (!web) return '';
+  if (web.failed) return intent.needs.includes('items') ? 'The live web check did not answer in time, so the list uses ES coverage only. Check the names before posting.' : '';
+  if (!web.useful) return 'The live web check found nothing it could confirm, so this uses ES coverage only.';
+  const when = web.asOf ? ` (as of ${web.asOf})` : '';
+  if (web.confidence === 'low') return `Facts come from a live web check${when} with low confidence: check the names and numbers before posting.`;
+  return `Facts checked on the web today${when}${web.sources[0] ? `: ${hostOf(web.sources[0].url)}${web.sources[1] ? ` and ${web.sources.length - 1} more` : ''}` : ''}.`;
+}
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch (error) { return 'the web'; }
+}
+
+module.exports = {
+  VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE,
+  readIntent, understand, family, lockTypes, seasonFor, parseListBrief, subjectsIn,
+  researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
+  buildFromResearch, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
+  checkDesigns, orderByIntent, critic, rowPhotos, promptBlock,
+  _test: { RESEARCH_CACHE, clock, extractJson, fitName, researchKey, titleCase },
+};

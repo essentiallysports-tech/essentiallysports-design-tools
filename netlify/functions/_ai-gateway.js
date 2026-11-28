@@ -142,6 +142,9 @@ const FEATURE_NAMES = [
   ['generate-scene-image', 'AI scene images'],
   ['generate', 'AI design writing'],
   ['brief-design', 'Design from a brief'],
+  // Generate + Design from a brief: the read of the ask, the web fact check
+  // (current lists, season numbers, exact quotes) and the self-check critic.
+  ['design-research', 'Web research for designs'],
   ['trend', 'AI headline ideas'],
   ['video-ads-find-clips', 'Clip search'],
   ['video-ads-moments-with-clips', 'Clip search'],

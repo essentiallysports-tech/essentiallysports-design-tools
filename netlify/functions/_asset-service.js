@@ -922,7 +922,9 @@ async function findPhotos(args = {}, ctx = {}) {
       return { cost: res.cost || 0, rows: (res.scores || []).map(r => ({ n: r.n, subject: r.subject, alone: true, face: r.kind === 'portrait', quality: r.score, kind: r.kind, graphic: r.graphic, cutout: !r.graphic && r.kind !== 'group' })) };
     };
   }
-  const key = JSON.stringify({ person, team, sport, query, count, exclude, teams, opponents, others, v: 5 });
+  // A caller that skips the vision check (list-row thumbnails) gets its own
+  // cache entry, so its caption-only verdicts never stand in for checked ones.
+  const key = JSON.stringify({ person, team, sport, query, count, exclude, teams, opponents, others, v: 5, ...(deps.verify || deps.vision ? {} : { vision: false }) });
   const hit = PHOTO_CACHE.get(key);
   if (hit && clock.now() - hit.at < PHOTO_TTL_MS) return { ...(await refreshCutouts(hit.value, deps)), cost: 0, cached: true };
   let result;

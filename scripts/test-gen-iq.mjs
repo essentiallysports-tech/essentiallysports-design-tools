@@ -1,0 +1,413 @@
+#!/usr/bin/env node
+// Brief intelligence (netlify/functions/_brief-intent.js) in Generate and
+// Design from a brief. Owner, 2026-11-28: "make a listicle of 7 people top 7
+// nfl players currently" came back as a Cover with an empty black photo and a
+// note saying "swap in the list once…". This covers the whole class:
+//   1. reading the ask: format, N, sport, subjects, timeframe, family lock
+//   2. research: one web check (mocked), cached, its facts in the prompt and
+//      the fact-check corpus, cost reported
+//   3. the self-check: wrong template, wrong N, placeholder / "swap in" text,
+//      empty photo slots; the design rebuilt from research when the writer
+//      misses the ask; the cheap critic
+//   4. a verified photo per list row (caption check, no paid vision)
+//   5. Design from a brief end to end (mocked) for the owner's prompt and six
+//      more briefs; Generate end to end (mocked) for the owner's prompt
+// Every network call is mocked: no AI, no Supabase, no ES, no web.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const fnDir = path.join(root, 'netlify/functions');
+let passed = 0;
+const ok = (value, message) => { assert.ok(value, message); passed += 1; };
+const eq = (a, b, message) => { assert.deepEqual(a, b, message); passed += 1; };
+
+const OWNER = 'make a listicle of 7 people top 7 nfl players currently';
+const NOW = new Date('2026-11-28T15:00:00Z');
+const NFL7 = [
+  ['Lamar Jackson', 'Baltimore Ravens', '3,120 YDS, 27 TD'],
+  ['Josh Allen', 'Buffalo Bills', '2,980 YDS, 25 TD'],
+  ['Saquon Barkley', 'Philadelphia Eagles', '1,210 RUSH YDS'],
+  ["Ja'Marr Chase", 'Cincinnati Bengals', '1,104 REC YDS'],
+  ['Patrick Mahomes', 'Kansas City Chiefs', '2,870 YDS, 22 TD'],
+  ['Myles Garrett', 'Cleveland Browns', '12.5 SACKS'],
+  ['Justin Jefferson', 'Minnesota Vikings', '1,050 REC YDS'],
+];
+const RESEARCH_LIST = n => ({
+  confidence: 'high', asOf: '2026-11-27', title: 'Top NFL Players',
+  items: NFL7.slice(0, n).map(([name, team, value], i) => ({ rank: i + 1, name, team, value })),
+  sources: [{ url: 'https://www.nfl.com/news/power-rankings-week-13', title: 'Power rankings' }],
+});
+const QBS = [['Lamar Jackson', 'Baltimore Ravens', '3,120 YDS'], ['Josh Allen', 'Buffalo Bills', '2,980 YDS'], ['Patrick Mahomes', 'Kansas City Chiefs', '2,870 YDS'], ['Joe Burrow', 'Cincinnati Bengals', '2,800 YDS'], ['Jalen Hurts', 'Philadelphia Eagles', '2,600 YDS']];
+const H2H = {
+  confidence: 'high', asOf: '2026-11-27',
+  players: [
+    { name: 'Patrick Mahomes', team: 'Kansas City Chiefs', stats: [{ value: '2,870', label: 'YDS' }, { value: '22', label: 'TD' }, { value: '6', label: 'INT' }, { value: '101.2', label: 'RTG' }] },
+    { name: 'Josh Allen', team: 'Buffalo Bills', stats: [{ value: '2,980', label: 'YDS' }, { value: '25', label: 'TD' }, { value: '5', label: 'INT' }, { value: '104.8', label: 'RTG' }] },
+  ],
+  sources: [{ url: 'https://www.espn.com/nfl/stats', title: 'NFL stats' }],
+};
+const KELCE_QUOTE = 'I still love this game, and I am not ready to walk away from it yet';
+const QUOTE = { confidence: 'high', asOf: '2026-11-20', quote: { text: KELCE_QUOTE, speaker: 'Travis Kelce', date: '2026-11-20', url: 'https://www.espn.com/nfl/story/kelce' }, sources: [{ url: 'https://www.espn.com/nfl/story/kelce', title: 'Kelce on retirement' }] };
+
+// Signed-in test user (before any function module loads and keeps its import).
+const authPath = path.join(fnDir, '_supabase-auth.js');
+const realAuth = require(authPath);
+require.cache[authPath].exports = {
+  ...realAuth,
+  authConfig: () => ({ url: 'https://db.example.supabase.co', publishableKey: 'pk' }),
+  verifyEsUser: async () => ({ ok: true, user: { id: 'u1', email: 'designer@essentiallysports.com' } }),
+};
+
+// ─── 1. Reading the ask ────────────────────────────────────────────────────
+const I = require(path.join(fnDir, '_brief-intent.js'));
+{
+  const read = brief => I.readIntent(brief, { now: NOW });
+  const owner = read(OWNER);
+  eq([owner.format, owner.locked, owner.n, owner.sport, owner.timeframe, owner.season], ['listicle', true, 7, 'NFL', 'current', '2026'], 'owner prompt: a locked listicle of 7, NFL, this season');
+  ok(owner.needs.includes('items') && owner.subjects.length === 0, 'owner prompt: the list needs research; no single person');
+  eq(owner.esQuery, 'NFL players', 'owner prompt: ES search looks for the topic, not the instruction words');
+  eq(I.lockTypes(owner, []), ['listicle-type-2', 'listicle-type-1'], 'owner prompt: the family is locked to the two list templates');
+  ok(!I.lockTypes(owner, []).includes('cover'), 'owner prompt: never a Cover');
+  const qbs = read('top 5 QBs this season');
+  eq([qbs.format, qbs.n, qbs.sport, qbs.position, qbs.timeframe], ['listicle', 5, 'NFL', 'QB', 'current'], 'top 5 QBs: a list of 5 NFL quarterbacks');
+  eq(I.listTitle(qbs), 'Top 5 NFL QBs\nRight Now', 'top 5 QBs: the title');
+  const h2h = read('Mahomes vs Allen');
+  eq([h2h.format, h2h.locked, h2h.subjects], ['comparison', true, ['Mahomes', 'Allen']], 'Mahomes vs Allen: a comparison of two');
+  ok(h2h.needs.includes('h2h-stats'), 'Mahomes vs Allen: needs both stat lines');
+  const quote = read('a quote from Kelce on retirement');
+  eq([quote.format, quote.locked, quote.subjects], ['quote', true, ['Kelce']], 'Kelce quote: a quote family');
+  ok(quote.needs.includes('quote'), 'Kelce quote: needs the exact words');
+  const result = read('Chiefs 31-28 win');
+  eq([result.format, result.locked, result.needs], ['result', true, []], 'Chiefs 31-28: a result, no research needed');
+  ok(/chiefs/i.test(result.team) && result.sport === 'NFL', 'Chiefs 31-28: the team and league');
+  const news = read('Travis Kelce announces his retirement from the NFL');
+  eq([news.format, news.locked, I.family(news).primary], ['announcement', false, ['cover']], 'announcement: Cover is the right answer');
+  const pasted = read('Top rushers so far\n1. Saquon Barkley - 1,210 YDS\n2. Derrick Henry - 1,100 YDS\n3. Jahmyr Gibbs - 1,050 YDS\n4. Bijan Robinson - 990 YDS');
+  eq([pasted.format, pasted.locked, pasted.n, pasted.needs], ['listicle', true, 4, []], 'pasted ranking: a list of its own 4 rows, nothing to research');
+  eq(pasted.pasted.rows.map(r => r.entity), ['Saquon Barkley', 'Derrick Henry', 'Jahmyr Gibbs', 'Bijan Robinson'], 'pasted ranking: names kept in order');
+  eq(read('Angel Reese 30 PTS 16 REB 3 AST in the Dream win').sport, 'WNBA', 'a person\'s first name is never read as a team (Angel Reese is not the Angels)');
+  eq(read('Caitlin Clark is changing the WNBA forever').locked, false, 'a plain headline locks nothing');
+  eq(I.seasonFor('NBA', NOW), '2026-27', 'NBA season label');
+  eq(I.seasonFor('NFL', new Date('2027-01-10T00:00:00Z')), '2026', 'NFL playoffs still count as the 2026 season');
+  eq(I.lockTypes(owner, ['cover', 'listicle-type-1']), ['listicle-type-1'], 'the editor\'s own picks win where they overlap the family');
+  eq(I.lockTypes(owner, ['cover']), ['cover'], 'the editor\'s picks stand when they do not overlap');
+}
+
+// ─── 2. Research (web, mocked) ─────────────────────────────────────────────
+{
+  I._test.RESEARCH_CACHE.clear();
+  const intent = I.readIntent(OWNER, { now: NOW });
+  const calls = [];
+  const aiWebResearch = async args => { calls.push(args); return { text: `Here you go:\n${JSON.stringify(RESEARCH_LIST(7))}`, urls: [{ url: 'https://www.espn.com/nfl/rankings', title: 'ESPN' }], searches: 2, model: 'anthropic/claude-haiku-5.5', cost: 0.023 }; };
+  const web = await I.researchGaps(intent, { aiWebResearch, track: { feature: 'design-research' }, now: NOW });
+  eq(calls.length, 1, 'research: one web call');
+  eq(calls[0].tier, 'search', 'research: the cheapest Claude tier with web search');
+  ok(calls[0].maxCostUsd <= 0.05 && calls[0].maxUses <= 3, 'research: capped per call');
+  ok(/top 7 NFL players/i.test(calls[0].prompt) && /2026 season/.test(calls[0].prompt), 'research: asks for the current top 7');
+  eq(web.items.map(i => i.name), NFL7.map(r => r[0]), 'research: seven real names, in order');
+  ok(web.sources.some(s => /nfl\.com/.test(s.url)) && web.useful && web.cost === 0.023, 'research: sources, useful, cost');
+  const again = await I.researchGaps(intent, { aiWebResearch, now: NOW });
+  ok(calls.length === 1 && again.cached && again.cost === 0, 'research: the same brief is cached ($0)');
+  const text = I.researchText(web, intent);
+  ok(/1\. Lamar Jackson \(Baltimore Ravens\) - 3,120 YDS, 27 TD/.test(text.digest) && /Season: 2026/.test(text.corpus), 'research: facts for the prompt and the fact check');
+  ok(/nfl\.com/.test(I.researchNote(intent, web)), 'research: the note cites where the facts came from');
+  const failed = await I.researchGaps({ ...intent, n: 6 }, { aiWebResearch: async () => { throw new Error('timeout'); }, now: NOW });
+  ok(failed.failed && failed.cost === 0, 'research: a failed web call never throws');
+  ok(/did not answer/.test(I.researchNote(intent, failed)), 'research: a failed check says so');
+  eq(await I.researchGaps(I.readIntent('Chiefs 31-28 win', { now: NOW }), { aiWebResearch, now: NOW }), null, 'research: nothing to look up for a result the brief states');
+}
+
+// ─── 3. Building and checking ──────────────────────────────────────────────
+{
+  const intent = I.readIntent(OWNER, { now: NOW });
+  const web = { ...I.normaliseResearch(RESEARCH_LIST(7)), useful: true };
+  const built = I.buildFromResearch(intent, web);
+  eq(built.postType, 'listicle-type-2', 'build: a Ranked List');
+  eq(built.fields.rows.length, 7, 'build: exactly 7 rows');
+  eq(built.fields.title, 'Top 7 NFL Players\nRight Now', 'build: the title');
+  ok(built.fields.rows.every(r => r.entity && r.team && r.subtitle && r.subtitle.length <= 28 && r.entity.length <= 26), 'build: every row filled within limits');
+  const GEN = require(path.join(fnDir, 'es-generate.js'))._test;
+  ok(!GEN.checkFields(built.postType, built.fields).error, 'build: passes the template limits');
+  const cover = { postType: 'cover', fields: { pills: ["NFL'S BEST", '7 RIGHT NOW'] }, why: 'Swap in the list once the names are confirmed', photo: null };
+  const check = I.checkDesigns([cover], intent, { photoOf: d => Boolean(d.photo) });
+  const codes = check.problems.map(p => p.code).sort();
+  eq(codes, ['empty-photo', 'family', 'first', 'placeholder'], 'check: the owner\'s Cover fails four ways (template, first, placeholder, empty photo)');
+  const short = { postType: 'listicle-type-2', fields: { title: 'Top 7', rows: built.fields.rows.slice(0, 5) }, listicle: { rows: built.fields.rows.slice(0, 5) } };
+  ok(I.checkDesigns([short], intent).problems.some(p => p.code === 'count'), 'check: 5 rows for a top 7 fails');
+  ok(I.checkDesigns([built], intent).ok, 'check: the built list passes');
+  for (const bad of ['TBD', 'Player 1', 'Add the list here', '[NAME]', 'Lorem ipsum', 'swap out later']) {
+    ok(!I.checkDesigns([{ postType: 'cover', fields: { pills: [bad] }, photo: {} }], { format: 'open' }).ok, `check: "${bad}" is a placeholder`);
+  }
+  ok(I.checkDesigns([{ postType: 'cover', fields: { pills: ['Can Anyone', 'Stop Him?'] }, photo: {} }], { format: 'open' }).ok, 'check: a real hook passes');
+  ok(I.checkDesigns([], intent, { notes: ['Swap in the list once it is ready'] }).problems.some(p => p.code === 'note'), 'check: a note that hands work back is caught');
+  eq(I.orderByIntent([cover, built], intent).map(d => d.postType), ['listicle-type-2'], 'order: a locked ask drops off-family designs');
+  const h2h = I.buildFromResearch(I.readIntent('Mahomes vs Allen', { now: NOW }), I.normaliseResearch(H2H));
+  ok(h2h.postType === 'stats-double-ent' && !GEN.checkFields(h2h.postType, h2h.fields).error, 'build: Head-to-Head from research passes the limits');
+  const q = I.buildFromResearch(I.readIntent('a quote from Kelce on retirement', { now: NOW }), I.normaliseResearch(QUOTE));
+  ok(q.postType === 'long-quote' && q.fields.text === KELCE_QUOTE, 'build: the exact quote');
+  const paste = I.buildFromResearch(I.readIntent('Top rushers\n1. Saquon Barkley - 1,210 YDS\n2. Derrick Henry - 1,100 YDS\n3. Jahmyr Gibbs - 1,050 YDS', { now: NOW }), null);
+  eq(paste.fields.rows.map(r => r.subtitle), ['1,210 YDS', '1,100 YDS', '1,050 YDS'], 'build: a pasted list keeps its values');
+  // Critic (light tier, mocked).
+  const seen = [];
+  const verdict = await I.critic(OWNER, cover, intent, { aiText: async args => { seen.push(args); return { text: '{"ok": false, "problem": "a Cover, not a list of 7"}', cost: 0.00004 }; } });
+  ok(!verdict.ok && seen[0].tier === 'light' && /7 items/.test(seen[0].messages[0].content), 'critic: the light tier flags the Cover');
+  ok((await I.critic(OWNER, built, intent, { aiText: async () => { throw new Error('down'); } })).ok, 'critic: a failed critic never blocks (code checks stand)');
+  // Row photos: caption-checked ES photos or stored cut-outs, never paid vision.
+  const asked = [];
+  const findPhotos = async (args, ctx) => {
+    asked.push({ args, ctx });
+    if (/Garrett/.test(args.person)) return { ok: true, photos: [{ url: '/api/es-image-search?image=x', sourceUrl: 'https://image-cdn.essentiallysports.com/x.jpg', verified: false, kind: 'action' }] };
+    if (/Mahomes/.test(args.person)) return { ok: true, photos: [], cutouts: [{ url: 'https://store.example.com/cutouts/mahomes.png' }] };
+    return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${encodeURIComponent(args.person)}`, sourceUrl: 'https://image-cdn.essentiallysports.com/p.jpg', verified: true, kind: 'portrait', title: args.person }] };
+  };
+  const rows = await I.rowPhotos(built.fields.rows, { findPhotos, sport: 'NFL' });
+  eq(asked.length, 7, 'row photos: one lookup per row');
+  ok(asked.every(a => a.ctx.deps.verify === null && a.ctx.deps.vision === null), 'row photos: the paid vision check is skipped');
+  ok(asked.every(a => a.args.teams.length === 1), 'row photos: each with the row\'s team (right-person evidence)');
+  eq(rows.found, 6, 'row photos: six verified, the unverified one left empty');
+  ok(rows.rows.find(r => /Mahomes/.test(r.entity)).photo.cutout, 'row photos: a stored cut-out wins');
+  ok(!rows.rows.find(r => /Garrett/.test(r.entity)).photo, 'row photos: an unverified photo is never used');
+}
+
+// ─── 4. Design from a brief, end to end (mocked) ───────────────────────────
+for (const name of ['AI_USER_WEEKLY_LIMIT_USD', 'AI_TEAM_WEEKLY_LIMIT_USD', 'AI_DISABLE', 'AI_DISABLE_FEATURES', 'AI_ECONOMY', 'AI_FAIL_CLOSED', 'SUPABASE_SERVICE_ROLE_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY', 'ES_MCP_ACCESS_TOKEN', 'ES_MCP_REFRESH_TOKEN', 'ES_MCP_CLIENT_ID', 'SLACK_AI_ALERTS_WEBHOOK_URL', 'GENERATE_AI']) delete process.env[name];
+process.env.AI_GATEWAY_API_KEY = 'gw-test';
+let mySpend = 0;
+const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+// Generate's Gateway calls (section 5) are answered by `gateway`; the brief
+// server's AI goes through its deps (mocked below).
+let gateway = null;
+globalThis.fetch = async (url, options = {}) => {
+  const href = String(url);
+  if (href.endsWith('/rpc/frameup_my_ai_spend')) return reply(200, [{ total_usd: mySpend, by_feature: {}, calls: 1 }]);
+  if (href.endsWith('/rpc/frameup_team_ai_spend')) return reply(200, [{ total_usd: 0 }]);
+  if (href.endsWith('/rpc/frameup_my_ai_calls_last_hour')) return reply(200, 0);
+  if (href.includes('/rest/v1/')) return reply(200, []);
+  if (href.includes('/wp-json/wp/v2/')) return reply(200, []);
+  if (href.startsWith('https://ai-gateway.vercel.sh/') && gateway) return gateway(href, options);
+  if (href.startsWith('https://ai-gateway.vercel.sh/')) throw new Error('stop: a real AI call was attempted');
+  throw new Error(`offline in tests: ${href}`);
+};
+const quiet = { error: console.error, warn: console.warn };
+console.error = () => {};
+console.warn = () => {};
+const Brief = require(path.join(fnDir, 'brief-design.js'));
+const T = Brief._test;
+const call = async body => {
+  const res = await Brief.handler({ httpMethod: 'POST', headers: { authorization: 'Bearer tok' }, body: JSON.stringify(body) });
+  return { status: res.statusCode, body: JSON.parse(res.body) };
+};
+let aiQueue = [];
+let aiCalls = [];
+let lightCalls = [];
+let webCalls = [];
+let webReply = null;
+let photoCalls = [];
+T.deps.aiText = async args => {
+  aiCalls.push(args);
+  const next = aiQueue.shift();
+  if (!next) throw new Error('no mock reply left');
+  return { text: JSON.stringify(next), cost: 0.0012, model: 'anthropic/claude-haiku-5.5' };
+};
+T.deps.aiLight = async args => { lightCalls.push(args); return { text: '{"ok": true, "problem": ""}', cost: 0.00003 }; };
+T.deps.aiWebResearch = async args => { webCalls.push(args); if (!webReply) throw new Error('no web reply'); return { text: JSON.stringify(webReply), urls: [], searches: 2, model: 'anthropic/claude-haiku-5.5', cost: 0.022 }; };
+T.deps.esCoverage = async () => ({ articles: [] });
+T.deps.findPhotos = async (args, ctx) => {
+  photoCalls.push({ args, ctx });
+  const who = args.person || args.team || args.query || '';
+  return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${encodeURIComponent(who)}`, sourceUrl: `https://image-cdn.essentiallysports.com/${encodeURIComponent(who)}.jpg`, title: who, verified: true, kind: 'portrait' }], cutouts: [] };
+};
+const reset = () => { aiQueue = []; aiCalls = []; lightCalls = []; webCalls = []; webReply = null; photoCalls = []; mySpend = 0; I._test.RESEARCH_CACHE.clear(); };
+const OWNER_COVER = { template: 'cover', why: 'Swap in the list once the names are confirmed', layout: 'stagger', fields: { pills: ["NFL'S BEST", '7 RIGHT NOW'] } };
+const allText = body => JSON.stringify(body.options) + JSON.stringify(body.notes);
+const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top ${n} right now`, fields: { title: `Top ${n} NFL Players\nRight Now`, rows: rows.slice(0, n).map(([name, team, value], i) => ({ rank: String(i + 1), entity: name, subtitle: value, team })) } });
+
+{
+  // The owner's exact prompt, and the writer repeats the old mistake (a Cover
+  // with a "swap in" note): the self-check drops it and builds the list.
+  reset();
+  webReply = RESEARCH_LIST(7);
+  aiQueue.push({ subject: '', sport: 'NFL', team: '', options: [OWNER_COVER] });
+  aiQueue.push({ options: [OWNER_COVER] }); // the repair round (if it runs) repeats it
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  eq(status, 200, 'owner: 200');
+  eq(webCalls.length, 1, 'owner: one web check');
+  eq(webCalls[0].track.feature, 'design-research', 'owner: logged under its own feature name');
+  ok(/Ranking \(7, in order/.test(aiCalls[0].messages[0].content), 'owner: the researched list is in the writer\'s prompt');
+  ok(/listicle of exactly 7 items/.test(aiCalls[0].messages[0].content), 'owner: the writer is told the ask');
+  ok(/never the answer to a list/.test(aiCalls[0].system), 'owner: the system rules forbid a Cover for a list');
+  const first = body.options[0];
+  ok(['listicle-type-1', 'listicle-type-2'].includes(first.template), 'owner: a listicle leads');
+  eq(first.listicle.rows.length, 7, 'owner: 7 rows');
+  eq(first.listicle.rows.map(r => r.entity), NFL7.map(r => r[0]), 'owner: the real seven, in order');
+  ok(first.listicle.rows.every(r => r.team), 'owner: every row has its team (team colours)');
+  ok(!body.options.some(o => o.template === 'cover'), 'owner: no Cover');
+  ok(!I.PLACEHOLDER_RE.test(allText(body)), 'owner: no placeholder or "swap in" text anywhere');
+  eq(photoCalls.filter(c => c.ctx?.deps?.verify === null).length, 7, 'owner: a photo looked up for each of the 7 rows');
+  ok(first.listicle.rows.every(r => r.photo?.url), 'owner: every row carries its verified photo');
+  eq(first.rowPhotos, { rows: 7, found: 7 }, 'owner: row photo count');
+  ok(body.intent.format === 'listicle' && body.intent.locked && body.intent.rebuilt, 'owner: the reply says what was read and that the list was rebuilt');
+  ok(body.notes.some(n => /checked on the web/.test(n)), 'owner: the note says the facts were checked, not "swap in"');
+  ok(body.costUsd > 0.02 && body.costUsd < 0.03, `owner: cost per run reported (${body.costUsd})`);
+}
+
+{
+  // The writer gets it right: its listicle is kept (no rebuild).
+  reset();
+  webReply = RESEARCH_LIST(7);
+  aiQueue.push({ subject: '', sport: 'NFL', options: [listOf(7)] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  ok(body.options[0].source === 'ai' && !body.intent.rebuilt && body.options[0].listicle.rows.length === 7, 'owner: a right answer from the writer is kept as written');
+  ok(lightCalls.some(c => /check one planned sports social post/.test(c.system)), 'owner: the cheap critic looked at it');
+}
+
+{
+  // The web check fails: the writer's own list still ships (complete, no
+  // numbers it can't source), with a note to confirm the names.
+  reset();
+  aiQueue.push({ subject: '', sport: 'NFL', options: [{ template: 'listicle-type-2', why: 'Top 7 now', fields: { title: 'Top 7 NFL Players\nRight Now', rows: NFL7.map(([name, team], i) => ({ rank: String(i + 1), entity: name, subtitle: team, team })) } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  eq(body.options[0].listicle.rows.length, 7, 'no web: still a complete list of 7');
+  ok(body.notes.some(n => /confirm|Check the names/i.test(n)), 'no web: low confidence is said in the note');
+}
+
+{
+  // "top 5 QBs this season".
+  reset();
+  webReply = { confidence: 'high', asOf: '2026-11-27', items: QBS.map(([name, team, value], i) => ({ rank: i + 1, name, team, value })), sources: [{ url: 'https://www.espn.com/nfl/qbr', title: 'QBR' }] };
+  aiQueue.push({ subject: '', sport: 'NFL', options: [listOf(5, QBS)] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'top 5 QBs this season' });
+  ok(/top 5 NFL quarterbacks/i.test(webCalls[0].prompt), 'QBs: research asks for quarterbacks');
+  eq(body.options[0].listicle.rows.map(r => r.entity), QBS.map(q => q[0]), 'QBs: five quarterbacks in order');
+  ok(!body.options.some(o => o.template === 'cover'), 'QBs: no Cover');
+}
+
+{
+  // "Mahomes vs Allen": the writer only offers a Cover; Head-to-Head is built
+  // from this season's numbers and leads.
+  reset();
+  webReply = H2H;
+  aiQueue.push({ subject: 'Patrick Mahomes', sport: 'NFL', team: 'Kansas City Chiefs', options: [{ template: 'cover', why: 'A rivalry hook', fields: { pills: ['Mahomes Or Allen?'] } }] });
+  aiQueue.push({ options: [] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'Mahomes vs Allen' });
+  eq(body.options[0].template, 'stats-double-ent', 'vs: Head-to-Head leads');
+  eq(body.options[0].fields.a.stats.map(s => s.label), ['YDS', 'TD', 'INT', 'RTG'], 'vs: the same four labels');
+  eq(body.options[0].fields.b.stats.map(s => s.value), ['2,980', '25', '5', '104.8'], 'vs: Allen\'s real numbers');
+  ok(body.options.slice(1).every(o => ['stats-double-ent', 'double-entity-quote', 'cover'].includes(o.template)), 'vs: only the comparison family');
+}
+
+{
+  // "a quote from Kelce on retirement": only his exact words.
+  reset();
+  webReply = QUOTE;
+  aiQueue.push({ subject: 'Travis Kelce', sport: 'NFL', team: 'Kansas City Chiefs', options: [{ template: 'long-quote', why: 'His own words', fields: { text: KELCE_QUOTE } }, { template: 'cover', why: 'Headline', fields: { pills: ['Kelce Speaks'] } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'a quote from Kelce on retirement' });
+  eq(body.options[0].template, 'long-quote', 'quote: a quote leads');
+  eq(body.options[0].fields.text, KELCE_QUOTE, 'quote: the exact words');
+  ok(!body.options.some(o => o.template === 'cover'), 'quote: the locked quote family leaves the Cover out');
+  ok(photoCalls.some(c => /Kelce/.test(c.args.person || '')), 'quote: a photo of Kelce is looked up');
+  ok(body.photos.length > 0, 'quote: the photo slot is filled');
+}
+
+{
+  // "Chiefs 31-28 win": the score card leads; no web check (the brief says it).
+  reset();
+  aiQueue.push({ subject: 'Kansas City Chiefs', sport: 'NFL', team: 'Kansas City Chiefs', options: [{ template: 'cover', why: 'Headline', fields: { pills: ['Chiefs Survive'] } }, { template: 'team-record', why: 'The score', fields: { record: '31-28', subline: 'FINAL' } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'Chiefs 31-28 win' });
+  eq(webCalls.length, 0, 'result: no web check needed');
+  eq(body.options[0].template, 'team-record', 'result: Team Record / Score leads');
+  eq(body.options[0].fields.record, '31-28', 'result: the score as written');
+  ok(body.photos.length > 0, 'result: the photo slot is filled (team photo)');
+}
+
+{
+  // An announcement: a Cover is the right answer.
+  reset();
+  aiQueue.push({ subject: 'Travis Kelce', sport: 'NFL', team: 'Kansas City Chiefs', options: [{ template: 'cover', why: 'Big news', fields: { pills: ['Travis Kelce', 'Retires'] } }, { template: 'cover', why: 'A question', fields: { pills: ['End Of An Era?'] } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'Travis Kelce announces his retirement from the NFL' });
+  eq(body.options[0].template, 'cover', 'announcement: a Cover leads');
+  eq(webCalls.length, 0, 'announcement: nothing to research');
+  ok(body.photos.length > 0 && photoCalls[0].args.person === 'Travis Kelce', 'announcement: his verified photo');
+}
+
+{
+  // A pasted ranking, even in free mode: the list exactly as pasted.
+  reset();
+  mySpend = 25;
+  const brief = 'Top rushers so far\n1. Saquon Barkley - 1,210 YDS\n2. Derrick Henry - 1,100 YDS\n3. Jahmyr Gibbs - 1,050 YDS\n4. Bijan Robinson - 990 YDS';
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief });
+  eq(status, 200, 'pasted: 200 in free mode');
+  eq(aiCalls.length + webCalls.length, 0, 'pasted: no AI at all');
+  eq(body.options[0].template, 'listicle-type-2', 'pasted: a Ranked List');
+  eq(body.options[0].listicle.rows.map(r => `${r.entity} | ${r.subtitle}`), ['Saquon Barkley | 1,210 YDS', 'Derrick Henry | 1,100 YDS', 'Jahmyr Gibbs | 1,050 YDS', 'Bijan Robinson | 990 YDS'], 'pasted: names and values as pasted');
+  ok(!body.options.some(o => o.template === 'cover'), 'pasted: no Cover');
+}
+
+{
+  // A photo template with no photo and no team graphic gives way.
+  reset();
+  const realFind = T.deps.findPhotos;
+  T.deps.findPhotos = async () => ({ ok: true, photos: [] });
+  aiQueue.push({ subject: '', sport: '', team: '', options: [{ template: 'cover', why: 'Headline', fields: { pills: ['What A Night'] } }, { template: 'double-entity-quote', why: 'Both sides', fields: { a: { quote: 'We were ready', name: 'Coach A', context: '' }, b: { quote: 'They earned it', name: 'Coach B', context: '' } } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'what a night it was "We were ready" "They earned it"' });
+  T.deps.findPhotos = realFind;
+  ok(!body.options.some(o => o.template === 'cover'), 'empty slot: the photo-less Cover is dropped while another option exists');
+}
+
+// ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────
+{
+  const composer = require(path.join(fnDir, '_composer.js'));
+  const rowAsks = [];
+  composer.setAssetService({
+    findPhotos: async (args, ctx) => {
+      rowAsks.push({ args, ctx });
+      return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${encodeURIComponent(args.person || args.query || '')}`, sourceUrl: 'https://image-cdn.essentiallysports.com/p.jpg', title: args.person || '', verified: true, kind: 'portrait' }], cutouts: [] };
+    },
+  });
+  reset();
+  const genPath = path.join(fnDir, 'es-generate.js');
+  const gen = require(genPath);
+  const seenModels = [];
+  let writer = null;
+  gateway = async (href, options) => {
+    const body = JSON.parse(options.body || '{}');
+    seenModels.push(body.model);
+    const text = JSON.stringify(body);
+    if (body.tools?.some(t => t.type === 'web_search_20250305')) {
+      return reply(200, { content: [{ type: 'text', text: JSON.stringify(RESEARCH_LIST(7)) }], usage: { input_tokens: 9000, output_tokens: 700, server_tool_use: { web_search_requests: 2 } }, stop_reason: 'end_turn' });
+    }
+    if (/Plan distinct Instagram post designs/.test(text)) {
+      writer = text;
+      // The old failure: a Cover with a "swap in" note.
+      return reply(200, { content: [{ type: 'text', text: JSON.stringify({ designs: [{ postType: 'cover', sport: 'NFL', fields: { pills: ["NFL'S BEST", '7 RIGHT NOW'] }, why: 'Swap in the list once the names are confirmed' }] }) }], usage: { input_tokens: 6000, output_tokens: 400 } });
+    }
+    if (/check one planned sports social post/.test(text)) return reply(200, { choices: [{ message: { content: '{"ok": true}' } }], usage: { prompt_tokens: 300, completion_tokens: 10 } });
+    return reply(500, { error: { message: 'not mocked in this test' } });
+  };
+  const res = await gen.handler({ httpMethod: 'POST', headers: { authorization: 'Bearer tok' }, body: JSON.stringify({ brief: OWNER, directions: false }) });
+  const out = JSON.parse(res.body);
+  if (res.statusCode !== 200 || process.env.DBG) console.log(res.statusCode, JSON.stringify(out).slice(0, 2500));
+  eq(res.statusCode, 200, 'generate: 200');
+  ok(writer && /listicle of exactly 7 items/.test(writer) && /Ranking \(7, in order/.test(writer), 'generate: the writer sees the ask and the researched list');
+  ok(/Use ONLY these templates[^"]*listicle-type-2/.test(writer), 'generate: the template family is locked for the writer');
+  const first = out.designs[0];
+  ok(first && ['listicle-type-1', 'listicle-type-2'].includes(first.postType), 'generate: a listicle leads');
+  eq(first.listicle.rows.length, 7, 'generate: 7 rows');
+  ok(!out.designs.some(d => d.postType === 'cover'), 'generate: no Cover');
+  ok(!I.PLACEHOLDER_RE.test(JSON.stringify(out.designs) + JSON.stringify(out.notes)), 'generate: no placeholder text');
+  eq(rowAsks.filter(a => a.ctx?.deps?.verify === null).length, 7, 'generate: a photo per row requested');
+  ok(first.listicle.rows.every(r => r.photo?.url), 'generate: rows carry their photos');
+  ok(first.webSources?.some(s => /nfl\.com/.test(s.url)), 'generate: the web source is cited');
+  ok(out.intent.format === 'listicle' && out.intent.rebuilt && out.intent.web.useful, 'generate: the reply reports the ask, the research and the rebuild');
+  ok(out.meta.costUsd > 0.02 && out.meta.costUsd < 0.06, `generate: cost includes the web check (${out.meta.costUsd})`);
+  composer.setAssetService(null);
+  gateway = null;
+}
+
+console.error = quiet.error;
+console.warn = quiet.warn;
+console.log(`gen-iq tests: ${passed} passed`);

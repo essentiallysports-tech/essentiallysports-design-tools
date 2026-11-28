@@ -20,10 +20,11 @@ const onBrandKit = require('./_onbrand.js');
 const GUIDE = require('../../es-guidelines.js');
 const BRAND_KIT = require('../../brand-kit.js');
 const { isMcpConfigured, createSession } = require('./_es-mcp.js');
-const { gatewayConfigured, aiText, isBudgetError, logBackupCall, userOverHourlyLimit, aiSpendGate, freeModeGate, inFreeMode, withAiMode, MODELS: AI_MODELS } = require('./_ai-gateway.js');
+const { gatewayConfigured, aiText, aiWebResearch, isBudgetError, logBackupCall, userOverHourlyLimit, aiSpendGate, freeModeGate, inFreeMode, withAiMode, MODELS: AI_MODELS } = require('./_ai-gateway.js');
 const RULES = require('../../frameup-rules.js');
 const { lintSpec, applyPatch, findTeam } = require('./_lint-spec.js');
 const TREND = require('./_trend-context.js');
+const INTENT = require('./_brief-intent.js');
 
 // Marks where buildPrompt's unchanging part (rules, templates, model answers) ends and the
 // per-request part begins. The Gateway call caches everything before it; Groq just drops it.
@@ -671,11 +672,13 @@ async function queryEsArticles(mcp, tool, name) {
 // brief came from. Its real headlines lead the digest and join the corpus and
 // sources; its AI angle ideas stay apart (out.trendIdeas, prompts only, never
 // the corpus). No extra network calls.
-async function research(brief, mcp, tools, notes, trend = null) {
+async function research(brief, mcp, tools, notes, trend = null, query = '') {
   const out = { articles: [], tags: [], digest: '', corpus: '', sources: [] };
   const fromTrend = trend ? TREND.trendResearch(trend) : null;
   const sections = [];
-  const name = keyTerms(brief).split(' ').slice(0, 2).join(' ');
+  // What ES search looks for: the brief's subject (or "NFL quarterbacks"),
+  // never the instruction words ("listicle top" found nothing useful).
+  const name = clean(query) || keyTerms(brief).split(' ').slice(0, 2).join(' ');
   const tryTool = async (role, label) => {
     if (!mcp || !tools[role]) return;
     if (role === 'articles' && tools.articles.name === 'query_articles') {
@@ -824,7 +827,7 @@ function goldExamplesText() {
 // creative director (or the directions the editor picked). With no concepts,
 // an editor steer (tone, audience) still reaches the writer.
 // The part before PROMPT_CACHE_BREAK never changes with it (the cache holds).
-function buildPrompt(brief, found, allowedTypes, count, pastExamples = '', avoid = [], direction = null) {
+function buildPrompt(brief, found, allowedTypes, count, pastExamples = '', avoid = [], direction = null, ask = '') {
   const block = direction?.concepts?.length
     ? director.conceptsBlock(direction.concepts, count, direction.houseStyle || [], { perConcept: direction.perConcept || 1, steer: direction.steer || null })
     : director.steerLines(director.normalizeSteer(direction?.steer || {})).join('\n');
@@ -874,6 +877,7 @@ function buildPrompt(brief, found, allowedTypes, count, pastExamples = '', avoid
     ...(pastExamples ? [`Real ES posts on similar topics (style and template choice only; never reuse their facts, names or numbers):\n${pastExamples}`, ''] : []),
     ...(block ? [block, ''] : []),
     ...(picked.length ? [`The editor picked these formats. Use ONLY these templates (any other template is rejected): ${picked.map(type => `${type} (${TEMPLATES[type].label})`).join(', ')}.`, ''] : []),
+    ...(ask ? [ask, ''] : []),
     `Brief: ${brief}`,
     `Return up to ${count} designs.`,
     ...(avoid.length ? ['', `The editor asked for a fresh take: do not reuse these lines: ${avoid.map(line => JSON.stringify(line)).join(', ')}`] : []),
@@ -1548,20 +1552,51 @@ const directionOut = (concept, picked = []) => ({
 
 // Research, the team's past posts and the director's memory, in parallel.
 // Shared by the directions step (mode 'direct') and the designs step.
+// Brief intelligence (_brief-intent.js): read the ask first, lock the
+// template family an explicit ask names, and fill what ES coverage can't give
+// (a current top-N, this season's numbers, an exact quote) with one cached web
+// check through the Gateway. A failed check never stops the run.
+const WEB_RESEARCH_MS = 20000;
+const intentDeps = { aiText: (...args) => aiText(...args), aiWebResearch: (...args) => aiWebResearch(...args) };
+async function understandBrief({ brief, formats, token, email }) {
+  const canAi = gatewayConfigured() && !inFreeMode();
+  const track = { feature: 'design-research', task: 'design-research-intent', email, token };
+  const { intent, cost } = await INTENT.understand(brief, { aiText: canAi ? intentDeps.aiText : null, track, now: new Date(clock.now()) });
+  const picked = (Array.isArray(formats) ? formats : []).filter(type => TEMPLATES[type]);
+  const allowedTypes = INTENT.lockTypes(intent, picked, Object.keys(TEMPLATES));
+  const webWork = canAi && intent.needs.length
+    ? INTENT.researchGaps(intent, { aiWebResearch: intentDeps.aiWebResearch, track: { feature: 'design-research', email, token }, timeoutMs: WEB_RESEARCH_MS, now: new Date(clock.now()) })
+    : Promise.resolve(null);
+  return { intent, allowedTypes, webWork, intentCost: cost };
+}
+function mergeWebResearch(found, web, intent) {
+  const text = INTENT.researchText(web, intent);
+  if (!text.digest) return;
+  // The web facts lead the digest (they are what the ask needs) and join the
+  // fact-check corpus, so the brand checker passes their numbers and names.
+  found.digest = `${text.digest}\n\n${found.digest || ''}`.slice(0, 9500);
+  found.corpus = `${text.corpus}\n${found.corpus || ''}`.slice(0, 90000);
+}
+
 async function prepare({ brief, formats, token, email = '', trend = null }) {
   const notes = [];
-  const allowedTypes = (Array.isArray(formats) ? formats : []).filter(type => TEMPLATES[type]);
+  const { intent, allowedTypes, webWork, intentCost } = await understandBrief({ brief, formats, token, email });
   const discovered = await discover(notes);
   const { mcp, tools } = discovered;
   // shown: this person's own last directions (template + hook), so the
   // director varies them (variety; empty without the table or a token).
-  const [found, corpus, signals, shown] = await Promise.all([
-    research(brief, mcp, tools, notes, trend),
+  const [found, corpus, signals, shown, web] = await Promise.all([
+    research(brief, mcp, tools, notes, trend, intent.esQuery),
     loadCorpus(token).catch(() => ({ rows: [], source: 'none', designs: [] })),
     directionMemory.signalsFor({ token }).catch(() => directionMemory.EMPTY),
     directionMemory.recentFor({ token, email }).catch(() => directionMemory.EMPTY_RECENT),
+    webWork.catch(() => null),
   ]);
+  mergeWebResearch(found, web, intent);
   const read = readBriefFor(brief, found, allowedTypes);
+  // The ask's own subjects and sport when the brief names them (lower case
+  // names, positions: "top 5 QBs" is NFL).
+  if (!read.sport && intent.sport) read.sport = intent.sport;
   // The trend's team (the feed matched it to the story) when the brief and the
   // ES research name none: the brand-kit team only, never a guess.
   if (!read.team && found.trend?.team) {
@@ -1574,7 +1609,7 @@ async function prepare({ brief, formats, token, email = '', trend = null }) {
   }
   const pastPosts = normalizeCorpus(corpus.rows);
   const picked = pickPastPosts(pastPosts, { ...read, brief }, { allowedTypes, signals });
-  return { ...discovered, notes, allowedTypes, found, corpus, signals, read, pastPosts, picked, recent: shown?.classic || [] };
+  return { ...discovered, notes, allowedTypes, found, corpus, signals, read, pastPosts, picked, recent: shown?.classic || [], intent, web, intentCost };
 }
 
 // Step 1 of the director-first flow: the director's 2-4 named directions for
@@ -1690,7 +1725,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const runId = newRunId();
   let want = Math.min(Math.max(parseInt(count, 10) || MAX_DESIGNS, 1), MAX_DESIGNS);
   // Past team posts (the brain's memory) and the director's memory load alongside the research.
-  const { mcp, tools, toolNames, error: mcpError, notes, allowedTypes, found, corpus, signals, read, pastPosts, picked, recent } = await prepare({ brief, formats, token, email, trend });
+  const { mcp, tools, toolNames, error: mcpError, notes, allowedTypes, found, corpus, signals, read, pastPosts, picked, recent, intent, web, intentCost } = await prepare({ brief, formats, token, email, trend });
   const researchMs = elapsed();
   const steerIn = director.normalizeSteer(steer);
   // Before the corpus migration is applied (legacy source) the writer sees the
@@ -1700,7 +1735,8 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     ? formatExamples(selectExamples(brief, corpus.designs, allowedTypes))
     : formatPastPosts(picked);
   // The main person (or team): the top ES tag, else the names in the brief.
-  const person = found.tags?.[0]?.name || nameCandidates(brief)[0] || '';
+  // A list or a league-wide ask has no single person on it.
+  const person = intent.format === 'listicle' ? '' : (intent.subjects[0] || found.tags?.[0]?.name || nameCandidates(brief)[0] || '');
   const wantsPhoto = !allowedTypes.length || allowedTypes.some(type => TEMPLATES[type].photo);
   // The verified photo (classicPhotos) runs while the designs are written.
   const photoTrack = { email, token, runId };
@@ -1768,7 +1804,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const concepts = direction.concepts;
   const prompt = buildPrompt(brief, found, allowedTypes, want, pastExamples, avoidLines,
     concepts.length ? { concepts, houseStyle: styleLines, perConcept: direction.perConcept, steer: steerIn }
-      : (director.steerIsEmpty(steerIn) ? null : { concepts: [], steer: steerIn }));
+      : (director.steerIsEmpty(steerIn) ? null : { concepts: [], steer: steerIn }), INTENT.promptBlock(intent, web));
   const designs = [];
   const seen = new Set();
   const leads = new Set();
@@ -1928,6 +1964,50 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     brain = 'draft';
     notes.push(...skipped(keepValid(draftPlan(brief, found, allowedTypes))));
   }
+  // ─── Self-check (brief intelligence) ───────────────────────────────────
+  // Before anything is returned: the template answers the ask, a list has the
+  // N rows asked for, no placeholder or "swap in" text, and the ask's own
+  // family leads. What fails is dropped; when nothing answers the ask, the
+  // design is built straight from the research (one re-plan, no AI call).
+  const iq = { checked: 0, dropped: [], rebuilt: false, critic: null, cost: Number(intentCost) || 0 };
+  const built = INTENT.buildFromResearch(intent, web);
+  const dropAt = index => {
+    const [gone] = designs.splice(index, 1);
+    if (gone) seen.delete(`${gone.postType}|${gone.lines.join('|')}`);
+    return gone;
+  };
+  const addBuilt = offset => {
+    if (!built) return false;
+    if (designs.length >= want) dropAt(designs.length - 1);
+    const before = designs.length;
+    const problems = keepValid([built], offset);
+    if (designs.length > before) {
+      designs.unshift(designs.pop());
+      iq.rebuilt = true;
+      return true;
+    }
+    notes.push(...skipped(problems));
+    return false;
+  };
+  {
+    const first = INTENT.checkDesigns(designs, intent);
+    iq.checked = designs.length;
+    const fatal = new Set(first.problems.filter(p => p.index >= 0 && (p.code === 'placeholder' || p.code === 'family' || (p.code === 'count' && built))).map(p => p.index));
+    [...fatal].sort((a, b) => b - a).forEach(index => { const gone = dropAt(index); if (gone) iq.dropped.push(gone.postType); });
+    const ordered = INTENT.orderByIntent(designs, intent);
+    designs.splice(0, designs.length, ...ordered);
+    const fam = INTENT.family(intent);
+    const answers = spec => !fam.primary.length || fam.primary.includes(spec.postType);
+    if (intent.locked && (!designs[0] || !answers(designs[0]))) addBuilt(30);
+    // The cheap critic's second look at the design that leads (light tier),
+    // for explicit asks (the art-director review below still scores every card).
+    if (designs[0] && intent.locked && provider?.name === 'gateway' && !provider.fallback && brain !== 'draft') {
+      const verdict = await INTENT.critic(brief, designs[0], intent, { aiText: intentDeps.aiText, track: { feature: 'design-research', task: 'design-research-critic', email, token, runId } });
+      iq.critic = { ok: verdict.ok, ran: verdict.ran, ...(verdict.problem ? { problem: verdict.problem } : {}) };
+      iq.cost += verdict.cost;
+      if (!verdict.ok && built && designs[0].postType && !iq.rebuilt) addBuilt(31);
+    }
+  }
   // Art-director pass (cheap, different model family) and, for cards that still
   // score low, one rewrite from the best model. Skipped on backup models, in
   // draft mode, and when the weekly budget has run out.
@@ -2013,7 +2093,44 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     spec.critique = directorNote(spec);
     if (!spec.sport) spec.sport = spec.hints.sport;
     if (!spec.sources.length && found.sources[0]) spec.sources = [{ url: found.sources[0], title: found.articles.find(a => a.url === found.sources[0])?.title || '' }];
+    // The web pages the facts came from (cited beside the ES sources).
+    if (web?.useful && web.sources?.length) spec.webSources = web.sources.slice(0, 3);
   }));
+  // Ranked List rows: a verified photo (or stored cut-out) per person, $0.
+  // An empty photo slot is never shipped: a photo template with no photo gets
+  // a team or league photo; with none, it gives way to a design without a slot.
+  const service = composer.assetService?.();
+  const findPhotosFn = service?.findPhotos ? (args, ctx) => service.findPhotos(args, ctx) : null;
+  await Promise.all(designs.map(async spec => {
+    if (spec.postType === 'listicle-type-2' && spec.listicle?.rows?.length && elapsed() < OTHER_PHOTO_START_BY_MS) {
+      const res = await INTENT.rowPhotos(spec.listicle.rows, { findPhotos: findPhotosFn, sport: spec.sport || intent.sport, budgetMs: 9000, track: photoTrack });
+      spec.listicle = { ...spec.listicle, rows: res.rows };
+      spec.fields = spec.listicle;
+      spec.rowPhotos = { rows: res.rows.length, found: res.found };
+      return;
+    }
+    if (!TEMPLATES[spec.postType].photo || spec.photo || !findPhotosFn || elapsed() > OTHER_PHOTO_START_BY_MS) return;
+    const team = spec.team || read.team || intent.team || '';
+    const args = team ? { team, query: team, sport: spec.sport || read.sport || '', count: 3, track: photoTrack }
+      : { query: intent.esQuery || read.sport || intent.sport || '', sport: spec.sport || read.sport || intent.sport || '', count: 3, track: photoTrack };
+    if (!args.query) return;
+    const res = await Promise.race([Promise.resolve(findPhotosFn(args)).catch(() => null), new Promise(resolve => setTimeout(() => resolve(null), 8000))]);
+    const photo = (res?.photos || []).find(p => p && (p.url || p.src) && p.sourceUrl && p.graphic !== true && !['object', 'text'].includes(String(p.kind || '')));
+    if (photo) {
+      spec.photo = { title: clean(photo.title || team || args.query).slice(0, 120), sourceUrl: photo.sourceUrl, url: photo.url || photo.src, topic: true };
+      spec.photos = [spec.photo, ...spec.photos.filter(p => p.url !== spec.photo.url)].slice(0, 6);
+      if (spec.lint?.warnings) spec.lint.warnings = spec.lint.warnings.filter(w => w.code !== 'pick-photo');
+    }
+  }));
+  // Still empty (no team graphic either): the slot would print black.
+  const emptySlot = spec => TEMPLATES[spec.postType].photo && !spec.photo && !(spec.team && findTeam(spec.sport || '', spec.team));
+  if (designs.some(spec => !emptySlot(spec))) {
+    for (let i = designs.length - 1; i >= 0; i -= 1) if (emptySlot(designs[i])) iq.dropped.push(dropAt(i).postType);
+  }
+  const finalCheck = INTENT.checkDesigns(designs, intent, { photoOf: spec => Boolean(spec.photo) || !emptySlot(spec), notes });
+  const researchNote = INTENT.researchNote(intent, web);
+  if (researchNote) notes.push(researchNote);
+  if (!finalCheck.ok) iq.problems = finalCheck.problems.slice(0, 4).map(p => p.code);
 
   return {
     brain: brain !== 'draft' && provider?.used ? `${provider.usedProvider || provider.name}:${provider.used}` : brain,
@@ -2033,10 +2150,21 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     ai: { fallback: provider?.fallback || '', failed: aiFailed },
     photo: { person, candidates: candidates.length, picked: pick.picked, rejected: pick.rejected },
     checks: { ...lintStats, rules: RULES.VERSION },
+    intent: intentOut(intent, web, iq),
     quality: { reviewed: quality.reviewed, improved: quality.improved },
-    meta: { ms: { research: researchMs, direction: direction.ms, ai: aiMs, total: Date.now() - started }, costUsd: Number(((provider?.cost || 0) + (pick.cost || 0) + quality.cost + direction.cost).toFixed(5)) },
+    meta: { ms: { research: researchMs, direction: direction.ms, ai: aiMs, total: Date.now() - started }, costUsd: Number(((provider?.cost || 0) + (pick.cost || 0) + quality.cost + direction.cost + iq.cost + (web?.cost || 0)).toFixed(5)) },
     learning: { pastDesigns: pastDesigns.length, examplesUsed: pastExamples ? pastExamples.split('\n').length : 0, corpus: corpus.source },
     notes,
+  };
+}
+
+// What the response says about the ask and the research (page, logs, evals).
+function intentOut(intent, web, iq = {}) {
+  return {
+    format: intent.format, locked: intent.locked, n: intent.n, sport: intent.sport, timeframe: intent.timeframe, season: intent.season,
+    subjects: intent.subjects, source: intent.source, confidence: intent.confidence,
+    web: web ? { ran: !web.cached, cached: Boolean(web.cached), failed: Boolean(web.failed), useful: Boolean(web.useful), confidence: web.confidence || 'low', asOf: web.asOf || '', items: (web.items || []).length, sources: (web.sources || []).slice(0, 3), costUsd: Number((web.cost || 0).toFixed(5)) } : null,
+    rebuilt: Boolean(iq.rebuilt), dropped: iq.dropped || [], critic: iq.critic || null, ...(iq.problems ? { problems: iq.problems } : {}),
   };
 }
 

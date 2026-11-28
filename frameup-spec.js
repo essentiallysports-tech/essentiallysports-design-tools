@@ -174,7 +174,7 @@
         accent: teamAccent(row.team, spec.sport) || api.DEFAULT_ACCENTS[index],
         logoSrc: teamLogo(row.team, spec.sport)?.src || '',
         logoName: teamLogo(row.team, spec.sport)?.name || '',
-        ...(table ? {} : { playerSrc: '', playerName: '' }),
+        ...(table ? {} : { playerSrc: rowPhotoCache.get(row.photo?.url) || '', playerName: rowPhotoCache.has(row.photo?.url) ? String(row.entity || '').slice(0, 60) : '' }),
         hidden: false,
       };
     });
@@ -192,6 +192,63 @@
       state.listicleType2Data = next;
       buildListicleType2RowControls();
       syncListicleType2Controls();
+    }
+  }
+
+  // Ranked List rows can carry a verified photo or stored cut-out of the person
+  // (Generate / Design from a brief: row.photo.url, same-origin proxy or the
+  // cut-out store). The row's player slot only takes data: URLs, so each is
+  // drawn once into a square PNG (cut-outs keep their transparency; photos are
+  // cropped to the face focus, else the top centre) and cached by URL.
+  const rowPhotoCache = new Map();
+  async function rowPhotoData(photo) {
+    const url = String(photo?.url || '');
+    if (!url || rowPhotoCache.has(url)) return rowPhotoCache.get(url) || '';
+    let data = '';
+    try {
+      const img = await Promise.race([loadImageFromUrl(url), wait(5000).then(() => null)]);
+      if (img && img.naturalWidth > 0) {
+        const size = 360;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (photo.cutout) {
+          const ratio = Math.min(size / img.naturalWidth, size / img.naturalHeight);
+          const w = img.naturalWidth * ratio;
+          const h = img.naturalHeight * ratio;
+          ctx.drawImage(img, (size - w) / 2, size - h, w, h);
+        } else {
+          const side = Math.min(img.naturalWidth, img.naturalHeight);
+          const fx = Number(photo.focus?.fx);
+          const fy = Number(photo.focus?.fy);
+          const cx = (Number.isFinite(fx) ? fx : 0.5) * img.naturalWidth;
+          const cy = (Number.isFinite(fy) ? fy : 0.35) * img.naturalHeight;
+          const sx = Math.max(0, Math.min(img.naturalWidth - side, cx - side / 2));
+          const sy = Math.max(0, Math.min(img.naturalHeight - side, cy - side / 2));
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        }
+        data = canvas.toDataURL('image/png');
+      }
+    } catch (error) {
+      data = ''; // a tainted or failed image: the row keeps an empty player slot
+    }
+    if (data) rowPhotoCache.set(url, data);
+    return data;
+  }
+  async function loadRowPhotos(spec) {
+    if (spec.postType !== 'listicle-type-2') return;
+    const rows = (spec.listicle?.rows || []).filter(row => row?.photo?.url);
+    if (!rows.length) return;
+    await Promise.all(rows.map(row => rowPhotoData(row.photo)));
+    // Warm the editor's own image cache so the first render draws them.
+    const sources = rows.map(row => rowPhotoCache.get(row.photo.url)).filter(Boolean);
+    if (typeof getListicleLogoImage !== 'function') return;
+    sources.forEach(src => getListicleLogoImage(src));
+    for (let i = 0; i < 30; i += 1) {
+      const pending = typeof listicleLogoCache !== 'undefined' && sources.some(src => { const entry = listicleLogoCache.get(src); return entry && !entry.ready && !entry.failed; });
+      if (!pending) break;
+      await wait(50);
     }
   }
 
@@ -412,6 +469,7 @@
     if (select) select.value = spec.postType;
     switchInstagramPostType(spec.postType);
     applyBrand(spec);
+    await loadRowPhotos(spec);
     applyLines(spec);
     await applyPhoto(spec);
     saveTextContext();
