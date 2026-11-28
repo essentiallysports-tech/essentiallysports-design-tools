@@ -163,6 +163,8 @@
         target[name] = saved[name];
       }
     });
+    // Designs saved before carousel swipe defaults keep their swipe button as saved.
+    if (typeof normalizeRestoredSwipe === 'function') normalizeRestoredSwipe(target, saved);
     target.isDraggingText = false;
     target.lastTextBounds = null;
     target.textHitRects = [];
