@@ -4,6 +4,24 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-28 — Suhail (Claude, BRIEF-UI lane): Design from a brief, UI v2: docked panel, no canvas cover, long briefs (branch fix/brief-ui)
+- Status: committed on fix/brief-ui (off origin/main 02bab76), not pushed. Cache keys frameup-brief.js / .css -> 20261128-briefui1 (index.html only). No server, core or apply changes; no AI cost change.
+- Owner: "if someone puts a very long brief this will break … think modern." Fixed: the brief collapsed to one truncated line, the template note was clamped, 32 px thumbnails, four unlabelled icon buttons, and the card floated over the canvas column (the canvas dropped ~200 px and shrank when results showed).
+- New layout (frameup-brief.js UI layer + frameup-brief.css rewritten; run / openOption / learning / undo logic unchanged):
+  - **Strip**: one 48 px row at the top of the canvas column, the same height in every state (idle "Describe what you need…" + blue Design; Designing… spinner; Ready: template + "Option 1 of 3"; error). It opens / hides the panel (aria-expanded, aria-controls). Measured: canvas top/height identical across idle / panel open / working / ready / error at 1440 and 1024.
+  - **Panel** (`.fu-brief-dock`, appended to body): desktop sits over the editor's right settings column under its Export row (never over the canvas; close it to fine-tune); <= 900 px (the editor's sheet breakpoint) it is a bottom sheet above the tab bar, content max 672 px wide, and the strip + canvas are moved/scaled to fit above it (same method as the editor's own sheets; reset on close).
+  - **Composer**: labelled textarea, grows from 3 lines to min(320px, 36vh) (24vh in the sheet) then scrolls; 2,000-char limit with a live counter (warns near the end); Photo button, paste / drop; Enter designs, Shift+Enter new line; sticky Design button in the sheet.
+  - **Your brief** after submit: full text (pre-wrap), 4-line preview (2 in the sheet) with Show all / Show less, character count, Edit brief -> composer refilled and focused, "Design again" + Cancel.
+  - **States**: designing = 4-step checklist (aria-current step) + Cancel + skeleton option tiles of the final size; error = callout (role=alert) with Try again + Edit brief; ready = "Ready" badge, template name and its note in full, notes list.
+  - **Options**: large previews (3 across, ~100-140 px wide, canvas aspect; one per row with 160 px thumbs for wide canvases like YouTube); previews drawn at 360 px; radio group with arrow keys.
+  - **Actions**: always text-labelled 2-column buttons (Try another, Rewrite menu, Swap photo, Export / Copy HTML, Restore) with tooltips.
+  - Keyboard: Escape closes the panel (or cancels an edit) and returns focus to the strip; visible 2 px ES-blue focus rings; 44 px targets on touch. ES style: 8 px control radius, 12 px sheet, ES blue fill, no glows; light + dark tokens.
+- Flag unchanged: ?brief=off / localStorage frameup.brief.v1=off adds nothing. window.FrameUpBrief gains open() / close().
+- For GENERATE-IQ (not changed here): netlify/functions/brief-design.js `cleanBrief` still cuts the brief at 1,500 chars; the UI now accepts 2,000, so raise it to 2,000 for long briefs to reach the AI in full. Nice-to-have fields: an optional `confidence` per option and a longer `why` (the panel now shows it in full).
+- Tests: scripts/check-brief-design.mjs updated for the new structure (scan covers strip + panel, accepts <label>) and extended: strip 48 px in every state, panel never overlaps the canvas, canvas does not move (panel open / working / ready / 2,000-char brief), steps + sent brief while working, labelled actions, strip reopen + Escape focus return, composer grows then scrolls, counter, whole brief sent, Show all, Edit brief / Cancel / Design again. 0 failures, 0 UI issues, 0 off-grid. SUITE_RESULT
+- Screenshots (before / after, 1440 / 1024 / 768 / 390, light + dark: idle, panel open, short + 2,000-char typing, generating, result, expanded, panel closed, error): scratchpad brief-ui/before and brief-ui/after.
+- Needs at release: a tours/updates.json note on the day it goes live.
+
 ## 2026-11-28 — Suhail (Claude, Reels v5 CLIPS lane): why live reels had no clips, and the fix (branch fix/reels5-clips)
 - Status: committed on fix/reels5-clips (off origin/main 228fecb), not pushed. No env vars, no migration, AI caps unchanged.
 - Owner report (live): "I don't see any clip, all are static." Root causes, end to end:

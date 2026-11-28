@@ -12,6 +12,13 @@
 //   Try again; the learning rows are queued (brief-design on open,
 //   brief-export with kept / changed on export) and the export record carries
 //   metadata.generated.source = 'brief'.
+// Layout (brief UI v2): the strip at the top of the canvas column is 48 px in
+//   every state and the canvas never moves (panel open, working, ready, a
+//   2,000-character brief); the panel (desktop: over the settings column;
+//   phones: a bottom sheet with the canvas scaled above it) never covers the
+//   canvas; the composer grows then scrolls; the sent brief shows in full via
+//   Show all; Edit brief / Cancel; Escape closes and focus returns to the strip;
+//   every action has a text label.
 // UI (idle, working, result, error) at 1440, 1024 and 375, light and dark:
 //   fonts, contrast, clipped text, controls spilling out, misaligned buttons,
 //   unlabelled controls, broken images, horizontal scroll, off-grid spacing
@@ -120,48 +127,59 @@ const SCAN = `(() => {
   const issues = []; const grid = [];
   const box = document.querySelector('.fu-brief');
   if (!box) return { issues: ['no brief box'], grid };
+  const dock = document.querySelector('.fu-brief-dock');
+  const roots = [box, ...(dock && !dock.hidden ? [dock] : [])];
   const rgb = v => { const m = String(v).match(/rgba?\\(([^)]+)\\)/); if (!m) return null; const p = m[1].split(',').map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
   const lum = c => { const f = x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const name = e => e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\\s+/)[0] : '');
   const vis = e => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 1 && r.height > 1 && !e.closest('[hidden]') && !e.closest('.fu-brief__sr'); };
-  const all = [box, ...box.querySelectorAll('*')].filter(e => !['svg', 'path', 'circle', 'rect'].includes(e.tagName.toLowerCase()) && vis(e));
   const W = innerWidth;
   if (document.scrollingElement.scrollWidth > W + 1) issues.push('horizontal scroll: ' + document.scrollingElement.scrollWidth + ' at ' + W);
-  const br = box.getBoundingClientRect();
-  if (br.left < -1 || br.right > W + 1) issues.push('brief box off screen ' + Math.round(br.left) + '..' + Math.round(br.right));
-  const bgOf = e => { const layers = []; for (let a = e; a; a = a.parentElement) { const s = getComputedStyle(a); if (s.backgroundImage !== 'none' && !a.classList.contains('fu-brief__bar')) return null; const c = rgb(s.backgroundColor); if (c && c.a > 0) { layers.push(c); if (c.a >= 0.99) break; } } let base = { r: 255, g: 255, b: 255 }; for (let i = layers.length - 1; i >= 0; i--) { const c = layers[i]; base = { r: c.r * c.a + base.r * (1 - c.a), g: c.g * c.a + base.g * (1 - c.a), b: c.b * c.a + base.b * (1 - c.a) }; } return base; };
-  all.forEach(e => {
-    const s = getComputedStyle(e);
-    const text = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
-    if (text) {
-      const fam = s.fontFamily.split(',')[0].replace(/["']/g, '').trim();
-      if (!/^(Roboto|Roboto Condensed|Acumin)/i.test(fam)) issues.push('font ' + fam + ' on ' + name(e));
-      if (!e.closest(':disabled')) {
-        const fg = rgb(s.color); const bg = bgOf(e);
-        if (fg && bg) { let op = 1; for (let a = e; a; a = a.parentElement) op *= Number(getComputedStyle(a).opacity); const ink = { r: fg.r * op + bg.r * (1 - op), g: fg.g * op + bg.g * (1 - op), b: fg.b * op + bg.b * (1 - op) }; const size = parseFloat(s.fontSize); const need = size >= 24 || (size >= 18.66 && +s.fontWeight >= 700) ? 3 : 4.5; const r = ratio(ink, bg); if (r < need - 0.02) issues.push('contrast ' + r.toFixed(2) + ' "' + text.slice(0, 24) + '" on ' + name(e)); }
-      }
-      if (/hidden|clip/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1 && s.textOverflow !== 'ellipsis') issues.push('clipped text "' + text.slice(0, 24) + '" on ' + name(e));
-      const range = document.createRange(); range.selectNodeContents(e); const tr = range.getBoundingClientRect();
-      if (tr.width && (tr.right > br.right + 1 || tr.left < br.left - 1) && s.textOverflow !== 'ellipsis') issues.push('text outside the box "' + text.slice(0, 24) + '"');
-    }
-    if (e.matches('button, textarea, input:not([type=hidden]):not([type=file]), [role=radio], [role=menuitem]')) {
-      const lab = e.getAttribute('aria-label') || e.textContent.trim() || e.getAttribute('title') || '';
-      if (!lab) issues.push('unlabelled ' + name(e));
-      const r = e.getBoundingClientRect(); const p = e.closest('[role=menu]') ? null : e.closest('.fu-brief__bar, .fu-brief__panel, .fu-brief__chip')?.getBoundingClientRect();
-      if (p && (r.left < p.left - 1 || r.right > p.right + 1 || r.top < p.top - 1 || r.bottom > p.bottom + 1)) issues.push('spills out: ' + name(e));
-    }
-    if (e.tagName === 'IMG' && e.getAttribute('src') && e.complete && !e.naturalWidth) issues.push('broken image');
-    const sp = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'].map(k => parseFloat(s[k]));
-    if (/flex|grid/.test(s.display)) { const g1 = parseFloat(s.rowGap), g2 = parseFloat(s.columnGap); if (!isNaN(g1)) sp.push(g1); if (!isNaN(g2)) sp.push(g2); }
-    if (!e.matches('textarea') && sp.some(v => v > 2.5 && Math.abs(v - Math.round(v / 4) * 4) > 0.6)) grid.push(name(e) + ' ' + sp.join('/'));
-  });
-  // Buttons in one row share a height.
-  const rows = new Map();
-  box.querySelectorAll('button').forEach(b => { if (!vis(b)) return; const p = b.parentElement; const r = b.getBoundingClientRect(); const key = p; if (!rows.has(key)) rows.set(key, []); rows.get(key).push(r); });
-  for (const [p, rs] of rows) { const byTop = new Map(); rs.forEach(r => { const k = Math.round(r.top / 3); byTop.set(k, [...(byTop.get(k) || []), r.height]); }); for (const hs of byTop.values()) if (hs.length > 1 && Math.max(...hs) - Math.min(...hs) > 1.5) issues.push('misaligned buttons in ' + name(p) + ': ' + hs.map(Math.round).join('/')); }
-  // The canvas stays on screen (desktop).
+  const bgOf = e => { const layers = []; for (let a = e; a; a = a.parentElement) { const s = getComputedStyle(a); if (s.backgroundImage !== 'none') return null; const c = rgb(s.backgroundColor); if (c && c.a > 0) { layers.push(c); if (c.a >= 0.99) break; } } let base = { r: 255, g: 255, b: 255 }; for (let i = layers.length - 1; i >= 0; i--) { const c = layers[i]; base = { r: c.r * c.a + base.r * (1 - c.a), g: c.g * c.a + base.g * (1 - c.a), b: c.b * c.a + base.b * (1 - c.a) }; } return base; };
+  // The strip is one 48 px row in every state (the canvas never moves).
+  if (Math.abs(box.getBoundingClientRect().height - 48) > 1) issues.push('the strip is ' + Math.round(box.getBoundingClientRect().height) + 'px tall, not 48');
+  // The panel never covers the design.
   const c = document.getElementById('preview')?.getBoundingClientRect();
+  if (dock && !dock.hidden && c && c.height > 0) { const d = dock.getBoundingClientRect(); const ox = Math.min(d.right, c.right) - Math.max(d.left, c.left); const oy = Math.min(d.bottom, c.bottom) - Math.max(d.top, c.top); if (ox > 2 && oy > 2) issues.push('the brief panel covers the canvas (' + Math.round(ox) + 'x' + Math.round(oy) + ')'); }
+  for (const root of roots) {
+    const br = root.getBoundingClientRect();
+    if (br.left < -1 || br.right > W + 1) issues.push(name(root) + ' off screen ' + Math.round(br.left) + '..' + Math.round(br.right));
+    const all = [root, ...root.querySelectorAll('*')].filter(e => !['svg', 'path', 'circle', 'rect'].includes(e.tagName.toLowerCase()) && vis(e));
+    all.forEach(e => {
+      const s = getComputedStyle(e);
+      const text = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+      if (text) {
+        const fam = s.fontFamily.split(',')[0].replace(/["']/g, '').trim();
+        if (!/^(Roboto|Roboto Condensed|Acumin)/i.test(fam)) issues.push('font ' + fam + ' on ' + name(e));
+        if (!e.closest(':disabled')) {
+          const fg = rgb(s.color); const bg = bgOf(e);
+          if (fg && bg) { let op = 1; for (let a = e; a; a = a.parentElement) op *= Number(getComputedStyle(a).opacity); const ink = { r: fg.r * op + bg.r * (1 - op), g: fg.g * op + bg.g * (1 - op), b: fg.b * op + bg.b * (1 - op) }; const size = parseFloat(s.fontSize); const need = size >= 24 || (size >= 18.66 && +s.fontWeight >= 700) ? 3 : 4.5; const r = ratio(ink, bg); if (r < need - 0.02) issues.push('contrast ' + r.toFixed(2) + ' "' + text.slice(0, 24) + '" on ' + name(e)); }
+        }
+        if (/hidden|clip/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1 && s.textOverflow !== 'ellipsis') issues.push('clipped text "' + text.slice(0, 24) + '" on ' + name(e));
+        const range = document.createRange(); range.selectNodeContents(e); const tr = range.getBoundingClientRect();
+        if (tr.width && (tr.right > br.right + 1 || tr.left < br.left - 1) && s.textOverflow !== 'ellipsis') issues.push('text outside the box "' + text.slice(0, 24) + '"');
+      }
+      if (e.matches('button, textarea, input:not([type=hidden]):not([type=file]), [role=radio], [role=menuitem]')) {
+        const lab = e.getAttribute('aria-label') || e.textContent.trim() || e.getAttribute('title') || [...(e.labels || [])].map(l => l.textContent.trim()).join(' ') || '';
+        if (!lab) issues.push('unlabelled ' + name(e));
+        // Inside its container, side to side (the panel body scrolls, so not top to bottom).
+        const r = e.getBoundingClientRect(); const p = e.closest('[role=menu]') ? null : e.closest('.fu-brief__field, .fu-brief-dock__body, .fu-brief-dock__head, .fu-brief__launch, .fu-brief')?.getBoundingClientRect();
+        if (p && p !== r && (r.left < p.left - 1 || r.right > p.right + 1)) issues.push('spills out: ' + name(e));
+      }
+      // Every action says what it does in words.
+      if (e.matches('.fu-brief__act') && !e.textContent.trim()) issues.push('action without a text label: ' + e.dataset.brief);
+      if (e.tagName === 'IMG' && e.getAttribute('src') && e.complete && !e.naturalWidth) issues.push('broken image');
+      const sp = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'].map(k => parseFloat(s[k]));
+      if (/flex|grid/.test(s.display)) { const g1 = parseFloat(s.rowGap), g2 = parseFloat(s.columnGap); if (!isNaN(g1)) sp.push(g1); if (!isNaN(g2)) sp.push(g2); }
+      if (!e.matches('textarea') && sp.some(v => v > 2.5 && Math.abs(v - Math.round(v / 4) * 4) > 0.6)) grid.push(name(e) + ' ' + sp.join('/'));
+    });
+    // Buttons in one row share a height.
+    const rows = new Map();
+    root.querySelectorAll('button').forEach(b => { if (!vis(b)) return; const p = b.parentElement; const r = b.getBoundingClientRect(); const key = p; if (!rows.has(key)) rows.set(key, []); rows.get(key).push(r); });
+    for (const [p, rs] of rows) { const byTop = new Map(); rs.forEach(r => { const k = Math.round(r.top / 3); byTop.set(k, [...(byTop.get(k) || []), r.height]); }); for (const hs of byTop.values()) if (hs.length > 1 && Math.max(...hs) - Math.min(...hs) > 1.5) issues.push('misaligned buttons in ' + name(p) + ': ' + hs.map(Math.round).join('/')); }
+  }
+  // The canvas stays on screen (desktop).
   if (W > 900 && c && c.height > 0 && (c.bottom > innerHeight + 2 || c.width < 240)) issues.push('canvas pushed off screen (' + Math.round(c.top) + '..' + Math.round(c.bottom) + ')');
   return { issues: [...new Set(issues)], grid: [...new Set(grid)] };
 })()`;
@@ -186,6 +204,7 @@ async function sweep(state, { widths = WIDTHS } = {}) {
       r.grid.forEach(g => gridAll.add(g));
       if (SHOTS) {
         await evaluate(`document.querySelector('.fu-brief')?.scrollIntoView({ block: 'nearest' }), true`);
+        await sleep(300); // the phone sheet scales the canvas after a resize
         const shot = await send('Page.captureScreenshot', { format: 'png' });
         if (shot.result?.data) fs.writeFileSync(path.join(SHOTS, `${state}-${w}-${theme}.png`), Buffer.from(shot.result.data, 'base64'));
       }
@@ -208,7 +227,8 @@ async function open(hash = 'instagram', query = '') {
   await evaluate(`(() => { const s = document.createElement('style'); s.textContent = '*{animation:none!important;transition:none!important}'; document.head.appendChild(s); document.querySelector('.fu-tour-toast, .fu-offer')?.remove(); return true; })()`);
 }
 const typeBrief = text => evaluate(`(() => { const b = document.getElementById('fu-brief-input'); b.focus(); b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-const submit = () => evaluate(`(() => { document.querySelector('.fu-brief [data-brief="go"]').click(); return true; })()`);
+const submit = () => evaluate(`(() => { document.querySelector('.fu-brief-dock [data-brief="go"]').click(); return true; })()`);
+const canvasBox = () => evaluate(`(() => { const r = document.getElementById('preview')?.getBoundingClientRect(); return r ? [Math.round(r.top), Math.round(r.height)].join(',') : ''; })()`);
 const resultShown = `!document.querySelector('.fu-brief__result').hidden && !document.querySelector('.fu-brief').classList.contains('is-busy')`;
 const idle = `!document.querySelector('.fu-brief').classList.contains('is-busy')`;
 const queued = () => evaluate(`JSON.parse(localStorage.getItem('frameup.usage.pending.v1') || '[]').filter(r => r.category === 'generate' && /^brief-/.test(r.action)).map(r => ({ action: r.action, meta: r.meta }))`);
@@ -240,6 +260,7 @@ try {
   expect(shiftOn <= shiftOff + 4, `idle: the canvas does not move when the box mounts (shift ${Math.round(shiftOn)}px with the box, ${Math.round(shiftOff)}px without)`);
   await sweep('idle');
 
+  const canvasIdle = await canvasBox();
   // ⌘K lists it.
   await evaluate(`window.FrameUpShell.openPalette(), true`);
   await sleep(200);
@@ -249,6 +270,8 @@ try {
   await evaluate(`(() => { const item = [...document.querySelectorAll('.es-palette .es-menu__item')].find(i => /Design from brief/.test(i.textContent)); item?.click(); return true; })()`);
   await sleep(200);
   expect(await evaluate(`document.activeElement?.id === 'fu-brief-input'`), '⌘K: "Design from brief" focuses the brief box');
+  expect(await evaluate(`!document.querySelector('.fu-brief-dock').hidden && document.querySelector('.fu-brief__launch').getAttribute('aria-expanded') === 'true'`), '⌘K: the brief panel is open');
+  expect(await canvasBox() === canvasIdle, `panel open: the canvas does not move (${canvasIdle} -> ${await canvasBox()})`);
 
   // Something on the canvas first, so Undo has a design to return to.
   await evaluate(`(() => { const t = document.getElementById('pill-text'); t.value = 'OLD HEADLINE'; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
@@ -260,11 +283,17 @@ try {
   calls = [];
   await typeBrief('LeBron James drops 41 points, 12 assists and 9 rebounds as the Lakers beat the Suns 120-112');
   const t0 = Date.now();
+  const canvasBefore = await canvasBox();
   await submit();
   expect(await waitFor(`!document.querySelector('.fu-brief__progress').hidden`, 2000), 'working: the progress line shows');
+  expect(await evaluate(`document.querySelector('.fu-brief__steps li[data-state="now"]')?.getAttribute('aria-current') === 'step' && !document.querySelector('.fu-brief__sent').hidden && /LeBron James drops 41/.test(document.querySelector('.fu-brief__sent-text').textContent)`), 'working: the steps show and the brief you sent is above them');
+  expect((await canvasBox()).split(',')[0] === canvasBefore.split(',')[0], 'working: the canvas does not move');
   await sleep(300);
   await sweep('working', { widths: [1440, 375] });
   expect(await waitFor(resultShown, 20000), 'ready: the result panel shows');
+  expect((await canvasBox()).split(',')[0] === canvasBefore.split(',')[0], 'ready: the canvas does not move');
+  expect(await evaluate(`/Player Stat Line/.test(document.querySelector('.fu-brief__launch').textContent) && /Option 1 of 3/.test(document.querySelector('.fu-brief__launch').textContent)`), 'ready: the strip names the template and the option');
+  expect(await evaluate(`[...document.querySelectorAll('.fu-brief__act')].filter(b => !b.hidden).every(b => b.querySelector('.fu-brief__act-text')?.textContent.trim())`), 'ready: every action has a text label');
   const readyMs = Number(await evaluate(`document.querySelector('.fu-brief').dataset.readyMs || 0`));
   expect(readyMs > 0 && readyMs < 8000, `ready in under 8 s (took ${readyMs} ms with a 2.5 s server)`);
   expect(calls[0]?.mode === 'design' && calls[0]?.workspace === 'instagram' && /LeBron/.test(calls[0]?.brief || ''), 'request: mode design, workspace, brief');
@@ -334,6 +363,12 @@ try {
   await evaluate(`document.getElementById('fu-brief-input').focus(), document.getElementById('fu-brief-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true`);
   await sleep(200);
   expect(await evaluate(`document.querySelector('.fu-brief__panel').hidden && state.postType === 'team-record'`), 'Escape closes the panel and keeps the design');
+  await evaluate(`document.querySelector('.fu-brief__launch').click(), true`);
+  await sleep(200);
+  expect(await evaluate(`!document.querySelector('.fu-brief-dock').hidden && !document.querySelector('.fu-brief__result').hidden && document.querySelector('.fu-brief__launch').getAttribute('aria-expanded') === 'true'`), 'the strip reopens the panel on the result');
+  await evaluate(`(() => { const x = document.querySelector('.fu-brief-dock [data-brief="close"]'); x.focus(); x.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
+  await sleep(200);
+  expect(await evaluate(`document.querySelector('.fu-brief-dock').hidden && document.activeElement?.classList.contains('fu-brief__launch')`), 'keyboard: Escape closes the panel and focus returns to the strip');
 
   // ── An X post brief: the tweet card from the link, no sample numbers.
   mode = 'tweet';
@@ -404,6 +439,36 @@ try {
   await typeBrief('  ');
   await submit();
   expect(await waitFor(`!document.querySelector('.fu-brief__error').hidden && /few words/.test(document.querySelector('.fu-brief__error-text').textContent)`, 3000), 'empty brief: asks for a few words, no request');
+
+  // ── A 2,000-character brief: the composer grows, then scrolls inside; the
+  // brief you sent is there in full (preview, Show all); Edit brief and Cancel.
+  mode = 'ok';
+  const LONG = ('LeBron James drops 41 points, 12 assists and 9 rebounds as the Lakers beat the Suns 120-112 on Sunday night. Make it about the numbers, keep the headline short, use the team colours, and swap in the final list once the editors confirm it. ').repeat(12).slice(0, 2000);
+  await evaluate(`(document.querySelector('.fu-brief__sent:not([hidden]) [data-brief="edit"]')?.click(), true)`);
+  await sleep(150);
+  await typeBrief(LONG);
+  await sleep(250);
+  expect(await evaluate(`(() => { const i = document.getElementById('fu-brief-input'); const max = parseFloat(getComputedStyle(i).maxHeight); return !document.querySelector('.fu-brief__composer').hidden && i.offsetHeight <= max + 2 && i.offsetHeight > 100 && i.scrollHeight > i.clientHeight; })()`), 'long brief: the composer grows to its max height, then scrolls inside');
+  expect(await evaluate(`/2,000 \\/ 2,000/.test(document.querySelector('.fu-brief__count').textContent)`), 'long brief: the counter shows 2,000 / 2,000');
+  await sweep('long-compose', { widths: [1440, 1024, 375] });
+  calls = [];
+  const canvasLong = await canvasBox();
+  await submit();
+  expect(await waitFor(resultShown, 15000), 'long brief: ready');
+  expect((calls[0]?.brief || '').length >= 1990, 'long brief: the whole brief is sent');
+  expect((await canvasBox()).split(',')[0] === canvasLong.split(',')[0], 'long brief: the canvas does not move');
+  await sleep(200);
+  expect(await evaluate(`(() => { const t = document.querySelector('.fu-brief__sent-text'); return !document.querySelector('.fu-brief__sent').hidden && t.textContent.length >= 1990 && t.clientHeight < t.scrollHeight && !document.querySelector('[data-brief="more"]').hidden; })()`), 'long brief: the brief you sent is previewed, with Show all');
+  await evaluate(`document.querySelector('[data-brief="more"]').click(), true`);
+  await sleep(200);
+  expect(await evaluate(`(() => { const t = document.querySelector('.fu-brief__sent-text'); return t.scrollHeight <= t.clientHeight + 1 && document.querySelector('[data-brief="more"]').getAttribute('aria-expanded') === 'true'; })()`), 'long brief: Show all shows all of it');
+  await sweep('long-result', { widths: [1440, 1024, 375] });
+  await evaluate(`document.querySelector('.fu-brief__sent [data-brief="edit"]').click(), true`);
+  await sleep(200);
+  expect(await evaluate(`!document.querySelector('.fu-brief__composer').hidden && document.activeElement?.id === 'fu-brief-input' && document.getElementById('fu-brief-input').value.length >= 1990 && !document.querySelector('[data-brief="discard"]').hidden && /Design again/.test(document.querySelector('[data-brief="go"]').textContent)`), 'long brief: Edit brief opens the composer with the brief, focused, Cancel and Design again');
+  await evaluate(`document.querySelector('[data-brief="discard"]').click(), true`);
+  await sleep(150);
+  expect(await evaluate(`document.querySelector('.fu-brief__composer').hidden && !document.querySelector('.fu-brief__sent').hidden && !document.querySelector('.fu-brief__result').hidden`), 'long brief: Cancel puts the sent brief and the result back');
 
   // ── Newsletter (R2).
   mode = 'ok';
