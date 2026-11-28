@@ -468,6 +468,15 @@
     const select = document.getElementById('instagram-post-type-select');
     if (select) select.value = spec.postType;
     switchInstagramPostType(spec.postType);
+    // Swipe button: spec.swipe (true/false) is a fixed choice (a set export);
+    // otherwise the editor's carousel default applies (on for every slide but
+    // the last of a multi-slide post, off on a single post).
+    if (typeof spec.swipe === 'boolean') {
+      state.swipeMode = 'manual';
+      state.swipeButton = spec.swipe ? 'dark' : 'none';
+    } else {
+      state.swipeMode = 'auto';
+    }
     applyBrand(spec);
     await loadRowPhotos(spec);
     applyLines(spec);
@@ -513,7 +522,8 @@
     if (!list.length) throw new Error('Nothing to export.');
     const files = [];
     for (const [index, spec] of list.entries()) {
-      await applySpec(spec);
+      // A set is a carousel: the swipe button on every design but the last.
+      await applySpec(typeof spec.swipe === 'boolean' ? spec : { ...spec, swipe: list.length > 1 && index < list.length - 1 });
       const { offscreen, filename, workspace, exportQuality } = renderExportImage();
       const blob = await new Promise((resolve, reject) => offscreen.toBlob(b => (b ? resolve(b) : reject(new Error('Export failed.'))), workspace.exportType, exportQuality));
       const clean = filename.replace(/-slide-\d+/, '');
