@@ -878,7 +878,6 @@
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .text-card > .input-wrap,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .color-card,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) #pill-position-card,
-  body[data-instagram-post-type="listicle-type-2"] #swipe-button-card,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .advanced-card,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .canvas-primary-actions,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .image-tool-rail {
@@ -906,7 +905,6 @@
   /* Player Stat Line + Team Record: their own fields; the colour card stays
      (team colours) and the image tools stay (the photo). */
   body:is([data-instagram-post-type="player-stat-line"], [data-instagram-post-type="team-record"]) #pill-position-card,
-  body:is([data-instagram-post-type="player-stat-line"], [data-instagram-post-type="team-record"]) #swipe-button-card,
   body:is([data-instagram-post-type="player-stat-line"], [data-instagram-post-type="team-record"]) .advanced-card {
     display: none !important;
   }
@@ -7970,7 +7968,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <link rel="stylesheet" href="logo-picker.css?v=20261128-logos1">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
 <link rel="stylesheet" href="frameup-posted.css?v=20261118-rel1">
-<link rel="stylesheet" href="editor-polish.css?v=20261121-rel2">
+<link rel="stylesheet" href="editor-polish.css?v=20261128-panel3">
 <link rel="stylesheet" href="frameup-quick-wins.css?v=20261118-rel1">
 <link rel="stylesheet" href="frameup-editor-assist.css?v=20261119-rel3">
 <link rel="stylesheet" href="frameup-home-today.css?v=20261128-ux2">
@@ -10218,6 +10216,7 @@ function createDesignerState(defaultBottomAnchor) {
     youtubeQuote: false,
     reelsFormat: 'cover-frame',
     swipeButton: 'none',
+    swipeMode: 'auto',
     postType: 'cover',
     statsDoublePrimarySport: 'NBA',
     statsDoublePrimaryTeam: 'Los Angeles Lakers',
@@ -10570,7 +10569,9 @@ function applyDesignSnapshot(snapshot = {}) {
   state.pillPaletteIdx = Number.isInteger(snapshot.pillPaletteIdx)
     ? snapshot.pillPaletteIdx
     : state.pillPaletteIdx;
-  state.swipeButton = snapshot.swipeButton || 'none';
+  // The swipe button belongs to the slide (carousel default or the person's
+  // toggle), not to each template's text, so switching templates keeps it.
+  if (!state.swipeMode) state.swipeButton = snapshot.swipeButton || 'none';
   state.quoteLogoPlacement = snapshot.quoteLogoPlacement || 'bottom';
   state.longQuoteName = snapshot.longQuoteName || 'BY ES STAFF';
   state.quoteName = snapshot.quoteName || '';
@@ -12837,6 +12838,8 @@ function initUI() {
   document.getElementById('swipe-button-toggle').addEventListener('click', event => {
     const isActive = event.currentTarget.getAttribute('aria-checked') === 'true';
     state.swipeButton = isActive ? 'none' : 'dark';
+    // Back to the carousel default = automatic again; anything else is this slide's own choice.
+    state.swipeMode = activeWorkspace === 'instagram' && state.swipeButton === carouselSwipeDefault(activeInstagramSlide) ? 'auto' : 'manual';
     syncSwipeButtonControls();
     render();
   });
@@ -14727,7 +14730,7 @@ const INSTAGRAM_POST_TYPES = {
   'double-entity-quote': {
     label: 'Two-Person Quote',
     placeholder: 'I will Watch It From Cabo!\nLebron James\non running it back with team USA in 2028.\nNever say never, but i highly Doubt it!\nStephen Curry',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 5,
     render: drawDoubleEntityQuotePost,
     getPayload: getDoubleEntityQuotePayload,
@@ -14735,7 +14738,7 @@ const INSTAGRAM_POST_TYPES = {
   'stats-single-ent': {
     label: 'Player Stats',
     placeholder: 'Record Alert!',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 4,
     render: drawStatsSingleEntPost,
     getPayload: getStatsSingleEntPayload,
@@ -14743,7 +14746,7 @@ const INSTAGRAM_POST_TYPES = {
   'stats-double-ent': {
     label: 'Head-to-Head Stats',
     placeholder: 'Who won the trade?',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 11,
     render: drawStatsDoubleEntPost,
     getPayload: getStatsDoubleEntPayload,
@@ -14751,7 +14754,7 @@ const INSTAGRAM_POST_TYPES = {
   'player-stat-line': {
     label: 'Player Stat Line',
     placeholder: '',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 0,
     render: drawPlayerStatLinePost,
     getPayload: getPlayerStatLinePayload,
@@ -14759,7 +14762,7 @@ const INSTAGRAM_POST_TYPES = {
   'team-record': {
     label: 'Team Record / Score',
     placeholder: '',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 0,
     render: drawTeamRecordPost,
     getPayload: getTeamRecordPayload,
@@ -14775,7 +14778,7 @@ const INSTAGRAM_POST_TYPES = {
   'listicle-type-2': {
     label: 'Ranked List',
     placeholder: '',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 0,
     render: drawListicleType2Post,
     getPayload: getListicleType2Payload,
@@ -14783,7 +14786,7 @@ const INSTAGRAM_POST_TYPES = {
   'asap-template-1': {
     label: 'Timeline',
     placeholder: '',
-    supportsSwipe: false,
+    supportsSwipe: true,
     maxLines: 0,
     render: drawAsapTemplate1Post,
     getPayload: getAsapTemplate1Payload,
@@ -15538,9 +15541,13 @@ function drawPills(ctx, W, H, scale, pill_h, pill_spacing, pill_pad_left, pill_p
     shiftX = safe - rawMinX;
   }
 
-  if (rawMaxY - rawMinY <= H - safe * 2) {
+  // With the swipe button on, pills that reach its column stay above it.
+  const pillsBottom = isSwipeButtonOn() && (groupTooWide || rawMaxX + shiftX > getSwipeClearLeft(W, scale))
+    ? getSwipeClearTop(H, scale)
+    : H - safe;
+  if (rawMaxY - rawMinY <= pillsBottom - safe) {
     if (rawMinY < safe) shiftY = safe - rawMinY;
-    if (rawMaxY + shiftY > H - safe) shiftY = H - safe - rawMaxY;
+    if (rawMaxY + shiftY > pillsBottom) shiftY = pillsBottom - rawMaxY;
   } else {
     shiftY = safe - rawMinY;
   }
@@ -16013,7 +16020,8 @@ function drawTwitterQuotePost(ctx, W, H, scale) {
   const logoW = sx(LOGO_FINAL_W);
   const logoH = sx(LOGO_FINAL_H);
   const logoMargin = sx(LOGO_SAFE_MARGIN);
-  drawEsLogoMark(ctx, W - logoW - logoMargin, logoMargin, logoW, logoH);
+  const swipeOn = isSwipeButtonOn();
+  drawEsLogoMark(ctx, swipeOn ? logoMargin : W - logoW - logoMargin, logoMargin, logoW, logoH, swipeOn ? 'left' : 'right');
 
   const cardPad = sx(26);
   const avatar = sx(64);
@@ -16323,7 +16331,8 @@ function drawTwitterMultiPost(ctx, W, H, scale) {
   const logoW = sx(LOGO_FINAL_W);
   const logoH = sx(LOGO_FINAL_H);
   const logoMargin = sx(LOGO_SAFE_MARGIN);
-  drawEsLogoMark(ctx, W - logoW - logoMargin, logoMargin, logoW, logoH);
+  const swipeOn = isSwipeButtonOn();
+  drawEsLogoMark(ctx, swipeOn ? logoMargin : W - logoW - logoMargin, logoMargin, logoW, logoH, swipeOn ? 'left' : 'right');
 
   const tweets = getMultiTweets();
   const cardW = W - sx(96);
@@ -16563,8 +16572,10 @@ const LISTICLE_TYPE1_TABLE_LAYOUT = Object.freeze({
 function drawListicleHeading(ctx, W, scale, titleText) {
   const sx = value => Math.round(value * scale);
   const markWidth = getBrandMarkSize(LISTICLE_CANVAS_LAYOUT.logoWidth, LISTICLE_CANVAS_LAYOUT.logoHeight).width;
+  // With the swipe button the ES mark sits top-left and the title moves right of it (same 48px gap).
+  const swipeOn = isSwipeButtonOn();
   const titleBox = {
-    x: sx(LISTICLE_CANVAS_LAYOUT.safeInset),
+    x: sx(LISTICLE_CANVAS_LAYOUT.safeInset + (swipeOn ? markWidth + 48 : 0)),
     y: sx(LISTICLE_CANVAS_LAYOUT.titleTop),
     // ES mark: 810. A wider brand mark keeps the same 48px gap to the title.
     width: sx(Math.min(LISTICLE_CANVAS_LAYOUT.titleWidth, W / scale - LISTICLE_CANVAS_LAYOUT.safeInset * 2 - markWidth - 48)),
@@ -16595,8 +16606,8 @@ function drawListicleHeading(ctx, W, scale, titleText) {
 
   const logoWidth = sx(LISTICLE_CANVAS_LAYOUT.logoWidth);
   const logoHeight = sx(LISTICLE_CANVAS_LAYOUT.logoHeight);
-  const logoX = W - sx(LISTICLE_CANVAS_LAYOUT.safeInset) - logoWidth;
-  drawEsLogoMark(ctx, logoX, sx(LISTICLE_CANVAS_LAYOUT.titleTop), logoWidth, logoHeight);
+  const logoX = swipeOn ? sx(LISTICLE_CANVAS_LAYOUT.safeInset) : W - sx(LISTICLE_CANVAS_LAYOUT.safeInset) - logoWidth;
+  drawEsLogoMark(ctx, logoX, sx(LISTICLE_CANVAS_LAYOUT.titleTop), logoWidth, logoHeight, swipeOn ? 'left' : 'right');
 }
 
 function drawListicleTexture(ctx, W, H, scale) {
@@ -16908,7 +16919,10 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
 
   const logoWidth = sx(LOGO_FINAL_W);
   const logoHeight = sx(LOGO_FINAL_H);
-  drawEsLogoMark(ctx, W - sx(L.safeInset) - logoWidth, sx(L.safeInset), logoWidth, logoHeight);
+  const swipeOn = isSwipeButtonOn();
+  drawEsLogoMark(ctx, swipeOn ? sx(L.safeInset) : W - sx(L.safeInset) - logoWidth, sx(L.safeInset), logoWidth, logoHeight, swipeOn ? 'left' : 'right');
+  // The card ends above the swipe button when it is on.
+  const cardBottomInset = swipeOn ? H - getSwipeClearTop(H, scale) : sx(L.safeInset);
 
   const data = getAsapTemplate1Data();
   const rows = data.rows.filter(row => row.text.trim().length > 0);
@@ -16927,9 +16941,9 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
   const rowHeights = measuredRows.map(row => Math.round(row.size * 1.15));
   const rowsHeight = rowHeights.reduce((sum, height) => sum + height, 0) + Math.max(0, measuredRows.length - 1) * sx(L.rowGap);
   const cardContentHeight = title.renderedHeight + (measuredRows.length ? sx(L.titleGapBelow) + rowsHeight : 0);
-  const cardMaxHeight = H - sx(L.safeInset) - (sx(L.safeInset) + logoHeight + sx(20));
+  const cardMaxHeight = H - cardBottomInset - (sx(L.safeInset) + logoHeight + sx(20));
   const cardHeight = clamp(sx(L.cardPaddingTop) + cardContentHeight + sx(L.cardPaddingBottom), sx(L.cardMinHeight), cardMaxHeight);
-  const cardY = H - sx(L.safeInset) - cardHeight;
+  const cardY = H - cardBottomInset - cardHeight;
 
   const accentColor = getAsapTemplate1Color();
 
@@ -16992,6 +17006,8 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
     }
     rowY += rowHeight + sx(L.rowGap);
   });
+
+  drawSwipeButton(ctx, W, H, scale);
 
   if (scale === 1) {
     state.lastTextBounds = null;
@@ -17097,7 +17113,8 @@ function drawListicleType2Post(ctx, W, H, scale) {
   const rowHeight = 170;
   const rowStartPx = sx(rowStart);
   const basePitchPx = sx(rowPitch);
-  const bottomMarginPx = sx(27);
+  // Rows end above the swipe button when it is on.
+  const bottomMarginPx = isSwipeButtonOn() ? H - getSwipeClearTop(H, scale) : sx(27);
   const visibleRows = data.rows.filter(row => !row.hidden);
   const rowsToRender = visibleRows.length ? visibleRows : data.rows;
   const pitchPx = Math.max(
@@ -17158,6 +17175,8 @@ function drawListicleType2Post(ctx, W, H, scale) {
     ctx.stroke();
     ctx.restore();
   });
+
+  drawSwipeButton(ctx, W, H, scale);
 
   if (scale === 1) {
     state.lastTextBounds = null;
@@ -17362,6 +17381,8 @@ function drawPlayerStatLinePost(ctx, W, H, scale) {
     });
   });
 
+  drawSwipeButton(ctx, W, H, scale);
+
   if (scale === 1) {
     state.lastTextBounds = null;
     state.textHitRects = [];
@@ -17422,6 +17443,7 @@ function drawTeamRecordPost(ctx, W, H, scale) {
   }
 
   drawQuoteWordmark(ctx, W, H, scale);
+  drawSwipeButton(ctx, W, H, scale);
 
   if (scale === 1) {
     state.lastTextBounds = null;
@@ -17466,9 +17488,12 @@ function drawStatsSingleEntPost(ctx, W, H, scale) {
   ctx.fillStyle = bottomMist;
   ctx.fillRect(0, H - 404 * scale, W, 404 * scale);
 
+  // With the swipe button: the panel drops below the top-left ES mark and the
+  // headline lifts clear of the button.
+  const swipeOn = isSwipeButtonOn();
   const panel = {
     x: 50 * scale,
-    y: 154 * scale,
+    y: (swipeOn ? 154 + SWIPE_CLEAR_GAP : 154) * scale,
     w: 240 * scale,
     h: 880 * scale,
     padX: 20 * scale,
@@ -17525,6 +17550,7 @@ function drawStatsSingleEntPost(ctx, W, H, scale) {
     w: headlineBoxW,
     h: headlinePillH,
   };
+  if (swipeOn) headlineBox.y = Math.min(headlineBox.y, getSwipeClearTop(H, scale) - headlineBox.h);
   const capMetrics = ctx.measureText('A');
   const capAscent = capMetrics.actualBoundingBoxAscent || Math.round(headlineFontSize * 0.68);
   const capDescent = capMetrics.actualBoundingBoxDescent || 0;
@@ -17539,7 +17565,12 @@ function drawStatsSingleEntPost(ctx, W, H, scale) {
   ctx.fillStyle = statsTextColor;
   ctx.fillText(headlineText, headlineBox.x + headlinePadLeft, headlineBox.y + headlineBaselineFromTop);
 
-  drawEsLogoMark(ctx, 908 * scale, 50 * scale, LOGO_FINAL_W * scale, LOGO_FINAL_H * scale);
+  if (swipeOn) {
+    drawEsLogoMark(ctx, LOGO_SAFE_MARGIN * scale, 50 * scale, LOGO_FINAL_W * scale, LOGO_FINAL_H * scale, 'left');
+    drawSwipeButton(ctx, W, H, scale);
+  } else {
+    drawEsLogoMark(ctx, 908 * scale, 50 * scale, LOGO_FINAL_W * scale, LOGO_FINAL_H * scale);
+  }
 
   if (scale === 1) {
     state.lastTextBounds = null;
@@ -17739,9 +17770,15 @@ function drawStatsDoubleEntPost(ctx, W, H, scale) {
   const topAccent = getStatsDoubleAccent('primary');
   const bottomAccent = getStatsDoubleAccent('secondary');
 
-  drawStatsDoubleName(ctx, data.primaryFirstName, data.primaryLastName, t.topName, scale);
+  // With the swipe button the ES mark sits top-left, so the top player's name
+  // and stats move right of it (28px gap).
+  const swipeOn = isSwipeButtonOn();
+  const topShift = swipeOn ? LOGO_SAFE_MARGIN + LOGO_FINAL_W + 28 - t.topName.x : 0;
+  const topName = topShift ? { ...t.topName, x: t.topName.x + topShift } : t.topName;
+  const topStats = topShift ? { ...t.topStats, x: t.topStats.x + topShift } : t.topStats;
+  drawStatsDoubleName(ctx, data.primaryFirstName, data.primaryLastName, topName, scale);
   drawStatsDoubleName(ctx, data.secondaryFirstName, data.secondaryLastName, t.bottomName, scale);
-  drawStatsDoubleGrid(ctx, data.primaryStats, t.topStats, scale, topAccent);
+  drawStatsDoubleGrid(ctx, data.primaryStats, topStats, scale, topAccent);
   drawStatsDoubleGrid(ctx, data.secondaryStats, t.bottomStats, scale, bottomAccent);
 
   const headline = String(data.headline || '').toUpperCase();
@@ -17760,7 +17797,12 @@ function drawStatsDoubleEntPost(ctx, W, H, scale) {
   ctx.fillText(headline, headlineCenterX, headlineBaselineY);
   ctx.restore();
 
-  drawEsLogoMark(ctx, t.logo.x * scale, t.logo.y * scale, t.logo.width * scale, t.logo.height * scale);
+  if (swipeOn) {
+    drawEsLogoMark(ctx, LOGO_SAFE_MARGIN * scale, t.logo.y * scale, t.logo.width * scale, t.logo.height * scale, 'left');
+    drawSwipeButton(ctx, W, H, scale);
+  } else {
+    drawEsLogoMark(ctx, t.logo.x * scale, t.logo.y * scale, t.logo.width * scale, t.logo.height * scale);
+  }
 
   if (scale === 1) {
     state.lastTextBounds = null;
@@ -18241,7 +18283,15 @@ function drawDoubleEntityQuotePost(ctx, W, H, scale) {
   drawDoubleEntityHeadline(ctx, bottomQuote, t.bottomQuote, scale);
   drawDoubleEntityNameTag(ctx, bottomName, t.bottomName, scale);
   if (bottomContext) drawDoubleEntityContext(ctx, bottomContext, t.bottomContext, scale);
-  drawDoubleEntityQuoteMark(ctx, 'close', t.quoteMarkClose, scale);
+  if (isSwipeButtonOn()) {
+    // The closing mark steps left of the swipe button (24px gap), on the same baseline.
+    const closeX = t.quoteMarkClose.x + t.quoteMarkClose.width;
+    const clearX = W / scale - SWIPE_BUTTON_SAFE_MARGIN - SWIPE_BUTTON_W - SWIPE_CLEAR_GAP;
+    drawDoubleEntityQuoteMark(ctx, 'close', { ...t.quoteMarkClose, x: t.quoteMarkClose.x - (closeX - clearX) }, scale);
+    drawSwipeButton(ctx, W, H, scale);
+  } else {
+    drawDoubleEntityQuoteMark(ctx, 'close', t.quoteMarkClose, scale);
+  }
 
   if (scale === 1) {
     state.lastTextBounds = null;
@@ -18289,7 +18339,7 @@ function drawQuoteTextGroup(ctx, W, H, scale, lines) {
   const hasBottomWordmark = activeWorkspace === 'instagram' && state.quoteLogoPlacement !== 'top-right';
   const bottomClearance = hasBottomWordmark
     ? Math.round((QUOTE_POST_TEMPLATE.wordmark.bottom + QUOTE_POST_TEMPLATE.wordmark.height + 34) * scale)
-    : safe;
+    : isSwipeButtonOn() ? H - getSwipeClearTop(H, scale) : safe;
   const defaultMinY = Math.round(H * 0.48);
   const defaultBaseY = clamp(
     H - bottomClearance - blockH,
@@ -18333,9 +18383,13 @@ function drawQuoteTextGroup(ctx, W, H, scale, lines) {
     shiftX = safe - minX;
   }
 
-  if (maxY - minY <= H - safe * 2) {
+  // With the swipe button on, a quote that reaches its column stays above it.
+  const stripsBottom = isSwipeButtonOn() && rawMaxX + shiftX > getSwipeClearLeft(W, scale)
+    ? getSwipeClearTop(H, scale)
+    : H - safe;
+  if (maxY - minY <= stripsBottom - safe) {
     if (minY < safe) shiftY = safe - minY;
-    if (maxY + shiftY > H - safe) shiftY = H - safe - maxY;
+    if (maxY + shiftY > stripsBottom) shiftY = stripsBottom - maxY;
   } else {
     shiftY = safe - minY;
   }
@@ -18363,7 +18417,7 @@ function drawQuoteTextGroup(ctx, W, H, scale, lines) {
     const lastStripCenterX = lastStrip.x + lastStrip.w / 2;
     let nameTop = lastStrip.y + lastStrip.h + nameGap;
     let nameBottom = nameTop + nameAscent + nameDescent;
-    const bottomLimit = H - (hasBottomWordmark ? bottomClearance : safe);
+    const bottomLimit = H - (hasBottomWordmark || isSwipeButtonOn() ? bottomClearance : safe);
     if (nameBottom > bottomLimit) {
       const overflow = nameBottom - bottomLimit;
       baseY -= overflow;
@@ -18456,6 +18510,50 @@ function drawQuoteWordmark(ctx, W, H, scale) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('ESSENTIALLYSPORTS', W / 2, y + logoH / 2);
+}
+
+// Swipe button, shared by every Instagram template (brand rules SM-11 / SM-02):
+// bottom-right, 50px in, 200x56; with it on, the ES mark moves top-left.
+// Templates keep their content above getSwipeClearTop() (the button plus a
+// 24px gap) only while it is on, so designs without it draw exactly as before.
+const SWIPE_CLEAR_GAP = 24;
+function isSwipeButtonOn() {
+  return activeWorkspace === 'instagram' && !!state.swipeButton && state.swipeButton !== 'none';
+}
+function getSwipeClearTop(H, scale) {
+  return H - Math.round((SWIPE_BUTTON_H + SWIPE_BUTTON_SAFE_MARGIN + SWIPE_CLEAR_GAP) * scale);
+}
+function getSwipeClearLeft(W, scale) {
+  return W - Math.round((SWIPE_BUTTON_W + SWIPE_BUTTON_SAFE_MARGIN + SWIPE_CLEAR_GAP) * scale);
+}
+
+// Carousel defaults: on a multi-slide post (two or more slides with content,
+// the same slides "Export all" downloads) every slide but the last shows the
+// swipe button; a single post shows none. A slide whose toggle the person set
+// to something else (swipeMode 'manual') keeps its own choice.
+function getFilledSlideIndexes() {
+  return instagramSlideStates.map((slide, index) => (slideHasContent(slide) ? index : -1)).filter(index => index >= 0);
+}
+function carouselSwipeDefault(index, filled = getFilledSlideIndexes()) {
+  return filled.length > 1 && filled.includes(index) && index !== filled[filled.length - 1] ? 'dark' : 'none';
+}
+function applyCarouselSwipeDefaults() {
+  const filled = getFilledSlideIndexes();
+  let changed = false;
+  instagramSlideStates.forEach((slide, index) => {
+    if (!slide || slide.swipeMode === 'manual') return;
+    if (slide.swipeMode !== 'auto') slide.swipeMode = 'auto';
+    const wanted = carouselSwipeDefault(index, filled);
+    if (slide.swipeButton !== wanted) {
+      slide.swipeButton = wanted;
+      changed = true;
+    }
+  });
+  return changed;
+}
+// Work saved before swipe modes existed opens exactly as it was saved.
+function normalizeRestoredSwipe(target, saved) {
+  if (target && saved && typeof saved === 'object' && !('swipeMode' in saved) && 'swipeButton' in saved) target.swipeMode = 'manual';
 }
 
 function drawSwipeButton(ctx, W, H, scale, force = false) {
@@ -18593,6 +18691,7 @@ function _render() {
       textarea.value = state.lines.join('\n');
     }
   }
+  if (activeWorkspace === 'instagram' && applyCarouselSwipeDefaults()) syncSwipeButtonControls();
   drawCanvas(ctx, workspace.width, workspace.height, 1);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (contextUsesPillLayout() && state.lines.length) {
@@ -19302,6 +19401,7 @@ function renderExportImage() {
   const ctx = offscreen.getContext('2d');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  if (activeWorkspace === 'instagram') applyCarouselSwipeDefaults();
   drawCanvas(ctx, W, H, scale);
 
   const teamName = (state.team || 'team').replace(/\s+/g, '-').toLowerCase();
@@ -22235,12 +22335,8 @@ function switchInstagramPostType(postType) {
     state.lastTextBounds = null;
     state.textHitRects = [];
   }
-  if (postType === 'listicle-type-1' && previousType !== 'listicle-type-1') {
-    // Listicle Type 1 shipped with an always-on swipe button; default it back
-    // on each time this type is selected so existing designs don't lose it,
-    // while still letting the shared swipe-button toggle turn it off.
-    state.swipeButton = 'dark';
-  }
+  // The swipe button follows the carousel default (or the slide's own toggle)
+  // on every template, Rankings Table included (it used to force it on).
   restoreTextContext();
   restoreMediaContext();
   const config = INSTAGRAM_POST_TYPES[postType];
@@ -25102,17 +25198,17 @@ loadFont().then(() => render());
 })();
 </script>
 <script src="how-it-works.js?v=20260813-sync1"></script>
-<script src="frameup-autosave.js?v=20261119-rel3"></script>
-<script src="frameup-designs.js?v=20261118-rel1"></script>
+<script src="frameup-autosave.js?v=20261129-swipe"></script>
+<script src="frameup-designs.js?v=20261129-swipe"></script>
 <script src="trends-logic.js?v=20261128-nba1" defer></script>
 <script src="frameup-home-today.js?v=20261128-ux2" defer></script>
 <script src="frameup-cloud-drafts.js?v=20261119-rel3"></script>
 <script src="frameup-templates.js?v=20261119-rel3"></script>
-<script src="frameup-spec.js?v=20261128-brief1"></script>
+<script src="frameup-spec.js?v=20261129-swipe"></script>
 <script src="frameup-impact.js?v=20261118-rel1"></script>
 <script src="frameup-posted.js?v=20261125-tracking"></script>
 <script src="frameup-zip.js?v=20261118-rel1"></script>
-<script src="frameup-size-pack.js?v=20261129-exports"></script>
+<script src="frameup-size-pack.js?v=20261129-swipe"></script>
 <script src="frameup-cutout.js?v=20261118-rel1"></script>
 <script src="frameup-extras.js?v=20261120-rel4"></script>
 <script src="frameup-rules.js?v=20261125-pills"></script>

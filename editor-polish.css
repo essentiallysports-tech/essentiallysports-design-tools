@@ -948,3 +948,173 @@ html[data-studio-shell="on"]:root body .image-tool-button { font-family: var(--e
    primary next to Export. Quiet icon button, like the panel's Search. */
 html[data-studio-shell="on"]:root body .canvas-ai-search-submit { background: var(--es-sunk); color: var(--es-ink); }
 html[data-studio-shell="on"]:root body .canvas-ai-search-submit:hover { background: var(--es-hover, var(--es-sunk)); color: var(--es-ink); }
+
+/* ═══ Panel sections v3 (2026-11-28, fix/editor-panel-spacing) ═══════════════
+   One spacing system for every section of the right panel (Social Media,
+   YouTube, Newsletter), desktop and sheets, light and dark. Owner report: the
+   open section header was a grey rounded block shifted 8px left (and cut 2px
+   by its section) while the content under it was flush, the chevron sat 16px
+   short of the content's right edge, and label-to-field gaps ran 4 / 6 / 8 /
+   10 / 12 / 16 / 24px. Guarded by scripts/check-panel-spacing.mjs.
+
+   Tokens (on the panel):
+     --panel-gutter       16  section sides; header icon and chevron sit on it
+     --panel-head-h       48  section header row
+     --panel-head-gap     12  icon to title
+     --panel-body-top      4  header row to the first field
+     --panel-body-bottom  24  last field to the next section's hairline
+     --panel-field-gap    16  field group to field group
+     --panel-label-gap     8  a label (or group title) to its control
+     --panel-sheet-max   640  tablet sheets: the content column
+   Selectors carry :not(#fu-panel-v3) so they outrank the older layers'
+   id-weighted :not(#…) label rules without more !important tricks. */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel {
+  --panel-gutter: var(--es-space-4, 16px);
+  --panel-head-h: 48px;
+  --panel-head-gap: var(--es-space-3, 12px);
+  --panel-body-top: var(--es-space-1, 4px);
+  --panel-body-bottom: var(--es-space-6, 24px);
+  --panel-field-gap: var(--es-space-4, 16px);
+  --panel-label-gap: var(--es-space-2, 8px);
+  --panel-sheet-max: 640px;
+}
+
+/* Section header: flush with the section's content on both sides (no -8px
+   bleed), one style open or closed; hover only darkens the ink (no fill), so
+   nothing paints outside the content grid. */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-trigger {
+  width: 100% !important;
+  min-height: var(--panel-head-h) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  gap: var(--panel-head-gap) !important;
+  border-radius: var(--fi-ctl-radius, 8px) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-trigger:hover {
+  background: transparent !important;
+  color: var(--fi-ink) !important;
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-trigger:hover .studio-accordion-chevron { color: var(--fi-ink); }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-trigger:focus-visible {
+  outline: var(--es-focus-outline) !important;
+  outline-offset: 2px !important;
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-list { padding-left: var(--panel-gutter) !important; padding-right: var(--panel-gutter) !important; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-body {
+  gap: var(--panel-field-gap) !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+@media (min-width: 901px) {
+  html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-body { padding-top: var(--panel-body-top) !important; }
+  html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-section.is-open .studio-accordion-body { padding-bottom: var(--panel-body-bottom) !important; }
+  html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-list.is-single .studio-accordion-body { padding-top: var(--panel-field-gap) !important; }
+}
+
+/* Field groups inside a section: 16px apart. */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .studio-accordion-body :is(.text-card, .color-card, .color-card .field-row, .stats-single-fields, .stats-double-entity-section, .stats-double-post-section) {
+  row-gap: var(--panel-field-gap) !important;
+}
+
+/* Labels: one gap to their control.
+   (a) a label that wraps its input: the gap is the label's own grid gap; */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(label.ig-label, label.listicle-field-label, .stat-template-fields > .listicle-field-label, .listicle-asset-field, .ig-field, label.ig-cell, .multi-tweet-slot, .field-group) {
+  display: grid !important;
+  gap: var(--panel-label-gap) !important;
+  margin-bottom: 0 !important;
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(label.ig-label, label.listicle-field-label, .listicle-asset-field, .ig-field, label.ig-cell, .multi-tweet-slot, .field-group) > :is(span, .section-label, .ig-label, .ig-swatches, input, textarea, select, .select-dropdown) { margin-top: 0 !important; margin-bottom: 0 !important; }
+/* (b) a label on its own line above its control; */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(.card, .pill-position-card, .brand-logo-control, .post-type-control, .newsletter-control-row .card, .widget-field-group, .quote-logo-control, .advanced-card, .stats-double-palette-group) > :is(.card-title, .section-label, .widget-field-label) {
+  margin: 0 0 var(--panel-label-gap) !important;
+}
+/* (c) a label that is a grid item beside its fields (the grid's 16px gap
+   would otherwise sit between the label and its control). */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(.text-card > .tod-row, .color-card > .color-group-label) {
+  margin: 0 0 var(--panel-label-gap) !important;
+}
+/* The stats blocks are grids at every width. */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(.stats-single-fields > .stats-entry-grid-label, .stats-double-entity-section > .section-label, .stats-double-post-section > .section-label) {
+  margin: 0 0 calc(var(--panel-label-gap) - var(--panel-field-gap)) !important;
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .text-card > .stats-post-fields { margin-top: 0 !important; }
+@media (min-width: 901px) {
+  /* Desktop cards are grids too (16px row gap): pull the control up to 8px. */
+  html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(.text-card > .tod-row, .color-card > .color-group-label) {
+    margin-bottom: calc(var(--panel-label-gap) - var(--panel-field-gap)) !important;
+  }
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .tod-row > .tod-label { margin: 0 !important; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .text-card > .stat-template-fields { margin-top: 0 !important; }
+
+/* Slider rows (Text placement, photo position): label and readout share one
+   line; the readout never wraps or gets pushed past the panel edge. */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .pill-position-list { gap: var(--panel-field-gap) !important; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .slider-row { gap: var(--panel-label-gap) !important; min-width: 0; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .slider-label-row { gap: var(--es-space-3, 12px); min-width: 0; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .slider-label-row > span:first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) .slider-label-row > .slider-val { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) input[type="range"] { display: block; width: 100%; max-width: 100%; margin: 0; }
+
+/* Segmented choices (YouTube Layout, stat count, Logo position…): a long
+   option ("Two players + background") wraps to at most two balanced lines at
+   any panel width (it took three at 1024), and every option keeps the row's
+   height. */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) :is(.select-chips .select-chip, .stat-template-count .post-type-option, .ticker-direction-options > button) {
+  line-height: 16px !important;
+  text-wrap: balance;
+  overflow-wrap: normal;
+  hyphens: none;
+}
+@media (min-width: 901px) and (max-width: 1279px) {
+  html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-panel-v3) #youtube-variation-card .select-chip { padding-left: 4px !important; padding-right: 4px !important; font-size: 12px !important; }
+}
+
+/* Tablet sheets (601–900): fields in one centred column (they ran the full
+   768px). The sheet head lines up with that column. */
+@media (min-width: 601px) and (max-width: 900px) {
+  html[data-studio-shell="on"]:root body.is-mobile-workspace-active .app[data-workspace] > .panel > :not(.mobile-editor-sheet-head) {
+    width: 100% !important;
+    max-width: var(--panel-sheet-max) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+  html[data-studio-shell="on"]:root body.is-mobile-workspace-active .app[data-workspace] > .panel > .mobile-editor-sheet-head {
+    padding-left: max(16px, calc((100% - var(--panel-sheet-max)) / 2 + 16px)) !important;
+    padding-right: max(8px, calc((100% - var(--panel-sheet-max)) / 2 + 8px)) !important;
+  }
+}
+
+/* Slide pager on tablets and phones: centred on the canvas and never wider
+   than the screen (at 768 it started at the canvas' left edge and ran 137px
+   off the right). */
+@media (max-width: 900px) {
+  html[data-studio-shell="on"]:root body .app[data-workspace] .canvas-stack > .canvas-bottom-actions {
+    position: relative !important;
+    left: 50% !important;
+    width: min(480px, calc(100vw - 32px)) !important;
+    max-width: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    align-self: flex-start !important;
+    transform: translateX(-50%) !important;
+  }
+}
+
+/* "Restored your work" and other toasts: on the editor they sat bottom right,
+   over the panel's last section. Desktop: bottom right of the canvas column;
+   a sheet open on tablet / phone: under the top bar, clear of the sheet. */
+@media (min-width: 901px) {
+  html[data-studio-shell="on"] body:has(.app[data-workspace] > .panel) .es-toast-region {
+    right: calc(var(--fu-inspector-w, 370px) + 24px);
+    width: min(400px, calc(100vw - var(--fu-inspector-w, 370px) - 48px));
+  }
+}
+@media (max-width: 900px) {
+  html[data-studio-shell="on"] body.is-mobile-sheet-open .es-toast-region {
+    top: calc(72px + env(safe-area-inset-top, 0px));
+    bottom: auto !important;
+  }
+}
