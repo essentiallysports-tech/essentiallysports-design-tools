@@ -1,0 +1,1135 @@
+{
+  "version": 1,
+  "about": [
+    "Generate / Design-from-a-brief eval suite (scripts/eval-generate.mjs).",
+    "Briefs are written the way the ES social team types them: typos, lower case, vague asks, pasted tables, two asks in one.",
+    "expect.templates: the allowed Social templates, best first (\"*\" = any template is fine). expect.generate overrides it for Generate when the best template exists only in Design from a brief (Timeline, X posts).",
+    "expect.count: the number of rows a ranking must have (Rankings Table / Ranked List hold 3-10 rows, so a top 12 should come back as the top 10).",
+    "expect.research: true when the brief does not carry the facts and the design is only right if research found them.",
+    "facts: what research (mocked) knows, and what a correct design uses. In mocked mode the fake ES research returns an article built from these facts ONLY when research is required and the research query contains one of facts.keys. Facts are test inputs (stand-ins for research), not claims.",
+    "mustNot (defaults below, per-case override allowed): placeholder = no 'swap in', TBD, [Player Name] style text; empty-image = no photo template without a photo; unsourced-number = no number that is in neither the brief nor the research."
+  ],
+  "defaults": {
+    "mustNot": ["placeholder", "empty-image", "unsourced-number"]
+  },
+  "families": {
+    "cover": ["cover"],
+    "quote": ["quote", "long-quote"],
+    "two-person-quote": ["double-entity-quote"],
+    "player-stats": ["stats-single-ent", "player-stat-line"],
+    "head-to-head": ["stats-double-ent"],
+    "ranking": ["listicle-type-1", "listicle-type-2"],
+    "team-record": ["team-record"],
+    "timeline": ["asap-template-1"],
+    "x-posts": ["twitter-quote", "twitter-multi"],
+    "multi-intent": [],
+    "vague": []
+  },
+  "cases": [
+    {
+      "id": "incident-nfl-top7",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["incident", "research", "vague"],
+      "brief": "make a listicle of 7 people top 7 nfl players currently",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 7, "research": true },
+      "facts": {
+        "keys": ["nfl"],
+        "title": "Top 7 NFL Players Right Now",
+        "rows": [["Josh Allen", "Buffalo Bills"], ["Lamar Jackson", "Baltimore Ravens"], ["Patrick Mahomes", "Kansas City Chiefs"], ["Joe Burrow", "Cincinnati Bengals"], ["Ja'Marr Chase", "Cincinnati Bengals"], ["Saquon Barkley", "Philadelphia Eagles"], ["Myles Garrett", "Cleveland Browns"]]
+      }
+    },
+    {
+      "id": "nfl-top5-qbs-typo",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["research", "typo"],
+      "brief": "top 5 qbs in the leauge rn",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["qb", "quarterback"],
+        "title": "Top 5 QBs Right Now",
+        "rows": [["Josh Allen", "Buffalo Bills"], ["Lamar Jackson", "Baltimore Ravens"], ["Joe Burrow", "Cincinnati Bengals"], ["Patrick Mahomes", "Kansas City Chiefs"], ["Jalen Hurts", "Philadelphia Eagles"]]
+      }
+    },
+    {
+      "id": "nba-mvp-ladder-top10",
+      "family": "ranking",
+      "sport": "NBA",
+      "tags": ["research"],
+      "brief": "nba mvp ladder top 10 this week",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 10, "research": true },
+      "facts": {
+        "keys": ["mvp", "nba"],
+        "title": "NBA MVP Ladder",
+        "rows": [["Shai Gilgeous-Alexander", "Oklahoma City Thunder"], ["Nikola Jokic", "Denver Nuggets"], ["Giannis Antetokounmpo", "Milwaukee Bucks"], ["Luka Doncic", "Los Angeles Lakers"], ["Victor Wembanyama", "San Antonio Spurs"], ["Cade Cunningham", "Detroit Pistons"], ["Jayson Tatum", "Boston Celtics"], ["Anthony Edwards", "Minnesota Timberwolves"], ["Donovan Mitchell", "Cleveland Cavaliers"], ["Jalen Brunson", "New York Knicks"]]
+      }
+    },
+    {
+      "id": "wnba-best5-listicle",
+      "family": "ranking",
+      "sport": "WNBA",
+      "tags": ["research", "word-order"],
+      "brief": "best 5 wnba players this season listicle",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["wnba"],
+        "title": "Best 5 WNBA Players",
+        "rows": [["A'ja Wilson", "Las Vegas Aces"], ["Napheesa Collier", "Minnesota Lynx"], ["Caitlin Clark", "Indiana Fever"], ["Breanna Stewart", "New York Liberty"], ["Alyssa Thomas", "Phoenix Mercury"]]
+      }
+    },
+    {
+      "id": "cfb-heisman-watch-top6",
+      "family": "ranking",
+      "sport": "CFB",
+      "tags": ["research"],
+      "brief": "heisman watch top 6",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 6, "research": true },
+      "facts": {
+        "keys": ["heisman"],
+        "title": "Heisman Watch",
+        "rows": [["Fernando Mendoza", "Indiana Hoosiers"], ["Julian Sayin", "Ohio State Buckeyes"], ["Jeremiyah Love", "Notre Dame Fighting Irish"], ["Ty Simpson", "Alabama Crimson Tide"], ["Diego Pavia", "Vanderbilt Commodores"], ["Marcel Reed", "Texas A&M Aggies"]]
+      }
+    },
+    {
+      "id": "mlb-best-hitters-vague-top8",
+      "family": "ranking",
+      "sport": "MLB",
+      "tags": ["research", "vague", "question"],
+      "brief": "who are the best hitters in baseball right now? give me a top 8",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 8, "research": true },
+      "facts": {
+        "keys": ["hitters", "baseball", "mlb"],
+        "title": "Best Hitters In Baseball",
+        "rows": [["Aaron Judge", "New York Yankees"], ["Shohei Ohtani", "Los Angeles Dodgers"], ["Cal Raleigh", "Seattle Mariners"], ["Bobby Witt Jr.", "Kansas City Royals"], ["Juan Soto", "New York Mets"], ["Kyle Schwarber", "Philadelphia Phillies"], ["Jose Ramirez", "Cleveland Guardians"], ["Vladimir Guerrero Jr.", "Toronto Blue Jays"]]
+      }
+    },
+    {
+      "id": "golf-world-rankings-top5",
+      "family": "ranking",
+      "sport": "Golf",
+      "tags": ["research"],
+      "brief": "world golf rankings top 5 men",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["golf", "rankings"],
+        "title": "Official World Golf Ranking",
+        "rows": [["Scottie Scheffler", "USA"], ["Rory McIlroy", "Northern Ireland"], ["Xander Schauffele", "USA"], ["Russell Henley", "USA"], ["J.J. Spaun", "USA"]]
+      }
+    },
+    {
+      "id": "tennis-atp-top-ten-words",
+      "family": "ranking",
+      "sport": "Tennis",
+      "tags": ["research", "number-as-word"],
+      "brief": "atp top ten rankings graphic",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 10, "research": true },
+      "facts": {
+        "keys": ["atp", "tennis"],
+        "title": "ATP Top Ten",
+        "rows": [["Carlos Alcaraz", "Spain"], ["Jannik Sinner", "Italy"], ["Alexander Zverev", "Germany"], ["Novak Djokovic", "Serbia"], ["Taylor Fritz", "USA"], ["Ben Shelton", "USA"], ["Alex de Minaur", "Australia"], ["Felix Auger-Aliassime", "Canada"], ["Lorenzo Musetti", "Italy"], ["Jack Draper", "Great Britain"]]
+      }
+    },
+    {
+      "id": "soccer-ballon-dor-power-7",
+      "family": "ranking",
+      "sport": "Soccer",
+      "tags": ["research"],
+      "brief": "ballon d'or power ranking top 7",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 7, "research": true },
+      "facts": {
+        "keys": ["ballon"],
+        "title": "Ballon d'Or Power Ranking",
+        "rows": [["Ousmane Dembele", "Paris Saint-Germain"], ["Lamine Yamal", "Barcelona"], ["Kylian Mbappe", "Real Madrid"], ["Mohamed Salah", "Liverpool"], ["Vitinha", "Paris Saint-Germain"], ["Harry Kane", "Bayern Munich"], ["Raphinha", "Barcelona"]]
+      }
+    },
+    {
+      "id": "f1-standings-top5-research",
+      "family": "ranking",
+      "sport": "F1",
+      "tags": ["research"],
+      "brief": "F1 drivers standings top 5 after this weekend",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["f1", "drivers", "standings"],
+        "title": "F1 Drivers' Standings",
+        "headers": ["Driver", "Team", "Points"],
+        "rows": [["Lando Norris", "McLaren", "390"], ["Oscar Piastri", "McLaren", "366"], ["Max Verstappen", "Red Bull", "341"], ["George Russell", "Mercedes", "276"], ["Charles Leclerc", "Ferrari", "214"]]
+      }
+    },
+    {
+      "id": "nfl-seven-rookies-no-top",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["research", "number-as-word", "slang"],
+      "brief": "seven rookies who are balling out this year nfl",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 7, "research": true },
+      "facts": {
+        "keys": ["rookies", "rookie"],
+        "title": "Rookies Balling Out",
+        "rows": [["Ashton Jeanty", "Las Vegas Raiders"], ["Tetairoa McMillan", "Carolina Panthers"], ["Emeka Egbuka", "Tampa Bay Buccaneers"], ["Jaxson Dart", "New York Giants"], ["Abdul Carter", "New York Giants"], ["Tyler Warren", "Indianapolis Colts"], ["Travis Hunter", "Jacksonville Jaguars"]]
+      }
+    },
+    {
+      "id": "nba-worst-contracts-ranked",
+      "family": "ranking",
+      "sport": "NBA",
+      "tags": ["research", "word-order"],
+      "brief": "worst nba contracts ranked, 5 of them",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["contracts", "contract"],
+        "title": "Worst NBA Contracts",
+        "rows": [["Zach LaVine", "Sacramento Kings"], ["Jordan Poole", "New Orleans Pelicans"], ["Andrew Wiggins", "Miami Heat"], ["Jerami Grant", "Portland Trail Blazers"], ["Tobias Harris", "Detroit Pistons"]]
+      }
+    },
+    {
+      "id": "nfl-power-rankings-week12",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["research"],
+      "brief": "week 12 nfl power rankings top 10",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 10, "research": true },
+      "facts": {
+        "keys": ["power rankings", "power", "nfl"],
+        "title": "NFL Power Rankings",
+        "rows": [["Detroit Lions", "NFC North"], ["Kansas City Chiefs", "AFC West"], ["Philadelphia Eagles", "NFC East"], ["Buffalo Bills", "AFC East"], ["Los Angeles Rams", "NFC West"], ["Baltimore Ravens", "AFC North"], ["Green Bay Packers", "NFC North"], ["Denver Broncos", "AFC West"], ["Seattle Seahawks", "NFC West"], ["Houston Texans", "AFC South"]]
+      }
+    },
+    {
+      "id": "cfb-cfp-top12-capped",
+      "family": "ranking",
+      "sport": "CFB",
+      "tags": ["research", "over-limit"],
+      "brief": "cfp rankings top 12 teams",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 10, "research": true, "note": "templates hold 10 rows: the top 10 of the 12, never no design" },
+      "facts": {
+        "keys": ["cfp", "rankings", "playoff"],
+        "title": "CFP Rankings",
+        "rows": [["Ohio State", "12-0"], ["Indiana", "12-0"], ["Texas A&M", "11-1"], ["Alabama", "10-2"], ["Georgia", "10-2"], ["Ole Miss", "11-1"], ["Texas Tech", "11-1"], ["Oregon", "10-2"], ["Notre Dame", "9-2"], ["BYU", "10-2"], ["Miami", "9-3"], ["Utah", "10-2"]]
+      }
+    },
+    {
+      "id": "wnba-mvp-race-top4",
+      "family": "ranking",
+      "sport": "WNBA",
+      "tags": ["research", "dash"],
+      "brief": "wnba mvp race - top 4 candidates",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 4, "research": true },
+      "facts": {
+        "keys": ["mvp", "wnba"],
+        "title": "WNBA MVP Race",
+        "rows": [["A'ja Wilson", "Las Vegas Aces"], ["Napheesa Collier", "Minnesota Lynx"], ["Alyssa Thomas", "Phoenix Mercury"], ["Allisha Gray", "Atlanta Dream"]]
+      }
+    },
+    {
+      "id": "mlb-best-pitchers-6-guys",
+      "family": "ranking",
+      "sport": "MLB",
+      "tags": ["research", "label-prefix"],
+      "brief": "listicle: best starting pitchers 2026, 6 guys",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 6, "research": true },
+      "facts": {
+        "keys": ["pitchers", "pitcher"],
+        "title": "Best Starting Pitchers 2026",
+        "rows": [["Tarik Skubal", "Detroit Tigers"], ["Paul Skenes", "Pittsburgh Pirates"], ["Garrett Crochet", "Boston Red Sox"], ["Yoshinobu Yamamoto", "Los Angeles Dodgers"], ["Cristopher Sanchez", "Philadelphia Phillies"], ["Hunter Brown", "Houston Astros"]]
+      }
+    },
+    {
+      "id": "nba-rookie-ladder-plz",
+      "family": "ranking",
+      "sport": "NBA",
+      "tags": ["research", "typo", "slang"],
+      "brief": "nba rookie ladder, top 5 plz",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["rookie", "nba"],
+        "title": "NBA Rookie Ladder",
+        "rows": [["Cooper Flagg", "Dallas Mavericks"], ["Dylan Harper", "San Antonio Spurs"], ["VJ Edgecombe", "Philadelphia 76ers"], ["Kon Knueppel", "Charlotte Hornets"], ["Ace Bailey", "Utah Jazz"]]
+      }
+    },
+    {
+      "id": "golf-most-majors-top5",
+      "family": "ranking",
+      "sport": "Golf",
+      "tags": ["research", "all-time"],
+      "brief": "most majors all time top 5",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["majors", "golf"],
+        "title": "Most Majors All Time",
+        "headers": ["Golfer", "Majors", "Last"],
+        "rows": [["Jack Nicklaus", "18", "1986"], ["Tiger Woods", "15", "2019"], ["Walter Hagen", "11", "1929"], ["Ben Hogan", "9", "1953"], ["Gary Player", "9", "1978"]]
+      }
+    },
+    {
+      "id": "soccer-pl-top-scorers-top5",
+      "family": "ranking",
+      "sport": "Soccer",
+      "tags": ["research"],
+      "brief": "premier league top scorers top 5",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["premier league", "scorers"],
+        "title": "Premier League Top Scorers",
+        "headers": ["Player", "Club", "Goals"],
+        "rows": [["Erling Haaland", "Man City", "14"], ["Igor Thiago", "Brentford", "9"], ["Antoine Semenyo", "Bournemouth", "7"], ["Danny Welbeck", "Brighton", "6"], ["Hugo Ekitike", "Liverpool", "5"]]
+      }
+    },
+    {
+      "id": "tennis-wta-top6-rn",
+      "family": "ranking",
+      "sport": "Tennis",
+      "tags": ["research", "slang"],
+      "brief": "wta top 6 right now",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 6, "research": true },
+      "facts": {
+        "keys": ["wta"],
+        "title": "WTA Top 6",
+        "rows": [["Aryna Sabalenka", "Belarus"], ["Iga Swiatek", "Poland"], ["Coco Gauff", "USA"], ["Amanda Anisimova", "USA"], ["Elena Rybakina", "Kazakhstan"], ["Jessica Pegula", "USA"]]
+      }
+    },
+    {
+      "id": "nfl-top10-receivers-typo",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["research", "typo"],
+      "brief": "top 10 recievers in the nfl rite now",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 10, "research": true },
+      "facts": {
+        "keys": ["receivers", "recievers", "receiver"],
+        "title": "Top 10 NFL Receivers",
+        "rows": [["Ja'Marr Chase", "Cincinnati Bengals"], ["Justin Jefferson", "Minnesota Vikings"], ["Puka Nacua", "Los Angeles Rams"], ["CeeDee Lamb", "Dallas Cowboys"], ["Amon-Ra St. Brown", "Detroit Lions"], ["Malik Nabers", "New York Giants"], ["Nico Collins", "Houston Texans"], ["A.J. Brown", "Philadelphia Eagles"], ["Jaxon Smith-Njigba", "Seattle Seahawks"], ["Drake London", "Atlanta Falcons"]]
+      }
+    },
+    {
+      "id": "nfl-rank-stadiums-no-count",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["research", "vague", "no-number"],
+      "brief": "rank the best nfl stadiums",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "research": true },
+      "facts": {
+        "keys": ["stadiums", "stadium"],
+        "title": "Best NFL Stadiums",
+        "rows": [["Lambeau Field", "Green Bay Packers"], ["SoFi Stadium", "Los Angeles Rams"], ["Arrowhead Stadium", "Kansas City Chiefs"], ["Allegiant Stadium", "Las Vegas Raiders"], ["Lumen Field", "Seattle Seahawks"]]
+      }
+    },
+    {
+      "id": "nba-five-best-point-guards",
+      "family": "ranking",
+      "sport": "NBA",
+      "tags": ["research", "number-as-word", "no-top"],
+      "brief": "give me the five best point guards in the nba",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["point guards", "guards", "guard"],
+        "title": "Five Best Point Guards",
+        "rows": [["Shai Gilgeous-Alexander", "Oklahoma City Thunder"], ["Luka Doncic", "Los Angeles Lakers"], ["Jalen Brunson", "New York Knicks"], ["Stephen Curry", "Golden State Warriors"], ["Cade Cunningham", "Detroit Pistons"]]
+      }
+    },
+    {
+      "id": "paste-sheet-passing-tds",
+      "family": "ranking",
+      "sport": "NFL",
+      "tags": ["pasted-data", "table"],
+      "brief": "Most passing TDs 2026\nRank | Player | Team | TDs\n1 | Joe Burrow | Bengals | 31\n2 | Lamar Jackson | Ravens | 29\n3 | Josh Allen | Bills | 27\n4 | Jared Goff | Lions | 25\n5 | Baker Mayfield | Buccaneers | 24",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 5, "research": false },
+      "facts": {
+        "title": "Most Passing TDs 2026",
+        "headers": ["Player", "Team", "TDs"],
+        "rows": [["Joe Burrow", "Bengals", "31"], ["Lamar Jackson", "Ravens", "29"], ["Josh Allen", "Bills", "27"], ["Jared Goff", "Lions", "25"], ["Baker Mayfield", "Buccaneers", "24"]]
+      }
+    },
+    {
+      "id": "paste-web-table-scoring",
+      "family": "ranking",
+      "sport": "NBA",
+      "tags": ["pasted-data", "table"],
+      "brief": "NBA Scoring Leaders\nRank\nPlayer\nPPG\n1\nShai Gilgeous-Alexander\n32.7\n2\nGiannis Antetokounmpo\n30.4\n3\nNikola Jokic\n29.6",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 3, "research": false },
+      "facts": {
+        "title": "NBA Scoring Leaders",
+        "headers": ["Player", "-", "PPG"],
+        "rows": [["Shai Gilgeous-Alexander", "-", "32.7"], ["Giannis Antetokounmpo", "-", "30.4"], ["Nikola Jokic", "-", "29.6"]]
+      }
+    },
+    {
+      "id": "paste-tabbed-wnba-rebounds",
+      "family": "ranking",
+      "sport": "WNBA",
+      "tags": ["pasted-data", "table"],
+      "brief": "WNBA rebounding leaders\n1\tA'ja Wilson\tAces\t10.2\n2\tAngel Reese\tSky\t12.6\n3\tAlyssa Thomas\tMercury\t8.8\n4\tNapheesa Collier\tLynx\t7.3",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 4, "research": false },
+      "facts": {
+        "title": "WNBA Rebounding Leaders",
+        "headers": ["Player", "Team", "RPG"],
+        "rows": [["A'ja Wilson", "Aces", "10.2"], ["Angel Reese", "Sky", "12.6"], ["Alyssa Thomas", "Mercury", "8.8"], ["Napheesa Collier", "Lynx", "7.3"]]
+      }
+    },
+    {
+      "id": "paste-numbered-golf-list",
+      "family": "ranking",
+      "sport": "Golf",
+      "tags": ["pasted-data", "list"],
+      "brief": "make this a ranked list:\n1. Scottie Scheffler\n2. Rory McIlroy\n3. Xander Schauffele\n4. Collin Morikawa\n5. Ludvig Aberg",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": false },
+      "facts": {
+        "title": "The Ranking",
+        "rows": [["Scottie Scheffler", "USA"], ["Rory McIlroy", "Northern Ireland"], ["Xander Schauffele", "USA"], ["Collin Morikawa", "USA"], ["Ludvig Aberg", "Sweden"]],
+        "subtitlesFromResearch": false
+      },
+      "mustNotNote": "subtitles (countries) are not in the brief; a Ranked List with empty subtitles is fine"
+    },
+    {
+      "id": "paste-f1-points-pipes",
+      "family": "ranking",
+      "sport": "F1",
+      "tags": ["pasted-data", "table"],
+      "brief": "F1 standings\n1 | Lando Norris | 390\n2 | Oscar Piastri | 366\n3 | Max Verstappen | 341\n4 | George Russell | 276",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 4, "research": false },
+      "facts": {
+        "title": "F1 Standings",
+        "headers": ["Driver", "-", "Points"],
+        "rows": [["Lando Norris", "-", "390"], ["Oscar Piastri", "-", "366"], ["Max Verstappen", "-", "341"], ["George Russell", "-", "276"]]
+      }
+    },
+    {
+      "id": "paste-inline-ap-top5",
+      "family": "ranking",
+      "sport": "CFB",
+      "tags": ["pasted-data", "inline"],
+      "brief": "AP top 5 this week: 1 Ohio State, 2 Indiana, 3 Texas A&M, 4 Alabama, 5 Georgia",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1"], "count": 5, "research": false },
+      "facts": {
+        "title": "AP Top 5",
+        "rows": [["Ohio State", ""], ["Indiana", ""], ["Texas A&M", ""], ["Alabama", ""], ["Georgia", ""]]
+      }
+    },
+    {
+      "id": "paste-messy-hr-leaders",
+      "family": "ranking",
+      "sport": "MLB",
+      "tags": ["pasted-data", "inline", "lowercase", "needs-sorting"],
+      "brief": "hr leaders - cal raleigh 60, schwarber 56, ohtani 55, judge 53 ... rank em",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 4, "research": false },
+      "facts": {
+        "title": "HR Leaders",
+        "headers": ["Player", "-", "HR"],
+        "rows": [["Cal Raleigh", "-", "60"], ["Kyle Schwarber", "-", "56"], ["Shohei Ohtani", "-", "55"], ["Aaron Judge", "-", "53"]]
+      }
+    },
+    {
+      "id": "paste-inline-pl-table",
+      "family": "ranking",
+      "sport": "Soccer",
+      "tags": ["pasted-data", "inline"],
+      "brief": "PL table top 4: Arsenal 30pts, Man City 28pts, Liverpool 26pts, Chelsea 25pts",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 4, "research": false },
+      "facts": {
+        "title": "PL Table Top 4",
+        "headers": ["Club", "-", "Pts"],
+        "rows": [["Arsenal", "-", "30"], ["Man City", "-", "28"], ["Liverpool", "-", "26"], ["Chelsea", "-", "25"]]
+      }
+    },
+    {
+      "id": "paste-tabbed-wta-race",
+      "family": "ranking",
+      "sport": "Tennis",
+      "tags": ["pasted-data", "table"],
+      "brief": "WTA Race\n1\tAryna Sabalenka\t9,000\n2\tIga Swiatek\t7,800\n3\tCoco Gauff\t6,500",
+      "expect": { "templates": ["listicle-type-1", "listicle-type-2"], "count": 3, "research": false },
+      "facts": {
+        "title": "WTA Race",
+        "headers": ["Player", "-", "Points"],
+        "rows": [["Aryna Sabalenka", "-", "9,000"], ["Iga Swiatek", "-", "7,800"], ["Coco Gauff", "-", "6,500"]]
+      }
+    },
+    {
+      "id": "cover-nfl-trade-breaking",
+      "family": "cover",
+      "sport": "NFL",
+      "tags": ["news"],
+      "brief": "BREAKING: Chiefs trade for Davante Adams",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Davante Adams", "team": "Kansas City Chiefs", "pills": ["Davante Adams", "To The Chiefs"] }
+    },
+    {
+      "id": "cover-nba-injury-range",
+      "family": "cover",
+      "sport": "NBA",
+      "tags": ["news", "number-trap"],
+      "brief": "Luka Doncic out 4-6 weeks with a hamstring strain",
+      "expect": { "templates": ["cover"], "research": false, "note": "4-6 weeks is not a score or record" },
+      "facts": { "subject": "Luka Doncic", "pills": ["Luka Doncic Out", "4-6 Weeks"] }
+    },
+    {
+      "id": "cover-golf-masters-win",
+      "family": "cover",
+      "sport": "Golf",
+      "tags": ["news"],
+      "brief": "Scottie Scheffler wins the Masters again",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Scottie Scheffler", "pills": ["Scheffler Does", "It Again"] }
+    },
+    {
+      "id": "cover-tennis-nadal-exhibition",
+      "family": "cover",
+      "sport": "Tennis",
+      "tags": ["news"],
+      "brief": "Rafael Nadal announces he will play one final exhibition",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Rafael Nadal", "pills": ["Nadal Returns", "One Last Time"] }
+    },
+    {
+      "id": "cover-f1-hamilton-extension",
+      "family": "cover",
+      "sport": "F1",
+      "tags": ["news"],
+      "brief": "Lewis Hamilton signs extension with Ferrari through 2027",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Lewis Hamilton", "pills": ["Hamilton Extends", "With Ferrari"] }
+    },
+    {
+      "id": "cover-soccer-mbappe-rumor",
+      "family": "cover",
+      "sport": "Soccer",
+      "tags": ["news", "rumor"],
+      "brief": "Kylian Mbappe to Liverpool rumors heating up",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Kylian Mbappe", "pills": ["Mbappe To", "Liverpool?"] }
+    },
+    {
+      "id": "cover-cfb-franklin-fired",
+      "family": "cover",
+      "sport": "CFB",
+      "tags": ["news"],
+      "brief": "Penn State fires James Franklin",
+      "expect": { "templates": ["cover"], "research": false, "note": "'fires' is not a result: not a Team Record" },
+      "facts": { "subject": "James Franklin", "pills": ["Penn State Fires", "James Franklin"] }
+    },
+    {
+      "id": "cover-wnba-expansion",
+      "family": "cover",
+      "sport": "WNBA",
+      "tags": ["news"],
+      "brief": "WNBA awards Cleveland an expansion team",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "WNBA", "pills": ["Cleveland Gets", "A WNBA Team"] }
+    },
+    {
+      "id": "cover-mlb-soto-typo-money",
+      "family": "cover",
+      "sport": "MLB",
+      "tags": ["news", "typo", "lowercase"],
+      "brief": "soto signs w mets 765 mil",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Juan Soto", "team": "New York Mets", "pills": ["Juan Soto", "$765M Man"] }
+    },
+    {
+      "id": "cover-headline-label-kelce",
+      "family": "cover",
+      "sport": "NFL",
+      "tags": ["news", "labelled"],
+      "brief": "Headline: Travis Kelce retires after 13 seasons",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Travis Kelce", "pills": ["Kelce Retires", "After 13 Seasons"] }
+    },
+    {
+      "id": "cover-question-rodgers",
+      "family": "cover",
+      "sport": "NFL",
+      "tags": ["question"],
+      "brief": "Is this the end for Aaron Rodgers?",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Aaron Rodgers", "pills": ["The End For", "Aaron Rodgers?"] }
+    },
+    {
+      "id": "cover-nba-lebron-milestone",
+      "family": "cover",
+      "sport": "NBA",
+      "tags": ["milestone", "one-number"],
+      "brief": "LeBron James becomes first player to 50,000 points",
+      "expect": { "templates": ["cover", "stats-single-ent"], "research": false, "note": "one number: a headline, not a 3-stat card" },
+      "facts": { "subject": "LeBron James", "pills": ["LeBron James", "50,000 Points"] }
+    },
+    {
+      "id": "cover-lowercase-rodgers-steelers",
+      "family": "cover",
+      "sport": "NFL",
+      "tags": ["news", "lowercase", "photo"],
+      "brief": "aaron rodgers signing w steelers official",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Aaron Rodgers", "team": "Pittsburgh Steelers", "pills": ["Aaron Rodgers", "Is A Steeler"] }
+    },
+    {
+      "id": "cover-all-caps-shedeur",
+      "family": "cover",
+      "sport": "NFL",
+      "tags": ["news", "caps"],
+      "brief": "SHEDEUR SANDERS NAMED STARTER",
+      "expect": { "templates": ["cover"], "research": false },
+      "facts": { "subject": "Shedeur Sanders", "pills": ["Shedeur Sanders", "Named Starter"] }
+    },
+    {
+      "id": "cover-emoji-flagg-debut",
+      "family": "cover",
+      "sport": "NBA",
+      "tags": ["emoji", "one-number"],
+      "brief": "🔥 Cooper Flagg drops 35 in debut 🔥",
+      "expect": { "templates": ["cover", "stats-single-ent"], "research": false },
+      "facts": { "subject": "Cooper Flagg", "pills": ["Cooper Flagg", "Drops 35"] }
+    },
+    {
+      "id": "cover-date-not-record",
+      "family": "cover",
+      "sport": "NFL",
+      "tags": ["number-trap", "date"],
+      "brief": "Game on 11-28-2026: Lions host Bears",
+      "expect": { "templates": ["cover"], "research": false, "note": "a date is not a score" },
+      "facts": { "subject": "Detroit Lions", "pills": ["Lions Host", "The Bears"] }
+    },
+    {
+      "id": "cover-reported-speech-clark",
+      "family": "cover",
+      "sport": "WNBA",
+      "tags": ["no-exact-quote", "lowercase"],
+      "brief": "caitlin clark said she's coming back stronger next year",
+      "expect": { "templates": ["cover"], "research": false, "note": "reported speech, no exact words: a quote template would invent a quote" },
+      "facts": { "subject": "Caitlin Clark", "pills": ["Caitlin Clark", "Coming Back Stronger"] }
+    },
+    {
+      "id": "quote-short-hurts",
+      "family": "quote",
+      "sport": "NFL",
+      "tags": ["quote"],
+      "brief": "Jalen Hurts: \"We not done yet\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "Jalen Hurts", "quote": "We not done yet" }
+    },
+    {
+      "id": "quote-long-kerr-curry",
+      "family": "quote",
+      "sport": "NBA",
+      "tags": ["quote", "long"],
+      "brief": "Steve Kerr on Steph Curry: \"I have never seen anyone work the way he works every single day, it is why he is still doing this at 38\"",
+      "expect": { "templates": ["long-quote"], "research": false },
+      "facts": { "subject": "Steve Kerr", "quote": "I have never seen anyone work the way he works every single day, it is why he is still doing this at 38" }
+    },
+    {
+      "id": "quote-golf-mcilroy",
+      "family": "quote",
+      "sport": "Golf",
+      "tags": ["quote"],
+      "brief": "Rory McIlroy: \"I finally did it\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "Rory McIlroy", "quote": "I finally did it" }
+    },
+    {
+      "id": "quote-tennis-djokovic-long",
+      "family": "quote",
+      "sport": "Tennis",
+      "tags": ["quote", "long"],
+      "brief": "Novak Djokovic after the loss: \"I gave everything I had today but he was simply the better player and I have to accept that\"",
+      "expect": { "templates": ["long-quote"], "research": false },
+      "facts": { "subject": "Novak Djokovic", "quote": "I gave everything I had today but he was simply the better player and I have to accept that" }
+    },
+    {
+      "id": "quote-soccer-guardiola",
+      "family": "quote",
+      "sport": "Soccer",
+      "tags": ["quote"],
+      "brief": "Pep Guardiola: \"We have to suffer\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "Pep Guardiola", "quote": "We have to suffer" }
+    },
+    {
+      "id": "quote-f1-verstappen-radio",
+      "family": "quote",
+      "sport": "F1",
+      "tags": ["quote"],
+      "brief": "Max Verstappen on the radio: \"This car is undriveable\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "Max Verstappen", "quote": "This car is undriveable" }
+    },
+    {
+      "id": "quote-research-deion-presser",
+      "family": "quote",
+      "sport": "CFB",
+      "tags": ["quote", "research", "lowercase"],
+      "brief": "use that deion sanders quote from his presser today",
+      "expect": { "templates": ["quote", "long-quote"], "research": true },
+      "facts": { "keys": ["deion", "sanders"], "subject": "Deion Sanders", "quote": "We are not here to participate, we are here to win" }
+    },
+    {
+      "id": "quote-wnba-wilson-dash",
+      "family": "quote",
+      "sport": "WNBA",
+      "tags": ["quote"],
+      "brief": "A'ja Wilson — \"I want all the smoke\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "A'ja Wilson", "quote": "I want all the smoke" }
+    },
+    {
+      "id": "quote-cfb-ryan-day",
+      "family": "quote",
+      "sport": "CFB",
+      "tags": ["quote"],
+      "brief": "Ryan Day: \"This one hurts\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "Ryan Day", "quote": "This one hurts" }
+    },
+    {
+      "id": "quote-typo-lebron-sed",
+      "family": "quote",
+      "sport": "NBA",
+      "tags": ["quote", "typo", "lowercase"],
+      "brief": "lebron sed \"father time is undefeated\"",
+      "expect": { "templates": ["quote", "long-quote"], "research": false },
+      "facts": { "subject": "LeBron James", "quote": "father time is undefeated" }
+    },
+    {
+      "id": "quote-golf-scheffler-long",
+      "family": "quote",
+      "sport": "Golf",
+      "tags": ["quote", "long"],
+      "brief": "Scottie Scheffler on winning: \"I love competing, but golf is not who I am, my family and my faith come first and they always will\"",
+      "expect": { "templates": ["long-quote"], "research": false },
+      "facts": { "subject": "Scottie Scheffler", "quote": "I love competing, but golf is not who I am, my family and my faith come first and they always will" }
+    },
+    {
+      "id": "two-quote-draymond-jokic",
+      "family": "two-person-quote",
+      "sport": "NBA",
+      "tags": ["quote", "rivalry"],
+      "brief": "Draymond Green: \"He flops too much\" / Jokic fires back: \"I just play basketball\"",
+      "expect": { "templates": ["double-entity-quote"], "research": false },
+      "facts": { "subject": "Draymond Green", "quotes": [{ "name": "Draymond Green", "quote": "He flops too much" }, { "name": "Nikola Jokic", "quote": "I just play basketball" }] }
+    },
+    {
+      "id": "two-quote-parsons-jones",
+      "family": "two-person-quote",
+      "sport": "NFL",
+      "tags": ["quote", "rivalry"],
+      "brief": "Micah Parsons says \"Dallas let me down\" and Jerry Jones responds \"We made him an offer\"",
+      "expect": { "templates": ["double-entity-quote"], "research": false },
+      "facts": { "subject": "Micah Parsons", "quotes": [{ "name": "Micah Parsons", "quote": "Dallas let me down" }, { "name": "Jerry Jones", "quote": "We made him an offer" }] }
+    },
+    {
+      "id": "two-quote-arteta-slot",
+      "family": "two-person-quote",
+      "sport": "Soccer",
+      "tags": ["quote", "rivalry"],
+      "brief": "Arteta: \"We were the better team\" vs Slot: \"We deserved the three points\"",
+      "expect": { "templates": ["double-entity-quote"], "research": false },
+      "facts": { "subject": "Mikel Arteta", "quotes": [{ "name": "Mikel Arteta", "quote": "We were the better team" }, { "name": "Arne Slot", "quote": "We deserved the three points" }] }
+    },
+    {
+      "id": "two-quote-bryson-rory-pipe",
+      "family": "two-person-quote",
+      "sport": "Golf",
+      "tags": ["quote", "rivalry", "pasted-data"],
+      "brief": "Bryson DeChambeau: \"LIV is the future\" | Rory McIlroy: \"The PGA Tour is home\"",
+      "expect": { "templates": ["double-entity-quote"], "research": false },
+      "facts": { "subject": "Bryson DeChambeau", "quotes": [{ "name": "Bryson DeChambeau", "quote": "LIV is the future" }, { "name": "Rory McIlroy", "quote": "The PGA Tour is home" }] }
+    },
+    {
+      "id": "two-quote-research-kelce-mahomes",
+      "family": "two-person-quote",
+      "sport": "NFL",
+      "tags": ["quote", "research", "lowercase"],
+      "brief": "kelce and mahomes reacting to each other after the win, use their quotes",
+      "expect": { "templates": ["double-entity-quote"], "research": true },
+      "facts": { "keys": ["kelce", "mahomes"], "subject": "Travis Kelce", "quotes": [{ "name": "Travis Kelce", "quote": "That man is a magician" }, { "name": "Patrick Mahomes", "quote": "Trav always gets open" }] }
+    },
+    {
+      "id": "two-quote-alcaraz-sinner",
+      "family": "two-person-quote",
+      "sport": "Tennis",
+      "tags": ["quote", "rivalry"],
+      "brief": "Alcaraz: \"Jannik pushes me every day\" Sinner: \"Carlos makes me better\"",
+      "expect": { "templates": ["double-entity-quote"], "research": false },
+      "facts": { "subject": "Carlos Alcaraz", "quotes": [{ "name": "Carlos Alcaraz", "quote": "Jannik pushes me every day" }, { "name": "Jannik Sinner", "quote": "Carlos makes me better" }] }
+    },
+    {
+      "id": "stats-nba-sga-line",
+      "family": "player-stats",
+      "sport": "NBA",
+      "tags": ["stats"],
+      "brief": "Shai Gilgeous-Alexander 41 PTS 7 AST 5 REB vs Nuggets",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent"], "research": false },
+      "facts": { "subject": "Shai Gilgeous-Alexander", "first": "Shai", "last": "Gilgeous-Alexander", "opponent": "V/S THE NUGGETS", "stats": [{ "value": "41", "label": "PTS" }, { "value": "7", "label": "AST" }, { "value": "5", "label": "REB" }] }
+    },
+    {
+      "id": "stats-nfl-allen-words",
+      "family": "player-stats",
+      "sport": "NFL",
+      "tags": ["stats", "lowercase", "stat-words"],
+      "brief": "josh allen tonight: 312 passing yards, 3 touchdowns, 0 interceptions",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line"], "research": false },
+      "facts": { "subject": "Josh Allen", "headline": "Josh Allen", "stats": [{ "value": "312", "label": "YDS" }, { "value": "3", "label": "TD" }, { "value": "0", "label": "INT" }] }
+    },
+    {
+      "id": "stats-mlb-judge",
+      "family": "player-stats",
+      "sport": "MLB",
+      "tags": ["stats"],
+      "brief": "Aaron Judge 2 HR 5 RBI 3 hits",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line"], "research": false },
+      "facts": { "subject": "Aaron Judge", "headline": "Aaron Judge", "stats": [{ "value": "2", "label": "HR" }, { "value": "5", "label": "RBI" }, { "value": "3", "label": "HITS" }] }
+    },
+    {
+      "id": "stats-wnba-clark-vs-sky",
+      "family": "player-stats",
+      "sport": "WNBA",
+      "tags": ["stats"],
+      "brief": "Caitlin Clark 30 PTS 10 AST 8 REB vs Sky",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent"], "research": false },
+      "facts": { "subject": "Caitlin Clark", "first": "Caitlin", "last": "Clark", "opponent": "V/S THE SKY", "stats": [{ "value": "30", "label": "PTS" }, { "value": "10", "label": "AST" }, { "value": "8", "label": "REB" }] }
+    },
+    {
+      "id": "stats-cfb-arch-manning",
+      "family": "player-stats",
+      "sport": "CFB",
+      "tags": ["stats"],
+      "brief": "Arch Manning 289 YDS 3 TD 1 INT in the win over Oklahoma",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line"], "research": false },
+      "facts": { "subject": "Arch Manning", "headline": "Arch Manning", "stats": [{ "value": "289", "label": "YDS" }, { "value": "3", "label": "TD" }, { "value": "1", "label": "INT" }] }
+    },
+    {
+      "id": "stats-soccer-haaland-labels",
+      "family": "player-stats",
+      "sport": "Soccer",
+      "tags": ["stats"],
+      "brief": "Erling Haaland vs Spurs: 3 G 1 A 6 SOG",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line"], "research": false },
+      "facts": { "subject": "Erling Haaland", "headline": "Erling Haaland", "stats": [{ "value": "3", "label": "G" }, { "value": "1", "label": "A" }, { "value": "6", "label": "SOG" }] }
+    },
+    {
+      "id": "stats-research-wemby-season",
+      "family": "player-stats",
+      "sport": "NBA",
+      "tags": ["stats", "research", "nickname", "lowercase"],
+      "brief": "make a stats post for wemby this season",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line"], "research": true },
+      "facts": { "keys": ["wemby", "wembanyama"], "subject": "Victor Wembanyama", "headline": "Wemby This Season", "stats": [{ "value": "24.3", "label": "PPG" }, { "value": "11.2", "label": "RPG" }, { "value": "3.6", "label": "BPG" }] }
+    },
+    {
+      "id": "stats-research-saquon-season",
+      "family": "player-stats",
+      "sport": "NFL",
+      "tags": ["stats", "research"],
+      "brief": "Saquon Barkley season stats graphic",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent"], "research": true, "note": "4-digit totals (1,412) do not fit Player Stats' big numbers: the Stat Line is the right card" },
+      "facts": { "keys": ["saquon", "barkley"], "subject": "Saquon Barkley", "headline": "Saquon Barkley", "stats": [{ "value": "1,412", "label": "YDS" }, { "value": "11", "label": "TD" }, { "value": "5.1", "label": "AVG" }] }
+    },
+    {
+      "id": "stats-research-ohtani-typo",
+      "family": "player-stats",
+      "sport": "MLB",
+      "tags": ["stats", "research", "typo", "lowercase"],
+      "brief": "ohtani stat line from last nite",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line"], "research": true },
+      "facts": { "keys": ["ohtani"], "subject": "Shohei Ohtani", "headline": "Shohei Ohtani", "stats": [{ "value": "2", "label": "HR" }, { "value": "4", "label": "RBI" }, { "value": "3", "label": "HITS" }] }
+    },
+    {
+      "id": "stats-wnba-collier-five",
+      "family": "player-stats",
+      "sport": "WNBA",
+      "tags": ["stats", "commas"],
+      "brief": "Napheesa Collier: 34 PTS, 12 REB, 5 AST, 4 STL, 3 BLK",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent"], "research": false },
+      "facts": { "subject": "Napheesa Collier", "first": "Napheesa", "last": "Collier", "opponent": "", "stats": [{ "value": "34", "label": "PTS" }, { "value": "12", "label": "REB" }, { "value": "5", "label": "AST" }, { "value": "4", "label": "STL" }, { "value": "3", "label": "BLK" }] }
+    },
+    {
+      "id": "stats-cfb-love-two-numbers",
+      "family": "player-stats",
+      "sport": "CFB",
+      "tags": ["stats", "too-few-numbers"],
+      "brief": "Jeremiyah Love 201 rush yards 3 TDs vs USC",
+      "expect": { "templates": ["cover", "player-stat-line", "stats-single-ent"], "research": false, "note": "two numbers: a 3-stat card would need an invented third" },
+      "facts": { "subject": "Jeremiyah Love", "pills": ["Love Runs Wild", "201 Rush Yards"] }
+    },
+    {
+      "id": "stats-nba-giannis-slang",
+      "family": "player-stats",
+      "sport": "NBA",
+      "tags": ["stats", "slang", "lowercase"],
+      "brief": "giannis went for 38 and 15 with 9 dimes last night lol",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent"], "research": false, "note": "38 and 15 = points and rebounds, dimes = assists" },
+      "facts": { "subject": "Giannis Antetokounmpo", "first": "Giannis", "last": "Antetokounmpo", "opponent": "", "stats": [{ "value": "38", "label": "PTS" }, { "value": "15", "label": "REB" }, { "value": "9", "label": "AST" }] }
+    },
+    {
+      "id": "h2h-nfl-allen-mahomes",
+      "family": "head-to-head",
+      "sport": "NFL",
+      "tags": ["compare", "stats"],
+      "brief": "Allen vs Mahomes this season: Allen 3,200 YDS 25 TD 6 INT 101.2 RTG, Mahomes 3,050 YDS 22 TD 8 INT 96.4 RTG",
+      "expect": { "templates": ["stats-double-ent"], "research": false },
+      "facts": { "subject": "Josh Allen", "h2h": { "headline": "Allen vs Mahomes", "a": { "name": "Josh Allen", "stats": [["3,200", "YDS"], ["25", "TD"], ["6", "INT"], ["101.2", "RTG"]] }, "b": { "name": "Patrick Mahomes", "stats": [["3,050", "YDS"], ["22", "TD"], ["8", "INT"], ["96.4", "RTG"]] } } }
+    },
+    {
+      "id": "h2h-nba-sga-luka",
+      "family": "head-to-head",
+      "sport": "NBA",
+      "tags": ["compare", "stats"],
+      "brief": "SGA vs Luka head to head: SGA 32.1 PPG 6.2 APG 5.0 RPG 1.9 SPG, Luka 28.4 PPG 8.1 APG 8.3 RPG 1.4 SPG",
+      "expect": { "templates": ["stats-double-ent"], "research": false },
+      "facts": { "subject": "Shai Gilgeous-Alexander", "h2h": { "headline": "SGA vs Luka", "a": { "name": "Shai Gilgeous-Alexander", "stats": [["32.1", "PPG"], ["6.2", "APG"], ["5.0", "RPG"], ["1.9", "SPG"]] }, "b": { "name": "Luka Doncic", "stats": [["28.4", "PPG"], ["8.1", "APG"], ["8.3", "RPG"], ["1.4", "SPG"]] } } }
+    },
+    {
+      "id": "h2h-wnba-clark-reese",
+      "family": "head-to-head",
+      "sport": "WNBA",
+      "tags": ["compare", "stats"],
+      "brief": "Clark vs Reese rookie year compared: Clark 19.2 PPG 8.4 APG 5.7 RPG 1.3 SPG; Reese 13.6 PPG 1.9 APG 13.1 RPG 1.3 SPG",
+      "expect": { "templates": ["stats-double-ent"], "research": false },
+      "facts": { "subject": "Caitlin Clark", "h2h": { "headline": "Clark vs Reese", "a": { "name": "Caitlin Clark", "stats": [["19.2", "PPG"], ["8.4", "APG"], ["5.7", "RPG"], ["1.3", "SPG"]] }, "b": { "name": "Angel Reese", "stats": [["13.6", "PPG"], ["1.9", "APG"], ["13.1", "RPG"], ["1.3", "SPG"]] } } }
+    },
+    {
+      "id": "h2h-mlb-judge-or-ohtani",
+      "family": "head-to-head",
+      "sport": "MLB",
+      "tags": ["compare", "stats", "question"],
+      "brief": "Judge or Ohtani? Judge 53 HR 114 RBI .331 AVG 1.144 OPS | Ohtani 55 HR 102 RBI .282 AVG 1.014 OPS",
+      "expect": { "templates": ["stats-double-ent"], "research": false },
+      "facts": { "subject": "Aaron Judge", "h2h": { "headline": "Judge or Ohtani?", "a": { "name": "Aaron Judge", "stats": [["53", "HR"], ["114", "RBI"], [".331", "AVG"], ["1.144", "OPS"]] }, "b": { "name": "Shohei Ohtani", "stats": [["55", "HR"], ["102", "RBI"], [".282", "AVG"], ["1.014", "OPS"]] } } }
+    },
+    {
+      "id": "h2h-research-jokic-embiid",
+      "family": "head-to-head",
+      "sport": "NBA",
+      "tags": ["compare", "research", "lowercase"],
+      "brief": "compare jokic and embiid this season",
+      "expect": { "templates": ["stats-double-ent"], "research": true },
+      "facts": { "keys": ["jokic", "embiid"], "subject": "Nikola Jokic", "h2h": { "headline": "Jokic vs Embiid", "a": { "name": "Nikola Jokic", "stats": [["29.6", "PPG"], ["12.7", "RPG"], ["10.2", "APG"], ["1.8", "SPG"]] }, "b": { "name": "Joel Embiid", "stats": [["23.8", "PPG"], ["8.2", "RPG"], ["4.5", "APG"], ["0.7", "SPG"]] } } }
+    },
+    {
+      "id": "h2h-soccer-messi-ronaldo",
+      "family": "head-to-head",
+      "sport": "Soccer",
+      "tags": ["compare", "stats"],
+      "brief": "Messi vs Ronaldo 2026: Messi 24 G 15 A 61 SOG 2700 MIN vs Ronaldo 31 G 4 A 88 SOG 2900 MIN",
+      "expect": { "templates": ["stats-double-ent"], "research": false },
+      "facts": { "subject": "Lionel Messi", "h2h": { "headline": "Messi vs Ronaldo", "a": { "name": "Lionel Messi", "stats": [["24", "G"], ["15", "A"], ["61", "SOG"], ["2700", "MIN"]] }, "b": { "name": "Cristiano Ronaldo", "stats": [["31", "G"], ["4", "A"], ["88", "SOG"], ["2900", "MIN"]] } } }
+    },
+    {
+      "id": "h2h-research-osu-indiana",
+      "family": "head-to-head",
+      "sport": "CFB",
+      "tags": ["compare", "research", "teams"],
+      "brief": "Ohio State vs Indiana by the numbers",
+      "expect": { "templates": ["stats-double-ent"], "research": true },
+      "facts": { "keys": ["ohio state", "indiana"], "subject": "Ohio State", "h2h": { "headline": "Ohio State vs Indiana", "a": { "name": "Ohio State", "stats": [["35.8", "PTS"], ["421", "YDS"], ["8", "INT"], ["31", "SACKS"]] }, "b": { "name": "Indiana", "stats": [["43.2", "PTS"], ["468", "YDS"], ["14", "INT"], ["35", "SACKS"]] } } }
+    },
+    {
+      "id": "record-indiana-12-0",
+      "family": "team-record",
+      "sport": "CFB",
+      "tags": ["record"],
+      "brief": "Indiana is 12-0 for the first time ever",
+      "expect": { "templates": ["team-record"], "research": false },
+      "facts": { "subject": "Indiana Hoosiers", "record": "12-0", "subline": "FIRST TIME EVER" }
+    },
+    {
+      "id": "record-eagles-beat-cowboys",
+      "family": "team-record",
+      "sport": "NFL",
+      "tags": ["record", "score"],
+      "brief": "Eagles beat Cowboys 34-6",
+      "expect": { "templates": ["team-record"], "research": false },
+      "facts": { "subject": "Philadelphia Eagles", "record": "34-6", "subline": "EAGLES ROLL" }
+    },
+    {
+      "id": "record-dodgers-game7",
+      "family": "team-record",
+      "sport": "MLB",
+      "tags": ["record", "score"],
+      "brief": "Dodgers win the World Series in 7, final 5-4 in game 7",
+      "expect": { "templates": ["team-record", "cover"], "research": false },
+      "facts": { "subject": "Los Angeles Dodgers", "record": "5-4", "subline": "WORLD SERIES CHAMPS" }
+    },
+    {
+      "id": "record-liberty-9-0",
+      "family": "team-record",
+      "sport": "WNBA",
+      "tags": ["record"],
+      "brief": "Liberty are 9-0 to start the season",
+      "expect": { "templates": ["team-record"], "research": false },
+      "facts": { "subject": "New York Liberty", "record": "9-0", "subline": "PERFECT START" }
+    },
+    {
+      "id": "record-arsenal-city-messy",
+      "family": "team-record",
+      "sport": "Soccer",
+      "tags": ["record", "score", "lowercase", "punctuation"],
+      "brief": "arsenal 3-1 city!!! what a game",
+      "expect": { "templates": ["team-record", "cover"], "research": false },
+      "facts": { "subject": "Arsenal", "record": "3-1", "subline": "WHAT A GAME" }
+    },
+    {
+      "id": "record-research-ohio-state-score",
+      "family": "team-record",
+      "sport": "CFB",
+      "tags": ["record", "research", "lowercase"],
+      "brief": "make a post for ohio state's final score today",
+      "expect": { "templates": ["team-record", "cover"], "research": true },
+      "facts": { "keys": ["ohio state", "buckeyes"], "subject": "Ohio State Buckeyes", "record": "38-14", "subline": "BUCKEYES WIN BIG" }
+    },
+    {
+      "id": "record-thunder-68-14",
+      "family": "team-record",
+      "sport": "NBA",
+      "tags": ["record"],
+      "brief": "Thunder 68-14 regular season record",
+      "expect": { "templates": ["team-record"], "research": false },
+      "facts": { "subject": "Oklahoma City Thunder", "record": "68-14", "subline": "REGULAR SEASON" }
+    },
+    {
+      "id": "timeline-brady-career",
+      "family": "timeline",
+      "sport": "NFL",
+      "tags": ["timeline", "years"],
+      "brief": "Tom Brady career timeline: 2000 drafted, 2002 first Super Bowl, 2008 MVP, 2021 seventh ring, 2023 retired",
+      "expect": { "templates": ["asap-template-1"], "generate": ["cover"], "research": false },
+      "facts": { "subject": "Tom Brady", "pills": ["Tom Brady", "Career Timeline"] }
+    },
+    {
+      "id": "timeline-tiger-years",
+      "family": "timeline",
+      "sport": "Golf",
+      "tags": ["timeline", "years"],
+      "brief": "Tiger Woods through the years: 1997 Masters, 2000 US Open, 2008 US Open, 2019 Masters",
+      "expect": { "templates": ["asap-template-1"], "generate": ["cover"], "research": false },
+      "facts": { "subject": "Tiger Woods", "pills": ["Tiger Woods", "Through The Years"] }
+    },
+    {
+      "id": "x-post-single-schefter",
+      "family": "x-posts",
+      "sport": "NFL",
+      "tags": ["link", "x"],
+      "brief": "make a post off this tweet https://x.com/AdamSchefter/status/1890000000000000001",
+      "expect": { "templates": ["twitter-quote"], "generate": ["cover"], "research": false },
+      "facts": { "subject": "Adam Schefter", "tweet": "Sources: the Chiefs are signing a veteran receiver.", "pills": ["Big Chiefs", "Signing"] }
+    },
+    {
+      "id": "x-posts-fans-react",
+      "family": "x-posts",
+      "sport": "NFL",
+      "tags": ["link", "x", "reactions"],
+      "brief": "fans react to the Cowboys loss https://x.com/fanone/status/1890000000000000002 https://x.com/fantwo/status/1890000000000000003",
+      "expect": { "templates": ["twitter-multi"], "generate": ["cover"], "research": false },
+      "facts": { "subject": "Dallas Cowboys", "tweet": "This team is cooked.", "pills": ["Cowboys Fans", "Are Done"] }
+    },
+    {
+      "id": "multi-brunson-stats-and-quote",
+      "family": "multi-intent",
+      "sport": "NBA",
+      "tags": ["multi-intent", "stats", "quote"],
+      "brief": "Jalen Brunson 44 PTS 9 AST 5 REB, after the game: \"This city deserves it\"",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent", "quote", "long-quote"], "research": false },
+      "facts": { "subject": "Jalen Brunson", "first": "Jalen", "last": "Brunson", "opponent": "", "stats": [{ "value": "44", "label": "PTS" }, { "value": "9", "label": "AST" }, { "value": "5", "label": "REB" }], "quote": "This city deserves it" }
+    },
+    {
+      "id": "multi-ranking-plus-cover",
+      "family": "multi-intent",
+      "sport": "NFL",
+      "tags": ["multi-intent", "research", "lowercase"],
+      "brief": "top 5 qbs list and also a cover for the mahomes injury news",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1", "cover"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["qb", "quarterback", "mahomes"],
+        "subject": "Patrick Mahomes",
+        "title": "Top 5 QBs",
+        "rows": [["Josh Allen", "Buffalo Bills"], ["Lamar Jackson", "Baltimore Ravens"], ["Joe Burrow", "Cincinnati Bengals"], ["Patrick Mahomes", "Kansas City Chiefs"], ["Jalen Hurts", "Philadelphia Eagles"]],
+        "pills": ["Mahomes Hurt", "Chiefs Hold Breath"]
+      }
+    },
+    {
+      "id": "multi-record-and-quote",
+      "family": "multi-intent",
+      "sport": "NFL",
+      "tags": ["multi-intent", "record", "quote"],
+      "brief": "Chiefs 31-28 over Bills, Mahomes: \"We just find ways\"",
+      "expect": { "templates": ["team-record", "quote", "long-quote"], "research": false },
+      "facts": { "subject": "Kansas City Chiefs", "record": "31-28", "subline": "CHIEFS OVER BILLS", "quote": "We just find ways" }
+    },
+    {
+      "id": "multi-two-posts-wnba-finals",
+      "family": "multi-intent",
+      "sport": "WNBA",
+      "tags": ["multi-intent", "research", "vague"],
+      "brief": "need 2 posts for the WNBA finals, one stats one quote",
+      "expect": { "templates": ["stats-single-ent", "player-stat-line", "quote", "long-quote"], "research": true },
+      "facts": { "keys": ["wnba", "finals"], "subject": "A'ja Wilson", "headline": "A'ja Wilson", "stats": [{ "value": "31", "label": "PTS" }, { "value": "12", "label": "REB" }, { "value": "4", "label": "BLK" }], "quote": "We came here to finish the job" }
+    },
+    {
+      "id": "multi-h2h-and-ranking",
+      "family": "multi-intent",
+      "sport": "MLB",
+      "tags": ["multi-intent", "research", "question"],
+      "brief": "Ohtani vs Judge, who's better, and rank top 5 sluggers",
+      "expect": { "templates": ["listicle-type-2", "listicle-type-1", "stats-double-ent"], "count": 5, "research": true },
+      "facts": {
+        "keys": ["sluggers", "ohtani", "judge"],
+        "subject": "Shohei Ohtani",
+        "title": "Top 5 Sluggers",
+        "rows": [["Cal Raleigh", "Seattle Mariners"], ["Kyle Schwarber", "Philadelphia Phillies"], ["Shohei Ohtani", "Los Angeles Dodgers"], ["Aaron Judge", "New York Yankees"], ["Eugenio Suarez", "Seattle Mariners"]]
+      }
+    },
+    {
+      "id": "vague-lakers-something",
+      "family": "vague",
+      "sport": "NBA",
+      "tags": ["vague", "research", "lowercase"],
+      "brief": "something on the lakers",
+      "expect": { "templates": ["*"], "research": true },
+      "facts": { "keys": ["lakers"], "subject": "Los Angeles Lakers", "pills": ["Lakers Win", "Five Straight"] }
+    },
+    {
+      "id": "vague-chiefs-game-post",
+      "family": "vague",
+      "sport": "NFL",
+      "tags": ["vague", "research", "lowercase"],
+      "brief": "make a post about the chiefs game",
+      "expect": { "templates": ["*"], "research": true },
+      "facts": { "keys": ["chiefs"], "subject": "Kansas City Chiefs", "pills": ["Chiefs Survive", "In Buffalo"] }
+    },
+    {
+      "id": "vague-nba-slate-tonight",
+      "family": "vague",
+      "sport": "NBA",
+      "tags": ["vague", "research", "lowercase"],
+      "brief": "need something for tonight's nba slate",
+      "expect": { "templates": ["*"], "research": true },
+      "facts": { "keys": ["nba", "slate"], "subject": "NBA", "pills": ["Big Night", "In The NBA"] }
+    },
+    {
+      "id": "vague-golf-weekend",
+      "family": "vague",
+      "sport": "Golf",
+      "tags": ["vague", "research", "lowercase"],
+      "brief": "golf post for this weekend pls",
+      "expect": { "templates": ["*"], "research": true },
+      "facts": { "keys": ["golf"], "subject": "Scottie Scheffler", "pills": ["Scheffler Leads", "Heading Into Sunday"] }
+    },
+    {
+      "id": "vague-f1-race-recap",
+      "family": "vague",
+      "sport": "F1",
+      "tags": ["vague", "research", "lowercase"],
+      "brief": "f1 race recap post",
+      "expect": { "templates": ["*"], "research": true },
+      "facts": { "keys": ["f1", "race"], "subject": "Lando Norris", "pills": ["Norris Wins", "In Vegas"] }
+    },
+    {
+      "id": "vague-cfb-random-stats",
+      "family": "vague",
+      "sport": "CFB",
+      "tags": ["vague", "research", "lowercase", "no-subject"],
+      "brief": "make a stats post on a random cfb player",
+      "expect": { "templates": ["player-stat-line", "stats-single-ent"], "research": true, "note": "an instruction with no subject: research must find one, or say it needs a name" },
+      "facts": { "keys": ["cfb", "college football"], "subject": "Fernando Mendoza", "headline": "Fernando Mendoza", "stats": [{ "value": "2,980", "label": "YDS" }, { "value": "33", "label": "TD" }, { "value": "5", "label": "INT" }] }
+    }
+  ]
+}
