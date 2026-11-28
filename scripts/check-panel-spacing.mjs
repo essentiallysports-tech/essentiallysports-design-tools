@@ -16,8 +16,11 @@
 //   header      section headers that do not share one style (fill, radius,
 //               padding, height, type), open, closed or hovered
 //   spacing     a field label that is not one --panel-label-gap above its control
+//   swatch      a colour swatch as light / dark as the panel without a 3:1 ring
 //   wrap        a segmented option ("Two players + background") on 3+ lines
 //   overlap     a toast ("Restored your work") over the panel or an open sheet
+//   brief       the brief panel, open (first template per editor): inside the
+//               viewport, off the canvas column on desktop, nothing cut sideways
 // Run:   node scripts/check-panel-spacing.mjs     (skips if Chrome isn't installed)
 // Narrow: PANEL_ONLY=1024:dark:youtube[:template]
 // Screenshots: PANEL_SHOTS=/abs/dir  (one panel shot per section per state; use with PANEL_ONLY)
@@ -113,6 +116,28 @@ const AUDIT = String.raw`(() => {
   const IGNORE = '[data-qa-ignore], [aria-hidden=true], .sr-only, .visually-hidden, .es-toast, .fu-tour-toast, .fu-offer, .select-dropdown-menu, [role=listbox], [role=menu]';
   const clipMargin = s => parseFloat(s.overflowClipMargin) || 0;
 
+  // The brief panel (frameup-brief.js) open: inside the viewport, off the
+  // canvas column on desktop, nothing in it cut sideways, no sideways scroll.
+  window.__briefAudit = function briefAudit() {
+    const issues = []; const add = (c, m) => issues.push(c + ': ' + m);
+    const vw = document.documentElement.clientWidth, vh = innerHeight;
+    const dock = document.querySelector('.fu-brief-dock');
+    if (!dock || dock.hidden || getComputedStyle(dock).display === 'none') return { issues: ['setup: the brief panel did not open'] };
+    const d = dock.getBoundingClientRect();
+    if (d.left < -1 || d.right > vw + 1 || d.top < -1 || d.bottom > vh + 1) add('clipped', 'brief panel ' + Math.round(d.left) + '..' + Math.round(d.right) + ' x ' + Math.round(d.top) + '..' + Math.round(d.bottom) + ' outside the ' + vw + 'x' + vh + ' viewport');
+    const canvas = document.querySelector('.app[data-workspace] > .canvas-panel');
+    if (vw > 900 && canvas) { const c = canvas.getBoundingClientRect(); if (d.left < c.right - 1 && d.right > c.left + 1) add('overlap', 'brief panel covers the canvas column (' + Math.round(d.left) + ' < ' + Math.round(c.right) + ')'); }
+    if (document.scrollingElement.scrollWidth > vw + 1) add('overflow-x', 'page is ' + document.scrollingElement.scrollWidth + 'px wide with the brief panel open');
+    for (const e of [dock, ...dock.querySelectorAll('*')]) {
+      if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue;
+      const s = getComputedStyle(e);
+      if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) add('overflow-x', 'brief panel: ' + name(e) + ' scrolls sideways');
+      if (!e.matches('button, input, textarea, select, label, img') && !directText(e)) continue;
+      const r = e.getBoundingClientRect(); if (r.width < 1) continue;
+      if (r.left < d.left - 1 || r.right > d.right + 1) add('clipped', 'brief panel: ' + name(e) + ' outside the panel (' + Math.round(r.left) + '..' + Math.round(r.right) + ')');
+    }
+    return { issues: [...new Set(issues)] };
+  };
   window.__panelAudit = function audit(opts = {}) {
     // Walk only rendered subtrees (display:none, [hidden] and closed <details>
     // bodies are skipped whole: the logo library alone holds thousands of nodes),
@@ -160,6 +185,19 @@ const AUDIT = String.raw`(() => {
       if (ap && shown(ap) && br.right > ap.getBoundingClientRect().left + 1) add('overlap', 'top bar runs under the panel');
     }
     if (!panel) return { issues: [...new Set(issues)], geo: [], headerStyles: [] };
+    // swatch: a colour swatch that matches the panel needs a ring at 3:1 (white on white, navy on dark).
+    { const rgb = c => { const m = String(c).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+      const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const over = (t, u) => [t[0] * t[3] + u[0] * (1 - t[3]), t[1] * t[3] + u[1] * (1 - t[3]), t[2] * t[3] + u[2] * (1 - t[3]), 1];
+      const bgOf = e => { for (let a = e; a; a = a.parentElement) { const c = rgb(getComputedStyle(a).backgroundColor); if (c && c[3] > 0.9) return c; } return [255, 255, 255, 1]; };
+      for (const sw of deepAll(panel).filter(k => k.matches('.palette-row .swatch, .stats-double-palette-row .swatch') && shown(k))) {
+        const inner = sw.querySelector('.swatch-inner') || sw; const fill = rgb(getComputedStyle(inner).backgroundColor); if (!fill || fill[3] < 0.5) continue;
+        const bg = bgOf(sw.parentElement); if (ratio(fill, bg) >= 1.5) continue;
+        const sh = getComputedStyle(sw, '::after').boxShadow + ' ' + getComputedStyle(sw).boxShadow;
+        const rings = [...sh.matchAll(/rgba?\([^)]+\)/g)].map(m => rgb(m[0])).map(c => ratio(over(c, fill), bg));
+        if (!rings.length || Math.max(...rings) < 3) add('swatch', name(sw) + ' (' + getComputedStyle(inner).backgroundColor + ') has no visible ring on the panel (best ' + (rings.length ? Math.max(...rings).toFixed(2) : 0) + ':1)');
+      } }
     // wrap: a segmented option's label takes more than two lines.
     for (const o of deepAll(panel).filter(k => k.matches('.select-chips .select-chip, .stat-template-count .post-type-option, .ticker-direction-options > button, .image-asset-tabs > button') && shown(k))) {
       const rg = document.createRange(); rg.selectNodeContents(o);
@@ -331,6 +369,20 @@ const DRIVER = String.raw`(() => {
       return base && now !== base ? ['header: hovering "' + hovered.textContent.trim().slice(0, 24) + '" paints the header differently (' + now + ' vs ' + base + ')'] : [];
     },
     restPaint() { const t = triggers()[0]; if (t) { const s = getComputedStyle(t); window.__panelRestPaint = [s.backgroundColor, s.boxShadow, s.borderTopColor + ' ' + s.borderTopWidth].join(' | '); } return true; },
+    async brief(keep) {
+      const open = [...document.querySelectorAll('[data-brief="open"]')].find(vis);
+      if (!open) return { issues: [] }; // no brief strip on this template
+      open.click(); await idle(); await sleep(350);
+      const r = window.__briefAudit();
+      if (keep) return r;
+      return this.briefClose().then(() => r);
+    },
+    async briefClose() {
+      const close = [...document.querySelectorAll('.fu-brief-dock [data-brief="close"]')].find(vis);
+      if (close) close.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(250);
+      return true;
+    },
     toast(on) {
       document.querySelectorAll('.es-toast[data-panel-qa]').forEach(n => n.remove());
       if (!on) return true;
@@ -433,7 +485,7 @@ async function shots(tab, tag, sections = true) {
 
 const failures = []; let states = 0;
 // One state: the page as left by the previous state, this template selected.
-async function runState(tab, width, theme, ws, v) {
+async function runState(tab, width, theme, ws, v, first) {
   const out = []; let n = 0; const where = `${width}/${theme}/${ws}/${v}`;
   await tab.evaluate(`window.__panelDrive.select(${JSON.stringify(ws)}, ${JSON.stringify(v)})`);
   if (width > 900) {
@@ -454,6 +506,13 @@ async function runState(tab, width, theme, ws, v) {
       await tab.evaluate(`window.__panelDrive.closeSheet(${JSON.stringify(key)})`);
     }
   }
+  if (first) {
+    // The brief panel open (desktop: over the settings column; <= 900: a bottom sheet).
+    const b = await tab.evaluate('window.__panelDrive.brief(true)'); n++;
+    for (const m of b.issues) out.push(`${where}/brief: ${m}`);
+    if (SHOTS) await shots(tab, `${width}-${theme}-${ws}-${v}-brief`, false);
+    await tab.evaluate('window.__panelDrive.briefClose()');
+  }
   return { out, n };
 }
 
@@ -471,7 +530,7 @@ async function runCombo(width, theme) {
         // Headless Chrome can stall a tab under heavy machine load (timers and
         // frames stop): a stuck state gets a fresh tab and one more try.
         for (let attempt = 1; attempt <= 2; attempt++) {
-          try { const r = await runState(tab, width, theme, ws, v); states += r.n; failures.push(...r.out); break; }
+          try { const r = await runState(tab, width, theme, ws, v, v === values[0]); states += r.n; failures.push(...r.out); break; }
           catch (err) {
             await closeTab(tab); tab = await openTab(); await bootTab(tab, width, theme, ws);
             if (attempt === 2) failures.push(`${where}: driver error ${err.message.slice(0, 200)}`);

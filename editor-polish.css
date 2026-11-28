@@ -1118,3 +1118,20 @@ html[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pan
     bottom: auto !important;
   }
 }
+
+/* Colour swatches ("Pill & text", Two-Person colours): the fill sits on
+   .swatch-inner, which painted over the button's hairline, so the white
+   swatch vanished on the white panel (and navy on the dark one). The ring is
+   an overlay above the fill: light panel #8A919E on light swatches (3.3:1 on
+   white), a faint line on the rest; dark panel a 45% white line on every swatch (3.4:1 around black). */
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.palette-row, .stats-double-palette-row) .swatch { position: relative; }
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.palette-row, .stats-double-palette-row) .swatch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px; /* the fill's corners */
+  box-shadow: inset 0 0 0 1px rgb(14 16 20 / .16);
+  pointer-events: none;
+}
+html[data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.palette-row, .stats-double-palette-row) .swatch.is-light::after { box-shadow: inset 0 0 0 1px var(--fi-field-line, #8A919E); }
+html[data-theme="dark"][data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.palette-row, .stats-double-palette-row) .swatch::after { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .45); }
