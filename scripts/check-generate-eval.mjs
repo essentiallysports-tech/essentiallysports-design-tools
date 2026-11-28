@@ -63,4 +63,6 @@ if (gateFailed) {
   console.log('\ncheck-generate-eval: BLOCKING mode and the gate failed (see above).');
   process.exit(1);
 }
-console.log(`\ncheck-generate-eval: report only (non-blocking). Blocking: EVAL_GENERATE_BLOCKING=1 and/or EVAL_GENERATE_MIN_PASS=0.8.`);
+console.log(blocking || process.env.EVAL_GENERATE_MIN_PASS
+  ? '\ncheck-generate-eval: BLOCKING mode, gate passed.'
+  : '\ncheck-generate-eval: report only (non-blocking). Blocking: EVAL_GENERATE_BLOCKING=1 and/or EVAL_GENERATE_MIN_PASS=0.8.');
