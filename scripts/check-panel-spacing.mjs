@@ -1,6 +1,6 @@
 // Editor right-panel geometry guard: Social Media, YouTube and Newsletter,
 // every template, light and dark, at 1440 / 1280 / 1024 / 768 / 390, in real
-// headless Chrome (CDP, no npm deps). Each state fills sample text (so the
+// headless Chrome (CDP, no npm deps); 1000 / 960 / 920 guard the narrow-laptop range (901-1023). Each state fills sample text (so the
 // "Text placement" sliders exist) and pushes every slider to its minimum (the
 // widest readout, e.g. "-500"), then opens every section (desktop: every
 // accordion; tablet / phone: every bottom-nav sheet, with its accordions open).
@@ -37,7 +37,7 @@ const CHROME = [
 if (!CHROME) { console.log('panel spacing: skipped (no Chrome found; set CHROME_PATH)'); process.exit(0); }
 if (typeof WebSocket !== 'function') { console.log('panel spacing: skipped (needs Node with WebSocket)'); process.exit(0); }
 
-const WIDTHS = (process.env.PANEL_WIDTHS || '1440,1280,1024,768,390').split(',').map(Number);
+const WIDTHS = (process.env.PANEL_WIDTHS || '1440,1280,1024,1000,960,920,768,390').split(',').map(Number);
 const THEMES = ['light', 'dark'];
 const WORKSPACES = ['instagram', 'youtube', 'newsletter'];
 const ONLY = (process.env.PANEL_ONLY || '').split(':').map(s => s.trim());
@@ -146,6 +146,18 @@ const AUDIT = String.raw`(() => {
       const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left), iy = Math.min(a.bottom, Math.min(b.bottom, vh)) - Math.max(a.top, Math.max(b.top, 0));
       if (ix > 1 && iy > 1) add('overlap', 'toast "' + t.textContent.trim().slice(0, 28) + '" covers the panel (' + Math.round(ix) + 'x' + Math.round(iy) + 'px)');
       if (a.right > vw + 1 || a.left < -1) add('clipped', 'toast runs off the viewport');
+    }
+    // The editor top bar (undo / redo / template chip / safe zones): nothing
+    // past its ends or under the panel, and the template name readable.
+    const bar = document.querySelector('.es-topbar');
+    if (bar && shown(bar) && vw > 900) {
+      const br = bar.getBoundingClientRect();
+      for (const k of bar.querySelectorAll('button')) { if (!shown(k)) continue; const q = k.getBoundingClientRect(); if (q.left < br.left - 1 || q.right > br.right + 1) add('clipped', 'top bar: ' + name(k) + ' outside the bar (' + Math.round(q.left) + '..' + Math.round(q.right) + ' vs ' + Math.round(br.left) + '..' + Math.round(br.right) + ')'); }
+      const lab = bar.querySelector('.fu-format-chip__label');
+      // A long name may end in an ellipsis (full name in the tooltip), but never a bare cut or a stub.
+      if (lab && shown(lab) && lab.scrollWidth > lab.clientWidth + 1 && (!ellipsis(lab) || lab.clientWidth < 44)) add('clipped', 'top bar: template name "' + lab.textContent.trim() + '" cut to ' + lab.clientWidth + 'px' + (ellipsis(lab) ? '' : ' without an ellipsis'));
+      const ap = document.querySelector('.app[data-workspace] > .panel');
+      if (ap && shown(ap) && br.right > ap.getBoundingClientRect().left + 1) add('overlap', 'top bar runs under the panel');
     }
     if (!panel) return { issues: [...new Set(issues)], geo: [], headerStyles: [] };
     // wrap: a segmented option's label takes more than two lines.
