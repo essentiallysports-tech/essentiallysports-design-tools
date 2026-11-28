@@ -143,14 +143,19 @@
     return { canvas, ctx };
   }
 
-  function renderBase() {
+  // swipe: false draws the design without its swipe button (story, X and
+  // YouTube sizes never carry one).
+  function renderBase({ swipe = true } = {}) {
     const ws = WORKSPACES.instagram;
     const { canvas, ctx } = blankCanvas(ws.width, ws.height);
     const savedBounds = state.lastTextBounds;
+    const savedSwipe = state.swipeButton;
     try {
+      if (!swipe) state.swipeButton = 'none';
       drawCanvas(ctx, ws.width, ws.height, 1);
     } finally {
       state.lastTextBounds = savedBounds;
+      state.swipeButton = savedSwipe;
     }
     return canvas;
   }
@@ -237,14 +242,19 @@
 
   function buildPack() {
     const postType = state.postType || 'cover';
+    // Carousel swipe defaults first, so the pack matches Export.
+    if (typeof g.applyCarouselSwipeDefaults === 'function') g.applyCarouselSwipeDefaults();
     const base = renderBase();
+    const hasSwipe = !!state.swipeButton && state.swipeButton !== 'none';
+    let plain = null;
+    const baseFor = target => (target.swipe === false && hasSwipe ? (plain = plain || renderBase({ swipe: false })) : base);
     const src = { w: base.width, h: base.height };
     const items = TARGETS.map(target => {
       const method = chooseMethod({ postType, src, dst: target });
       const canvas = method === 'original' ? base
         : method === 'relayout' ? renderRelayout(target)
-          : method === 'crop' ? renderCrop(base, target)
-            : renderFit(base, target);
+          : method === 'crop' ? renderCrop(baseFor(target), target)
+            : renderFit(baseFor(target), target);
       return { target, method, canvas };
     });
     // Put the editor's hit-testing bounds back exactly as the preview has them.
