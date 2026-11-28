@@ -37,7 +37,7 @@ assert.match(
 );
 assert.match(
   source,
-  /const firstLineMetrics = ctx\.measureText\(title\.lines\[0\] \|\| 'A'\);[\s\S]*?const firstLineAscent = firstLineMetrics\.actualBoundingBoxAscent \|\| title\.capAscent;[\s\S]*?const titleBaselineY = titleBox\.y \+ firstLineAscent;[\s\S]*?drawEsLogoMark\(ctx, logoX, sx\(LISTICLE_CANVAS_LAYOUT\.titleTop\), logoWidth, logoHeight\)/,
+  /const firstLineMetrics = ctx\.measureText\(title\.lines\[0\] \|\| 'A'\);[\s\S]*?const firstLineAscent = firstLineMetrics\.actualBoundingBoxAscent \|\| title\.capAscent;[\s\S]*?const titleBaselineY = titleBox\.y \+ firstLineAscent;[\s\S]*?drawEsLogoMark\(ctx, logoX, sx\(LISTICLE_CANVAS_LAYOUT\.titleTop\), logoWidth, logoHeight[,)]/,
   'the shared listicle heading must align the title glyph top and ES logo to the same ruler',
 );
 assert.match(

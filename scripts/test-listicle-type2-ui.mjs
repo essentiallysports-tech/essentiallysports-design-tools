@@ -31,7 +31,8 @@ assert.match(source, /function drawListicleType2Rank[\s\S]*?const pillWidth = Ma
 assert.match(renderer, /const textX = sx\(315\);/, 'team copy must keep a deliberate gap after the logo frame');
 assert.match(renderer, /drawListicleHeading\(ctx, W, scale, data\.title\)/, 'Type 2 must use the shared aligned heading renderer');
 assert.match(renderer, /ctx\.moveTo\(left, sx\(LISTICLE_CANVAS_LAYOUT\.dividerY\)\)/, 'Type 2 must keep one header divider at the shared ruler position');
-assert.doesNotMatch(renderer, /drawSwipeButton/, 'Type 2 reference must not add a swipe badge');
+assert.match(renderer, /drawSwipeButton\(ctx, W, H, scale\)/, 'Type 2 draws the shared swipe button (on only when the slide has it)');
+assert.match(renderer, /isSwipeButtonOn\(\) \? H - getSwipeClearTop\(H, scale\) : sx\(27\)/, 'Type 2 rows end above the swipe button only while it is on');
 
 assert.match(
   source,

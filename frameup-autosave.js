@@ -402,6 +402,8 @@
   function assignState(target, saved) {
     if (!target || !saved || typeof saved !== 'object') return;
     Object.assign(target, saved);
+    // Saves from before carousel swipe defaults keep their swipe button as saved.
+    if (typeof normalizeRestoredSwipe === 'function') normalizeRestoredSwipe(target, saved);
     target.isDraggingText = false;
     target.lastTextBounds = null;
     target.textHitRects = [];
