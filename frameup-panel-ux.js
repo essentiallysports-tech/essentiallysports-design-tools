@@ -1,30 +1,31 @@
-/* FrameUp editor: right-panel layout prototypes (PANEL-UX lane, 2026-11-29).
+/* FrameUp editor: the guided right panel ("Steps", PANEL-UX lane).
  *
- * Off by default. Loaded only when the page URL carries ?panel=tabs|focus|steps
- * (the tiny loader in index.html), so the live panel is untouched without it.
+ * Desktop and narrow laptops (>= 901px), Social Media / YouTube / Newsletter:
+ *   1 Template -> 2 Text -> 3 Photo -> 4 Style, one step at a time, a stepper
+ *   with done / current / skipped / error states and a short summary per step,
+ *   a calm sticky footer (Back, "Next: Photo"), and a last step that ends at
+ *   Export (Copy HTML for HTML widgets). Picking a layer jumps to its step.
+ * Phones and tablets keep the bottom-nav sheets (already grouped).
  *
- *   tabs   Content · Photo · Style tabs under the template picker (Figma /
- *          Webflow style). Every section of the chosen tab is open.
- *   focus  Essentials first: template + the text fields stay on the panel, the
- *          rest is a short menu of rows (Photo, Brand & colors, ...). A row
- *          opens that one group full-height with a Back button (iOS settings /
- *          Linear style). Picking a layer opens its group.
- *   steps  A guided 1-2-3-4 flow: Template -> Text -> Photo -> Style, one step
- *          at a time, Back / Next at the bottom, every step clickable.
+ * Mode: Steps is the default. `?panel=classic` (remembered in localStorage
+ * `frameup.panel`) brings back the one long panel; `?panel=steps` returns.
+ * The inline loader in index.html's <head> resolves the mode before first
+ * paint and sets html[data-panel-ux="steps"]; in classic this file does
+ * nothing at all.
  *
  * Adapter only: no control is copied or rebuilt. The existing blocks (template
  * picker, accordion sections, Photo tools, ES Image Pool) stay where they are;
- * this file marks the ones outside the current view with [data-pux-off]
- * (hidden by frameup-panel-ux.css) and opens accordions with their own
- * buttons. Desktop and narrow laptops (>= 901px) only: phones and tablets keep
- * the bottom-nav sheets, which already group the panel (Content / Media /
- * Format / Brand / More).
+ * blocks outside the current step get [data-pux-off] (hidden by
+ * frameup-panel-ux.css) and sections are opened with their own buttons.
  */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof window !== 'undefined' && window.document && window.top === window) {
     window.FrameUpPanelUX = api;
+    // Same task as the editor shell builds the panel (its DOMContentLoaded
+    // listener is registered before this deferred file runs), so the steps
+    // are in place before first paint.
     const start = () => { try { api.install(window); } catch (error) { setTimeout(() => { throw error; }, 0); } };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else setTimeout(start, 0);
@@ -32,61 +33,64 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, () => {
   'use strict';
 
-  const OPTIONS = ['tabs', 'focus', 'steps'];
+  const MODE_KEY = 'frameup.panel';
+  const MODES = ['steps', 'classic'];
 
-  // ?panel=tabs -> 'tabs'; anything else (or none) -> '' (feature off).
-  function parseFlag(search) {
+  // URL flag wins (and is remembered); otherwise the remembered choice; else Steps.
+  function resolveMode(search, stored) {
     const m = /[?&]panel=([a-z]+)/i.exec(String(search || ''));
-    const v = m ? m[1].toLowerCase() : '';
-    return OPTIONS.includes(v) ? v : '';
+    const flag = m ? m[1].toLowerCase() : '';
+    if (MODES.includes(flag)) return { mode: flag, store: flag };
+    return { mode: stored === 'classic' ? 'classic' : 'steps', store: null };
   }
 
-  // Which group a block belongs to. Accordion sections carry data-studio-tab
-  // (index.html STUDIO_SECTION_TABS): content | style | image.
+  // Which step a panel block belongs to. Accordion sections carry
+  // data-studio-tab (index.html STUDIO_SECTION_TABS): content | style | image.
   function groupOf(block) {
     if (block === 'template') return 'template';
-    if (block === 'photo' || block === 'pool') return 'photo';
+    if (block === 'photo' || block === 'pool' || block === 'section:images') return 'photo';
     if (block === 'section:layout' || block === 'section:brand') return 'style';
-    if (block === 'section:images') return 'photo';
-    return 'content';
+    return 'text';
   }
 
-  const PHOTO_LABEL = ws => (ws === 'youtube' ? 'Photos' : 'Photo');
-
-  // The views of one option, given the blocks this template shows.
-  // Each view: { id, label, blocks: [...] }. `blocks` keeps panel order.
-  function viewsFor(option, blocks, ws = '') {
+  function stepsFor(blocks, ws = '') {
     const by = g => blocks.filter(b => groupOf(b) === g);
-    if (option === 'tabs') {
-      return [
-        { id: 'content', label: 'Content', icon: 'content', blocks: by('content') },
-        { id: 'photo', label: PHOTO_LABEL(ws), icon: 'image', blocks: by('photo') },
-        { id: 'style', label: 'Style', icon: 'brand', blocks: by('style') },
-      ].filter(v => v.blocks.length);
-    }
-    if (option === 'steps') {
-      return [
-        { id: 'template', label: 'Template', intro: 'Pick the template. You can switch any time.', blocks: by('template') },
-        { id: 'text', label: 'Text', intro: 'Write what the design says.', blocks: by('content') },
-        { id: 'photo', label: PHOTO_LABEL(ws), intro: 'Add a photo: upload one or pick from the ES Image Pool.', blocks: by('photo') },
-        { id: 'style', label: 'Style', intro: 'Optional: logo, colours and where the text sits.', blocks: by('style') },
-      ].filter(v => v.blocks.length);
-    }
-    if (option === 'focus') {
-      const rows = [
-        { id: 'photo', label: PHOTO_LABEL(ws), icon: 'image', hint: 'Upload, crop and place the photo', blocks: blocks.filter(b => b === 'photo') },
-        { id: 'images', label: 'Photo layers', icon: 'players', hint: 'Player cut-outs on the design', blocks: blocks.filter(b => b === 'section:images') },
-        { id: 'layout', label: 'Text placement', icon: 'layout', hint: 'Move and size the text', blocks: blocks.filter(b => b === 'section:layout') },
-        { id: 'brand', label: 'Brand & colors', icon: 'brand', hint: 'Logo, team and text colours', blocks: blocks.filter(b => b === 'section:brand') },
-        { id: 'pool', label: 'ES Image Pool', icon: 'search', hint: 'Find an approved ES photo', blocks: blocks.filter(b => b === 'pool') },
-      ].filter(v => v.blocks.length);
-      const home = { id: 'home', label: 'All settings', blocks: [...by('template'), ...by('content')] };
-      return [home, ...rows];
-    }
-    return [];
+    const many = ws === 'youtube';
+    return [
+      { id: 'template', label: 'Template', title: 'Choose a template', intro: 'Pick what you are making. You can switch at any time.', blocks: by('template') },
+      { id: 'text', label: 'Text', title: 'Write the text', intro: 'Type what the design says. The preview updates as you type.', blocks: by('text') },
+      { id: 'photo', label: many ? 'Photos' : 'Photo', title: many ? 'Add photos' : 'Add a photo', intro: 'Upload your own or pick an approved photo from the ES Image Pool.', blocks: by('photo') },
+      { id: 'style', label: 'Style', title: 'Final touches', intro: 'Optional: logo, colours and where the text sits. Then export.', blocks: by('style') },
+    ].filter(s => s.blocks.length);
   }
 
-  // Roving focus for a row of tabs / steps.
+  // Facts (read from the page) -> { complete, summary, error }.
+  function summaryFor(id, f = {}) {
+    if (f.error) return { complete: false, error: true, summary: 'Check this step' };
+    if (id === 'template') return { complete: Boolean(f.visited), summary: f.name || 'Template' };
+    if (id === 'text') {
+      if (!f.total) return { complete: true, summary: 'Nothing to type' };
+      if (f.lines) return { complete: true, summary: f.lines === 1 ? '1 line' : `${f.lines} lines` };
+      if (!f.filled) return { complete: false, summary: 'Not started' };
+      return { complete: true, summary: f.filled >= f.total ? 'All filled' : `${f.filled} of ${f.total} filled` };
+    }
+    if (id === 'photo') {
+      if (!f.count) return { complete: false, summary: 'No photo yet' };
+      return { complete: true, summary: f.count === 1 ? 'Photo added' : `${f.count} photos added` };
+    }
+    if (id === 'style') return { complete: Boolean(f.visited), summary: f.team || (f.visited ? 'Checked' : 'Optional') };
+    return { complete: false, summary: '' };
+  }
+
+  function stepState(index, current, { complete = false, error = false } = {}) {
+    if (error) return 'error';
+    if (index === current) return 'current';
+    if (complete && index < current) return 'done';
+    if (complete && index > current && index !== 0) return 'done';
+    if (index < current) return 'skipped';
+    return 'upcoming';
+  }
+
   function nextIndex(index, key, count) {
     if (index < 0 || count < 1) return -1;
     if (key === 'ArrowRight' || key === 'ArrowDown') return (index + 1) % count;
@@ -96,33 +100,75 @@
     return -1;
   }
 
-  // Which view holds a block (selection jumps there). '' when none.
-  function viewForBlock(views, block) {
-    const v = views.find(view => view.id !== 'home' && view.blocks.includes(block))
-      || views.find(view => view.blocks.includes(block));
-    return v ? v.id : '';
+  function stepForBlock(steps, block) {
+    const s = steps.find(step => step.blocks.includes(block));
+    return s ? s.id : '';
   }
 
-  const pure = { OPTIONS, parseFlag, groupOf, viewsFor, nextIndex, viewForBlock };
+  // Template quick picks: the current template's group (Social keeps the
+  // Browse dialog's groups; Newsletter uses the dropdown's optgroups).
+  const SOCIAL_GROUPS = [
+    ['Covers and quotes', ['cover', 'quote', 'long-quote', 'double-entity-quote']],
+    ['Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record']],
+    ['Lists and timelines', ['listicle-type-1', 'listicle-type-2', 'asap-template-1']],
+    ['Tweets', ['twitter-quote', 'twitter-multi']],
+  ];
+  function quickPicks(ws, current, options, max = 6) {
+    // options: [{ value, label, group }]
+    let label = '';
+    let values = [];
+    if (ws === 'instagram') {
+      const g = SOCIAL_GROUPS.find(([, vals]) => vals.includes(current));
+      if (g) { label = g[0]; values = g[1]; }
+    } else {
+      const cur = options.find(o => o.value === current);
+      if (cur) { label = cur.group || ''; values = options.filter(o => o.group === cur.group).map(o => o.value); }
+    }
+    const picks = values.map(v => options.find(o => o.value === v)).filter(Boolean);
+    if (picks.length < 2) return { label: '', picks: [] };
+    // Keep the current one visible when the group is longer than `max`.
+    let list = picks.slice(0, max);
+    if (!list.some(p => p.value === current)) list = [...picks.slice(0, max - 1), picks.find(p => p.value === current)];
+    return { label, picks: list, more: picks.length > list.length };
+  }
 
+  const pure = { MODE_KEY, resolveMode, groupOf, stepsFor, summaryFor, stepState, nextIndex, stepForBlock, quickPicks, SOCIAL_GROUPS };
+
+  const SVG = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICON = {
-    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
-    chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
-    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    check: SVG('<path d="M20 6 9 17l-5-5"/>', 2.6),
+    alert: SVG('<path d="M12 8v5"/><path d="M12 16.5h.01"/>', 2.6),
+    back: SVG('<path d="m15 18-6-6 6-6"/>'),
+    next: SVG('<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>'),
+    export: SVG('<path d="M12 15V3"/><path d="m7 10 5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'),
+    copy: SVG('<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'),
+    text: SVG('<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>', 1.8),
+    photo: SVG('<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>', 1.8),
+    style: SVG('<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2a10 10 0 0 0 0 20c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2A5.56 5.56 0 0 0 22 10.83C22 6 17.46 2 12 2z"/>', 1.8),
+    template: SVG('<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>', 1.8),
   };
+  const THUMB = (ws, v) => `assets/template-thumbs/${ws}-${v}.webp?v=20261111-2`;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   function install(win) {
     const doc = win.document;
-    const option = parseFlag(win.location.search);
-    if (!option || win.__frameupPanelUX) return;
+    if (win.__frameupPanelUX) return;
+    let stored = null;
+    try { stored = win.localStorage.getItem(MODE_KEY); } catch (e) { /* storage off */ }
+    const { mode, store } = resolveMode(win.location.search, stored);
+    if (store) { try { win.localStorage.setItem(MODE_KEY, store); } catch (e) { /* storage off */ } }
+    if (mode !== 'steps') { doc.documentElement.removeAttribute('data-panel-ux'); return; }
     win.__frameupPanelUX = true;
-    doc.documentElement.dataset.panelUx = option;
+    doc.documentElement.dataset.panelUx = 'steps';
 
     const mq = win.matchMedia ? win.matchMedia('(min-width: 901px)') : { matches: true, addEventListener() {} };
     const panel = () => doc.querySelector('.app[data-workspace] > .panel');
     const dock = () => doc.querySelector('[data-studio-control-dock]');
     const workspace = () => doc.querySelector('.app[data-workspace]')?.dataset.workspace || doc.body.dataset.currentPage || '';
     const reduceMotion = () => Boolean(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const vis = el => Boolean(el) && !el.hidden && el.getClientRects().length > 0;
+    const PICKERS = { instagram: 'instagram-post-type-select', youtube: 'youtube-variation-select', newsletter: 'newsletter-asset-select' };
+    const picker = () => doc.getElementById(PICKERS[workspace()] || '');
 
     const nodeFor = block => {
       const p = panel(); if (!p) return null;
@@ -134,22 +180,17 @@
     };
     const ALL_BLOCKS = () => {
       const p = panel(); if (!p) return [];
-      return ['template',
-        ...[...p.querySelectorAll('[data-studio-accordion-section]')].map(s => 'section:' + s.dataset.studioAccordionSection),
-        'photo', 'pool'];
+      return ['template', ...[...p.querySelectorAll('[data-studio-accordion-section]')].map(s => 'section:' + s.dataset.studioAccordionSection), 'photo', 'pool'];
     };
-    const css = el => win.getComputedStyle(el);
-    // Shown by the template (measured with our own marks cleared).
     const available = block => {
       const el = nodeFor(block);
-      if (!el || el.hidden) return false;
-      if (css(el).display === 'none') return false;
+      if (!el || el.hidden || win.getComputedStyle(el).display === 'none') return false;
       if (block === 'photo' && el.classList.contains('fi-section-empty')) return false;
       return true;
     };
 
-    // Open an accordion section with its own button, without changing what the
-    // default panel remembers (frameup.studioSections.v2) for later visits.
+    // Open a section with its own button without changing what the classic
+    // panel remembers for later visits.
     const SECTIONS_KEY = 'frameup.studioSections.v2';
     function openQuiet(section) {
       if (!section || section.classList.contains('is-open')) return;
@@ -159,201 +200,305 @@
       try { if (saved === null) win.localStorage.removeItem(SECTIONS_KEY); else win.localStorage.setItem(SECTIONS_KEY, saved); } catch (e) { /* storage off */ }
     }
 
-    const state = { view: '', views: [], ui: null, applying: false, lastSig: '' };
+    const state = { step: '', steps: [], visited: new Set(), ui: null, applying: false, lastSig: '', ws: '' };
+
+    // ── Facts for the summaries ──────────────────────────────────────────
+    // Shown by the template (ignores our own [data-pux-off] on the step's blocks).
+    function shownWithin(el, stops) {
+      for (let a = el; a && !stops.includes(a); a = a.parentElement) {
+        if (a.hidden) return false;
+        const cs = win.getComputedStyle(a);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        if (a.parentElement?.tagName === 'DETAILS' && !a.parentElement.open && a.tagName !== 'SUMMARY') return false;
+      }
+      return true;
+    }
+    function facts(step) {
+      const blocks = step.blocks.map(nodeFor).filter(Boolean);
+      const error = blocks.some(el => el.querySelector('[aria-invalid="true"]'));
+      if (step.id === 'template') {
+        const s = picker();
+        return { error, visited: state.visited.has('template') && state.step !== 'template', name: s?.selectedOptions?.[0]?.textContent.trim() || '' };
+      }
+      if (step.id === 'text') {
+        const fields = blocks.flatMap(el => [...el.querySelectorAll('textarea, input[type="text"], input:not([type])')])
+          .filter(f => !f.readOnly && !f.disabled && f.type !== 'hidden' && shownWithin(f, blocks));
+        const pill = doc.getElementById('pill-text');
+        const lines = pill && fields.includes(pill) ? pill.value.split('\n').filter(l => l.trim()).length : 0;
+        return { error, total: fields.length, filled: fields.filter(f => f.value.trim()).length, lines };
+      }
+      if (step.id === 'photo') {
+        const keys = ['background', 'foreground-1', 'foreground-2'];
+        const count = keys.filter(k => {
+          const empty = doc.querySelector(`.panel [data-image-empty="${k}"]`);
+          if (!empty || !empty.hidden) return false;
+          const tool = empty.closest('.image-tool-section, .card, [id^="entity-image-card"]');
+          return k === 'background' || !tool || win.getComputedStyle(tool).display !== 'none';
+        }).length;
+        return { error, count };
+      }
+      if (step.id === 'style') {
+        const team = blocks.flatMap(el => [...el.querySelectorAll('select')]).find(s => /team/i.test(s.id + ' ' + (s.getAttribute('aria-label') || '') + ' ' + (s.closest('label, .field, .card')?.textContent || '').slice(0, 40)));
+        const t = team?.selectedOptions?.[0]?.textContent.trim();
+        return { error, visited: state.visited.has('style'), team: t && !/^(select|none|—)/i.test(t) ? t : '' };
+      }
+      return { error };
+    }
 
     // ── UI ───────────────────────────────────────────────────────────────
     function ensureUI() {
       const d = dock(); const p = panel();
       if (!d || !p) return null;
-      if (state.ui && state.ui.root.isConnected) return state.ui;
+      if (state.ui && state.ui.bar.isConnected) return state.ui;
       const primary = d.querySelector('.studio-primary-controls');
-      const ui = { root: null, bar: null, foot: null, menu: null, back: null };
-      if (option === 'tabs') {
-        ui.bar = doc.createElement('div');
-        ui.bar.className = 'pux-tabs';
-        ui.bar.setAttribute('role', 'tablist');
-        ui.bar.setAttribute('aria-label', 'Settings groups');
-        primary.insertAdjacentElement('afterend', ui.bar);
-        ui.root = ui.bar;
-      } else if (option === 'steps') {
-        ui.bar = doc.createElement('nav');
-        ui.bar.className = 'pux-steps';
-        ui.bar.setAttribute('aria-label', 'Design steps');
-        primary.insertAdjacentElement('beforebegin', ui.bar);
-        ui.foot = doc.createElement('div');
-        ui.foot.className = 'pux-steps-foot';
-        ui.foot.innerHTML = '<button type="button" class="pux-btn" data-pux-prev>Back</button><span class="pux-steps-count" aria-live="polite" data-pux-count></span><button type="button" class="pux-btn pux-btn--primary" data-pux-next>Next</button>';
-        d.appendChild(ui.foot);
-        ui.foot.querySelector('[data-pux-prev]').addEventListener('click', () => step(-1));
-        ui.foot.querySelector('[data-pux-next]').addEventListener('click', () => step(1));
-        ui.root = ui.bar;
-      } else if (option === 'focus') {
-        ui.back = doc.createElement('div');
-        ui.back.className = 'pux-back';
-        ui.back.innerHTML = `<button type="button" class="pux-back__btn" data-pux-back aria-label="Back to all settings">${ICON.back}<span>All settings</span></button><h3 class="pux-back__title" data-pux-title></h3>`;
-        primary.insertAdjacentElement('beforebegin', ui.back);
-        ui.back.querySelector('[data-pux-back]').addEventListener('click', () => {
-          const from = state.view;
-          show('home');
-          win.requestAnimationFrame(() => ui.menu?.querySelector(`[data-pux-row="${from}"]`)?.focus());
-        });
-        ui.menu = doc.createElement('div');
-        ui.menu.className = 'pux-menu';
-        ui.menu.setAttribute('role', 'list');
-        ui.menu.setAttribute('aria-label', 'More settings');
-        d.appendChild(ui.menu);
-        ui.root = ui.menu;
-      }
+      const ui = {};
+      ui.bar = doc.createElement('nav');
+      ui.bar.className = 'pux-stepper';
+      ui.bar.setAttribute('aria-label', 'Design steps');
+      ui.bar.innerHTML = '<ol class="pux-stepper__list" data-pux-list></ol>';
+      ui.head = doc.createElement('header');
+      ui.head.className = 'pux-head';
+      ui.head.innerHTML = '<p class="pux-head__eyebrow" data-pux-eyebrow></p><h2 class="pux-head__title" data-pux-title tabindex="-1"></h2><p class="pux-head__intro" data-pux-intro></p>';
+      primary.insertAdjacentElement('beforebegin', ui.bar);
+      primary.insertAdjacentElement('beforebegin', ui.head);
+      ui.extra = doc.createElement('section');
+      ui.extra.className = 'pux-template';
+      ui.extra.setAttribute('aria-label', 'Template choices');
+      primary.insertAdjacentElement('afterend', ui.extra);
+      ui.recap = doc.createElement('section');
+      ui.recap.className = 'pux-recap';
+      ui.recap.setAttribute('aria-label', 'Ready to export');
+      d.appendChild(ui.recap);
+      ui.foot = doc.createElement('div');
+      ui.foot.className = 'pux-foot';
+      ui.foot.innerHTML = `<button type="button" class="pux-foot__back" data-pux-prev>${ICON.back}<span>Back</span></button><button type="button" class="pux-foot__next" data-pux-next><span data-pux-next-label>Next</span><span class="pux-foot__icon" data-pux-next-icon>${ICON.next}</span></button>`;
+      d.appendChild(ui.foot);
+      ui.foot.querySelector('[data-pux-prev]').addEventListener('click', () => go(-1));
+      ui.foot.querySelector('[data-pux-next]').addEventListener('click', () => go(1));
+      ui.bar.addEventListener('click', e => { const b = e.target.closest('[data-pux-step]'); if (b) show(b.dataset.puxStep, { focus: 'title' }); });
+      ui.bar.addEventListener('keydown', e => {
+        const items = [...ui.bar.querySelectorAll('[data-pux-step]')];
+        const n = nextIndex(items.indexOf(e.target.closest('[data-pux-step]')), e.key, items.length);
+        if (n < 0) return;
+        e.preventDefault(); items[n].focus();
+      });
+      ui.extra.addEventListener('click', e => {
+        const b = e.target.closest('[data-pux-pick]');
+        if (b) { pickTemplate(b.dataset.puxPick); return; }
+        if (e.target.closest('[data-pux-browse]')) doc.querySelector('.panel .template-browse-btn')?.click();
+      });
+      // A template without a preview picture shows an icon instead.
+      ui.extra.addEventListener('error', e => {
+        const img = e.target;
+        if (img?.tagName !== 'IMG') return;
+        img.parentElement?.classList.add('is-missing');
+        img.remove();
+      }, true);
+      ui.recap.addEventListener('click', e => {
+        const b = e.target.closest('[data-pux-goto]');
+        if (b) { show(b.dataset.puxGoto, { focus: 'title' }); return; }
+        if (e.target.closest('[data-pux-classic]')) setMode('classic');
+      });
       state.ui = ui;
       return ui;
     }
 
+    function pickTemplate(value) {
+      const s = picker();
+      if (!s || s.value === value) return;
+      const opt = [...s.options].find(o => o.value === value);
+      if (!opt || opt.disabled) return;
+      s.value = value;
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function renderTemplateExtra() {
+      const ui = state.ui; const ws = workspace(); const s = picker();
+      const steps = state.steps;
+      const size = (doc.getElementById('studio-canvas-size')?.textContent || '').replace(/\s*px\s*$/, '').trim();
+      const next = steps.filter(x => x.id !== 'template');
+      let picksHtml = '';
+      if (s && ws !== 'youtube') {
+        const options = [...s.options].filter(o => !o.disabled && !o.hidden).map(o => ({ value: o.value, label: o.textContent.trim(), group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
+        const q = quickPicks(ws, s.value, options);
+        if (q.picks.length) {
+          picksHtml = `<div class="pux-template__group"><div class="pux-template__row"><span class="pux-label">${esc(q.label || 'Similar templates')}</span><button type="button" class="pux-link" data-pux-browse>Browse all</button></div>
+            <div class="pux-picks" role="list" style="--pux-cols:${ws === 'newsletter' ? 2 : q.picks.length === 4 ? 4 : 3}">${q.picks.map(p => `<div role="listitem"><button type="button" class="pux-pick" data-pux-pick="${esc(p.value)}" aria-pressed="${p.value === s.value}" aria-label="${esc(p.label)}${p.value === s.value ? ' (current)' : ''}" title="${esc(p.label)}"><span class="pux-pick__thumb"><img alt="" loading="lazy" decoding="async" src="${THUMB(ws, p.value)}"><span class="pux-pick__fallback" aria-hidden="true">${ICON.template}</span>${p.value === s.value ? `<span class="pux-pick__tick" aria-hidden="true">${ICON.check}</span>` : ''}</span><span class="pux-pick__name">${esc(p.label)}</span></button></div>`).join('')}</div></div>`;
+        }
+      }
+      const sig = `${ws}|${s?.value}|${size}|${next.map(x => x.id).join(',')}|${picksHtml.length}`;
+      if (ui.extra.dataset.sig === sig) return;
+      ui.extra.dataset.sig = sig;
+      ui.extra.dataset.ws = ws;
+      ui.extra.innerHTML = `${picksHtml}
+        <div class="pux-make">
+          <div class="pux-make__head"><span class="pux-label">What you'll make</span>${size ? `<span class="pux-make__size">${esc(size)}</span>` : ''}</div>
+          <ol class="pux-make__list">${next.map((x, i) => `<li><span class="pux-make__n">${i + 2}</span><span class="pux-make__ico">${ICON[x.id] || ''}</span><span>${esc(x.title)}</span></li>`).join('')}</ol>
+        </div>`;
+    }
+
+    function renderRecap(results) {
+      const ui = state.ui;
+      const exportLabel = isWidget() ? 'Copy HTML' : 'Export';
+      ui.recap.innerHTML = `<div class="pux-recap__head"><span class="pux-label">Ready to ${isWidget() ? 'copy' : 'export'}?</span></div>
+        <ul class="pux-recap__list">${state.steps.map((s, i) => {
+          const r = results[i];
+          const st = r.error ? 'error' : r.complete ? 'done' : 'todo';
+          return `<li data-state="${st}"><span class="pux-recap__mark" aria-hidden="true">${st === 'done' ? ICON.check : st === 'error' ? ICON.alert : ''}</span><span class="pux-recap__copy"><span class="pux-recap__name">${esc(s.label)}</span><span class="pux-recap__sum">${esc(r.summary)}</span></span>${st !== 'done' && s.id !== state.step ? `<button type="button" class="pux-link" data-pux-goto="${s.id}">${st === 'error' ? 'Fix' : 'Go'}</button>` : ''}</li>`;
+        }).join('')}</ul>
+        <p class="pux-recap__note">${exportLabel} uses the button below or the one at the top.</p>
+        <button type="button" class="pux-link pux-recap__classic" data-pux-classic>Prefer every setting on one page? Use the classic panel</button>`;
+    }
+
+    const isWidget = () => {
+      const copy = doc.getElementById('widget-copy-btn');
+      return Boolean(copy && !copy.hidden && copy.getClientRects().length);
+    };
+
     function renderNav() {
       const ui = ensureUI(); if (!ui) return;
-      const views = state.views;
-      if (option === 'tabs') {
-        const sig = views.map(v => v.id + ':' + v.label).join('|');
-        if (ui.bar.dataset.sig !== sig) {
-          ui.bar.dataset.sig = sig;
-          ui.bar.innerHTML = views.map(v => `<button type="button" role="tab" class="pux-tab" id="pux-tab-${v.id}" data-pux-view="${v.id}" aria-controls="${panelId()}"><span class="pux-ico pux-ico--${v.icon}" aria-hidden="true"></span><span>${v.label}</span></button>`).join('');
-          ui.bar.querySelectorAll('[data-pux-view]').forEach(b => {
-            b.addEventListener('click', () => show(b.dataset.puxView, { focusTop: false }));
-            b.addEventListener('keydown', rove);
-          });
-        }
-        ui.bar.hidden = views.length < 2;
-        ui.bar.querySelectorAll('[data-pux-view]').forEach(b => {
-          const on = b.dataset.puxView === state.view;
-          b.setAttribute('aria-selected', on ? 'true' : 'false');
-          b.tabIndex = on ? 0 : -1;
-        });
-      } else if (option === 'steps') {
-        const sig = views.map(v => v.id + ':' + v.label).join('|');
-        if (ui.bar.dataset.sig !== sig) {
-          ui.bar.dataset.sig = sig;
-          ui.bar.innerHTML = '<ol class="pux-steps__list">' + views.map((v, i) => `<li><button type="button" class="pux-step" data-pux-view="${v.id}"><span class="pux-step__n" aria-hidden="true">${i + 1}</span><span class="pux-step__label">${v.label}</span></button></li>`).join('') + '</ol><p class="pux-steps__intro" data-pux-intro></p>';
-          ui.bar.querySelectorAll('[data-pux-view]').forEach(b => {
-            b.addEventListener('click', () => show(b.dataset.puxView));
-            b.addEventListener('keydown', rove);
-          });
-        }
-        const idx = views.findIndex(v => v.id === state.view);
-        ui.bar.querySelectorAll('[data-pux-view]').forEach((b, i) => {
-          const on = i === idx;
-          if (on) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
-          b.dataset.done = i < idx ? 'true' : 'false';
-          b.setAttribute('aria-label', `Step ${i + 1} of ${views.length}: ${views[i].label}${i < idx ? ' (done)' : ''}`);
-        });
-        const intro = ui.bar.querySelector('[data-pux-intro]');
-        if (intro) intro.textContent = views[idx]?.intro || '';
-        const prev = ui.foot.querySelector('[data-pux-prev]');
-        const next = ui.foot.querySelector('[data-pux-next]');
-        prev.disabled = idx <= 0;
-        const last = idx >= views.length - 1;
-        next.textContent = last ? 'Export' : `Next: ${views[idx + 1]?.label || ''}`;
-        next.dataset.last = last ? 'true' : 'false';
-        ui.foot.querySelector('[data-pux-count]').textContent = `Step ${idx + 1} of ${views.length}`;
-      } else if (option === 'focus') {
-        const rows = views.filter(v => v.id !== 'home');
-        const sig = rows.map(v => v.id + ':' + v.label).join('|');
-        if (ui.menu.dataset.sig !== sig) {
-          ui.menu.dataset.sig = sig;
-          ui.menu.innerHTML = (rows.length ? '<div class="pux-menu__title" role="presentation">More settings</div>' : '') + rows.map(v => `<div role="listitem"><button type="button" class="pux-row" data-pux-row="${v.id}"><span class="pux-ico pux-ico--${v.icon}" aria-hidden="true"></span><span class="pux-row__copy"><span class="pux-row__label">${v.label}</span><span class="pux-row__hint">${v.hint}</span></span><span class="pux-row__chev" aria-hidden="true">${ICON.chevron}</span></button></div>`).join('');
-          ui.menu.querySelectorAll('[data-pux-row]').forEach(b => b.addEventListener('click', () => show(b.dataset.puxRow)));
-        }
-        const v = views.find(x => x.id === state.view);
-        ui.back.querySelector('[data-pux-title]').textContent = v && v.id !== 'home' ? v.label : '';
+      const steps = state.steps;
+      const idx = Math.max(0, steps.findIndex(s => s.id === state.step));
+      const results = steps.map(s => summaryFor(s.id, facts(s)));
+      const list = ui.bar.querySelector('[data-pux-list]');
+      const sig = steps.map(s => s.id + ':' + s.label).join('|');
+      if (list.dataset.sig !== sig) {
+        list.dataset.sig = sig;
+        list.innerHTML = steps.map((s, i) => `<li class="pux-stepper__item"><button type="button" class="pux-step" data-pux-step="${s.id}"><span class="pux-step__badge"><span class="pux-step__n">${i + 1}</span><span class="pux-step__tick">${ICON.check}</span><span class="pux-step__alert">${ICON.alert}</span></span><span class="pux-step__label">${esc(s.label)}</span><span class="pux-step__sum" data-pux-sum></span></button></li>`).join('');
       }
+      list.style.setProperty('--pux-count', String(steps.length));
+      list.style.setProperty('--pux-progress', steps.length > 1 ? String(idx / (steps.length - 1)) : '0');
+      [...list.querySelectorAll('.pux-stepper__item')].forEach((li, i) => {
+        const r = results[i]; const st = stepState(i, idx, r);
+        li.dataset.state = st;
+        li.dataset.reached = i <= idx ? 'true' : 'false';
+        const b = li.querySelector('[data-pux-step]');
+        if (i === idx) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+        const words = { current: 'current step', done: 'done', skipped: 'not done yet', upcoming: 'upcoming', error: 'needs a fix' }[st];
+        b.setAttribute('aria-label', `Step ${i + 1} of ${steps.length}: ${steps[i].label}, ${words}${r.summary ? '. ' + r.summary : ''}`);
+        const sum = li.querySelector('[data-pux-sum]');
+        const text = st === 'upcoming' ? (steps[i].id === 'style' ? 'Optional' : '') : st === 'current' ? (r.complete && i > 0 ? r.summary : '') : r.summary;
+        if (sum.textContent !== text) sum.textContent = text;
+      });
+      const step = steps[idx];
+      ui.head.querySelector('[data-pux-eyebrow]').textContent = `Step ${idx + 1} of ${steps.length}`;
+      ui.head.querySelector('[data-pux-title]').textContent = step?.title || '';
+      ui.head.querySelector('[data-pux-intro]').textContent = step?.intro || '';
+      const last = idx >= steps.length - 1;
+      const prev = ui.foot.querySelector('[data-pux-prev]');
+      prev.hidden = idx <= 0;
+      const next = ui.foot.querySelector('[data-pux-next]');
+      next.dataset.last = last ? 'true' : 'false';
+      ui.foot.querySelector('[data-pux-next-label]').textContent = last ? (isWidget() ? 'Copy HTML' : 'Export') : `Next: ${steps[idx + 1]?.label || ''}`;
+      ui.foot.querySelector('[data-pux-next-icon]').innerHTML = last ? (isWidget() ? ICON.copy : ICON.export) : ICON.next;
+      ui.extra.hidden = step?.id !== 'template';
+      if (step?.id === 'template') renderTemplateExtra();
+      ui.recap.hidden = !last || steps.length < 2;
+      if (last && steps.length >= 2) renderRecap(results);
     }
 
-    function panelId() {
-      const p = panel(); if (!p) return '';
-      if (!p.id) p.id = 'frameup-settings-panel';
-      return p.id;
-    }
-
-    function rove(event) {
-      const items = [...state.ui.bar.querySelectorAll('[data-pux-view]')].filter(b => !b.hidden);
-      const next = nextIndex(items.indexOf(event.currentTarget), event.key, items.length);
-      if (next < 0) return;
-      event.preventDefault();
-      items[next].focus();
-      if (option === 'tabs') items[next].click();
-    }
-
-    function step(dir) {
-      const idx = state.views.findIndex(v => v.id === state.view);
-      if (dir > 0 && idx >= state.views.length - 1) {
-        // Last step: the same Export button as the top bar (HTML widgets copy instead).
-        const copy = doc.getElementById('widget-copy-btn');
-        const target = copy && !copy.hidden && copy.getClientRects().length ? copy : doc.getElementById('studio-export-btn');
-        target?.focus();
+    function go(dir) {
+      const idx = state.steps.findIndex(s => s.id === state.step);
+      if (dir > 0 && idx >= state.steps.length - 1) {
+        const target = isWidget() ? doc.getElementById('widget-copy-btn') : doc.getElementById('studio-export-btn');
         target?.click();
         return;
       }
-      const next = state.views[Math.max(0, Math.min(state.views.length - 1, idx + dir))];
-      if (next) show(next.id, { focusTop: true });
+      const next = state.steps[Math.max(0, Math.min(state.steps.length - 1, idx + dir))];
+      if (next) show(next.id, { focus: 'title' });
     }
 
-    // ── Apply a view ─────────────────────────────────────────────────────
+    // ── Apply the current step ───────────────────────────────────────────
     function clearMarks() {
-      doc.querySelectorAll('[data-pux-off]').forEach(el => el.removeAttribute('data-pux-off'));
-      doc.documentElement.removeAttribute('data-pux-view');
+      doc.querySelectorAll('[data-pux-off], [data-pux-first]').forEach(el => { el.removeAttribute('data-pux-off'); el.removeAttribute('data-pux-first'); });
+      doc.documentElement.removeAttribute('data-pux-step');
+      doc.documentElement.removeAttribute('data-pux-solo');
     }
+    const setUIHidden = hidden => { if (state.ui) ['bar', 'head', 'foot'].forEach(k => { state.ui[k].hidden = hidden; }); if (state.ui && hidden) { state.ui.extra.hidden = true; state.ui.recap.hidden = true; } };
 
     function apply() {
       const p = panel();
       if (!p || !dock()) return;
-      if (!mq.matches) { clearMarks(); if (state.ui) Object.values(state.ui).forEach(n => { if (n && n.nodeType === 1) n.hidden = true; }); return; }
+      if (!mq.matches || doc.documentElement.dataset.panelUx !== 'steps') { clearMarks(); setUIHidden(true); return; }
       state.applying = true;
       clearMarks();
+      const ws = workspace();
+      if (ws !== state.ws) { state.ws = ws; state.visited = new Set(); state.step = ''; }
       const blocks = ALL_BLOCKS().filter(available);
-      state.views = viewsFor(option, blocks, workspace());
-      if (!state.views.find(v => v.id === state.view)) state.view = state.views[0]?.id || '';
-      const current = state.views.find(v => v.id === state.view) || { blocks: [] };
+      state.steps = stepsFor(blocks, ws);
+      if (!state.steps.find(s => s.id === state.step)) state.step = state.steps[0]?.id || '';
+      state.visited.add(state.step);
+      const current = state.steps.find(s => s.id === state.step) || { blocks: [] };
       const keep = new Set(current.blocks);
-      // Tabs keep the template picker above the tabs in every view.
-      if (option === 'tabs') keep.add('template');
       ALL_BLOCKS().forEach(b => { const el = nodeFor(b); if (el && !keep.has(b)) el.setAttribute('data-pux-off', ''); });
       const rootEl = p.querySelector('.studio-content-sections');
-      if (rootEl && ![...keep].some(b => b.startsWith('section:'))) rootEl.setAttribute('data-pux-off', '');
-      doc.documentElement.dataset.puxView = state.view;
-      // The first block under the tabs / stepper / back bar drops its top hairline.
-      doc.querySelectorAll('[data-pux-first]').forEach(el => el.removeAttribute('data-pux-first'));
-      const firstBlock = ALL_BLOCKS().filter(b => keep.has(b) && b !== 'template' && available(b))[0];
-      const firstEl = firstBlock && (firstBlock.startsWith('section:') ? rootEl : nodeFor(firstBlock));
-      if (firstEl && !(option !== 'tabs' && keep.has('template'))) firstEl.setAttribute('data-pux-first', '');
+      const sections = current.blocks.filter(b => b.startsWith('section:'));
+      if (rootEl && !sections.length) rootEl.setAttribute('data-pux-off', '');
+      doc.documentElement.dataset.puxStep = state.step;
+      // One section in the step: the step title replaces its header.
+      if (sections.length === 1 && current.blocks.length === 1) doc.documentElement.dataset.puxSolo = '';
+      const first = current.blocks[0];
+      const firstEl = first && (first.startsWith('section:') ? rootEl : nodeFor(first));
+      if (firstEl) firstEl.setAttribute('data-pux-first', '');
       const exp = p.querySelector('[data-studio-export-section]');
       if (exp) p.style.setProperty('--pux-sticky', Math.round(exp.getBoundingClientRect().height) + 'px');
-      if (state.ui) Object.values(state.ui).forEach(n => { if (n && n.nodeType === 1) n.hidden = false; });
+      setUIHidden(false);
       renderNav();
-      // Every section of the view is open (focus: the one group).
-      current.blocks.filter(b => b.startsWith('section:')).forEach(b => openQuiet(nodeFor(b)));
-      // The Photo title is re-measured on a class change inside its block.
+      sections.forEach(b => openQuiet(nodeFor(b)));
       const photo = nodeFor('photo');
-      if (photo && keep.has('photo')) { photo.classList.toggle('pux-shown'); }
+      if (photo && keep.has('photo')) photo.classList.toggle('pux-shown');
       state.applying = false;
     }
 
-    function show(id, { focusTop = false } = {}) {
-      if (!state.views.find(v => v.id === id)) return;
-      state.view = id;
+    function animateIn() {
+      if (reduceMotion()) return;
+      const p = panel(); if (!p) return;
+      const els = [state.ui?.head, state.ui?.extra, state.ui?.recap, ...ALL_BLOCKS().map(nodeFor), p.querySelector('.studio-content-sections')].filter(el => el && !el.hasAttribute('data-pux-off') && !el.hidden);
+      els.forEach(el => { el.removeAttribute('data-pux-in'); void el.offsetWidth; el.setAttribute('data-pux-in', ''); });
+      win.setTimeout(() => els.forEach(el => el.removeAttribute('data-pux-in')), 400);
+    }
+
+    function show(id, { focus = '' } = {}) {
+      if (!state.steps.find(s => s.id === id)) return;
+      const changed = id !== state.step;
+      state.step = id;
       apply();
       const p = panel();
-      if (p) p.scrollTop = 0;
-      if (option === 'focus' && id !== 'home') state.ui?.back?.querySelector('[data-pux-back]')?.focus();
-      if (option === 'steps' && focusTop) state.ui?.bar?.querySelector('[aria-current="step"]')?.focus();
+      if (p && changed) p.scrollTop = 0;
+      if (changed) animateIn();
+      if (focus === 'title') state.ui?.head?.querySelector('[data-pux-title]')?.focus({ preventScroll: true });
+    }
+
+    function setMode(next) {
+      try { win.localStorage.setItem(MODE_KEY, next); } catch (e) { /* storage off */ }
+      if (next === 'classic') {
+        doc.documentElement.removeAttribute('data-panel-ux');
+        clearMarks(); setUIHidden(true);
+      } else {
+        doc.documentElement.dataset.panelUx = 'steps';
+        apply();
+      }
+      return next;
     }
 
     let queued = false;
     function queue() {
       if (queued || state.applying) return;
       queued = true;
-      win.requestAnimationFrame(() => { queued = false; apply(); });
+      const run = () => { if (queued) { queued = false; apply(); } };
+      win.requestAnimationFrame(run);
+      win.setTimeout(run, 160);
+    }
+    // Typing / photo changes only refresh the summaries.
+    let navQueued = false;
+    function queueNav() {
+      if (navQueued) return;
+      navQueued = true;
+      win.setTimeout(() => { navQueued = false; if (mq.matches && doc.documentElement.dataset.panelUx === 'steps' && state.ui) renderNav(); }, 180);
     }
 
-    // Picking a layer (canvas or Layers panel): frameup-inspector.js marks the
-    // section that holds its settings with [data-fi-active]; show that view.
+    // Picking a layer: frameup-inspector.js marks the block that holds its
+    // settings with [data-fi-active]; go to that step.
     function followSelection() {
       if (!mq.matches) return;
       const marked = doc.querySelector('.panel [data-fi-active]');
@@ -362,16 +507,13 @@
       state.lastSig = sig;
       if (!marked) return;
       const block = marked.dataset.studioAccordionSection ? 'section:' + marked.dataset.studioAccordionSection : 'photo';
-      const id = viewForBlock(state.views, block);
-      if (id && id !== state.view) {
-        state.view = id;
-        apply();
-      }
+      const id = stepForBlock(state.steps, block);
+      if (id && id !== state.step) show(id);
       win.requestAnimationFrame(() => marked.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion() ? 'auto' : 'smooth' }));
     }
 
     function boot() {
-      if (!panel() || !dock() || !panel().querySelector('[data-studio-accordion-list]')) { win.setTimeout(boot, 120); return; }
+      if (!panel() || !dock() || !panel().querySelector('[data-studio-accordion-list]')) { win.setTimeout(boot, 60); return; }
       ensureUI();
       apply();
       const obs = new win.MutationObserver(muts => {
@@ -383,23 +525,27 @@
       const photo = nodeFor('photo');
       if (photo) obs.observe(photo, { attributes: true, attributeFilter: ['data-fi-active'] });
       obs.observe(doc.body, { attributes: true, attributeFilter: ['data-current-page', 'data-newsletter-asset', 'data-instagram-post-type', 'data-youtube-variation', 'data-youtube-quote', 'data-photos-tab', 'data-style-tab', 'data-content-tab'] });
-      // fi-section-empty on the Photo block (template switch): only real flips.
       let photoEmpty = photo?.classList.contains('fi-section-empty');
       if (photo) new win.MutationObserver(() => { const now = photo.classList.contains('fi-section-empty'); if (now !== photoEmpty) { photoEmpty = now; queue(); } }).observe(photo, { attributes: true, attributeFilter: ['class'] });
+      // Photo presence (empty-state blocks flip `hidden`) and field errors.
+      const watch = new win.MutationObserver(queueNav);
+      panel().querySelectorAll('[data-image-empty]').forEach(el => watch.observe(el, { attributes: true, attributeFilter: ['hidden'] }));
+      panel().addEventListener('input', queueNav, true);
+      panel().addEventListener('change', e => { if (e.target.closest?.('.studio-primary-controls')) queue(); else queueNav(); }, true);
       mq.addEventListener?.('change', queue);
       win.addEventListener('hashchange', queue);
-      win.addEventListener('frameup:rendered', queue);
-      doc.addEventListener('change', e => { if (e.target.closest?.('.studio-primary-controls')) queue(); }, true);
+      win.addEventListener('frameup:rendered', queueNav);
       api.ready = true;
     }
 
     const api = win.FrameUpPanelUX || {};
     Object.assign(api, {
-      option,
-      views: () => state.views.map(v => v.id),
-      current: () => state.view,
-      show: id => { show(id); return state.view; },
-      refresh: () => { apply(); return state.views.map(v => v.id); },
+      mode: () => (doc.documentElement.dataset.panelUx === 'steps' ? 'steps' : 'classic'),
+      views: () => state.steps.map(s => s.id),
+      current: () => state.step,
+      show: id => { show(id); return state.step; },
+      refresh: () => { apply(); return state.steps.map(s => s.id); },
+      setMode,
     });
     win.FrameUpPanelUX = api;
     boot();

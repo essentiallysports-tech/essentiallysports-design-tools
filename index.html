@@ -21,6 +21,17 @@
     if (/^#(instagram|youtube|newsletter)$/.test(window.location.hash)) document.documentElement.classList.add('boot-editor-route');
   })();
 </script>
+<script>
+  // Editor right panel: guided Steps by default; ?panel=classic (remembered) for the long panel.
+  (() => {
+    try {
+      const m = /[?&]panel=(steps|classic)\b/i.exec(location.search);
+      if (m) localStorage.setItem('frameup.panel', m[1].toLowerCase());
+      const mode = m ? m[1].toLowerCase() : (localStorage.getItem('frameup.panel') === 'classic' ? 'classic' : 'steps');
+      if (mode === 'steps') document.documentElement.setAttribute('data-panel-ux', 'steps');
+    } catch (e) { document.documentElement.setAttribute('data-panel-ux', 'steps'); }
+  })();
+</script>
 <link rel="icon" href="favicon.ico" type="image/x-icon">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -7969,6 +7980,7 @@ body[data-current-page="faq"] .faq-cta-art img {
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
 <link rel="stylesheet" href="frameup-posted.css?v=20261118-rel1">
 <link rel="stylesheet" href="editor-polish.css?v=20261129-panel4">
+<link rel="stylesheet" href="frameup-panel-ux.css?v=20261130-steps2">
 <link rel="stylesheet" href="frameup-quick-wins.css?v=20261118-rel1">
 <link rel="stylesheet" href="frameup-editor-assist.css?v=20261119-rel3">
 <link rel="stylesheet" href="frameup-home-today.css?v=20261128-ux2">
@@ -7980,7 +7992,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <link rel="stylesheet" href="frameup-tour.css?v=20261128-ux2">
 <script src="frameup-tour.js?v=20261117-tour1"></script>
 <script src="tours/updates.js?v=20261121-notes"></script>
-<script src="tours/tours.js?v=20261129-aicore1"></script>
+<script src="tours/tours.js?v=20261130-steps2"></script>
 <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
 <script src="es-motion.js?v=20261115-ds1"></script>
 </head>
@@ -25227,11 +25239,11 @@ loadFont().then(() => render());
 <script src="es-guidelines.js?v=20261125-pills"></script>
 <script src="frameup-editor-assist.js?v=20261119-archivefi"></script>
 <!-- Editor UI styles load here, after first paint: they only style what frameup-editor-ui.js adds. -->
-<link rel="stylesheet" href="frameup-editor-ui.css?v=20261129-clear1">
-<script src="frameup-editor-ui.js?v=20261129-clear1"></script>
+<link rel="stylesheet" href="frameup-editor-ui.css?v=20261130-bar2">
+<script src="frameup-editor-ui.js?v=20261130-bar2"></script>
 <script src="frameup-inspector.js?v=20261128-ux2" defer></script>
-<!-- Panel layout prototypes (PANEL-UX lane): loaded only with ?panel=tabs|focus|steps; nothing loads without the flag. -->
-<script>(function () { var m = /[?&]panel=(tabs|focus|steps)\b/i.exec(location.search); if (!m) return; document.documentElement.setAttribute('data-panel-ux', m[1].toLowerCase()); var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'frameup-panel-ux.css?v=20261129-pux1'; document.head.appendChild(l); var s = document.createElement('script'); s.src = 'frameup-panel-ux.js?v=20261129-pux1'; s.defer = true; document.body.appendChild(s); })();</script>
+<!-- Guided right panel (Steps; desktop >= 901px). ?panel=classic brings back the long panel. -->
+<script src="frameup-panel-ux.js?v=20261130-steps2" defer></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261128-briefui1">
 <script src="frameup-brief.js?v=20261129-geniq9"></script>
 </body>

@@ -644,3 +644,188 @@ html[data-theme="dark"][data-studio-shell] body.is-mobile-workspace-active .mobi
   html.es-shell.es-editor .es-topbar .studio-history-group :is(.studio-zoom-btn, .fu-tour-help) { width: 32px !important; min-width: 32px !important; height: 32px !important; }
   html.es-shell.es-editor .es-topbar .fu-view-btn { width: 32px; height: 32px; }
 }
+
+/* ═══ Canvas bar v2 (2026-11-30, PANEL-UX lane) ══════════════════════════════
+   Owner: "let's rethink this design and make it better". One calm row under
+   the canvas, in the same language as the guided Steps panel:
+     pager (primary)  ·  image actions (compact segmented)  ·  zoom (quiet)
+   - Slides are small page tiles: dashed when empty, solid and tinted when
+     they have content, blue frame on the current one (Pitch / Canva strips).
+   - Duplicate and Clear are quiet icon buttons beside the pager (tooltips and
+     aria labels); Clear shows an Undo toast. Move left / right stay in ⋯.
+   - Upload / ES Image Pool: one joined control; icon-only next to a pager.
+   - Zoom: borderless − 100% +, the smallest group.
+   - Wraps to two centred rows only when the canvas column is too narrow.
+   Phones / tablets (<= 900): the pager row fits the 54px bar (Duplicate lives
+   in ⋯ there). Selectors carry :not(#fu-bar2) to outrank the older layers. */
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-workspace-nav:not(.view-hidden) {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-switcher {
+  gap: 2px !important;
+  padding: 2px !important;
+  border-radius: 10px !important;
+  background: var(--es-sunk) !important;
+}
+/* Slide tiles: a mini page (4:5) with the number inside. */
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide] {
+  position: relative;
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--es-ink-3) !important;
+  font: 600 11px/1 "Roboto", var(--es-font-ui), sans-serif !important;
+  font-variant-numeric: tabular-nums;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide]::before {
+  content: "";
+  position: absolute;
+  top: 3px; bottom: 3px; left: 50%;
+  width: 18px;
+  transform: translateX(-50%);
+  border: 1.5px dashed var(--es-line-2, #8a919e);
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: -1;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide] { isolation: isolate; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide]::after { content: none !important; display: none !important; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].has-content { color: var(--es-ink-2) !important; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].has-content::before {
+  border-style: solid;
+  border-color: var(--es-ink-3, #565c67);
+  background: var(--es-bg);
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active {
+  background: var(--es-bg) !important;
+  color: var(--es-brand-text, #0a62c7) !important;
+  box-shadow: 0 1px 2px rgb(14 16 20 / .12) !important;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active::before {
+  border: 2px solid var(--es-brand-fill, #0a6fde);
+  background: var(--es-brand-soft, #e8f2ff);
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide]:hover:not(.is-active)::before { border-color: var(--es-ink-2); }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active { background: var(--es-bg) !important; color: #9DCBFD !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active::before { border-color: #54A4FB; background: rgb(10 125 250 / .22); }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-arrow { width: 28px !important; height: 28px !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-switcher { background: rgb(255 255 255 / .07) !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide] { color: #AEB6C4 !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide]::before { border-color: #6B7383; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].has-content::before { border-color: #AEB6C4; background: transparent; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active { background: #1F2126 !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active::before,
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active.has-content::before { border-color: #54A4FB; background: rgb(10 125 250 / .22); }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide].is-active.has-content::before { border: 2px solid var(--es-brand-fill, #0a6fde); background: var(--es-brand-soft, #e8f2ff); }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-arrow:not(:disabled) { color: #AEB6C4 !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-arrow:disabled { color: #6B7383 !important; }
+
+/* Duplicate / Clear / ⋯: quiet 32px icon buttons. */
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-clear, .fu-slide-menu__btn) {
+  display: inline-flex !important;
+  align-items: center; justify-content: center; flex: none;
+  width: 32px !important; height: 32px !important; min-width: 0 !important;
+  margin: 0 !important; padding: 0 !important;
+  border: 0 !important; border-radius: 8px !important;
+  background: transparent !important; box-shadow: none !important;
+  color: var(--es-ink-3) !important;
+  cursor: pointer;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-clear, .fu-slide-menu__btn) svg { width: 16px; height: 16px; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-clear span {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-menu__btn):hover:not(:disabled) { background: var(--es-sunk) !important; color: var(--es-ink) !important; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-clear:hover:not(:disabled) { background: rgb(198 40 40 / .08) !important; color: var(--es-bad, #C62828) !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-clear:not(:disabled) { color: var(--es-ink-3) !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-clear:hover:not(:disabled) { color: #FF8A80 !important; background: rgb(255 138 128 / .1) !important; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-clear):disabled { opacity: .4; cursor: not-allowed; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-clear, .fu-slide-menu__btn):focus-visible {
+  outline: var(--es-focus-outline) !important; outline-offset: 1px !important;
+}
+
+@media (min-width: 901px) {
+  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:not(#fu-bar2) {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px 12px !important;
+    padding: 6px 8px !important;
+  }
+  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:not(#fu-bar2) > :is(.carousel-workspace-nav, .canvas-primary-actions)::before { content: none !important; display: none !important; }
+  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:not(#fu-bar2) > .carousel-workspace-nav { order: 1 !important; }
+  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:not(#fu-bar2) > .canvas-primary-actions { order: 2 !important; }
+  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:not(#fu-bar2) > .studio-zoom-group { order: 3 !important; }
+
+  /* Image actions: one joined control. */
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions {
+    gap: 0 !important;
+    height: 32px;
+    border: 1px solid var(--es-line-2) !important;
+    border-radius: 10px !important;
+    overflow: hidden;
+  }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button {
+    height: 30px !important; min-height: 0 !important;
+    margin: 0 !important; padding: 0 12px !important;
+    border: 0 !important; border-radius: 0 !important;
+    background: transparent !important; box-shadow: none !important;
+    color: var(--es-ink-2) !important;
+    font: 500 13px/1 "Roboto", var(--es-font-ui), sans-serif !important;
+    gap: 6px !important;
+  }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button + .canvas-upload-button { border-left: 1px solid var(--es-line-2) !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button:hover { background: var(--es-sunk) !important; color: var(--es-ink) !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button svg { width: 16px !important; height: 16px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button:focus-visible { outline-offset: -2px !important; }
+  /* Next to a slide pager the image actions are icons (names in tooltips and labels). */
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):has(> .carousel-workspace-nav:not(.view-hidden)) .canvas-primary-actions > .canvas-upload-button { width: 36px !important; padding: 0 !important; justify-content: center !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):has(> .carousel-workspace-nav:not(.view-hidden)) .canvas-primary-actions > .canvas-upload-button > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+
+  /* Narrow laptops: icons only there too, so the bar stays one row. */
+  @media (max-width: 1279px) {
+    html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button { width: 36px !important; padding: 0 !important; justify-content: center !important; }
+    html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button > span {
+      position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    }
+  }
+  /* Zoom: quiet and compact. */
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .studio-zoom-group:not(.studio-history-group) {
+    height: 32px !important;
+    border: 0 !important;
+    background: transparent !important;
+    gap: 2px !important;
+  }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn {
+    width: 28px !important; height: 28px !important;
+    border-radius: 8px !important;
+    color: var(--es-ink-3) !important;
+  }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn + .studio-zoom-btn { border-left: 0 !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .studio-zoom-group:not(.studio-history-group) .studio-zoom-value {
+    min-width: 44px !important; width: auto !important; padding: 0 4px !important;
+    color: var(--es-ink-2) !important;
+    font: 500 12px/1 "Roboto", var(--es-font-ui), sans-serif !important;
+  }
+  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .studio-zoom-group:not(.studio-history-group) .studio-zoom-value { color: #D5DAE2 !important; }
+  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn:not(.studio-zoom-value) { color: #AEB6C4 !important; }
+}
+
+@media (max-width: 900px) {
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-workspace-nav:not(.view-hidden) { flex-direction: row !important; justify-content: center !important; width: 100% !important; max-width: 100%; height: auto !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-switcher { flex: 0 1 auto !important; width: auto !important; min-width: 0 !important; height: 40px !important; gap: 1px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide] { flex: 0 1 34px !important; width: 34px !important; min-width: 28px !important; height: 36px !important; font-size: 12px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-button[data-carousel-slide]::before { width: 22px; top: 4px; bottom: 4px; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .carousel-slide-arrow { width: 32px !important; height: 36px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-clear, .fu-slide-menu__btn) { width: 40px !important; height: 40px !important; }
+  /* Duplicate is in ⋯ on phones (the row has room for Clear and ⋯ only). */
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-dup { display: none !important; }
+}

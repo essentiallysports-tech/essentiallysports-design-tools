@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Panel layout prototypes (frameup-panel-ux.js / .css, ?panel=tabs|focus|steps):
-// the pure helpers (flag, groups, views per option, roving focus, selection ->
-// view) and the wiring rules: nothing loads without the flag, every CSS rule is
-// scoped to html[data-panel-ux], and the adapter never touches the canvas,
-// export, generate or brief code. Geometry per view: PANEL_UX=<option>
-// node scripts/check-panel-spacing.mjs.
+// Guided right panel (frameup-panel-ux.js / .css, "Steps", the desktop default;
+// ?panel=classic for the long panel): the pure helpers (mode, groups, steps per
+// template, summaries, step states, roving focus, selection -> step, template
+// quick picks) and the wiring rules: the head loader resolves the mode before
+// first paint, every CSS rule is scoped to html[data-panel-ux="steps"], and the
+// adapter never touches the canvas, export, generate or brief code.
+// Geometry per step: node scripts/check-panel-spacing.mjs (Steps is the default).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -15,93 +16,121 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const P = require('../frameup-panel-ux.js');
 
-// ─── flag ────────────────────────────────────────────────────────────────
-assert.equal(P.parseFlag(''), '');
-assert.equal(P.parseFlag('?panel=tabs'), 'tabs');
-assert.equal(P.parseFlag('?x=1&panel=FOCUS'), 'focus');
-assert.equal(P.parseFlag('?panel=steps&y=2'), 'steps');
-assert.equal(P.parseFlag('?panel=rail'), '');
-assert.equal(P.parseFlag('?panel='), '');
-assert.equal(P.parseFlag('?mypanel=tabs'), '');
+// ─── mode ────────────────────────────────────────────────────────────────
+assert.deepEqual(P.resolveMode('', null), { mode: 'steps', store: null });
+assert.deepEqual(P.resolveMode('', 'classic'), { mode: 'classic', store: null });
+assert.deepEqual(P.resolveMode('', 'steps'), { mode: 'steps', store: null });
+assert.deepEqual(P.resolveMode('?panel=classic', null), { mode: 'classic', store: 'classic' });
+assert.deepEqual(P.resolveMode('?x=1&panel=STEPS', 'classic'), { mode: 'steps', store: 'steps' });
+assert.deepEqual(P.resolveMode('?panel=tabs', 'classic'), { mode: 'classic', store: null }); // retired prototype flags are ignored
+assert.deepEqual(P.resolveMode('?mypanel=classic', null), { mode: 'steps', store: null });
+assert.equal(P.MODE_KEY, 'frameup.panel');
 
 // ─── groups ──────────────────────────────────────────────────────────────
 assert.equal(P.groupOf('template'), 'template');
-assert.equal(P.groupOf('section:content'), 'content');
-assert.equal(P.groupOf('section:widgetMain'), 'content');
+assert.equal(P.groupOf('section:content'), 'text');
+assert.equal(P.groupOf('section:widgetMain'), 'text');
 assert.equal(P.groupOf('section:layout'), 'style');
 assert.equal(P.groupOf('section:brand'), 'style');
 assert.equal(P.groupOf('section:images'), 'photo');
 assert.equal(P.groupOf('photo'), 'photo');
 assert.equal(P.groupOf('pool'), 'photo');
 
-// ─── views: nothing lost (every block lands in exactly one view per option) ──
+// ─── steps: nothing lost (every block in exactly one step) ───────────────
 const cover = ['template', 'section:content', 'section:layout', 'section:brand', 'photo', 'pool'];
 const twoPlayers = ['template', 'section:content', 'section:brand', 'section:images', 'photo', 'pool'];
 const widget = ['template', 'section:widgetMain', 'section:widgetPicks'];
 for (const blocks of [cover, twoPlayers, widget]) {
-  for (const opt of P.OPTIONS) {
-    const views = P.viewsFor(opt, blocks, 'instagram');
-    const seen = views.flatMap(v => v.blocks);
-    const expected = opt === 'tabs' ? blocks.filter(b => b !== 'template') : blocks; // tabs: template sits above the tabs
-    assert.deepEqual([...seen].sort(), [...expected].sort(), `${opt} covers every block of ${blocks.join(',')}`);
-    assert.equal(new Set(seen).size, seen.length, `${opt}: no block in two views`);
-    assert.ok(views.every(v => v.blocks.length), `${opt}: no empty view`);
-  }
+  const steps = P.stepsFor(blocks, 'instagram');
+  const seen = steps.flatMap(s => s.blocks);
+  assert.deepEqual([...seen].sort(), [...blocks].sort(), 'every block of ' + blocks.join(','));
+  assert.equal(new Set(seen).size, seen.length, 'no block in two steps');
+  assert.ok(steps.every(s => s.blocks.length && s.title && s.intro && s.label), 'every step has blocks, a title and an instruction');
 }
-assert.deepEqual(P.viewsFor('tabs', cover).map(v => v.id), ['content', 'photo', 'style']);
-assert.deepEqual(P.viewsFor('tabs', widget).map(v => v.id), ['content']); // one tab: the bar hides
-assert.deepEqual(P.viewsFor('steps', cover).map(v => v.id), ['template', 'text', 'photo', 'style']);
-assert.deepEqual(P.viewsFor('steps', widget).map(v => v.id), ['template', 'text']);
-assert.deepEqual(P.viewsFor('focus', cover).map(v => v.id), ['home', 'photo', 'layout', 'brand', 'pool']);
-assert.deepEqual(P.viewsFor('focus', twoPlayers).map(v => v.id), ['home', 'photo', 'images', 'brand', 'pool']);
-assert.deepEqual(P.viewsFor('focus', cover)[0].blocks, ['template', 'section:content']);
-assert.equal(P.viewsFor('tabs', cover, 'youtube')[1].label, 'Photos');
-assert.equal(P.viewsFor('tabs', cover, 'instagram')[1].label, 'Photo');
-assert.deepEqual(P.viewsFor('nope', cover), []);
+assert.deepEqual(P.stepsFor(cover).map(s => s.id), ['template', 'text', 'photo', 'style']);
+assert.deepEqual(P.stepsFor(widget).map(s => s.id), ['template', 'text']);
+assert.deepEqual(P.stepsFor(twoPlayers, 'youtube').find(s => s.id === 'photo').blocks, ['section:images', 'photo', 'pool']);
+assert.equal(P.stepsFor(cover, 'youtube').find(s => s.id === 'photo').label, 'Photos');
+assert.equal(P.stepsFor(cover, 'instagram').find(s => s.id === 'photo').label, 'Photo');
 
-// ─── selection -> view ───────────────────────────────────────────────────
-assert.equal(P.viewForBlock(P.viewsFor('tabs', cover), 'section:brand'), 'style');
-assert.equal(P.viewForBlock(P.viewsFor('focus', cover), 'section:brand'), 'brand');
-assert.equal(P.viewForBlock(P.viewsFor('focus', cover), 'section:content'), 'home');
-assert.equal(P.viewForBlock(P.viewsFor('steps', cover), 'photo'), 'photo');
-assert.equal(P.viewForBlock(P.viewsFor('steps', widget), 'photo'), '');
+// ─── summaries ───────────────────────────────────────────────────────────
+assert.deepEqual(P.summaryFor('template', { name: 'Cover Image', visited: true }), { complete: true, summary: 'Cover Image' });
+assert.equal(P.summaryFor('template', { name: 'Cover Image' }).complete, false);
+assert.deepEqual(P.summaryFor('text', { total: 1, filled: 1, lines: 2 }), { complete: true, summary: '2 lines' });
+assert.equal(P.summaryFor('text', { total: 1, filled: 1, lines: 1 }).summary, '1 line');
+assert.deepEqual(P.summaryFor('text', { total: 5, filled: 0 }), { complete: false, summary: 'Not started' });
+assert.equal(P.summaryFor('text', { total: 5, filled: 3 }).summary, '3 of 5 filled');
+assert.equal(P.summaryFor('text', { total: 5, filled: 5 }).summary, 'All filled');
+assert.equal(P.summaryFor('text', { total: 0 }).complete, true);
+assert.deepEqual(P.summaryFor('photo', { count: 0 }), { complete: false, summary: 'No photo yet' });
+assert.equal(P.summaryFor('photo', { count: 1 }).summary, 'Photo added');
+assert.equal(P.summaryFor('photo', { count: 2 }).summary, '2 photos added');
+assert.deepEqual(P.summaryFor('style', { visited: false }), { complete: false, summary: 'Optional' });
+assert.deepEqual(P.summaryFor('style', { visited: true, team: 'Bears' }), { complete: true, summary: 'Bears' });
+assert.deepEqual(P.summaryFor('text', { error: true, total: 2, filled: 2 }), { complete: false, error: true, summary: 'Check this step' });
 
-// ─── roving focus ────────────────────────────────────────────────────────
-assert.equal(P.nextIndex(0, 'ArrowRight', 3), 1);
-assert.equal(P.nextIndex(2, 'ArrowRight', 3), 0);
-assert.equal(P.nextIndex(0, 'ArrowLeft', 3), 2);
-assert.equal(P.nextIndex(1, 'Home', 3), 0);
-assert.equal(P.nextIndex(1, 'End', 3), 2);
-assert.equal(P.nextIndex(1, 'Enter', 3), -1);
-assert.equal(P.nextIndex(-1, 'ArrowRight', 3), -1);
+// ─── step states ─────────────────────────────────────────────────────────
+assert.equal(P.stepState(1, 1, { complete: true }), 'current');
+assert.equal(P.stepState(0, 2, { complete: true }), 'done');
+assert.equal(P.stepState(1, 2, { complete: false }), 'skipped');
+assert.equal(P.stepState(3, 1, { complete: false }), 'upcoming');
+assert.equal(P.stepState(2, 0, { complete: true }), 'done'); // filled ahead of time
+assert.equal(P.stepState(0, 0, { complete: true }), 'current');
+assert.equal(P.stepState(2, 1, { error: true }), 'error');
+
+// ─── selection -> step, roving focus ─────────────────────────────────────
+const steps = P.stepsFor(cover);
+assert.equal(P.stepForBlock(steps, 'section:brand'), 'style');
+assert.equal(P.stepForBlock(steps, 'section:content'), 'text');
+assert.equal(P.stepForBlock(steps, 'photo'), 'photo');
+assert.equal(P.stepForBlock(P.stepsFor(widget), 'photo'), '');
+assert.equal(P.nextIndex(0, 'ArrowRight', 4), 1);
+assert.equal(P.nextIndex(3, 'ArrowRight', 4), 0);
+assert.equal(P.nextIndex(0, 'ArrowLeft', 4), 3);
+assert.equal(P.nextIndex(2, 'Home', 4), 0);
+assert.equal(P.nextIndex(1, 'End', 4), 3);
+assert.equal(P.nextIndex(1, 'Enter', 4), -1);
+
+// ─── template quick picks ────────────────────────────────────────────────
+const social = ['cover', 'quote', 'long-quote', 'double-entity-quote', 'stats-single-ent'].map(v => ({ value: v, label: v, group: '' }));
+assert.deepEqual(P.quickPicks('instagram', 'quote', social).picks.map(p => p.value), ['cover', 'quote', 'long-quote', 'double-entity-quote']);
+assert.equal(P.quickPicks('instagram', 'quote', social).label, 'Covers and quotes');
+assert.deepEqual(P.quickPicks('instagram', 'stats-single-ent', social).picks, []); // a group of one: no picks
+const news = Array.from({ length: 9 }, (_, i) => ({ value: 'fi-' + i, label: 'FI ' + i, group: 'Feature images' }));
+const q = P.quickPicks('newsletter', 'fi-8', news);
+assert.equal(q.picks.length, 6);
+assert.ok(q.picks.some(p => p.value === 'fi-8'), 'the current template stays in the picks');
+assert.equal(q.more, true);
 
 // ─── wiring ──────────────────────────────────────────────────────────────
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-assert.ok(!/<script[^>]+src="frameup-panel-ux\.js/.test(html), 'no static script tag: loads only with the flag');
-assert.ok(!/<link[^>]+href="frameup-panel-ux\.css/.test(html), 'no static stylesheet: loads only with the flag');
-const loader = html.match(/<script>\(function \(\) \{ var m = \/\[\?&\]panel=\(tabs\|focus\|steps\)[^<]*<\/script>/);
-assert.ok(loader, 'flag loader present');
-assert.ok(/if \(!m\) return;/.test(loader[0]), 'loader returns before touching the page without the flag');
+const head = html.slice(0, html.indexOf('</head>'));
+assert.ok(/<link rel="stylesheet" href="frameup-panel-ux\.css\?v=[^"]+">/.test(head), 'Steps CSS in <head> (no flash)');
+assert.ok(/setAttribute\('data-panel-ux', 'steps'\)/.test(head), 'mode resolved in <head> before first paint');
+assert.ok(/localStorage\.getItem\('frameup\.panel'\) === 'classic'/.test(head), 'classic choice remembered');
+assert.ok(/\[\?&\]panel=\(steps\|classic\)/.test(head), '?panel=steps|classic flag');
+assert.ok(/<script src="frameup-panel-ux\.js\?v=[^"]+" defer><\/script>/.test(html), 'deferred adapter');
+assert.ok(html.indexOf('frameup-panel-ux.js') > html.indexOf('frameup-inspector.js'), 'adapter after the inspector');
 
 const css = fs.readFileSync(path.join(root, 'frameup-panel-ux.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-for (const rule of css.split('}')) {
+const flat = css.replace(/@keyframes[^{]*\{[^{}]*(\{[^}]*\}[^{}]*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+for (const rule of flat.split('}')) {
   const sel = rule.split('{')[0].trim();
-  if (!sel || sel.startsWith('@media') || /^(from|to|\d)/.test(sel)) continue;
+  if (!sel) continue;
   const parts = []; let depth = 0, cur = '';
   for (const ch of sel) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ',' && !depth) { parts.push(cur); cur = ''; } else cur += ch; }
   parts.push(cur);
-  for (const part of parts) {
-    const s = part.trim();
-    if (!s || s.startsWith('@')) continue;
-    assert.ok(s.startsWith('html[data-panel-ux'), 'CSS rule not scoped to the flag: ' + s);
+  for (const part of parts.map(x => x.trim()).filter(Boolean)) {
+    assert.ok(/^html\[data-(theme="dark"\]\[data-)?panel-ux="steps"\]/.test(part), 'CSS rule not scoped to Steps: ' + part);
   }
 }
+assert.ok(/prefers-reduced-motion: reduce/.test(css), 'reduced motion respected');
 
 const js = fs.readFileSync(path.join(root, 'frameup-panel-ux.js'), 'utf8');
 for (const banned of ['drawCanvas', 'render(', 'exportCanvas', 'toDataURL', 'FrameUpBrief', 'frameup-brief', 'es-generate', 'fetch(']) {
   assert.ok(!js.includes(banned), 'adapter must not touch ' + banned);
 }
 assert.ok(!/setStudioInspectorMode|ESSetStudioInspectorMode/.test(js), 'desktop canvas modes (body[data-studio-inspector]) untouched');
-assert.ok(!/\.cloneNode\(|innerHTML\s*=\s*[^;]*studio-accordion/.test(js), 'no control is cloned or rebuilt');
+assert.ok(!/\.cloneNode\(/.test(js), 'no control is cloned');
 
 console.log('test-panel-ux: ok');

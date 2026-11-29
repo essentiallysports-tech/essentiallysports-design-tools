@@ -3,6 +3,38 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-11-30-editor-steps",
+      "date": "2026-11-30",
+      "title": "Editor: a guided panel, one step at a time",
+      "items": [
+        {
+          "title": "Template, Text, Photo, Style",
+          "text": "The right panel in Social Media, YouTube and Newsletter now walks you through four steps instead of one long list. Each step shows only what it needs, with a short instruction at the top.",
+          "page": "index.html",
+          "route": "#instagram",
+          "target": ".panel"
+        },
+        {
+          "title": "See where you are",
+          "text": "Finished steps get a tick and a short summary, like 2 lines or Photo added. Click any step to jump to it, or pick a layer on the canvas to open its step.",
+          "page": "index.html",
+          "route": "#instagram",
+          "target": ".panel"
+        },
+        {
+          "title": "Next takes you to Export",
+          "text": "Next moves you on; the last step checks what is done and ends at Export (Copy HTML for newsletter widgets). Step 1 shows similar templates as pictures.",
+          "page": "index.html",
+          "route": "#instagram",
+          "target": ".panel"
+        },
+        {
+          "title": "Prefer the long panel?",
+          "text": "Open the editor with ?panel=classic and FrameUp remembers it. ?panel=steps brings the steps back. Phones and tablets keep the bottom tabs."
+        }
+      ]
+    },
+    {
       "id": "2026-11-28-custom-logos",
       "date": "2026-11-28",
       "title": "Your own logos in Social Media and Newsletter",

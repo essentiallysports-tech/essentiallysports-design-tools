@@ -282,6 +282,7 @@
       safe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="10" height="8" x="7" y="8" rx="1"/></svg>',
       small: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
       trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+      copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
       more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
       layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
     };
@@ -1172,8 +1173,19 @@
       if (!switcher) return;
       const existing = switcher.parentElement.querySelector('.fu-slide-clear');
       if (existing) {
-        const filledNow = !!call('slideHasContent', (g('instagramSlideStates') || [])[g('activeInstagramSlide') || 0]);
+        const states = g('instagramSlideStates') || [];
+        const index = g('activeInstagramSlide') || 0;
+        const filled = states.map(slide => !!call('slideHasContent', slide));
+        const filledNow = !!filled[index];
         if (existing.disabled === filledNow) existing.disabled = !filledNow;
+        const dupBtn = switcher.parentElement.querySelector('.fu-slide-dup');
+        if (dupBtn) {
+          const next = nextEmptySlide(filled, index);
+          const off = next < 0 || !filledNow;
+          if (dupBtn.disabled !== off) dupBtn.disabled = off;
+          const label = !filledNow ? 'Duplicate slide (this slide is empty)' : next < 0 ? 'Duplicate slide (no empty slide left)' : `Duplicate to slide ${next + 1}`;
+          if (dupBtn.getAttribute('aria-label') !== label) { dupBtn.setAttribute('aria-label', label); dupBtn.title = label; }
+        }
         return;
       }
       const wrap = doc.createElement('div');
@@ -1193,10 +1205,37 @@
       clearBtn.setAttribute('aria-label', 'Clear this slide');
       clearBtn.innerHTML = `${ICONS.trash}<span>Clear slide</span>`;
       clearBtn.addEventListener('click', () => {
-        if (call('clearInstagramSlide')) showToast(`Slide cleared. Undo with ${MOD}+Z`);
+        if (call('clearInstagramSlide')) {
+          showToast(`Slide cleared. Undo with ${MOD}+Z`);
+          // The toast gets an Undo button (the same as the top bar's Undo).
+          const toast = doc.querySelector('#es-toast-region .es-toast:last-child');
+          const undo = doc.querySelector('[data-history="undo"]');
+          if (toast && undo && !toast.querySelector('.es-toast-action')) {
+            toast.classList.add('es-toast--action');
+            const action = doc.createElement('button');
+            action.type = 'button';
+            action.className = 'es-toast-action';
+            action.textContent = 'Undo';
+            action.addEventListener('click', () => { undo.click(); toast.remove(); syncBar(); queue(); });
+            toast.appendChild(action);
+          }
+        }
         syncBar(); queue();
       });
-      switcher.insertAdjacentElement('afterend', clearBtn);
+      // Duplicate sits on the bar too (also in the menu): copies this slide to the next empty one.
+      const dupBtn = doc.createElement('button');
+      dupBtn.type = 'button';
+      dupBtn.className = 'fu-slide-dup';
+      dupBtn.title = 'Duplicate slide';
+      dupBtn.setAttribute('aria-label', 'Duplicate slide');
+      dupBtn.innerHTML = ICONS.copy;
+      dupBtn.addEventListener('click', () => {
+        const to = call('duplicateInstagramSlide');
+        if (Number.isInteger(to) && to >= 0) showToast(`Duplicated to slide ${to + 1}`, 'success');
+        syncBar(); queue();
+      });
+      switcher.insertAdjacentElement('afterend', dupBtn);
+      dupBtn.insertAdjacentElement('afterend', clearBtn);
       clearBtn.insertAdjacentElement('afterend', wrap);
       const btn = wrap.querySelector('.fu-slide-menu__btn');
       const menu = wrap.querySelector('[role="menu"]');

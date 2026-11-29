@@ -19,13 +19,14 @@
 //   swatch      a colour swatch as light / dark as the panel without a 3:1 ring
 //   wrap        a segmented option ("Two players + background") on 3+ lines
 //   overlap     a toast ("Restored your work") over the panel or an open sheet
+//   bar         canvas bar: every button whole inside the bar; one row at 1440+
 //   brief       the brief panel, open (first template per editor): inside the
 //               viewport, off the canvas column on desktop, nothing cut sideways
 // Run:   node scripts/check-panel-spacing.mjs     (skips if Chrome isn't installed)
 // Narrow: PANEL_ONLY=1024:dark:youtube[:template]
 // Screenshots: PANEL_SHOTS=/abs/dir  (one panel shot per section per state; use with PANEL_ONLY)
-// Layout prototypes: PANEL_UX=tabs|focus|steps opens index.html?panel=<option> and audits every view
-//   of the option on desktop (tabs / steps / focus rows); phones and tablets keep the sheets.
+// Panel mode: the guided Steps panel is the desktop default; every step is audited on its own.
+//   PANEL_UX=classic opens index.html?panel=classic (the one long panel). Phones / tablets keep the sheets.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,7 +48,7 @@ const THEMES = ['light', 'dark'];
 const WORKSPACES = ['instagram', 'youtube', 'newsletter'];
 const ONLY = (process.env.PANEL_ONLY || '').split(':').map(s => s.trim());
 const SHOTS = process.env.PANEL_SHOTS || '';
-const UX = /^(tabs|focus|steps)$/.test(process.env.PANEL_UX || '') ? process.env.PANEL_UX : '';
+const UX = process.env.PANEL_UX === 'classic' ? 'classic' : '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.otf': 'font/otf', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
@@ -164,6 +165,19 @@ const AUDIT = String.raw`(() => {
       const s = getComputedStyle(e);
       if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) add('overflow-x', name(e) + ' scrolls sideways (' + e.scrollWidth + ' > ' + e.clientWidth + ')');
       if (root === dock && e.matches('button, input, select') && !srOnly(e)) { const q = e.getBoundingClientRect(); if (q.right > vw + 1 || q.left < -1) add('overflow-x', name(e) + ' runs off the viewport (' + Math.round(q.left) + '..' + Math.round(q.right) + ' of ' + vw + ')'); }
+    }
+
+    // Canvas bar v2: every bar button whole inside the bar (the phone bar is a
+    // fixed 54px with hidden overflow: a wrapped Clear slide used to be cut off),
+    // and one row on wide screens.
+    if (dock && shown(dock) && !dock.classList.contains('is-ai-search-expanded')) {
+      const d = dock.getBoundingClientRect();
+      for (const k of dock.querySelectorAll('button')) {
+        if (!shown(k) || srOnly(k) || k.closest('.canvas-ai-search-form, [hidden], [role="menu"]')) continue;
+        const q = k.getBoundingClientRect();
+        if (q.top < d.top - 1 || q.bottom > d.bottom + 1 || q.left < d.left - 1 || q.right > d.right + 1) add('clipped', 'canvas bar: ' + name(k) + ' cut by the bar (' + Math.round(q.top) + '..' + Math.round(q.bottom) + ' vs ' + Math.round(d.top) + '..' + Math.round(d.bottom) + ')');
+      }
+      if (vw >= 1440 && d.height > 56) add('wrap', 'canvas bar wraps to ' + Math.round(d.height) + 'px at ' + vw + 'px (one row expected)');
     }
 
     // overlap: a toast ("Restored your work") must not cover the panel or an open sheet.
@@ -445,7 +459,7 @@ async function bootTab(tab, width, theme, ws) {
   await tab.evaluate(SESSION);
   await tab.evaluate(`(() => { try { localStorage.setItem('frameup.theme', ${JSON.stringify(theme)}); localStorage.setItem('es-theme', ${JSON.stringify(theme)}); } catch {} return 1; })()`);
   await tab.send('Page.navigate', { url: `${base}/index.html${UX ? '?panel=' + UX : ''}#${ws}` });
-  for (let i = 0; i < 60; i++) { await sleep(400); const ok = await tab.evaluate("Boolean(document.querySelector('.app[data-workspace] > .panel')) && document.documentElement.style.visibility !== 'hidden' && Boolean(window.FrameUpEditorUI?.ready)" + (UX ? " && Boolean(window.FrameUpPanelUX?.ready)" : '')).catch(() => false); if (ok) break; }
+  for (let i = 0; i < 60; i++) { await sleep(400); const ok = await tab.evaluate("Boolean(document.querySelector('.app[data-workspace] > .panel')) && document.documentElement.style.visibility !== 'hidden' && Boolean(window.FrameUpEditorUI?.ready) && (document.documentElement.dataset.panelUx !== 'steps' || Boolean(window.FrameUpPanelUX?.ready))").catch(() => false); if (ok) break; }
   const where = await tab.evaluate('location.pathname + location.hash');
   if (/login/.test(where)) throw new Error('page went to ' + where + ' (sign-in gate)');
   await tab.evaluate(`document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)})`);
@@ -492,9 +506,10 @@ async function runState(tab, width, theme, ws, v, first) {
   const out = []; let n = 0; const where = `${width}/${theme}/${ws}/${v}`;
   await tab.evaluate(`window.__panelDrive.select(${JSON.stringify(ws)}, ${JSON.stringify(v)})`);
   if (width > 900) {
-    // Default panel: one pass. A layout prototype: one pass per view (tab / step / row).
-    const views = UX ? await tab.evaluate('window.FrameUpPanelUX.refresh()') : [''];
-    if (UX && !views.length) out.push(`${where}: panel-ux: no views`);
+    // Classic panel: one pass. Steps: one pass per step.
+    const steps = await tab.evaluate("document.documentElement.dataset.panelUx === 'steps' && Boolean(window.FrameUpPanelUX?.ready)");
+    const views = steps ? await tab.evaluate('window.FrameUpPanelUX.refresh()') : [''];
+    if (steps && !views.length) out.push(`${where}: steps: no steps`);
     for (const view of views) {
       if (view) { await tab.evaluate(`window.FrameUpPanelUX.show(${JSON.stringify(view)})`); await sleep(150); }
       const at = view ? `${where}[${view}]` : where; const tag = `${width}-${theme}-${ws}-${v}${view ? '-' + view : ''}`;
@@ -503,7 +518,7 @@ async function runState(tab, width, theme, ws, v, first) {
       if (process.env.PANEL_DEBUG) console.log(at, JSON.stringify(res.panel.geo));
       await shots(tab, tag);
     }
-    if (UX && views.length) await tab.evaluate(`window.FrameUpPanelUX.show(${JSON.stringify(views[0])})`);
+    if (steps && views.length) await tab.evaluate(`window.FrameUpPanelUX.show(${JSON.stringify(views[0])})`);
   } else {
     // No sheet open: the canvas and its dock (slide pager) on their own.
     const c = await tab.evaluate('window.__panelDrive.canvas()'); n++;

@@ -1,231 +1,314 @@
-/* FrameUp editor: right-panel layout prototypes (?panel=tabs|focus|steps).
-   Loaded only with the flag (index.html loader); every rule is scoped to
-   html[data-panel-ux] and to the desktop / narrow-laptop panel (>= 901px).
-   Tokens: --fi-* (studio-inspector.css) and --panel-* (editor-polish.css). */
+/* FrameUp editor: the guided right panel ("Steps", frameup-panel-ux.js).
+   Every rule is scoped to html[data-panel-ux="steps"] (set before first paint
+   by the loader in index.html; absent in ?panel=classic) and to the desktop /
+   narrow-laptop panel (>= 901px). Phones and tablets keep the bottom sheets.
+   Tokens: --fi-* (studio-inspector.css), --panel-* (editor-polish.css), ES.
+   Selectors carry :not(#fu-pux) so they outrank the panel's id-weighted rules. */
 
 @media (min-width: 901px) {
-  /* Blocks outside the current view. */
-  html[data-panel-ux][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) [data-pux-off],
-  html[data-panel-ux][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) > [data-pux-off] {
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) {
+    --pux-gutter: var(--panel-gutter, 16px);
+    --pux-radius: var(--fi-ctl-radius, 8px);
+    --pux-ink: var(--fi-ink, #0e1014);
+    --pux-ink-2: var(--fi-ink-label, #3a3f48);
+    --pux-ink-3: var(--fi-ink-3, #565c67);
+    --pux-line: var(--fi-line, #dfe2e7);
+    --pux-line-strong: var(--fi-field-line, #8a919e);
+    --pux-bg: var(--fi-bg, #ffffff);
+    --pux-well: var(--fi-well, #f0f2f5);
+    --pux-accent: var(--fi-accent-line, #0a6fde);
+    --pux-accent-text: var(--fi-accent-text, #0a62c7);
+    --pux-accent-soft: var(--es-brand-soft, #e8f2ff);
+    --pux-primary: var(--es-blue-600, #0a6fde);
+    --pux-primary-hover: var(--es-blue-700, #085ebc);
+    --pux-warn: #b45309;
+    --pux-warn-soft: #fef3c7;
+  }
+  html[data-theme="dark"][data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) {
+    --pux-warn: #fbbf24;
+    --pux-warn-soft: rgb(251 191 36 / .14);
+  }
+
+  /* Blocks outside the current step. */
+  html[data-panel-ux="steps"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) [data-pux-off],
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) :is(.pux-stepper, .pux-head, .pux-template, .pux-recap, .pux-foot, .pux-foot__back)[hidden] {
     display: none !important;
   }
-  html[data-panel-ux]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-tabs[hidden],
-  html[data-panel-ux]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-steps[hidden],
-  html[data-panel-ux]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-steps-foot[hidden],
-  html[data-panel-ux]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-menu[hidden],
-  html[data-panel-ux]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-back[hidden] { display: none !important; }
+  /* "Collapse all" means little when a step shows one group. */
+  html[data-panel-ux="steps"]:root body .fi-context [data-fi-fold] { display: none !important; }
+  /* A step with one section: the step title replaces the section header. */
+  html[data-panel-ux="steps"][data-pux-solo]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-accordion-trigger { display: none !important; }
+  /* The step's first block sits right under the step title. */
+  html[data-panel-ux="steps"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) [data-pux-first] { border-top: 0 !important; margin-top: 0 !important; padding-top: 0 !important; }
+  html[data-panel-ux="steps"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-control-dock > .studio-primary-controls { padding: 0 0 4px !important; }
+  html[data-panel-ux="steps"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-control-dock > .studio-dock-section[data-pux-first] { padding-top: 4px !important; }
 
-  html[data-panel-ux][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) [data-pux-first] { border-top: 0 !important; margin-top: 0 !important; padding-top: 8px !important; }
-  html[data-panel-ux][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-content-sections[data-pux-first] { padding-top: 0 !important; }
-  /* The "Collapse all" button means little when a view shows one group. */
-  html[data-panel-ux]:root body .fi-context [data-fi-fold] { display: none !important; }
-
-  /* Shared icon (mask of the inspector's Lucide set). */
-  html[data-panel-ux] .pux-ico {
-    flex: none;
-    width: 16px; height: 16px;
-    background: currentColor;
-    -webkit-mask: var(--pux-i) center / contain no-repeat;
-            mask: var(--pux-i) center / contain no-repeat;
-  }
-  html[data-panel-ux] .pux-ico--content { --pux-i: var(--fi-i-content); }
-  html[data-panel-ux] .pux-ico--image { --pux-i: var(--fi-i-image); }
-  html[data-panel-ux] .pux-ico--brand { --pux-i: var(--fi-i-brand); }
-  html[data-panel-ux] .pux-ico--layout { --pux-i: var(--fi-i-layout); }
-  html[data-panel-ux] .pux-ico--players { --pux-i: var(--fi-i-players); }
-  html[data-panel-ux] .pux-ico--search { --pux-i: var(--fi-i-search); }
-
-  html[data-panel-ux] .pux-tabs button,
-  html[data-panel-ux] .pux-steps button,
-  html[data-panel-ux] .pux-steps-foot button,
-  html[data-panel-ux] .pux-menu button,
-  html[data-panel-ux] .pux-back button { font: inherit; font-family: var(--es-font-ui, inherit); }
-  html[data-panel-ux] :is(.pux-tab, .pux-step, .pux-row, .pux-back__btn, .pux-btn):focus-visible {
+  html[data-panel-ux="steps"] :is(.pux-stepper, .pux-head, .pux-template, .pux-recap, .pux-foot) button { font: inherit; font-family: var(--es-font-ui, inherit); }
+  html[data-panel-ux="steps"] :is(.pux-step, .pux-pick, .pux-link, .pux-foot__back, .pux-foot__next):focus-visible {
     outline: var(--es-focus-outline, 2px solid #0a7dfa) !important;
     outline-offset: 2px;
   }
-
-  /* ── A. Tabs ─────────────────────────────────────────────────────────── */
-  /* Underlined text tabs (Figma Design / Prototype, Webflow Style / Settings),
-     so they never read as one more segmented field like YouTube's Layout. */
-  html[data-panel-ux="tabs"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-tabs {
-    order: 0;
-    position: sticky;
-    top: var(--pux-sticky, 68px);
-    z-index: 4;
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 1fr;
-    margin: 0 !important;
-    padding: 0 var(--panel-gutter, 16px);
-    border-top: 1px solid var(--fi-line, #dfe2e7);
-    border-bottom: 1px solid var(--fi-line, #dfe2e7);
-    background: var(--fi-bg, #fff);
+  html[data-panel-ux="steps"] .pux-label {
+    color: var(--pux-ink-3);
+    font-size: 11px; font-weight: 700; line-height: 16px; letter-spacing: .06em; text-transform: uppercase;
   }
-  html[data-panel-ux="tabs"] .pux-tab {
-    position: relative;
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    min-width: 0; min-height: 44px;
-    margin: 0; padding: 0 4px;
-    border: 0; border-radius: 0;
-    background: transparent;
-    color: var(--fi-ink-3, #565c67);
-    font-size: 13px; font-weight: 600; line-height: 1.2;
-    white-space: nowrap;
+  html[data-panel-ux="steps"] .pux-link {
+    min-height: 28px; margin: 0; padding: 0 2px;
+    border: 0; border-radius: 4px; background: transparent;
+    color: var(--pux-accent-text);
+    font-size: 12px; font-weight: 600; text-align: left;
     cursor: pointer;
   }
-  html[data-panel-ux="tabs"] .pux-tab > span:last-child { overflow: hidden; text-overflow: ellipsis; }
-  html[data-panel-ux="tabs"] .pux-tab:hover { color: var(--fi-ink, #0e1014); }
-  html[data-panel-ux="tabs"] .pux-tab[aria-selected="true"] { color: var(--fi-accent-text, #0a62c7); }
-  html[data-panel-ux="tabs"] .pux-tab[aria-selected="true"]::after {
-    content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px;
-    border-radius: 2px 2px 0 0;
-    background: var(--fi-accent-line, #0a6fde);
-  }
-  html[data-panel-ux="tabs"] .pux-tab:focus-visible { outline-offset: -2px !important; }
-  /* The tab's content starts right under the tab bar (no second hairline). */
-  html[data-panel-ux="tabs"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) > .studio-content-sections { border-top: 0 !important; margin-top: 4px; }
-  html[data-panel-ux="tabs"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-control-dock > .studio-primary-controls { padding-bottom: 16px !important; }
+  html[data-panel-ux="steps"] .pux-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-  /* ── B. Focus (essentials + drill-in) ────────────────────────────────── */
-  html[data-panel-ux="focus"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-menu {
-    order: 9;
+  /* ── Stepper ──────────────────────────────────────────────────────────── */
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-stepper {
+    order: 0;
+    margin: 0 !important;
+    padding: 16px var(--pux-gutter) 14px;
+    border-bottom: 1px solid var(--pux-line);
+  }
+  html[data-panel-ux="steps"] .pux-stepper__list {
     display: grid;
-    gap: 4px;
-    margin: 0 var(--panel-gutter, 16px) 24px !important;
-    padding-top: 16px;
-    border-top: 1px solid var(--fi-line, #dfe2e7);
+    grid-template-columns: repeat(var(--pux-count, 4), minmax(0, 1fr));
+    margin: 0; padding: 0; list-style: none;
   }
-  html[data-panel-ux="focus"]:not([data-pux-view="home"]):root body .app[data-workspace] > .panel:not(#fu-pux) .pux-menu { display: none !important; }
-  html[data-panel-ux="focus"] .pux-menu__title {
+  html[data-panel-ux="steps"] .pux-stepper__item { position: relative; min-width: 0; }
+  /* Connector from the previous step's badge to this one: blue once reached. */
+  html[data-panel-ux="steps"] .pux-stepper__item + .pux-stepper__item::before {
+    content: "";
+    position: absolute; top: 13px; left: calc(-50% + 18px); right: calc(50% + 18px);
+    height: 2px; border-radius: 2px;
+    background: var(--pux-line);
+    transition: background-color .25s var(--es-ease, ease);
+  }
+  html[data-panel-ux="steps"] .pux-stepper__item[data-reached="true"] + .pux-stepper__item[data-reached="true"]::before { background: var(--pux-accent); }
+  html[data-panel-ux="steps"] .pux-step {
+    display: grid; justify-items: center; align-content: start; gap: 6px;
+    width: 100%; min-width: 0;
+    margin: 0; padding: 0 2px;
+    border: 0; border-radius: var(--pux-radius);
+    background: transparent;
+    color: var(--pux-ink-3);
+    cursor: pointer;
+  }
+  html[data-panel-ux="steps"] .pux-step__badge {
+    position: relative;
+    display: grid; place-items: center;
+    width: 28px; height: 28px;
+    border: 1.5px solid var(--pux-line-strong); border-radius: 8px;
+    background: var(--pux-bg);
+    color: var(--pux-ink-3);
+    font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+    transition: background-color .2s var(--es-ease, ease), border-color .2s var(--es-ease, ease), color .2s var(--es-ease, ease), box-shadow .2s var(--es-ease, ease);
+  }
+  html[data-panel-ux="steps"] .pux-step__badge svg { width: 14px; height: 14px; }
+  html[data-panel-ux="steps"] :is(.pux-step__tick, .pux-step__alert) { display: none; }
+  html[data-panel-ux="steps"] .pux-step__label {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--pux-ink-2);
+    font-size: 12px; font-weight: 600; line-height: 16px;
+  }
+  html[data-panel-ux="steps"] .pux-step__sum {
+    max-width: 100%; min-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--pux-ink-3);
+    font-size: 11px; line-height: 14px;
+  }
+  html[data-panel-ux="steps"] .pux-step:hover .pux-step__badge { border-color: var(--pux-accent); }
+  html[data-panel-ux="steps"] .pux-step:hover .pux-step__label { color: var(--pux-ink); }
+  /* current */
+  html[data-panel-ux="steps"] [data-state="current"] .pux-step__badge {
+    border-color: var(--pux-accent);
+    background: var(--pux-accent-soft);
+    color: var(--pux-accent-text);
+    box-shadow: 0 0 0 3px var(--pux-bg), 0 0 0 4px rgb(10 111 222 / .25);
+  }
+  html[data-panel-ux="steps"] [data-state="current"] .pux-step__label { color: var(--pux-accent-text); font-weight: 700; }
+  /* done */
+  html[data-panel-ux="steps"] [data-state="done"] .pux-step__badge { border-color: var(--pux-primary); background: var(--pux-primary); color: #fff; }
+  html[data-panel-ux="steps"] [data-state="done"] .pux-step__n { display: none; }
+  html[data-panel-ux="steps"] [data-state="done"] .pux-step__tick { display: block; line-height: 0; }
+  html[data-panel-ux="steps"] [data-state="done"] .pux-step__label { color: var(--pux-ink); }
+  /* skipped (passed, not finished) */
+  html[data-panel-ux="steps"] [data-state="skipped"] .pux-step__badge { border-style: dashed; }
+  /* error */
+  html[data-panel-ux="steps"] [data-state="error"] .pux-step__badge { border-color: var(--pux-warn); background: var(--pux-warn-soft); color: var(--pux-warn); }
+  html[data-panel-ux="steps"] [data-state="error"] .pux-step__n { display: none; }
+  html[data-panel-ux="steps"] [data-state="error"] .pux-step__alert { display: block; line-height: 0; }
+  html[data-panel-ux="steps"] [data-state="error"] .pux-step__sum { color: var(--pux-warn); }
+
+  /* ── Step heading ─────────────────────────────────────────────────────── */
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-head {
+    order: 0;
+    margin: 0 !important;
+    padding: 20px var(--pux-gutter) 16px;
+  }
+  html[data-panel-ux="steps"] .pux-head__eyebrow {
     margin: 0 0 4px;
-    color: var(--fi-ink-3, #565c67);
-    font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--pux-accent-text);
+    font-size: 11px; font-weight: 700; line-height: 16px; letter-spacing: .06em; text-transform: uppercase;
   }
-  html[data-panel-ux="focus"] .pux-row {
-    display: flex; align-items: center; gap: 12px;
-    width: 100%; min-height: 56px;
-    margin: 0; padding: 8px 8px 8px 12px;
-    border: 1px solid var(--fi-line, #dfe2e7); border-radius: var(--fi-ctl-radius, 8px);
-    background: var(--fi-bg, #fff);
-    color: var(--fi-ink, #0e1014);
+  html[data-panel-ux="steps"] .pux-head__title {
+    margin: 0;
+    color: var(--pux-ink);
+    font-family: var(--es-font-ui, inherit);
+    font-size: 20px; font-weight: 700; line-height: 26px; letter-spacing: -.01em;
+  }
+  html[data-panel-ux="steps"] .pux-head__title:focus { outline: none; }
+  html[data-panel-ux="steps"] .pux-head__title:focus-visible { outline: var(--es-focus-outline, 2px solid #0a7dfa); outline-offset: 4px; border-radius: 4px; }
+  html[data-panel-ux="steps"] .pux-head__intro {
+    margin: 6px 0 0;
+    color: var(--pux-ink-3);
+    font-size: 13px; line-height: 19px;
+  }
+
+  /* ── Step 1: template choices + what you'll make ──────────────────────── */
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-template {
+    order: 0;
+    display: grid; gap: 20px;
+    margin: 0 !important;
+    padding: 12px var(--pux-gutter) 24px;
+  }
+  html[data-panel-ux="steps"] .pux-template__group { display: grid; gap: 8px; }
+  html[data-panel-ux="steps"] .pux-template__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+  html[data-panel-ux="steps"] .pux-picks {
+    display: grid; grid-template-columns: repeat(var(--pux-cols, 3), minmax(0, 1fr)); gap: 8px;
+  }
+  html[data-panel-ux="steps"] .pux-pick {
+    display: grid; gap: 6px;
+    width: 100%; margin: 0; padding: 0;
+    border: 0; background: transparent;
+    color: var(--pux-ink-2);
     text-align: left;
     cursor: pointer;
   }
-  html[data-panel-ux="focus"] .pux-row:hover { border-color: var(--fi-field-line, #8a919e); }
-  html[data-panel-ux="focus"] .pux-row > .pux-ico { color: var(--fi-ink-3, #565c67); }
-  html[data-panel-ux="focus"] .pux-row__copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
-  html[data-panel-ux="focus"] .pux-row__label { font-size: 14px; font-weight: 600; line-height: 1.3; }
-  html[data-panel-ux="focus"] .pux-row__hint { color: var(--fi-ink-3, #565c67); font-size: 12px; line-height: 1.35; }
-  html[data-panel-ux="focus"] .pux-row__chev { display: inline-flex; color: var(--fi-ink-3, #565c67); }
-  html[data-panel-ux="focus"] .pux-row__chev svg,
-  html[data-panel-ux="focus"] .pux-back__btn svg { width: 16px; height: 16px; }
+  html[data-panel-ux="steps"] .pux-pick__thumb {
+    position: relative;
+    display: grid; place-items: center;
+    aspect-ratio: 4 / 5;
+    overflow: hidden;
+    border: 1px solid var(--pux-line); border-radius: var(--pux-radius);
+    background: var(--pux-well);
+    transition: border-color .15s var(--es-ease, ease), box-shadow .15s var(--es-ease, ease);
+  }
+  html[data-panel-ux="steps"] .pux-template[data-ws="newsletter"] .pux-pick__thumb { aspect-ratio: 16 / 10; }
+  html[data-panel-ux="steps"] .pux-pick__thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  html[data-panel-ux="steps"] .pux-pick__fallback { display: none; color: var(--pux-ink-3); }
+  html[data-panel-ux="steps"] .pux-pick__fallback svg { width: 20px; height: 20px; }
+  html[data-panel-ux="steps"] .pux-pick__thumb.is-missing .pux-pick__fallback { display: block; line-height: 0; }
+  html[data-panel-ux="steps"] .pux-pick__tick {
+    position: absolute; top: 6px; right: 6px;
+    display: grid; place-items: center;
+    width: 20px; height: 20px; border-radius: 6px;
+    background: var(--pux-primary); color: #fff;
+  }
+  html[data-panel-ux="steps"] .pux-pick__tick svg { width: 12px; height: 12px; }
+  html[data-panel-ux="steps"] .pux-pick__name {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; font-weight: 500; line-height: 16px;
+  }
+  html[data-panel-ux="steps"] .pux-pick:hover .pux-pick__thumb { border-color: var(--pux-line-strong); }
+  html[data-panel-ux="steps"] .pux-pick[aria-pressed="true"] .pux-pick__thumb { border-color: var(--pux-accent); box-shadow: 0 0 0 1px var(--pux-accent); }
+  html[data-panel-ux="steps"] .pux-pick[aria-pressed="true"] .pux-pick__name { color: var(--pux-accent-text); font-weight: 600; }
 
-  html[data-panel-ux="focus"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-back {
-    order: 0;
-    display: flex; align-items: center; gap: 8px;
-    margin: 0 var(--panel-gutter, 16px) !important;
-    padding: 12px 0 4px;
+  html[data-panel-ux="steps"] .pux-make {
+    display: grid; gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--pux-line); border-radius: var(--pux-radius);
+    background: var(--pux-well);
   }
-  html[data-panel-ux="focus"][data-pux-view="home"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-back { display: none !important; }
-  html[data-panel-ux="focus"] .pux-back__btn {
-    display: inline-flex; align-items: center; gap: 4px;
-    min-height: 32px; margin: 0 0 0 -8px; padding: 0 10px 0 6px;
-    border: 0; border-radius: var(--fi-ctl-radius, 8px);
-    background: transparent;
-    color: var(--fi-accent-text, #0a62c7);
-    font-size: 13px; font-weight: 600;
-    cursor: pointer;
+  html[data-theme="dark"][data-panel-ux="steps"] .pux-make { background: transparent; }
+  html[data-panel-ux="steps"] .pux-make__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  html[data-panel-ux="steps"] .pux-make__size { color: var(--pux-ink-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  html[data-panel-ux="steps"] .pux-make__list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  html[data-panel-ux="steps"] .pux-make__list li { display: flex; align-items: center; gap: 10px; color: var(--pux-ink); font-size: 13px; line-height: 18px; }
+  html[data-panel-ux="steps"] .pux-make__n {
+    display: inline-grid; place-items: center; flex: none;
+    width: 20px; height: 20px; border-radius: 6px;
+    border: 1px solid var(--pux-line-strong);
+    color: var(--pux-ink-3);
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
   }
-  html[data-panel-ux="focus"] .pux-back__btn:hover { background: var(--fi-well, #f0f2f5); }
-  html[data-panel-ux="focus"] .pux-back__title {
-    margin: 0 0 0 auto;
-    color: var(--fi-ink, #0e1014);
-    font-size: 14px; font-weight: 700; line-height: 1.3;
-  }
-  /* A detail view shows one group: its accordion header is the back bar's title. */
-  html[data-panel-ux="focus"]:not([data-pux-view="home"]):root body .app[data-workspace] > .panel:not(#fu-pux) .studio-accordion-trigger { display: none !important; }
-  html[data-panel-ux="focus"]:not([data-pux-view="home"]):root body .app[data-workspace] > .panel:not(#fu-pux) .studio-dock-section > .fi-section-title { display: none !important; }
-  html[data-panel-ux="focus"]:not([data-pux-view="home"])[data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) :is(.studio-content-sections, .studio-control-dock > .studio-dock-section, .studio-control-dock > .studio-ai-section) {
-    border-top: 0 !important;
-    margin-top: 0 !important;
-    padding-top: 8px !important;
-  }
-  html[data-panel-ux="focus"][data-pux-view="pool"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-ai-section .studio-dock-title { display: none !important; }
+  html[data-panel-ux="steps"] .pux-make__ico { display: inline-flex; color: var(--pux-ink-3); }
+  html[data-panel-ux="steps"] .pux-make__ico svg { width: 16px; height: 16px; }
 
-  /* ── C. Steps (guided) ───────────────────────────────────────────────── */
-  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-steps {
-    order: 0;
-    margin: 0 var(--panel-gutter, 16px) !important;
-    padding: 12px 0 0;
+  /* ── Last step: recap ─────────────────────────────────────────────────── */
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-recap {
+    order: 8;
+    display: grid; gap: 10px;
+    margin: 8px var(--pux-gutter) 24px !important;
+    padding: 14px 16px;
+    border: 1px solid var(--pux-line); border-radius: var(--pux-radius);
   }
-  html[data-panel-ux="steps"] .pux-steps__list {
-    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
-    margin: 0; padding: 0; list-style: none;
+  html[data-panel-ux="steps"] .pux-recap__list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  html[data-panel-ux="steps"] .pux-recap__list li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+  html[data-panel-ux="steps"] .pux-recap__mark {
+    display: grid; place-items: center; flex: none;
+    width: 20px; height: 20px; border-radius: 6px;
+    border: 1.5px dashed var(--pux-line-strong);
   }
-  html[data-panel-ux="steps"] .pux-steps__list > li { min-width: 0; }
-  html[data-panel-ux="steps"] .pux-steps__intro {
-    margin: 12px 0 0;
-    color: var(--fi-ink-3, #565c67);
-    font-size: 13px; line-height: 1.4;
-  }
-  html[data-panel-ux="steps"] .pux-step {
-    display: grid; justify-items: center; gap: 6px;
-    width: 100%; min-width: 0;
-    margin: 0; padding: 6px 2px 8px;
-    border: 0; border-bottom: 2px solid var(--fi-line, #dfe2e7); border-radius: 0;
-    background: transparent;
-    color: var(--fi-ink-3, #565c67);
-    cursor: pointer;
-  }
-  html[data-panel-ux="steps"] .pux-step__n {
-    display: inline-grid; place-items: center;
-    width: 24px; height: 24px;
-    border: 1.5px solid currentColor; border-radius: 6px;
-    font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
-  }
-  html[data-panel-ux="steps"] .pux-step__label {
-    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: 12px; font-weight: 600; line-height: 1.2;
-  }
-  html[data-panel-ux="steps"] .pux-step:hover { color: var(--fi-ink, #0e1014); }
-  html[data-panel-ux="steps"] .pux-step[data-done="true"] { color: var(--fi-ink, #0e1014); border-bottom-color: var(--fi-accent-line, #0a6fde); }
-  html[data-panel-ux="steps"] .pux-step[data-done="true"] .pux-step__n { border-color: var(--fi-accent-line, #0a6fde); background: var(--fi-accent-line, #0a6fde); color: #fff; }
-  html[data-panel-ux="steps"] .pux-step[aria-current="step"] { color: var(--fi-accent-text, #0a62c7); border-bottom-color: var(--fi-accent-line, #0a6fde); }
-  html[data-panel-ux="steps"] .pux-step[aria-current="step"] .pux-step__n { background: var(--es-brand-soft, #e8f2ff); }
+  html[data-panel-ux="steps"] .pux-recap__mark svg { width: 12px; height: 12px; }
+  html[data-panel-ux="steps"] [data-state="done"] > .pux-recap__mark { border: 0; background: var(--pux-primary); color: #fff; }
+  html[data-panel-ux="steps"] [data-state="error"] > .pux-recap__mark { border: 1.5px solid var(--pux-warn); background: var(--pux-warn-soft); color: var(--pux-warn); }
+  html[data-panel-ux="steps"] .pux-recap__copy { display: grid; flex: 1; min-width: 0; }
+  html[data-panel-ux="steps"] .pux-recap__name { color: var(--pux-ink); font-size: 13px; font-weight: 600; line-height: 18px; }
+  html[data-panel-ux="steps"] .pux-recap__sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pux-ink-3); font-size: 12px; line-height: 16px; }
+  html[data-panel-ux="steps"] .pux-recap__note { margin: 2px 0 0; color: var(--pux-ink-3); font-size: 12px; line-height: 17px; }
+  html[data-panel-ux="steps"] .pux-recap__classic { justify-self: start; color: var(--pux-ink-3); font-weight: 500; }
 
-  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-steps-foot {
+  /* ── Footer ───────────────────────────────────────────────────────────── */
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-foot {
     order: 9;
     position: sticky;
     bottom: 0;
     z-index: 4;
     display: flex; align-items: center; gap: 8px;
     margin: auto 0 0 !important;
-    padding: 12px var(--panel-gutter, 16px);
-    border-top: 1px solid var(--fi-line, #dfe2e7);
-    background: var(--fi-bg, #fff);
+    padding: 12px var(--pux-gutter);
+    border-top: 1px solid var(--pux-line);
+    background: var(--pux-bg);
   }
-  html[data-panel-ux="steps"] .pux-steps-count { flex: 1; text-align: center; color: var(--fi-ink-3, #565c67); font-size: 12px; font-variant-numeric: tabular-nums; }
-  html[data-panel-ux="steps"] .pux-btn {
-    min-height: 36px; margin: 0; padding: 0 14px;
-    border: 1px solid var(--fi-field-line, #8a919e); border-radius: var(--fi-ctl-radius, 8px);
-    background: var(--fi-bg, #fff);
-    color: var(--fi-ink, #0e1014);
-    font-size: 13px; font-weight: 600; white-space: nowrap;
+  html[data-panel-ux="steps"] .pux-foot__back {
+    display: inline-flex; align-items: center; gap: 4px;
+    min-height: 40px; margin: 0 0 0 -8px; padding: 0 12px 0 6px;
+    border: 0; border-radius: var(--pux-radius);
+    background: transparent;
+    color: var(--pux-ink-2);
+    font-size: 14px; font-weight: 600;
     cursor: pointer;
   }
-  html[data-panel-ux="steps"] .pux-btn:disabled { opacity: .45; cursor: default; }
-  html[data-panel-ux="steps"] .pux-btn--primary {
-    border-color: transparent;
-    background: var(--es-blue-600, #0a6fde);
-    color: #fff;
+  html[data-panel-ux="steps"] .pux-foot__back:hover { background: var(--pux-well); color: var(--pux-ink); }
+  html[data-panel-ux="steps"] .pux-foot__back svg { width: 18px; height: 18px; }
+  /* Next: a strong ink button (Linear / Vercel style). The blue CTA stays the
+     one Export button at the top: one primary per view (check-editor-ui). */
+  html[data-panel-ux="steps"] .pux-foot__next {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-width: 0; min-height: 40px;
+    margin: 0 0 0 auto; padding: 0 16px 0 18px;
+    border: 0; border-radius: var(--pux-radius);
+    background: var(--pux-next-bg, #0e1014);
+    color: var(--pux-next-ink, #ffffff);
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+    box-shadow: 0 1px 2px rgb(14 16 20 / .16);
+    cursor: pointer;
+    transition: background-color .15s var(--es-ease, ease);
   }
-  html[data-panel-ux="steps"] .pux-btn--primary:hover { background: var(--es-blue-700, #0a62c7); }
-  /* Step content: no hairline right under the stepper. */
-  html[data-panel-ux="steps"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) :is(.studio-content-sections, .studio-control-dock > .studio-dock-section) { border-top: 0 !important; }
-  html[data-panel-ux="steps"][data-pux-view="template"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-control-dock > .studio-primary-controls { padding-bottom: 24px !important; }
+  html[data-panel-ux="steps"] .pux-foot__back[hidden] + .pux-foot__next { flex: 1; }
+  html[data-panel-ux="steps"] .pux-foot__next:hover { background: var(--pux-next-hover, #2a2d34); }
+  html[data-theme="dark"][data-panel-ux="steps"] .pux-foot__next { --pux-next-bg: #f3f5f7; --pux-next-ink: #0e1014; --pux-next-hover: #ffffff; box-shadow: none; }
+  html[data-panel-ux="steps"] .pux-foot__icon { display: inline-flex; }
+  html[data-panel-ux="steps"] .pux-foot__icon svg { width: 18px; height: 18px; }
+
+  /* ── Step change: a short rise and fade ───────────────────────────────── */
+  html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) [data-pux-in] { animation: pux-in .22s var(--es-ease, cubic-bezier(.2, .7, .2, 1)) both; }
+  @keyframes pux-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-panel-ux] :is(.pux-tab, .pux-step, .pux-row) { transition: none !important; }
+  html[data-panel-ux="steps"] [data-pux-in] { animation: none !important; }
+  html[data-panel-ux="steps"] :is(.pux-step__badge, .pux-stepper__item, .pux-pick__thumb, .pux-foot__next) { transition: none !important; }
+  html[data-panel-ux="steps"] .pux-stepper__item + .pux-stepper__item::before { transition: none !important; }
 }
