@@ -4,6 +4,39 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-29 — Suhail (Claude, AI-TOOLS lane): every non-Generate AI feature on Opus / Sonnet with full FrameUp context and one repair pass (branch feat/ai-tools)
+- Status: committed on feat/ai-tools (base origin/main f616c20), not pushed. No migration, no env vars required, AI caps unchanged (POLICY $20 per person / $45 team), _ai-gateway.js untouched.
+- Owner directive: best models (Claude or OpenAI), cost is not a problem, it must work, and every model gets the full FrameUp context.
+- New `netlify/functions/_ai-tools-context.js`: `frameupContext(tool)` builds a static, cacheable block (what FrameUp is, what this tool is for, the ES brand, voice and facts rules from frameup-rules.js, and optionally the ES templates). `jsonCall` runs a strict JSON check plus the caller's validator, then ONE repair turn that names the exact failures, and keeps the better partial result. When AI-CORE's `aiCall` / `_frameup-context.js` land, both delegate to them. Each feature keeps its tier in one marked constant.
+- Tiers (Gateway MODELS keys: top = Opus 5.5, best = Sonnet 5.5; AI_ECONOMY=1 still routes both to Haiku):
+  - Merch (MERCH_TIERS): Pro concepts and Pro Brainstorm on Opus. Basic concepts, refine, moments, shop copy and Brainstorm turns on Sonnet. The Brainstorm web check stays Haiku + search because of its per-call $ cap.
+  - Video Ads (VIDEO_ADS_TIERS): copy on Opus. Chat, grammar and moment titles on Sonnet (titles were gpt-oss-20b). find-clips is unchanged: the model only lists URLs, code verifies every clip, the $ caps assume Haiku, and Reels sourcing shares it.
+  - Ad rating (AD_RATING_TIER): Opus vision.
+  - Competitor ads analyze (ANALYZE_TIER): Opus, medium effort.
+  - Bring it on-brand (ONBRAND_TIERS, prompt only, not the Generate pipeline): Opus vision, with Sonnet as the fallback.
+  - Design assistant (ASSIST_TIERS): Sonnet; low effort for copy, medium for layout.
+  - Trends (TRENDS_TIERS): Sonnet first, then the old light / backup / Groq chain.
+  - Scene images (SCENE_IMAGE_MODELS): google/gemini-3.1-flash-image, with FLUX Klein as the fallback. ai-status reports it.
+- Prompts: every one gets the FrameUp context, a worked example made from an invented story (so no real facts can leak), rejected examples where useful, a quality bar and a self-check. Existing rulebooks (merch-guidelines.js, the ad-rating rubric, ES guideline ids) are unchanged; the client merch-guidelines.js is untouched, so no cache-key bump is needed.
+- Repair turns: merch concepts (when none are valid, and only if the deadline allows), refine, copy, moments, Brainstorm (fewer than 3 lines pass), Video Ads chat (non-JSON reply or a rejected patch), grammar, competitor read (fewer than 3 ideas or no trends), on-brand read, design assistant (all ops rejected), Trends enrich (under half the stories) and titles. Video Ads copy and ad rating already had their own repair attempt.
+- Timeouts:
+  - Merch: Pro 170 s, Basic 90 s, refine 60 s, moments 60 s, copy 45 s, with deadline-aware repair under the 300 s function.
+  - Video Ads: copy 75 s per attempt, chat 40 s, grammar 35 s, titles 20 s.
+  - Ad rating 50 s. Competitor read 50 s. On-brand 45 s, plus 25 s for the fallback. Design assistant 35 s. Trends 25 s.
+  - vercel.json: api/video-ads.js 60 -> 180 s, api/ad-rating.js 60 -> 120 s, api/trend-design.js 30 -> 60 s.
+- Estimated cost per run, before -> after:
+  - Merch: Basic concepts ~$0.004 -> ~$0.08; Pro ~$0.13 -> ~$0.26; refine, moments batch, copy, Brainstorm turn under $0.002 -> ~$0.01-0.03 each.
+  - Video Ads: copy ~$0.002 -> ~$0.07; chat / grammar under $0.001 -> ~$0.01; titles batch ~$0.0005 -> ~$0.01.
+  - Ad rating $0.001 -> ~$0.036. Competitor read ~$0.001 -> ~$0.05-0.11.
+  - On-brand read ~$0.001 -> ~$0.03-0.05. Design assistant ~$0.001-0.01 -> ~$0.01-0.02. Trends batch ~$0.0003 -> ~$0.01. Scene image $0.011 -> $0.067.
+  - Each repair turn roughly doubles that run's cost.
+  - FLAGGED: with the caps unchanged, heavy use reaches free mode much sooner.
+- Tests:
+  - New scripts/test-ai-tools.mjs: 22 mocked prompt-contract checks covering the helper, tiers, context and examples in prompts, schema validation, and the one repair turn plus what comes back when the repair also fails.
+  - Updated for the new models, costs and repair turn: test-merch(-ai, -brainstorm), test-video-ads(-moments, -hero), test-ad-rating, test-meta-ads, test-es-guidelines, test-gen-brain, test-trend-design, test-es-generate-fast, test-ai-guardrails.
+  - inline-syntax ok.
+- Unverified: no live model calls were made (they need the Gateway key in .env, which this lane may not read). Before merging, check live: one Merch Pro run (Opus latency under 170 s), one Video Ads copy, one on-brand carousel, one Trends batch, and one Gemini scene image (aiImage's google/ path through /chat/completions).
+
 ## 2026-11-28 — Suhail (Claude, GENERATE-IQ lane): Generate and Design from a brief read the ask, research the gaps, and check themselves (branch fix/gen-iq)
 - Status: committed on fix/gen-iq (base origin/main 02bab76), not pushed. No migration, no env vars, AI caps unchanged. Cache key frameup-spec.js -> 20261129-geniq2 (index.html; after the swipe change 500caed, merged in). Status: slice 2 committed on fix/gen-iq, not pushed.
 - Owner's report: "make a listicle of 7 people top 7 nfl players currently" in Design from a brief gave a Cover with an empty black photo, pills "NFL'S BEST / 7 RIGHT NOW" and a note "swap in the list once…".
