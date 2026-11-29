@@ -6,7 +6,8 @@
 //             the fact check; no AI, no cost
 //   trends    last-48h NFL / CFB / MLB / Golf trends (shared with Trend Design)
 //   plan      fact check (optional, capped: 2 searches, $0.03) -> reel director
-//             (_reel-director.js: Haiku, Sonnet only when the plan is weak) ->
+//             (v3 _reel-director.js: Haiku, Sonnet only when the plan is weak;
+//             v4 _reel-director4.js: Opus 5.5 with one repair turn) ->
 //             validated beats + lint. With AI off or over a cap it returns a
 //             grounded draft built from the brief (free), never an error.
 //             45-minute cache per (topic, format, tier, steer).
@@ -39,16 +40,18 @@
 //             headlines, media kind + subject, modules, stamps, the yourCall
 //             close. body.length 'full' (~90 s) | 'short' (~40 s). Free mode /
 //             AI off: the same chapters by code ($0). Top house lessons ride in.
-//   critique  Reels v4 critic: code checks + one Haiku call (reels-critique,
-//             ~$0.001, cached 30 min) -> scores, safe fixes applied (never the
-//             vo), suggestions, optional script notes, pass (Ready to post).
+//   critique  Reels v4 critic: code checks + one Opus 5.5 call (reels-critique,
+//             ~$0.05-0.10, one repair turn on bad JSON, cached 30 min) -> scores,
+//             safe fixes applied (never the vo; a better module only with
+//             sourced numbers), suggestions, optional script notes, pass.
 //   script-draft  the small "Need a script?" helper (reels-script-draft)
 //   feedback  Reels v4 learning loop: up to 20 edit events (frameup_reel_feedback)
 //   lessons   admins: { action: 'list' } the house lessons; { action: 'refresh' }
 //             runs the daily distillation now (it also rides the
 //             ai-budget-watch cron)
-//   review    Reels v3: code checks + one Haiku call (reels-review, ~$0.001)
-//             -> issues, auto-fixed plan, ready (_reel-sourcing.js review)
+//   review    code checks + one Opus 5.5 call (reels-review, ~$0.03) on the
+//             picked media -> issues, auto-fixed plan, ready (_reel-sourcing.js
+//             review). A v4 / locked-script reel never gets a vo rewrite.
 //   ai-clip-start / ai-clip-status
 //             one AI b-roll clip as an async Gateway job (REELS_AI_CLIPS=gateway,
 //             capped by REELS_AI_CLIPS_MAX, default 2 per reel); the page polls
@@ -324,6 +327,7 @@ async function plan(body, track, gates) {
 const linksOf = raw => (Array.isArray(raw) ? raw : []).slice(0, 6).map(u => String(u && u.url || u || '').trim()).filter(u => /^https:\/\/[^\s"'<>]{1,400}$/.test(u));
 const lintV4 = (plan, corpus) => { try { return lintPlan(director.flattenV4(plan), { corpus }); } catch { return null; } };
 async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons } = {}) {
+  const startedAt = Date.now(); // the director's repair turn only runs while the request has time
   const rawScript = String(body.script == null ? '' : body.script).replace(/\r/g, '').slice(0, director.MAX_SCRIPT_CHARS + 400);
   const script = rawScript.replace(/\s+/g, ' ').trim();
   // Credits ("Source: …", "Via …", URLs) are not spoken unless the person asks.
@@ -355,7 +359,7 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
     const read = director.readV4({ script, topic, trend, sport });
     result = { plan: director.scriptToV4(rawScript, { esStyle, length, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources }), read, source: 'code', cost: 0, model: '', issues: [], scriptNotes: [] };
   } else {
-    result = await director.runDirectorV4({ script: rawScript, topic, trend, facts: facts?.text || '', sport, esStyle, length, tier, steer, lessons, track, speakSources });
+    result = await director.runDirectorV4({ script: rawScript, topic, trend, facts: facts?.text || '', sport, esStyle, length, tier, steer, lessons, track, speakSources, startedAt });
   }
   const corpus = result.read.corpus;
   // Credits and links written into the script ("Source: …", URLs) join the sources.
@@ -366,7 +370,7 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
   const value = {
     ok: true, v: 4, plan: result.plan, source: result.source, reason: blocked || result.reason || '',
     notice: blocked === 'weekly-limit' ? `${weeklyLimitMessage()} Your script is laid out by code (free).` : blocked === 'limit' ? "You've used a lot of AI this hour. Your script is laid out by code (free)." : blocked === 'off' ? 'AI is off, so your script is laid out by code.' : '',
-    escalated: Boolean(result.escalated), model: result.model || '',
+    escalated: Boolean(result.escalated), repaired: Boolean(result.repaired), styleFit: result.styleFit || '', model: result.model || '',
     issues: (result.issues || []).slice(0, 8), scriptNotes: (result.scriptNotes || []).slice(0, 4),
     corpus: corpus.slice(0, 12000), sources, esStyle, length, pacing: result.plan.pacing,
     lessons: lessons.length, voMatchesScript: director.voMatchesScript(result.plan),
@@ -381,10 +385,12 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
 async function reviseV4(body, track, { loadLessons = lessonsApi.loadLessons } = {}) {
   const current = body.plan;
   const lessons = await loadLessons({ style: director.v4StyleOf(current.esStyle), token: track && track.token }).catch(() => []);
-  const out = await director.reviseV4({ plan: current, instruction: clean(body.instruction, 300), corpus: clean(body.corpus, 12000), lessons, track });
+  // A one-scene note (scope 'beat') changes that scene only; the rest of the reel is kept.
+  const beatId = body.scope === 'beat' ? clean(body.beatId, 40) : '';
+  const out = await director.reviseV4({ plan: current, instruction: clean(body.instruction, 300), corpus: clean(body.corpus, 12000), lessons, track, beatId });
   if (!out.plan || !director.voMatchesScript(out.plan)) return { ok: false, status: 422, error: 'That change did not come back clean. Try a different wording.', issues: out.issues };
   out.plan.sources = current.sources || out.plan.sources;
-  return { ok: true, v: 4, plan: out.plan, issues: (out.issues || []).slice(0, 8), scriptNotes: out.scriptNotes || [], model: out.model, source: out.source, cost: money(out.cost), lint: lintV4(out.plan, clean(body.corpus, 12000)) };
+  return { ok: true, v: 4, plan: out.plan, issues: (out.issues || []).slice(0, 8), scriptNotes: out.scriptNotes || [], model: out.model, source: out.source, scope: out.scope || 'reel', cost: money(out.cost), lint: lintV4(out.plan, clean(body.corpus, 12000)) };
 }
 async function scriptDraft(body, track) {
   const out = await director.draftScript({ topic: clean(body.topic || body.brief, 2400), trend: readTrend(body.trend), length: director.LENGTHS[body.length] ? body.length : 'full', track });

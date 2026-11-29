@@ -2,7 +2,7 @@
 // AI budget policy and free mode (netlify/functions/_ai-gateway.js, every AI
 // handler, frameup-ai-mode.js). Every network call is mocked: no AI, no
 // Supabase, no Slack.
-//   1. budget math: $20 a person, $45 the team, "$50"-style parsing, env only lowers
+//   1. budget math: $50 a person, $300 the team (owner 2026-11-29), "$50"-style parsing, env only lowers
 //   2. a Gateway budget reply (402, or 429 with budget words) -> free mode, never a raw error
 //   3. every AI feature over a budget returns { ok: true, mode: 'free' } (table-driven)
 //      with its no-AI result, and makes no AI call
@@ -61,19 +61,19 @@ const gw = require(path.join(fnDir, '_ai-gateway.js'));
 
 // ── 1. Budget math ─────────────────────────────────────────────────────────
 {
-  assert.deepEqual({ ...gw.POLICY }, { userWeeklyUsd: 20, teamWeeklyUsd: 45, gatewayWeeklyUsd: 50 }, 'the owner policy, in code');
-  assert.equal(gw.userWeeklyLimitUsd(), 20, '$20 a person with no env');
-  assert.equal(gw.teamWeeklyLimitUsd(), 45, '$45 the team with no env');
-  assert.equal(gw.USER_WEEKLY_LIMIT_USD, 20, 'the old export still reads the limit');
+  assert.deepEqual({ ...gw.POLICY }, { userWeeklyUsd: 50, teamWeeklyUsd: 300, gatewayWeeklyUsd: 50 }, 'the owner policy, in code (2026-11-29)');
+  assert.equal(gw.userWeeklyLimitUsd(), 50, '$50 a person with no env');
+  assert.equal(gw.teamWeeklyLimitUsd(), 300, '$300 the team with no env');
+  assert.equal(gw.USER_WEEKLY_LIMIT_USD, 50, 'the old export still reads the limit');
   for (const [raw, want] of [['50', 50], ['$50', 50], ['$ 50', 50], ['50 USD', 50], ['50.00', 50], ['1,000', 1000], ['12.5 dollars', 12.5], ['', null], ['abc', NaN]]) {
     const got = gw.parseUsd(raw);
     if (Number.isNaN(want)) assert.ok(Number.isNaN(got), `"${raw}" is unreadable`); else assert.equal(got, want, `"${raw}" parses`);
   }
   const cases = [
-    ['AI_USER_WEEKLY_LIMIT_USD', '10', 10, false], ['AI_USER_WEEKLY_LIMIT_USD', '$15.50', 15.5, false], ['AI_USER_WEEKLY_LIMIT_USD', '20', 20, false],
-    ['AI_USER_WEEKLY_LIMIT_USD', '$50', 20, true], ['AI_USER_WEEKLY_LIMIT_USD', '0', 20, true], ['AI_USER_WEEKLY_LIMIT_USD', 'lots', 20, true],
-    ['AI_TEAM_WEEKLY_LIMIT_USD', '30', 30, false], ['AI_TEAM_WEEKLY_LIMIT_USD', '$45', 45, false], ['AI_TEAM_WEEKLY_LIMIT_USD', '50', 45, true],
-    ['AI_TEAM_WEEKLY_LIMIT_USD', '-1', 45, true],
+    ['AI_USER_WEEKLY_LIMIT_USD', '10', 10, false], ['AI_USER_WEEKLY_LIMIT_USD', '$15.50', 15.5, false], ['AI_USER_WEEKLY_LIMIT_USD', '50', 50, false],
+    ['AI_USER_WEEKLY_LIMIT_USD', '$75', 50, true], ['AI_USER_WEEKLY_LIMIT_USD', '0', 50, true], ['AI_USER_WEEKLY_LIMIT_USD', 'lots', 50, true],
+    ['AI_TEAM_WEEKLY_LIMIT_USD', '30', 30, false], ['AI_TEAM_WEEKLY_LIMIT_USD', '$45', 45, false], ['AI_TEAM_WEEKLY_LIMIT_USD', '$300', 300, false],
+    ['AI_TEAM_WEEKLY_LIMIT_USD', '301', 300, true], ['AI_TEAM_WEEKLY_LIMIT_USD', '-1', 300, true],
   ];
   for (const [name, value, want, ignored] of cases) {
     process.env[name] = value;
@@ -82,14 +82,14 @@ const gw = require(path.join(fnDir, '_ai-gateway.js'));
     assert.equal(gw.aiGuardConfig().envIgnored.includes(name), ignored, `${name}=${value} ${ignored ? 'is' : 'is not'} reported as ignored`);
     delete process.env[name];
   }
-  assert.equal(gw.weeklyLimitMessage(), "You've reached this week's $20 AI limit. It resets Monday.");
+  assert.equal(gw.weeklyLimitMessage(), "You've reached this week's $50 AI limit. It resets Monday.");
   // The gate: under, at the person cap, at the team cap.
-  mySpend = 19.99; teamSpend = 44.99;
+  mySpend = 49.99; teamSpend = 299.99;
   assert.equal(await gw.aiSpendGate('tok', { feature: 'generate' }), null, 'under both caps');
-  mySpend = 20;
-  assert.equal((await gw.aiSpendGate('tok', { feature: 'generate' })).free, 'user-limit', '$20 spent -> free (user-limit)');
-  mySpend = 1; teamSpend = 45;
-  assert.equal((await gw.aiSpendGate('tok', { feature: 'generate' })).free, 'team-limit', '$45 team -> free (team-limit)');
+  mySpend = 50;
+  assert.equal((await gw.aiSpendGate('tok', { feature: 'generate' })).free, 'user-limit', '$50 spent -> free (user-limit)');
+  mySpend = 1; teamSpend = 300;
+  assert.equal((await gw.aiSpendGate('tok', { feature: 'generate' })).free, 'team-limit', '$300 team -> free (team-limit)');
   teamSpend = 0; mySpend = 0;
 }
 
@@ -185,7 +185,7 @@ const FEATURES = [
   ['Editor: remove background', handlers.removeBg, { image: JPEG }, true],
 ];
 process.env.OPENAI_API_KEY = 'sk-test'; // remove-bg is set up
-for (const [reason, set] of [['user-limit', () => { mySpend = 20.5; teamSpend = 0; }], ['team-limit', () => { mySpend = 1; teamSpend = 45.01; }]]) {
+for (const [reason, set] of [['user-limit', () => { mySpend = 50.5; teamSpend = 0; }], ['team-limit', () => { mySpend = 1; teamSpend = 300.01; }]]) {
   for (const [name, handler, body, skipped, check] of FEATURES) {
     set();
     calls = [];
@@ -211,7 +211,7 @@ mySpend = 0; teamSpend = 0;
 }
 // Non-AI work is never blocked, even over both caps.
 {
-  mySpend = 50; teamSpend = 60;
+  mySpend = 60; teamSpend = 310;
   const res = await call(handlers.videoAds, { mode: 'suggest-style', brandId: 'essentially-cfb', sport: 'cfb' });
   assert.equal(res.status, 200);
   assert.equal(res.body.ok, true);
@@ -230,7 +230,7 @@ mySpend = 0; teamSpend = 0;
   assert.deepEqual([out.statusCode, body.ok, body.skipped, body.error], [200, true, true, undefined], 'an AI-only reply becomes skipped');
   out = gw.annotateFree(make(400, { error: 'Write a brief.' }), { free: 'team-limit' });
   assert.equal(out.statusCode, 400, 'a bad request stays a bad request');
-  out = gw.annotateFree(make(429, { error: "You've reached this week's $20 AI limit.", reason: 'weekly-limit' }), {});
+  out = gw.annotateFree(make(429, { error: "You've reached this week's $50 AI limit.", reason: 'weekly-limit' }), {});
   assert.equal(JSON.parse(out.body).reason, 'user-limit', 'an old weekly-limit reply converts');
   out = gw.annotateFree(make(503, { error: 'This image would cost more than the run allows.', reason: 'budget' }), {});
   assert.equal(out.statusCode, 503, 'a per-run cost cap is not the weekly budget');
@@ -246,7 +246,7 @@ mySpend = 0; teamSpend = 0;
   let got = JSON.parse((await status.handler({ httpMethod: 'GET', headers: { authorization: 'Bearer tok' } })).body);
   assert.deepEqual(
     { mode: got.mode, reason: got.reason, userLimitUsd: got.userLimitUsd, userSpentUsd: got.userSpentUsd, teamLimitUsd: got.teamLimitUsd, teamSpentUsd: got.teamSpentUsd, gatewayBudgetUsd: got.gatewayBudgetUsd, admin: got.admin },
-    { mode: 'ai', reason: null, userLimitUsd: 20, userSpentUsd: 12.3456, teamLimitUsd: 45, teamSpentUsd: 30, gatewayBudgetUsd: 50, admin: true },
+    { mode: 'ai', reason: null, userLimitUsd: 50, userSpentUsd: 12.3456, teamLimitUsd: 300, teamSpentUsd: 30, gatewayBudgetUsd: 50, admin: true },
   );
   const reset = new Date(got.resetsAt);
   assert.equal(reset.getUTCDay(), 1, 'resets on a Monday');
@@ -254,11 +254,11 @@ mySpend = 0; teamSpend = 0;
   assert.ok(reset > new Date() && reset - new Date() <= 7 * 864e5, 'the next one');
   assert.equal(gw.nextWeekStartUtc(new Date('2026-11-18T10:00:00Z')).toISOString(), '2026-11-23T00:00:00.000Z');
   assert.equal(gw.nextWeekStartUtc(new Date('2026-11-23T00:00:00Z')).toISOString(), '2026-11-30T00:00:00.000Z', 'Monday 00:00 -> the following Monday');
-  mySpend = 20;
+  mySpend = 50;
   got = JSON.parse((await status.handler({ httpMethod: 'GET', headers: { authorization: 'Bearer tok' } })).body);
   assert.deepEqual([got.mode, got.reason], ['free', 'user-limit']);
   assert.equal(got.notice, gw.FREE_NOTES.user);
-  mySpend = 1; teamSpend = 45;
+  mySpend = 1; teamSpend = 300;
   got = JSON.parse((await status.handler({ httpMethod: 'GET', headers: { authorization: 'Bearer tok' } })).body);
   assert.deepEqual([got.mode, got.reason], ['free', 'team-limit']);
   teamSpend = 0;
@@ -273,9 +273,9 @@ mySpend = 0; teamSpend = 0;
 {
   assert.equal(await gw.cronSpendGate({ feature: 'clips-classify' }), null, 'no service key: the job goes ahead (its own per-run cap holds)');
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-test';
-  summaryTotal = 44;
+  summaryTotal = 299;
   assert.equal(await gw.cronSpendGate({ feature: 'clips-classify' }), null, 'under the team cap');
-  summaryTotal = 45;
+  summaryTotal = 300;
   const gate = await gw.cronSpendGate({ feature: 'clips-classify' });
   assert.equal(gate.free, 'team-limit', 'at the team cap: skip the AI work');
   const prefetch = require(path.join(fnDir, 'clips-prefetch.js'))._test;
@@ -291,7 +291,7 @@ mySpend = 0; teamSpend = 0;
   const AI = require(path.resolve('frameup-ai-mode.js'));
   let now = 1_000_000;
   let statusReads = 0;
-  let statusBody = { ok: true, mode: 'free', reason: 'team-limit', userLimitUsd: 20, userSpentUsd: 3, teamLimitUsd: 45, teamSpentUsd: 45.2 };
+  let statusBody = { ok: true, mode: 'free', reason: 'team-limit', userLimitUsd: 50, userSpentUsd: 3, teamLimitUsd: 300, teamSpentUsd: 300.2 };
   const store = new Map();
   const fakeWin = {
     sessionStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
@@ -313,7 +313,7 @@ mySpend = 0; teamSpend = 0;
   await AI.status();
   assert.equal(statusReads, 1, 'still cached at 30 s');
   now += 31_000;
-  statusBody = { ok: true, mode: 'ai', reason: null, userLimitUsd: 20 };
+  statusBody = { ok: true, mode: 'ai', reason: null, userLimitUsd: 50 };
   await AI.status();
   assert.equal(statusReads, 2, 'read again after a minute');
   assert.equal(AI.mode, 'ai');

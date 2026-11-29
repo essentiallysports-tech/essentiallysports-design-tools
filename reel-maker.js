@@ -1259,9 +1259,12 @@
     if (S.get(styleId()).cutout) autoCutout();
     flowEvent({ type: 'stage-done', stage: 'build', note: `${(state.timeline.durationMs / 1000).toFixed(0)} s` });
     // 5. The AI review: picture matches words, facts sourced, text on the scale, brand checks. Fixes land before you see the reel.
+    // The review (pictures vs words) and the critic (story, modules, close) are
+    // independent server calls, so they run side by side (2026-11-29: both on
+    // Opus 5.5; ~30-60 s saved). Each applies only what it changed against the
+    // copy it was sent (applyChanged), so neither undoes the other's fixes.
     if (state.flow.stages.some(x => x.id === 'review')) {
-      const rv = await runReview();
-      const cr = await runCritic();
+      const [rv, cr] = await Promise.all([runReview(), runCritic()]);
       flowEvent({ type: 'stage-done', stage: 'review', note: [rv.note, cr.note].filter(Boolean).join(' · '), skipped: Boolean(rv.skipped && cr.skipped), failed: Boolean(rv.failed) });
     }
     setWriteBusy(false);
@@ -1274,6 +1277,20 @@
   }
   els.write.addEventListener('click', makeReel);
 
+  // A fix from the review or the critic lands field by field: only the fields
+  // that differ between the copy sent and the copy returned (never the vo).
+  const snapCopy = v => JSON.parse(JSON.stringify(v == null ? null : v));
+  function applyChanged(target, before, after) {
+    if (!target || !after || typeof after !== 'object') return false;
+    let changed = false;
+    new Set([...Object.keys(before || {}), ...Object.keys(after)]).forEach(k => {
+      if (k === 'vo' || k === 'id') return;
+      if (JSON.stringify(after[k]) === JSON.stringify((before || {})[k])) return;
+      if (after[k] === undefined) delete target[k]; else target[k] = snapCopy(after[k]);
+      changed = true;
+    });
+    return changed;
+  }
   // ── The AI review (sourcing lane: ReelSourcing.review → server mode
   // 'review', one cheap call plus code checks). Fixed text comes back as a
   // plan; scenes whose picture does not match get their media re-picked.
@@ -1281,6 +1298,7 @@
     const SRC_ = window.ReelSourcing;
     if (!SRC_ || typeof SRC_.review !== 'function' || !state.plan) { state.review = null; return { skipped: true, note: 'Code checks ran' }; }
     const plan = state.plan;
+    const sent = new Map(snapCopy(plan.beats || []).map(b => [b.id, b]));
     try {
       const picks = typeof SRC_.picksFor === 'function' ? SRC_.picksFor(plan) : undefined;
       const out = (await SRC_.review(plan, { picks, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n'), style: curStyle() })) || {};
@@ -1293,13 +1311,7 @@
       let fixed = 0;
       if (out.plan && Array.isArray(out.plan.beats) && out.plan.beats.length) {
         const byId = new Map(plan.beats.map(b => [b.id, b]));
-        const next = out.plan.beats.filter(b => b && byId.has(b.id)).map(b => {
-          const old = byId.get(b.id);
-          const merged = { ...old, ...b };
-          if (JSON.stringify(merged) !== JSON.stringify(old)) fixed += 1;
-          return Object.assign(old, b);
-        });
-        if (next.length >= 2) plan.beats = next;
+        out.plan.beats.filter(b => b && byId.has(b.id)).forEach(b => { if (applyChanged(byId.get(b.id), sent.get(b.id), b)) fixed += 1; });
         if (out.plan.sourceLine) plan.sourceLine = out.plan.sourceLine;
       }
       // Scenes whose picture failed: ReelSourcing's next verified candidate (or the infographic).
@@ -1325,6 +1337,9 @@
     state.critic = null;
     if (!state.plan || !aiOn()) return { skipped: true, note: '' };
     const plan = state.plan;
+    const sentPlan = ensureV4(snapCopy(plan));
+    const sent = new Map((sentPlan && sentPlan.beats ? sentPlan.beats : []).map(b => [b.id, snapCopy(b)]));
+    const sentHeads = new Map((sentPlan && sentPlan.chapters ? sentPlan.chapters : []).map(c => [c.id, c.headline]));
     try {
       const out = await api({ mode: 'critique', plan, esStyle: curStyle(), length: state.length, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n') });
       if (state.plan !== plan || !out || typeof out.pass !== 'boolean') return { skipped: true, note: '' };
@@ -1335,8 +1350,9 @@
         const words = plan.script ? plan.script.text : plan.beats.map(b => b.vo).join(' ');
         if (SBC.keepsScript(next, words)) {
           const byId = new Map(next.beats.map(b => [b.id, b]));
-          plan.beats.forEach(b => { const n = byId.get(b.id); if (n) { const vo = b.vo; const was = JSON.stringify(b); Object.assign(b, n, { vo }); if (JSON.stringify(b) !== was) fixed += 1; } });
-          if (v4(plan) && v4(next)) plan.chapters.forEach(c => { const n = next.chapters.find(x => x.id === c.id); if (n && n.headline) c.headline = n.headline; });
+          plan.beats.forEach(b => { const n = byId.get(b.id); if (n && applyChanged(b, sent.get(b.id), n)) fixed += 1; });
+          if (v4(plan) && v4(next)) plan.chapters.forEach(c => { const n = next.chapters.find(x => x.id === c.id); if (n && n.headline && n.headline !== sentHeads.get(c.id)) c.headline = n.headline; });
+          if (out.plan.close && JSON.stringify(out.plan.close) !== JSON.stringify(sentPlan && sentPlan.close)) plan.close = snapCopy(out.plan.close);
         }
       }
       state.critic = { pass: out.pass, score: out.score ?? null, notes: Array.isArray(out.issues) ? out.issues : (Array.isArray(out.fixes) ? out.fixes : []), fixed };

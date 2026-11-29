@@ -27,7 +27,7 @@ function mockAi(replies) {
     calls.push(opts);
     const next = typeof replies === 'function' ? replies(opts) : replies.shift();
     if (next instanceof Error) throw next;
-    return { text: typeof next === 'string' ? next : JSON.stringify(next), model: opts.tier === 'best' ? 'anthropic/claude-sonnet-5.5' : 'anthropic/claude-haiku-5.5', cost: opts.tier === 'best' ? 0.03 : 0.002 };
+    return { text: typeof next === 'string' ? next : JSON.stringify(next), model: opts.tier === 'top' ? 'anthropic/claude-opus-5.5' : opts.tier === 'best' ? 'anthropic/claude-sonnet-5.5' : 'anthropic/claude-haiku-5.5', cost: opts.tier === 'top' ? 0.15 : opts.tier === 'best' ? 0.03 : 0.002 };
   };
   return calls;
 }
@@ -245,35 +245,43 @@ await test('reference reels: QA plans reach the prompt as structure only (no wor
   assert.match(sys, /breakdown: ch0\[clip\+scoreboard\+tag\] ch1\[clip\+numberLine\+stamp, none\+compare\]/);
   assert.match(sys, /hotseat: ch0\[presser\+stamp\]/);
   for (const word of ['SECRETWORD', 'Dallas led', 'Dallas 21-point lead', 'Ravens perfect cover', 'SPIKED']) assert.ok(!sys.includes(word), `${word} never reaches the prompt`);
-  assert.match(sys, /never write, rewrite, shorten or reorder the script/);
+  assert.match(sys, /Never write, rewrite, shorten, reorder, correct or add to it/);
 });
 
-await test('runDirectorV4: one Haiku call, lessons in the prompt, vo identical, cost and feature logged', async () => {
+await test('runDirectorV4: one Opus call, lessons in the prompt, vo identical, cost and feature logged', async () => {
   const calls = mockAi([goodReply()]);
   const lessons = [{ style: 'breakdown', lesson: 'Editors swap photo beats to clips when the words name a play.', evidence: 14 }];
   const out = await D.runDirectorV4({ script: SCRIPT, topic: TOPIC, esStyle: 'breakdown', length: 'short', lessons, track: { email: 'e@x.com', token: 't' } });
   restore();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].tier, 'main');
+  assert.equal(calls[0].tier, 'top');
+  assert.equal(calls[0].effort, 'medium');
+  assert.ok(calls[0].maxTokens >= 16000 && calls[0].timeoutMs >= 120000, 'room for Opus thinking + the plan');
   assert.equal(calls[0].cacheSystem, true);
   assert.equal(calls[0].track.feature, 'reels-director');
   assert.match(calls[0].messages[0].content, /HOUSE LESSONS[\s\S]*swap photo beats to clips/);
-  assert.match(calls[0].messages[0].content, /s0: Dallas blew a 21-point lead/);
+  assert.match(calls[0].messages[0].content, /s0 \(14w\): Dallas blew a 21-point lead/);
   assert.match(calls[0].messages[0].content, /Eagles beat Cowboys 24-21/, 'the topic rides as a source');
   assert.equal(out.source, 'director');
-  assert.equal(out.cost, 0.002);
+  assert.equal(out.cost, 0.15);
   assert.equal(allVo(out.plan), SCRIPT);
+  assert.equal(out.repaired, false);
   assert.equal(out.escalated, false);
 });
 
-await test('runDirectorV4: a weak Haiku plan escalates to Sonnet; economy never does; AI off / errors fall back to code ($0)', async () => {
+await test('runDirectorV4: a plan with problems gets one repair turn (same Opus model, the validator\'s findings); economy never does; AI off / errors fall back to code ($0)', async () => {
   let calls = mockAi([{ chapters: [{ headline: 'X', beats: [{ start: 0 }] }] }, goodReply()]);
   let out = await D.runDirectorV4({ script: SCRIPT, esStyle: 'breakdown', tier: 'standard' });
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].tier, 'best');
+  assert.equal(calls[1].tier, 'top');
   assert.equal(calls[1].track, undefined);
+  assert.equal(calls[1].messages.length, 3, 'request, the model\'s reply, the problems');
+  assert.equal(calls[1].messages[1].role, 'assistant');
+  assert.match(calls[1].messages[2].content, /problems[\s\S]*COMPLETE corrected JSON/);
+  assert.match(calls[1].messages[2].content, /chapter\(s\) after the hook|No beat has a module/);
+  assert.equal(out.repaired, true);
   assert.equal(out.escalated, true);
-  assert.equal(out.source, 'director-sonnet');
+  assert.equal(out.source, 'director-repaired');
   assert.equal(allVo(out.plan), SCRIPT);
   calls = mockAi([{ chapters: [{ headline: 'X', beats: [{ start: 0 }] }] }]);
   out = await D.runDirectorV4({ script: SCRIPT, tier: 'economy' });
@@ -299,9 +307,10 @@ await test('reviseV4: a note re-plans the visuals; the vo stays the script', asy
   const calls = mockAi([goodReply()]);
   const out = await D.reviseV4({ plan, instruction: 'punchier', corpus: TOPIC });
   restore();
-  assert.match(calls[0].messages[0].content, /EDITOR NOTE: Make every headline, stamp and tag punchier/);
+  assert.match(calls[0].messages[0].content, /EDITOR NOTE \(do this\): Make every headline, stamp and tag punchier/);
   assert.match(calls[0].messages[0].content, /CURRENT PLAN/);
-  assert.equal(calls[0].tier, 'main');
+  assert.match(calls[0].messages[0].content, /"module":\{"type":"scoreboard"/, 'the current plan rides in full (modules too)');
+  assert.equal(calls[0].tier, 'top');
   assert.equal(allVo(out.plan), SCRIPT);
 });
 
@@ -324,7 +333,8 @@ await test('critiqueV4: scores, safe fixes applied, unsafe ones become suggestio
   restore();
   assert.equal(JSON.stringify(plan), before, 'the input plan is not mutated');
   assert.equal(calls[0].track.feature, 'reels-critique');
-  assert.equal(calls[0].tier, 'main');
+  assert.equal(calls[0].tier, 'top');
+  assert.match(calls[0].system, /FRAME MODEL[\s\S]*MODULES[\s\S]*MOTION RULE[\s\S]*SOURCING/, 'the critic gets the full Reels Studio context');
   assert.deepEqual(out.applied.map(f => f.op), ['headline', 'stamp', 'closeOptions']);
   assert.deepEqual(out.suggestions.map(f => f.op), ['headline', 'mediaSubject', 'vo']);
   assert.equal(out.plan.chapters[1].headline, 'THE RUN *VANISHED*');
@@ -334,7 +344,7 @@ await test('critiqueV4: scores, safe fixes applied, unsafe ones become suggestio
   assert.deepEqual(out.scriptNotes, ['The hook could say the final score.']);
   assert.equal(out.aiChecked, true);
   assert.equal(out.pass, true);
-  assert.equal(out.cost, 0.002);
+  assert.equal(out.cost, 0.15);
   // Same reel again: cached, $0.
   const again = mockAi([]);
   const cached = await D.critiqueV4({ plan, corpus: TOPIC, aiAllowed: true });
@@ -369,13 +379,99 @@ await test('critiqueV4: low scores fail Ready to post; AI paused = code checks o
   assert.ok((await D.critiqueV4({ plan: edited, aiAllowed: false })).issues.some(i => i.key === 'script' && i.blocker));
 });
 
-await test('draftScript ("Need a script?"): one Haiku call; lines with unsourced numbers are left out', async () => {
-  const calls = mockAi([{ script: 'Dallas led 21-0 at the half. Then they gave up 412 yards. Who do you blame?' }]);
+await test('draftScript ("Need a script?"): one Opus call, one repair turn on unsourced numbers; lines still unsourced are left out', async () => {
+  const calls = mockAi([{ script: 'Dallas led 21-0 at the half. Then they gave up 412 yards. Who do you blame?' }, { script: 'Dallas led 21-0 at the half. Then they gave up 999 yards. Who do you blame?' }]);
   const out = await D.draftScript({ topic: TOPIC, length: 'short', track: { email: 'e@x.com', token: 't' } });
   restore();
   assert.equal(calls[0].track.feature, 'reels-script-draft');
+  assert.equal(calls[0].tier, 'top');
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].messages[2].content, /412/);
   assert.equal(out.script, 'Dallas led 21-0 at the half. Who do you blame?');
   assert.ok(out.issues.some(i => /412/.test(i)));
+});
+
+// ─── AI-REELS lane (2026-11-29): best models, full context, repair ─────
+await test('reviseV4 scope "beat": only that scene changes; the rest of the reel stays exactly as it was', async () => {
+  const plan = D.validateV4(goodReply(), { script: SCRIPT, read, esStyle: 'breakdown' }).plan;
+  const target = plan.chapters[1].beats[0];
+  const next = goodReply();
+  next.chapters[0].headline = 'A WHOLE *NEW* HOOK';
+  next.chapters[1].beats[0].media = { kind: 'presser', subject: { type: 'player', name: 'Mike McCarthy' } };
+  next.chapters[1].beats[0].stamp = { text: 'WRONG CALL', tone: 'red' };
+  const calls = mockAi([next]);
+  const out = await D.reviseV4({ plan, instruction: 'Scene 2 only: show the coach', corpus: TOPIC, beatId: target.id });
+  restore();
+  assert.match(calls[0].messages[0].content, /Change ONLY the beat that reads: "But the fourth down/);
+  assert.equal(out.scope, 'beat');
+  const got = out.plan.chapters[1].beats[0];
+  assert.equal(got.media.kind, 'presser');
+  assert.equal(got.stamp.text, 'WRONG CALL');
+  assert.equal(out.plan.chapters[0].headline, plan.chapters[0].headline, 'other chapters untouched');
+  const rest = p => JSON.stringify(p.chapters.map(c => c.beats.filter(b => b.id !== target.id)));
+  assert.equal(rest(out.plan), rest(plan), 'every other beat is byte-identical');
+  assert.equal(allVo(out.plan), SCRIPT);
+});
+
+await test('reviseV4: the AI not answering keeps the editor\'s reel (no code relayout); reel-maker answers 422', async () => {
+  const plan = D.validateV4(goodReply(), { script: SCRIPT, read, esStyle: 'breakdown' }).plan;
+  mockAi([new Error('timeout')]);
+  const out = await D.reviseV4({ plan, instruction: 'punchier', corpus: TOPIC });
+  assert.equal(out.plan, null);
+  mockAi([new Error('timeout')]);
+  const res = await maker._test.reviseV4({ plan, instruction: 'punchier', corpus: TOPIC }, { email: 'e@x.com', token: 't' }, { loadLessons: async () => [] });
+  restore();
+  assert.equal(res.status, 422);
+});
+
+await test('critiqueV4: a "module" fix sets a better module when its numbers are sourced; an invented one stays a suggestion; bad JSON gets one repair turn', async () => {
+  const plan = D.validateV4(goodReply(), { script: SCRIPT, read, esStyle: 'breakdown' }).plan;
+  D.CRITIQUE_CACHE.clear();
+  const beat = plan.chapters[2].beats[1];
+  const calls = mockAi([
+    { verdict: 'missing scores' },
+    { scores: { hook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 3, pacing: 4, close: 4 }, verdict: 'Solid; the swing needs a number line.', fixes: [
+      { op: 'module', beat: beat.id, value: { type: 'numberLine', min: 0, max: 100, marks: [{ label: 'DALLAS', value: 47, tone: 'red' }, { label: 'PHILLY', value: 57, tone: 'blue' }] }, why: 'shows the swing' },
+      { op: 'module', beat: plan.chapters[1].beats[0].id, value: { type: 'statTiles', tiles: [{ value: '88', label: 'YARDS' }] } },
+    ] },
+  ]);
+  const out = await D.critiqueV4({ plan, corpus: TOPIC, aiAllowed: true });
+  restore();
+  assert.equal(calls.length, 2, 'one repair turn for the missing scores');
+  assert.match(calls[1].messages[2].content, /scores/);
+  assert.equal(out.repaired, true);
+  assert.equal(out.verdict, 'Solid; the swing needs a number line.');
+  assert.equal(out.plan.chapters[2].beats[1].module.type, 'numberLine');
+  assert.deepEqual(out.applied.map(f => f.op), ['module']);
+  assert.deepEqual(out.suggestions.map(f => f.op), ['module'], '88 is in neither the script nor the sources');
+  assert.equal(allVo(out.plan), SCRIPT);
+});
+
+await test('clip judge: Claude models get no temperature and room to think; Opus is priced from the Gateway table (never under-counted); the prompt names its evidence rules', async () => {
+  const J = require('../netlify/functions/_reel-clip-judge.js');
+  const bodies = [];
+  const fetchImpl = async (url, opts) => { bodies.push(JSON.parse(opts.body)); return jsonResponse(200, { choices: [{ message: { content: JSON.stringify({ clips: [{ i: 0, kind: 'game-action', quality: 8, action: [5, 6, 7], relevance: { a: 8 } }] }) } }], usage: { prompt_tokens: 1000, completion_tokens: 200 } }); };
+  const clip = { url: 'https://video.twimg.com/a.mp4', frames: ['data:image/jpeg;base64,AAAA'], times: [0], text: 'x', handle: 'NFL' };
+  await J.callModel({ model: 'anthropic/claude-haiku-5.5', clips: [clip], subjects: [{ key: 'a', label: 'A' }], fetchImpl });
+  await J.callModel({ model: 'google/gemini-3.8-flash', clips: [clip], subjects: [{ key: 'a', label: 'A' }], fetchImpl });
+  assert.equal(bodies[0].temperature, undefined, 'Claude 5.5 rejects a non-default temperature');
+  assert.ok(bodies[0].max_tokens >= 3000);
+  assert.equal(bodies[1].temperature, 0.1);
+  assert.equal(J._test.priceOf('anthropic/claude-opus-5.5').input, 4);
+  assert.ok(J._test.estimateFor('anthropic/claude-opus-5.5', 4, 3) > J._test.estimateFor('google/gemini-3.8-flash', 4, 3) * 4);
+  assert.match(J.SYSTEM, /IDENTIFY ONLY FROM EVIDENCE/);
+  assert.equal(J.REEL_JUDGE_BEST, 'anthropic/claude-opus-5.5');
+});
+
+await test('script draft + lessons + critic + director share one Reels Studio context; models chosen in one marked place per file', () => {
+  const CTX = require('../netlify/functions/_reel-ai-context.js');
+  assert.equal(D.REEL_MODEL_TIER, 'top');
+  assert.equal(L.LESSONS_TIER, 'top');
+  assert.match(D.SCRIPT_SYSTEM, /THE SCRIPT|FRAMEUP REELS STUDIO/);
+  assert.match(D.CRITIC_SYSTEM, /FRAME MODEL/);
+  assert.match(L.LESSONS_SYSTEM, /MODULES:/);
+  assert.ok(CTX.reelsContext().includes(CTX.SCRIPT_RULE));
+  assert.deepEqual(CTX.extractJson('```json\n{"a":1}\n```'), { a: 1 });
 });
 
 // ─── The code path ($0) on real scripts (integration review, 2026-11-27) ──
@@ -550,7 +646,7 @@ function tableFetch(state) {
   };
 }
 
-await test('runLessonsJob: too little feedback or an unchanged summary costs $0; otherwise one Haiku call writes the lessons', async () => {
+await test('runLessonsJob: too little feedback or an unchanged summary costs $0; otherwise one Opus call writes the lessons', async () => {
   const state = { seen: [], usage: [], table: true, rows: feedbackRows(8) };
   const fetchImpl = tableFetch(state);
   let calls = mockAi([]);
@@ -571,11 +667,12 @@ await test('runLessonsJob: too little feedback or an unchanged summary costs $0;
   out = await L.runLessonsJob({ token: 'admin', track: { email: 'a@x.com', token: 'admin' }, fetchImpl });
   restore();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].tier, 'main');
+  assert.equal(calls[0].tier, 'top');
+  assert.match(calls[0].system, /MODULES:[\s\S]*dotGrid/, 'lessons know the real modules');
   assert.equal(calls[0].track.feature, 'reels-lessons');
   assert.ok(!calls[0].messages[0].content.includes('@'), 'no emails in the prompt');
   assert.equal(out.lessons, 3);
-  assert.equal(out.cost, 0.002);
+  assert.equal(out.cost, 0.15);
   assert.equal(state.lessons[1].evidence, 40, 'evidence capped at the events seen');
   assert.equal(state.lessons[2].style, 'all');
   assert.ok(state.seen.some(x => x.method === 'DELETE' && /created_at=lt\./.test(x.u)), 'older lessons replaced');
@@ -598,7 +695,7 @@ await test('runLessonsJob (cron): service role, the team cap gate, and its cost 
   assert.equal(out.lessons, 1);
   assert.equal(state.usage[0].feature, 'reels-lessons');
   assert.equal(state.usage[0].user_email, L.CRON_EMAIL);
-  assert.equal(state.usage[0].cost_usd, 0.002);
+  assert.equal(state.usage[0].cost_usd, 0.15);
 });
 
 await test('loadLessons: style lessons first, cached an hour; topLessons caps at 6; failures give []', async () => {
@@ -676,13 +773,13 @@ await test('reel-feedback.js: log() never throws, batches up to 20, sends mode f
   globalThis.ESAuth = prev;
 });
 
-await test('Gateway: the new Reels features have readable names (caps untouched)', () => {
+await test('Gateway: the new Reels features have readable names (caps: owner policy 2026-11-29)', () => {
   assert.match(gateway.featureOffMessage('reels-critique'), /^The Reels critic is switched off/);
   assert.match(gateway.featureOffMessage('reels-director-sonnet'), /^The Reels director is switched off/);
   assert.match(gateway.featureOffMessage('reels-lessons'), /^Reels house lessons/);
   assert.match(gateway.featureOffMessage('reels-script-draft'), /^The Reels script helper/);
-  assert.equal(gateway.POLICY.userWeeklyUsd, 20);
-  assert.equal(gateway.POLICY.teamWeeklyUsd, 45);
+  assert.equal(gateway.POLICY.userWeeklyUsd, 50);
+  assert.equal(gateway.POLICY.teamWeeklyUsd, 300);
   // The daily lessons job rides the ai-budget-watch cron (the project keeps to two crons).
   const fs = require('node:fs');
   assert.match(fs.readFileSync('netlify/functions/ai-budget-watch.js', 'utf8'), /require\('\.\/_reel-lessons\.js'\)\.runLessonsJob\(\{ service: true \}\)/);
@@ -752,7 +849,7 @@ await test('plan v4: the director with the house lessons, cached; Haiku cost rep
   assert.match(calls[0].messages[0].content, /Hotseat reels open on the presser/);
   assert.equal(out.source, 'director');
   assert.equal(out.lessons, 1);
-  assert.equal(out.cost, 0.002);
+  assert.equal(out.cost, 0.15);
   assert.equal(allVo(out.plan), SCRIPT);
   assert.equal(again.cached, true);
   assert.equal(again.cost, 0);

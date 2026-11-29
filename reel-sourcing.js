@@ -183,28 +183,42 @@
         if (!hit && (sm.frames || []).length) { frames[item.url] = sm.frames; toJudge.push({ clip, wantMs: wantMsOf(item) }); }
       }));
     }
-    // The judge: batches of 4. One failed batch is retried by moving on (a
-    // second failure stops); a cap or a 429 stops at once. Clips it could not
-    // judge may then pass the strict text gate (judgeFailed).
+    // The judge: batches of 4, up to JUDGE_PARALLEL at a time (2026-11-29,
+    // latency: six calls in a row were the slowest part of Visuals). A wave
+    // only holds as many calls as the rest of the per-reel cap covers at the
+    // estimated price, and each call's budget leaves room for the others, so
+    // the cap and the number of clips judged are the same as one by one. One failed batch is
+    // retried by moving on (a second failure stops); a cap or a 429 stops at
+    // once. Clips it could not judge may then pass the strict text gate.
     let judgeFailed = false;
     let failures = 0;
-    for (let i = 0; allowAi && i < toJudge.length; i += clips.JUDGE.perCall) {
+    let stop = false;
+    const JUDGE_PARALLEL = 3;
+    const batches = [];
+    for (let i = 0; i < toJudge.length; i += clips.JUDGE.perCall) batches.push(toJudge.slice(i, i + clips.JUDGE.perCall));
+    for (let w = 0; allowAi && !stop && w < batches.length;) {
       const left = clips.JUDGE.maxUsdPerReel - state.spent.judge;
       if (left <= 0) { notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; break; }
-      const batch = toJudge.slice(i, i + clips.JUDGE.perCall);
-      try {
-        const data = await call({
-          mode: 'clip-judge', budgetUsd: left, subjects, sport: media.sport || plan.sport || '',
-          clips: batch.map(({ clip: c, wantMs }) => ({ url: c.url, text: c.text, handle: c.handle, frames: frames[c.url], times: judgeTimes[c.url], durationMs: c.durationMs, wantMs, meta: metaOf(c) })),
-        });
+      const est = clips.judgeCost({ clips: clips.JUDGE.perCall });
+      const size = Math.max(1, Math.min(JUDGE_PARALLEL, Math.floor(left / est) || 1));
+      const wave = batches.slice(w, w + size);
+      const share = Math.max(0, left - est * (wave.length - 1));
+      const results = await Promise.all(wave.map(batch => call({
+        mode: 'clip-judge', budgetUsd: share, subjects, sport: media.sport || plan.sport || '',
+        clips: batch.map(({ clip: c, wantMs }) => ({ url: c.url, text: c.text, handle: c.handle, frames: frames[c.url], times: judgeTimes[c.url], durationMs: c.durationMs, wantMs, meta: metaOf(c) })),
+      }).then(data => ({ data }), error => ({ error }))));
+      w += wave.length;
+      results.forEach(({ data, error }) => {
+        if (error) {
+          judgeFailed = true;
+          failures += 1;
+          if (error && (error.status === 429 || error.status === 402 || error.status === 503 || failures >= 2)) stop = true;
+          return;
+        }
         state.spent.judge += Number(data.cost) || 0;
         Object.entries(data.judgements || {}).forEach(([url, raw]) => { const j = clips.validateJudgement(raw); if (j) { judgements[url] = j; state.judgeCache.set(url, j); } });
-        if (data.capped) { notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; break; }
-      } catch (error) {
-        judgeFailed = true;
-        failures += 1;
-        if (error && (error.status === 429 || error.status === 402 || error.status === 503 || failures >= 2)) break;
-      }
+        if (data.capped) { if (!stop) notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; stop = true; }
+      });
     }
     // Picks under the gate (the same code as the server).
     const scenes = (media.beats || []).map(b => ({

@@ -1,0 +1,26 @@
+{
+ "about": "Stand-in for a live Claude web-search reply to the top-7 NFL research prompt (2026-11-29): names and numbers are test data shaped like the live answer (nfl.com Week 12 MVP tracker, Yahoo MVP ladder). text_blocks are joined with \\n exactly as _ai-gateway.js aiWebResearch does; one break lands inside a JSON string.",
+ "text_blocks": [
+  "I'll search for the current NFL MVP rankings.",
+  "Based on my searches, here is the current top 7 from the NFL.com MVP tracker (Week 12). Note: rankings {as of this week} shift often.\n\n```json\n{\"confidence\": \"high\", \"asOf\": \"2026-11-27\", \"title\": \"Top 7 NFL Players Right Now\", \"items\": [{\"rank\": 1, \"name\": \"Brock",
+  "Purdy\", \"team\": \"San Francisco 49ers\", \"value\": \"No. 1 in MVP tracker\"}, {\"rank\": 2, \"name\": \"Josh Allen\", \"team\": \"Buffalo Bills\", \"value\": \"3,050 YDS, 26 TD\"},",
+  "{\"rank\": 3, \"name\": \"Lamar Jackson\", \"team\": \"Baltimore Ravens\", \"value\": \"2,990 YDS, 24 TD\"}, {\"rank\": 4, \"name\": \"Jahmyr Gibbs\", \"team\": \"Detroit Lions\", \"value\": \"1,180 RUSH YDS\"}, {\"rank\": 5, \"name\": \"Patrick Mahomes\", \"team\": \"Kansas City Chiefs\", \"value\": \"2,870 YDS, 22 TD\"},",
+  "{\"rank\": 6, \"name\": \"Puka Nacua\", \"team\": \"Los Angeles Rams\", \"value\": \"1,102 REC YDS\"}, {\"rank\": 7, \"name\": \"Myles Garrett\", \"team\": \"Cleveland Browns\", \"value\": \"13.5 SACKS\"}], \"metricHeaders\": [\"\", \"\"], \"players\": [], \"quote\": null, \"facts\": [\"Purdy reclaimed the No. 1 spot in Week 12\"],",
+  "\"sources\": [{\"url\": \"https://www.nfl.com/news/week-12-mvp-tracker-brock-purdy-reclaims-no-1-spot\", \"title\": \"Week 12 MVP tracker: Brock Purdy reclaims No. 1 spot\"}, {\"url\": \"https://sports.yahoo.com/nfl/article/week-12-mvp-ladder\", \"title\": \"Week 12 MVP Ladder\"}]}\n```\n\nThese reflect the most recent published rankings."
+ ],
+ "urls": [
+  {
+   "url": "https://www.nfl.com/news/week-12-mvp-tracker-brock-purdy-reclaims-no-1-spot",
+   "title": "Week 12 MVP tracker: Brock Purdy reclaims No. 1 spot"
+  },
+  {
+   "url": "https://sports.yahoo.com/nfl/article/week-12-mvp-ladder",
+   "title": "Week 12 MVP Ladder"
+  },
+  {
+   "url": "https://lastwordonsports.com/football/nfl-mvp-odds-week-12",
+   "title": "NFL MVP race, Week 12"
+  }
+ ],
+ "searches": 3
+}

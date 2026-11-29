@@ -134,6 +134,92 @@ function subjectsIn(text) {
   return out.slice(0, 4);
 }
 
+const TOPIC_FILLER = new Set('being having going doing still never always after before while their there where which about would could should first years months weeks child years eventually regularly through slide'.split(' '));
+// The main person's full name when the brief gives only the first name and a
+// relative's full name in the same sentence ("When Azzi was a toddler, she was
+// adopted by Tim Fudd" -> "Azzi Fudd"). A plain second name ("LeBron passes
+// Kareem Abdul-Jabbar") is never borrowed: only a family cue links them.
+const FAMILY_CUE = /\b(?:adopt\w*|married|wife|husband|mother|father|mom|dad|son|daughter|brothers?|sisters?|siblings?|parents?|family|uncle|aunt|cousin|grand\w*|born to|foster\w*|step\w+)\b/i;
+function fullSubject(ask) {
+  const main = clean(ask?.subject);
+  if (!main || /\s/.test(main) || !/^[A-Z]/.test(main)) return '';
+  const raw = String(ask.raw || '');
+  const sentences = raw.split(/\n|(?<=[.!?])\s+/);
+  for (const sentence of sentences) {
+    // The sentence names them, or (in a brief about them) says "her" / "his".
+    const names = new RegExp(`\\b${main.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(sentence) || /^\W*(?:her|his)\b/i.test(sentence.replace(/^\s*[•●◦*–—-]\s*/, ''));
+    if (!names || !FAMILY_CUE.test(sentence)) continue;
+    const full = CORE.namesIn(sentence).find(name => /^[A-Z][a-zA-Z'’.-]+\s+[A-Z][a-zA-Z'’.-]+$/.test(name) && !name.split(' ').includes(main));
+    if (full) return `${main} ${full.split(' ').pop()}`;
+  }
+  return '';
+}
+
+// A first name or nickname the brief never completes ("Azzi", "Wemby"): an
+// ES tag (the most used one holding that name), else the light model's read.
+// tags(name) -> full name | '' | null (unreachable); aiText: the light tier.
+// -> { name, source: 'brief'|'es-tag'|'model'|'', cost }
+// tags(query) -> [{ name, count }] (ES tags, most used first) | null.
+// A tag answers when it is a person's 2-3 word name that is the query, holds
+// it as a word, or (a nickname of 4+ letters) starts a word with its first
+// three letters ("Wemby" -> "Victor Wembanyama"); the most used wins.
+const TAG_PICKS = new Map();
+function pickTag(query, list) {
+  const want = squash(query).trim();
+  if (!want || !Array.isArray(list)) return '';
+  const score = tag => {
+    const name = clean(tag?.name);
+    if (!/^[A-Z][a-zA-Z'’.-]+(?:\s+[A-Z][a-zA-Z'’.-]+){1,2}$/.test(name) || (Number(tag.count) || 0) < 5) return 0;
+    const words = squash(name).trim().split(' ');
+    if (want.includes(' ')) return squash(name).trim() === want || squash(name).trim().startsWith(want) ? 3 : 0;
+    if (words.includes(want)) return 2;
+    return want.length >= 4 && words.some(w => w.startsWith(want.slice(0, 3))) ? 1 : 0;
+  };
+  const best = list.map(tag => ({ tag, s: score(tag) })).filter(x => x.s).sort((a, b) => b.s - a.s || (b.tag.count || 0) - (a.tag.count || 0))[0];
+  return best ? clean(best.tag.name) : '';
+}
+async function resolveSubject(intent, { tags = null, aiText = null, brief = '', track = null, timeoutMs = 2500 } = {}) {
+  const name = clean(intent?.subject);
+  if (!name || intent?.format === 'listicle') return { name, source: '', cost: 0 };
+  const single = !/\s/.test(name);
+  if (!single && !intent.subjectGuessed) return { name, source: 'brief', cost: 0 };
+  if (typeof tags === 'function') {
+    const lookup = async q => {
+      const key = squash(q).trim();
+      const hit = TAG_PICKS.get(key);
+      if (hit && clock.now() - hit.at < 24 * 3600e3) return hit.value;
+      const list = await Promise.race([Promise.resolve(tags(q)).catch(() => null), new Promise(r => setTimeout(() => r(null), timeoutMs))]);
+      if (!Array.isArray(list)) return '';
+      const value = pickTag(q, list);
+      if (TAG_PICKS.size > 500) TAG_PICKS.clear();
+      TAG_PICKS.set(key, { at: clock.now(), value });
+      return value;
+    };
+    const confirmed = intent.subjectGuessed ? await lookup(name) : '';
+    if (confirmed) return { name: confirmed, source: 'es-tag', cost: 0 };
+    if (single) {
+      const found = await lookup(name);
+      if (found) return { name: found, source: 'es-tag', cost: 0 };
+    }
+  }
+  if (!single) return { name, source: 'brief', cost: 0 };
+  if (aiText) {
+    try {
+      const reply = await aiText({
+        tier: 'light',
+        system: 'You name the main athlete or sports person a brief is about. Reply with JSON only.',
+        messages: [{ role: 'user', content: `Brief: ${clean(brief).slice(0, 700)}\nThe brief calls them "${name}". Their full name as fans know it, only if you are sure: {"name": "First Last" or ""}` }],
+        json: true, maxTokens: 40, timeoutMs, track,
+      });
+      const parsed = extractJson(reply.text) || {};
+      const full = clean(parsed.name);
+      if (/^[A-Z][a-zA-Z'’.-]+(?:\s+[A-Z][a-zA-Z'’.-]+){1,2}$/.test(full) && squash(full).includes(` ${squash(name).trim()} `)) return { name: full, source: 'model', cost: Number(reply.cost) || 0 };
+      return { name, source: '', cost: Number(reply.cost) || 0 };
+    } catch (error) { /* keep the brief's name */ }
+  }
+  return { name, source: '', cost: 0 };
+}
+
 // The season a "currently" means on a date (US leagues).
 function seasonFor(sport, now = new Date()) {
   const year = now.getUTCFullYear();
@@ -172,7 +258,11 @@ function readIntent(brief, { now = new Date() } = {}) {
   if (!sport && teamHit?.sport) sport = teamHit.sport;
   if (!sport && position?.sport) sport = position.sport;
   sport = findSport(sport) || sport;
-  const subjects = [...new Set([ask.subject, ...ask.subjects, ...subjectsIn(text)].filter(Boolean))]
+  // A first name or nickname with the surname elsewhere in the brief
+  // ("Azzi" ... "adopted by Tim Fudd" -> "Azzi Fudd").
+  const fullName = fullSubject(ask);
+  if (fullName) ask.subject = fullName;
+  const subjects = [...new Set([ask.subject, ...ask.subjects, ...(ask.sections?.length || ask.headline ? [] : subjectsIn(text))].filter(Boolean))]
     .filter(name => !teamHit || !squash(name).includes(squash(teamHit.team))).slice(0, 4);
   const current = /\b(?:currently|current|right now|rn|rite now|now|this season|this year|this week|today|tonight|so far|at the moment|in (?:20\d\d))\b/.test(t);
   // Families: the ask's own (primary first), plus what else the brief holds
@@ -213,7 +303,8 @@ function readIntent(brief, { now = new Date() } = {}) {
   const n = format === 'listicle' ? (ask.n || (ask.table ? ask.table.rows.length : 5)) : null;
   const topic = format === 'listicle'
     ? `top ${n} ${sport ? `${sport} ` : ''}${position ? position.full : ask.topic || what.toLowerCase()} ${current ? `(${season} season, right now)` : ''}`.replace(/\s+/g, ' ').trim()
-    : text.slice(0, 160);
+    : ask.headline ? `${ask.subject || ''} ${squash(`${ask.headline} ${(ask.bullets || []).join(' ')}`).trim().split(' ').filter(w => w.length >= 5 && !TOPIC_FILLER.has(w) && !squash(`${ask.subject} ${ask.subjects.join(' ')}`).includes(` ${w} `)).filter((w, i, all) => all.indexOf(w) === i).slice(0, 3).join(' ')}`.trim()
+      : text.slice(0, 160);
   // What ES search looks for: the subject, else the brief's topic words
   // ("nfl players", "f1 race"), never the instruction words.
   const esQuery = (format === 'listicle' ? ask.topic : (ask.subject || subjects[0] || teamHit?.team || ask.topic)) || text.split(' ').slice(0, 4).join(' ');
@@ -234,6 +325,10 @@ function readIntent(brief, { now = new Date() } = {}) {
     timeframe: current ? 'current' : '',
     season,
     quoted: ask.quotes[0]?.text || '',
+    headline: ask.headline || '',
+    bullets: ask.bullets || [],
+    sections: ask.sections || [],
+    subjectGuessed: Boolean(fullName),
     pasted: ask.table,
     ask,
     instruction,
@@ -307,18 +402,57 @@ async function understand(brief, { aiText = null, track = null, now = new Date()
   }
 }
 
+// The JSON object in a model reply. Web-search replies come as many cited
+// text blocks joined with line breaks (a break can land inside a string:
+// "Brock\nPurdy"), with prose and citation marks around the JSON, and can be
+// cut off at the token limit. Tried in order: as is; line breaks as spaces;
+// each balanced {...} from the first one that has the keys we want.
 function extractJson(text) {
   const source = String(text || '').replace(/```(?:json)?/gi, '');
-  const start = source.indexOf('{');
-  const end = source.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try { return JSON.parse(source.slice(start, end + 1)); } catch (error) { return null; }
+  const tryParse = value => { try { const out = JSON.parse(value); return out && typeof out === 'object' ? out : null; } catch (error) { return null; } };
+  const whole = (value) => {
+    const start = value.indexOf('{');
+    const end = value.lastIndexOf('}');
+    return start >= 0 && end > start ? tryParse(value.slice(start, end + 1)) : null;
+  };
+  const flat = source.replace(/\r?\n/g, ' ');
+  const direct = whole(source) || whole(flat);
+  if (direct) return direct;
+  // Balanced objects (strings respected), largest first.
+  const found = [];
+  for (let i = flat.indexOf('{'); i >= 0 && found.length < 40; i = flat.indexOf('{', i + 1)) {
+    let depth = 0; let inStr = false; let esc = false;
+    for (let j = i; j < flat.length; j += 1) {
+      const c = flat[j];
+      if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === '{') depth += 1;
+      else if (c === '}') { depth -= 1; if (depth === 0) { const obj = tryParse(flat.slice(i, j + 1)); if (obj) found.push(obj); break; } }
+    }
+  }
+  return found.sort((a, b) => Object.keys(b).length - Object.keys(a).length)[0] || null;
+}
+// A reply cut off mid-JSON: the list rows that did arrive whole.
+function salvageItems(text) {
+  const flat = String(text || '').replace(/\r?\n/g, ' ');
+  const out = [];
+  for (const m of flat.matchAll(/\{\s*"rank"\s*:\s*"?(\d{1,2})"?\s*,\s*"name"\s*:\s*"([^"]{2,60})"([^{}]*)\}/g)) {
+    const field = key => ((m[3].match(new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`)) || [])[1] || '');
+    out.push({ rank: Number(m[1]), name: m[2], team: field('team'), value: field('value'), metric1: field('metric1'), metric2: field('metric2') });
+  }
+  return out;
 }
 
 // ─── Research to fill the gaps (web, through the Gateway) ─────────────────
 const RESEARCH_CACHE = new Map();
 const RESEARCH_TTL_MS = 6 * 60 * 60 * 1000;
-const RESEARCH_MAX_USD = 0.05;
+// The web fact check: the caller routes it (brief-design / es-generate:
+// aiCall feature design-research, pinned to Sonnet 5.5 + web search);
+// RESEARCH_TIER is only the caller's own model at the end of that chain.
+// Search results are long inputs: about $0.08-0.15 a call (3 searches at
+// $0.01 + Sonnet tokens); the per-call cap allows that.
+const RESEARCH_TIER = 'best';
+const RESEARCH_MAX_USD = 0.25;
 const clock = { now: () => Date.now() };
 
 function researchKey(intent, day) {
@@ -388,16 +522,22 @@ async function researchGaps(intent, { aiWebResearch = null, track = null, timeou
   if (hit && clock.now() - hit.at < RESEARCH_TTL_MS) return { ...hit.value, cached: true, cost: 0 };
   try {
     const res = await aiWebResearch({
-      tier: 'search',
+      tier: RESEARCH_TIER,
       system: 'You are the research desk for EssentiallySports, a US sports media brand. You only report facts you found in sources today. Reply with JSON only.',
       prompt: researchPrompt(intent, now),
       maxUses: 3,
-      maxTokens: 1800,
+      // The JSON for 10 rows is ~900 tokens; less to write is a faster reply.
+      maxTokens: 2000,
       timeoutMs,
       maxCostUsd,
       track,
     });
-    const value = { ...normaliseResearch(extractJson(res.text) || {}, res.urls || []), model: res.model || '', searches: res.searches || 0 };
+    const parsed = extractJson(res.text) || {};
+    if (!(Array.isArray(parsed.items) && parsed.items.length) && intent.needs.includes('items')) {
+      const rows = salvageItems(res.text);
+      if (rows.length >= 3) parsed.items = rows;
+    }
+    const value = { ...normaliseResearch(parsed, res.urls || []), model: res.model || '', searches: res.searches || 0, ...(res.capped ? { capped: true } : {}) };
     const useful = value.items.length >= 3 || value.players.length || value.quote || value.facts.length;
     const out = { ...value, cost: Number(res.cost) || 0, cached: false, useful: Boolean(useful) };
     if (useful) {
@@ -575,6 +715,17 @@ function buildFromBrief(intent) {
       if (stats.slice(0, 3).every(s => within(s.value, 7) && s.label.length <= 8)) add({ ...base, postType: 'stats-single-ent', title: `${who.full} stats`, fields: { headline: within(who.full, 22) || within(who.last, 22), stats: stats.slice(0, 3).map(s => ({ value: s.value, label: s.label })) }, why: 'Three big numbers.', photoQuery: who.full });
     }
   }
+  // A headline with bullets (or a story): the bullet card and a Cover with the
+  // brief's own headline, word for word (only the casing and line breaks change).
+  if (intent.format === 'bullets' || intent.format === 'story') {
+    const sentences = intent.format === 'story' ? clean(ask.raw).split(/(?<=[.!?])\s+/).filter(Boolean) : [];
+    const head = ask.headline || (sentences[0] || '').replace(/[.!?]+$/, '');
+    const title = CORE.recase(head);
+    const rows = (ask.bullets.length ? ask.bullets : sentences.slice(1)).map(row => CORE.fitRow(row, 64)).filter(row => row.length >= 6).slice(0, 6);
+    if (title.length >= 10 && title.length <= 90 && rows.length >= 2) add({ ...base, postType: 'asap-template-1', title, fields: { title, rows }, why: 'The headline with its facts, as bullets.', photoQuery: intent.subject || '', briefOnly: true });
+    const pills = CORE.chunkWords(title, 20, 4);
+    if (pills.length) add({ ...base, postType: 'cover', title, fields: { pills }, why: 'Your headline over a photo.', photoQuery: intent.subject || '' });
+  }
   if (ask.record) add({ ...base, postType: 'team-record', title: ask.record, team: intent.team || '', fields: { record: ask.record, subline: '' }, why: 'The score, as given.', photoQuery: intent.team || intent.subjects[0] || '' });
   // The ask's own family first.
   const fam = family(intent);
@@ -614,7 +765,42 @@ function buildFromResearch(intent, web) {
 // The best complete design for the ask: from the brief's own facts first,
 // else from the research.
 function buildBest(intent, web) {
-  return buildFromBrief(intent)[0] || buildFromResearch(intent, web) || null;
+  return buildFromBrief(intent).find(spec => !spec.briefOnly) || buildFromResearch(intent, web) || null;
+}
+
+// The brief's own headline, kept word for word on a Cover or the bullet card
+// (only casing and line breaks change). fields: the option's fields (changed
+// in place). -> true when the headline was put back.
+// The bullet card carries every bullet (up to its 6 rows): when the writer
+// left any out, the rows are the brief's own bullets, fitted. -> true if changed.
+function keepBullets(template, fields, intent) {
+  const bullets = intent?.format === 'bullets' ? (intent.bullets || intent.ask?.bullets || []) : [];
+  if (template !== 'asap-template-1' || !fields || bullets.length < 2) return false;
+  const want = Math.min(6, bullets.length);
+  const rows = Array.isArray(fields.rows) ? fields.rows : [];
+  if (rows.length >= want) return false;
+  fields.rows = bullets.slice(0, 6).map(row => CORE.fitRow(row, 64)).filter(row => row.length >= 6);
+  return true;
+}
+function keepHeadline(template, fields, intent) {
+  keepBullets(template, fields, intent);
+  const head = CORE.recase(intent?.headline || intent?.ask?.headline || '');
+  if (!head || !fields) return false;
+  const same = text => squash(text) === squash(head);
+  if (template === 'cover') {
+    const pills = Array.isArray(fields.pills) ? fields.pills : [];
+    if (same(pills.join(' '))) return false;
+    const fit = CORE.chunkWords(head, 20, 4);
+    if (!fit.length) return false;
+    fields.pills = fit;
+    return true;
+  }
+  if (template === 'asap-template-1') {
+    if (same(fields.title) || head.length < 10 || head.length > 90) return false;
+    fields.title = head;
+    return true;
+  }
+  return false;
 }
 
 // ─── The self-check ────────────────────────────────────────────────────────
@@ -625,7 +811,7 @@ const PLACEHOLDER_RE = /\b(?:swap(?:ped)? (?:in|out)|placeholders?|tbd|tba|lorem
 const PUNT_RE = /\b(?:once|until|when|after) (?:the )?(?:editors?|you|we|team|list|order|names?|data|stats?|research|numbers?|lineup)\b[^.]{0,60}\b(?:confirm\w*|final\w*|ready|available|in|known|out|set)\b|\b(?:pending|to be confirmed|tbc|confirm the (?:final )?(?:order|list|names))\b/i;
 const isPunt = text => PLACEHOLDER_RE.test(String(text || '')) || PUNT_RE.test(String(text || ''));
 // A why that punts is replaced, never shown: what the design does instead.
-const WHY_FOR = { 'listicle-type-1': 'The ranking, with its numbers', 'listicle-type-2': 'The ranking, in order', 'double-entity-quote': 'Both sides, in their own words', quote: 'Their words, as said', 'long-quote': 'Their full quote', 'stats-double-ent': 'Both sides, the same numbers', 'stats-single-ent': 'The big numbers', 'player-stat-line': 'The stat line', 'team-record': 'The score', cover: 'A headline over a photo' };
+const WHY_FOR = { 'asap-template-1': 'The headline with its facts, as bullets', 'listicle-type-1': 'The ranking, with its numbers', 'listicle-type-2': 'The ranking, in order', 'double-entity-quote': 'Both sides, in their own words', quote: 'Their words, as said', 'long-quote': 'Their full quote', 'stats-double-ent': 'Both sides, the same numbers', 'stats-single-ent': 'The big numbers', 'player-stat-line': 'The stat line', 'team-record': 'The score', cover: 'A headline over a photo' };
 function cleanWhy(why, type) {
   return isPunt(why) || !String(why || '').trim() ? (WHY_FOR[type] || 'Fits the brief') : String(why);
 }
@@ -763,6 +949,9 @@ function promptBlock(intent, web = null) {
   else if (intent.format === 'listicle') lines.push(`- Exactly ${intent.n} rows, in rank order, real names with their current team (full name) in "team". ${web?.items?.length ? 'Use the ranking in the web research, in that order.' : `No ranking came back from research: use your best knowledge of the ${intent.season} season, real names and current teams only, and no numbers you cannot source (the note tells the editor to check it).`}`);
   if (intent.format === 'comparison' && web?.players?.length === 2) lines.push('- Head-to-Head: the same 4 stat labels for both players, values exactly as the web research gives them.');
   if (intent.format === 'quote') lines.push('- Only words the person actually said (in the brief or the research), copied exactly.');
+  if (intent.headline) lines.push(`- The brief gives its own headline: "${intent.headline}". Use it word for word as the headline (Cover pills split over lines, the asap-template-1 title); change only casing and line breaks, never the words.`);
+  if (intent.format === 'bullets') lines.push(`- asap-template-1 is the headline + bullet points card: exactly ${Math.min(6, (intent.bullets || []).length)} rows, one per bullet, in the brief's order, each tightened to 64 chars, keeping the names and numbers. Never drop a bullet.`);
+  if (fam.primary.length > 1) lines.push(`- Options use different templates (${fam.primary.join(', ')}), not three wordings of one template.`);
   lines.push('- Every field is finished copy: never a placeholder, "TBD", sample name or an instruction to the editor (no "swap in", "add the list", "once you have").');
   return lines.join('\n');
 }
@@ -782,9 +971,9 @@ function hostOf(url) {
 
 module.exports = {
   VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE, PUNT_RE, isPunt, cleanWhy,
-  readIntent, understand, family, lockTypes, seasonFor, parseListBrief, subjectsIn,
+  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
   buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
   checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,
-  _test: { RESEARCH_CACHE, clock, extractJson, fitName, researchKey, titleCase },
+  _test: { RESEARCH_CACHE, TAG_PICKS, pickTag, salvageItems, clock, extractJson, fitName, researchKey, titleCase },
 };

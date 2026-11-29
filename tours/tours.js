@@ -64,7 +64,7 @@
       { target: '.es-sidebar__section--work', media: DESKTOP, placement: 'right', icon: I.briefcase, title: 'Work', text: 'Request a design, follow your requests, or browse the Gallery.' },
       { target: '.navbar .mobile-menu-toggle', media: PHONE, icon: I.menu, title: 'Menu', text: 'Every tool lives here.' },
       { target: '[data-shell-palette]', media: DESKTOP, placement: 'right', icon: I.search, title: 'Search', text: 'Jump to any page, template or action. Press ⌘K or /.' },
-      { target: '.es-sidebar [data-shell-usage]', media: DESKTOP, placement: 'right', icon: I.gauge, title: 'AI usage', text: 'Your AI spend this week, out of $20. It resets every Monday.' },
+      { target: '.es-sidebar [data-shell-usage]', media: DESKTOP, placement: 'right', icon: I.gauge, title: 'AI usage', text: 'Your AI spend this week, out of $50. It resets every Monday.' },
       { target: ['.es-sidebar__account', '.navbar .profile-trigger'], placement: 'right', icon: I.user, title: 'Your profile', text: 'Profile, light or dark, the UI Library, and these tours.' },
       { page: 'index.html', pageLabel: 'Home', route: '#frames', navTarget: '.es-sidebar [data-shell-id="frames"]', target: ['#home-today', '#frame-instagram'], icon: I.home, title: 'Today', text: 'The top story, live trends, your drafts and what the team shipped, at a glance.' },
       { page: 'index.html', route: '#frames', target: '#frame-instagram', icon: I.grid, title: 'Pick a workspace', text: 'Each card opens an editor with the approved sizes and layouts.' },

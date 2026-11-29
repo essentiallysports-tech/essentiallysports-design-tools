@@ -500,7 +500,7 @@ await test('ReelSourcing (v4): a judge error does not end judging; after it unju
     throw new Error(body.mode);
   };
   const out = await RS.mediaFor(RAVENS, 'hotseat', { api, loadVideo: async () => ({}), sampleClip: sampler, aiBrollUsd: 0.25 });
-  assert.equal(judgeCalls, 2, 'the second batch still ran after one failure');
+  assert.equal(judgeCalls, 2, 'the second batch still ran after one failure (same wave or the next)');
   assert.equal(out.judgeFailed, true);
   assert.equal(out.beats.h1.pick.kind, 'clip');
   assert.equal(out.beats.h1.pick.gate, 'text', 'the post names him in full: the strict text gate');
@@ -514,11 +514,38 @@ await test('ReelSourcing (v4): a judge error does not end judging; after it unju
   assert.ok(judgeBody.subjects[0].type === 'player' && judgeBody.subjects[0].team);
   const sp = sent.find(b => b.mode === 'scene-media');
   assert.ok(Array.isArray(sp.plan.chapters) && sp.plan.chapters[0].beats[0].media.kind === 'clip', 'the v4 plan travels slim, chapters kept');
-  // A 429 stops at once.
+  // A 429 stops at once: no new wave starts (the judge runs up to 3 batches
+  // side by side; the ones already in flight in that wave answer 429 too, $0).
   RS._test.reset();
   let n = 0;
   await RS.mediaFor(RAVENS, 'hotseat', { api: async body => { if (body.mode === 'scene-media') return sceneReplyFor(beats); n += 1; throw Object.assign(new Error('limit'), { status: 429 }); }, loadVideo: async () => ({}), sampleClip: sampler });
-  assert.equal(n, 1);
+  assert.ok(n >= 1 && n <= 3, `only the first wave ran (${n} calls)`);
+});
+
+await test('ReelSourcing (v4): the judge runs up to 3 batches at a time, never past the per-reel cap, and judges as many clips as one by one', async () => {
+  RS._test.reset();
+  const many = Array.from({ length: 24 }, (_, i) => clip(`m${i}`, 'Lamar Jackson highlight', { handle: 'Ravens', source: 'official', teams: ['Baltimore Ravens'] }));
+  const beats = [{ beatId: 'h1', wants: 'clip', kind: 'clip', subject: lamarSub, clips: many, photos: [], teamPhotos: [] }];
+  const est = C.judgeCost({ clips: C.JUDGE.perCall });
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const budgets = [];
+  const api = async body => {
+    if (body.mode === 'scene-media') return sceneReplyFor(beats);
+    if (body.mode !== 'clip-judge') return { ok: true };
+    inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
+    budgets.push(body.budgetUsd);
+    await new Promise(r => setTimeout(r, 5));
+    inFlight -= 1;
+    // The server's own rule: a call whose estimate is over its budget is skipped.
+    if (est > body.budgetUsd) return { ok: true, judgements: {}, cost: 0, capped: true };
+    return { ok: true, judgements: Object.fromEntries(body.clips.map(c => [c.url, { kind: 'game-action', quality: 8, action: [8, 8, 8], relevance: { 'lamar jackson': 9 } }])), cost: est };
+  };
+  const out = await RS.mediaFor(RAVENS, 'hotseat', { api, loadVideo: async () => ({}), sampleClip: sampler });
+  assert.ok(maxInFlight >= 2 && maxInFlight <= 3, `side by side (${maxInFlight})`);
+  const judged = Math.floor(C.JUDGE.maxUsdPerReel / est + 1e-9) * C.JUDGE.perCall;
+  assert.equal(out.judged, Math.min(24, judged), 'as many clips judged as the cap covers one by one');
+  assert.ok(budgets.length <= Math.ceil(24 / C.JUDGE.perCall));
 });
 
 await test('ReelSourcing (v4): a clip that will not load is left out (load-failed); nextCandidate walks clip -> photo -> team photo -> none; rank sends clip-rank', async () => {

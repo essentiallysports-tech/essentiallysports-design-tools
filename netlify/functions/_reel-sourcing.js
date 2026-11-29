@@ -16,10 +16,10 @@
 //     random clip, never an unverified photo.
 //   review({ plan, picks, corpus }, ctx)
 //     Code checks (media relevance, sourced numbers, text on the scale,
-//     brand colours and order) plus one cheap model call (Haiku, feature
-//     reels-review, capped by maxTokens) that reads the scenes against their
-//     pictures and sources. Safe fixes are applied; media problems come back
-//     as 'repick'.
+//     brand colours and order) plus one model call (REVIEW_TIER, Opus 5.5,
+//     feature reels-review) that reads the scenes against their pictures and
+//     sources. Safe fixes are applied; media problems come back as 'repick'.
+//     A locked script (every v4 reel) never gets a voiceover rewrite.
 //
 // Costs (logged in frameup_ai_usage): clip search as video-ads-find-clips
 // (cached 30 min per team, library first, $0.06 cap a live search), photo
@@ -31,22 +31,30 @@ const F = require('../../reel-formats.js');
 const RULES = require('../../frameup-rules.js');
 const gatewayModule = () => require('./_ai-gateway.js');
 
+// ─── Models: the one place this file picks them (AI-CORE's tier table later) ─
+// Owner (2026-11-29): the best models. Photo verification for Reels runs on
+// Opus 5.5 vision (Generate's own default stays 'best' in _photo-verify.js);
+// the review on Opus 5.5. Opus always thinks: the caps leave room for it.
+const REEL_PHOTO_VERIFY_TIER = 'top';
+const PHOTO_VERIFY_CALL = { maxTokens: 6000, timeoutMs: 35000 };
+const REVIEW_TIER = 'top';
+const REVIEW_CALL = { effort: 'low', maxTokens: 6000, timeoutMs: 45000 };
 const PHOTO_FEATURE = 'reels-photo-verify';
 const REVIEW_FEATURE = 'reels-review';
 const LIMITS = {
   scenes: 32, // v4 reels run 80-100 s in chapters
   subjects: 8, // clip subjects per reel (each walks the ladder)
   photoSubjects: 8, // photo searches per reel (subjects, cards, teams)
-  budgetMs: 44000, // the whole scene-media call (reel-maker runs in 60 s)
+  budgetMs: 80000, // the whole scene-media call (reel-maker runs in 300 s; Opus photo checks need the room)
   liveSearches: 2, // paid live clip searches per reel (the rest: library + free sources)
   broadExtraSearches: 1, // "Find clips" (the person asked): one more live search ($0.06 cap)
-  visionSubjects: 3, // photo vision checks per reel (Sonnet, ~$0.0025 a photo; 3 x 4 photos ~ $0.03, the same cap as before; verdicts cached 7 days per photo)
+  visionSubjects: 3, // photo vision checks per reel (Opus 5.5, ~$0.005 a photo; 3 x 4 photos ~ $0.06; verdicts cached 7 days per photo)
   visionPhotos: 4, // photos per vision check (Generate uses 12; a scene needs one good photo)
   clipsPerScene: 12,
   photosPerSubject: 4,
   searchMs: 40000,
-  photoMs: 25000,
-  reviewCorpus: 3000,
+  photoMs: 40000,
+  reviewCorpus: 8000,
 };
 const CLIP_SPORTS = ['nfl', 'cfb', 'mlb'];
 const AWAY_VIA = ['sport', 'colorx', 'color']; // find-clips widening: other teams' clips, never about the subject
@@ -80,6 +88,11 @@ function defaultDeps() {
 // logs as generate-photo-pick by itself; read-only reuse, no change there).
 function trackedGateway(gateway, feature) {
   return { ...gateway, aiText: args => gateway.aiText({ ...args, track: { ...(args && args.track), feature } }) };
+}
+// Photo verification for Reels: Opus 5.5 vision, with room for its thinking.
+function photoVerifyGateway(gateway) {
+  const tracked = trackedGateway(gateway, PHOTO_FEATURE);
+  return { ...tracked, aiText: args => tracked.aiText({ ...args, tier: REEL_PHOTO_VERIFY_TIER, maxTokens: Math.max(Number(args && args.maxTokens) || 0, PHOTO_VERIFY_CALL.maxTokens), timeoutMs: Math.max(Number(args && args.timeoutMs) || 0, PHOTO_VERIFY_CALL.timeoutMs) }) };
 }
 
 const CLIP_FIELDS = ['url', 'handle', 'text', 'variants', 'durationMs', 'source', 'sourceKind', 'platform', 'teams', 'players', 'postedAt', 'ageHours', 'shortSide', 'via', 'subjectHit', 'trust', 'quality', 'rung', 'confirmed'];
@@ -254,7 +267,7 @@ async function sceneMedia(body = {}, ctx = {}) {
   // Who needs one, most important first: photo / cutout / cards beats, then
   // beats that would not move without a picture (the motion rule), then the
   // fallback for clip beats, then the teams (the last rung of the photo ladder).
-  const photoGateway = deps.gateway && deps.gateway.gatewayConfigured && deps.gateway.gatewayConfigured() ? trackedGateway(deps.gateway, PHOTO_FEATURE) : null;
+  const photoGateway = deps.gateway && deps.gateway.gatewayConfigured && deps.gateway.gatewayConfigured() ? photoVerifyGateway(deps.gateway) : null;
   const needsMotion = s => s.wants === 'none' && !C.hasAnimatedModule(s.beat) && s.kind !== 'none';
   const wantPhoto = [];
   const addPhoto = (sub, why) => { if (sub && sub.name && !wantPhoto.some(w => w.sub.key === sub.key && w.sub.type === sub.type)) wantPhoto.push({ sub, why }); };
@@ -618,14 +631,31 @@ function codeReview(planIn, { picks = {}, corpus = '', style = '' } = {}) {
   return { plan, issues };
 }
 
-const REVIEW_SYSTEM = [
-  'You review an EssentiallySports vertical sports reel before it is posted. Each scene has on-screen words, a voiceover line, a block and the picture chosen for it (a clip with what a vision check saw, a verified photo with its caption, or a graphic).',
-  'Report only real problems: the picture does not fit the words (wrong player, wrong team, wrong moment); a claim the SOURCES do not support; on-screen words that are vague, too long or do not match the voiceover.',
-  'For a words problem you may give a fixed on-screen line ("text", 2-9 words, numbers only from SOURCES) and/or a fixed voiceover ("vo"). Never add a number that is not in SOURCES. For a picture problem give no text, only the problem.',
-  'Reply with JSON only: {"issues":[{"beat":"<id>","kind":"media|fact|text","problem":"<= 14 words","text":"optional","vo":"optional"}]}. No problems: {"issues":[]}.',
-].join('\n');
+const CTX = () => require('./_reel-ai-context.js');
+let cachedReview = null;
+function reviewSystem() {
+  if (cachedReview) return cachedReview;
+  const ctx = CTX();
+  cachedReview = [
+    'You are the last check on an EssentiallySports vertical sports reel before it is posted. Each scene has on-screen words, a voiceover line, a block or module, and the picture sourcing chose for it (a clip with what the vision judge saw and its score, a verified photo with its caption, or a graphic only).',
+    ctx.PRODUCT,
+    ctx.MOTION_BRAND,
+    ctx.SOURCING,
+    [
+      'REPORT ONLY REAL PROBLEMS a viewer or the ES social team would notice:',
+      '- media: the picture does not fit the words (wrong player, wrong team, wrong season or moment, a studio show or a graphic where footage of the play is needed). Judge from the judge note and caption; if they do not say, do not guess.',
+      '- fact: an on-screen claim or number the SOURCES or the voiceover do not support.',
+      '- text: on-screen words that are vague, too long, hype, or that contradict the voiceover.',
+      'For a text problem you may give a fixed on-screen line ("text", 2-9 words, numbers only from SOURCES). When the scene says "script: locked" the voiceover is the editor\'s own words: NEVER give a "vo" for it. Otherwise you may give a fixed voiceover ("vo"). For a media problem give no text, only the problem.',
+      'Reply with ONE JSON object only: {"issues":[{"beat":"<id>","kind":"media|fact|text","problem":"<= 14 words","text":"optional","vo":"optional, never for a locked script"}]}. No problems: {"issues":[]}.',
+    ].join('\n'),
+  ].join('\n\n');
+  return cachedReview;
+}
+// A locked script: every v4 reel (plan.script.locked), or the page says so (keepVo).
+const scriptLocked = (plan, body = {}) => Boolean(body.keepVo === true || plan.v === 4 || (plan.script && plan.script.locked) || Array.isArray(plan.chapters));
 
-function reviewRequest(plan, picks, corpus) {
+function reviewRequest(plan, picks, corpus, { locked = false } = {}) {
   const lines = (plan.beats || []).map((b, i) => {
     const id = b.id || `b${i + 1}`;
     const p = picks[id] || {};
@@ -633,7 +663,7 @@ function reviewRequest(plan, picks, corpus) {
     const block = b.block && b.block.type ? b.block.type : b.kind;
     return `- ${id} [${block}] subject: ${clean(b.subject && b.subject.name, 60) || '-'} | text: "${clean(b.text, 90)}" | vo: "${clean(b.vo, 220)}" | picture: ${pic}`;
   });
-  return ['SCENES:', ...lines, 'SOURCES:', '<<<', clean(corpus, LIMITS.reviewCorpus) || '(none)', '>>>'].join('\n');
+  return [locked ? 'script: locked (the voiceover is the editor\'s own words; never give a "vo")' : 'script: editable', 'SCENES:', ...lines, 'SOURCES:', '<<<', clean(corpus, LIMITS.reviewCorpus) || '(none)', '>>>'].join('\n');
 }
 
 async function review(body = {}, ctx = {}) {
@@ -652,6 +682,7 @@ async function review(body = {}, ctx = {}) {
   });
   const corpus = clean(body.corpus, 12000);
   const style = C.styleOf(planIn, body.esStyle);
+  const locked = scriptLocked(planIn, body);
   const checked = codeReview(planIn, { picks, corpus, style });
   const plan = checked.plan;
   const issues = checked.issues;
@@ -661,9 +692,9 @@ async function review(body = {}, ctx = {}) {
   if (ctx.aiAllowed !== false && gw && gw.gatewayConfigured && gw.gatewayConfigured()) {
     try {
       const reply = await gw.aiText({
-        tier: 'main', system: REVIEW_SYSTEM, cacheSystem: true, json: true,
-        messages: [{ role: 'user', content: reviewRequest(plan, picks, corpus) }],
-        effort: 'low', maxTokens: 700, timeoutMs: 15000,
+        tier: REVIEW_TIER, system: reviewSystem(), cacheSystem: true, json: true,
+        messages: [{ role: 'user', content: reviewRequest(plan, picks, corpus, { locked }) }],
+        effort: REVIEW_CALL.effort, maxTokens: REVIEW_CALL.maxTokens, timeoutMs: REVIEW_CALL.timeoutMs,
         track: ctx.track ? { ...ctx.track, feature: REVIEW_FEATURE } : undefined,
       });
       cost = Number(reply.cost) || 0;
@@ -679,8 +710,11 @@ async function review(body = {}, ctx = {}) {
         const kind = ['media', 'fact', 'text'].includes(row.kind) ? row.kind : 'text';
         const problem = clean(row.problem, 120) || 'Flagged by the review.';
         if (kind === 'media') { add(id, 'media', 'critical', problem, 'repick', false); return; }
-        const next = { ...beat, text: row.text ? F.trimWords(clean(row.text, 90), TEXT_WORDS) : beat.text, vo: row.vo ? F.trimWords(clean(row.vo, 260), 40) : beat.vo };
-        const safe = (row.text || row.vo) && !F.unsourcedNumbers({ text: next.text, vo: next.vo }, sourceSet, plan.format).length && !RULES.BANNED.some(r => r.re.test(`${next.text} ${next.vo}`));
+        // The editor's script is never rewritten (2026-11-29: the review could
+        // replace a v4 beat's vo; the page then merged it in).
+        const vo = row.vo && !locked ? row.vo : '';
+        const next = { ...beat, text: row.text ? F.trimWords(clean(row.text, 90), TEXT_WORDS) : beat.text, vo: vo ? F.trimWords(clean(vo, 260), 40) : beat.vo };
+        const safe = (row.text || vo) && !F.unsourcedNumbers({ text: next.text, vo: next.vo }, sourceSet, plan.format).length && !RULES.BANNED.some(r => r.re.test(`${next.text} ${next.vo}`));
         if (safe) {
           beat.text = next.text;
           beat.vo = next.vo;
@@ -700,4 +734,4 @@ async function review(body = {}, ctx = {}) {
   return { ok: true, ready, issues: issues.slice(0, 40), plan, cost: money(cost), model, esStyle: style };
 }
 
-module.exports = { sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, REVIEW_SYSTEM, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoOut, wrapLines, stripNumber } };
+module.exports = { REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };
