@@ -730,7 +730,7 @@ for (const [name, handler, body, feature] of cases) {
   assert.equal(jobs.search.xApiKeyPresent, true);
   assert.deepEqual(jobs.transcription.willUse, { provider: 'groq', model: 'whisper-large-v3-turbo' });
   assert.deepEqual(jobs.transcription.order.map(s => [s.provider, s.keyPresent]), [['groq', true], ['gateway', true], ['openai', true]]);
-  assert.equal(jobs.image.model, 'bfl/flux-3-image-klein');
+  assert.deepEqual([jobs.image.model, jobs.image.fallback], ['google/gemini-3.1-flash-image', 'bfl/flux-3-image-klein'], 'AI-TOOLS: scene images on Gemini, Klein fallback');
   assert.equal(typeof jobs.tts.keyPresent, 'boolean');
   delete process.env.GROQ_API_KEY;
   delete process.env.X_BEARER_TOKEN;

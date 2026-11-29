@@ -71,7 +71,8 @@ function diagnostics(env = process.env) {
         switchedOff: featureDisabled('reels-transcription'),
       },
       tts: { provider: 'none', model: '', keyPresent: gateway, note: 'No text-to-speech feature in FrameUp yet; the Gateway key would cover it.' },
-      image: { provider: 'gateway', model: MODELS.image, keyPresent: gateway, enabled: String(env.GENERATE_IMAGES || '').toLowerCase() !== 'off', switchedOff: featureDisabled('generate-scene-image') },
+      // AI-TOOLS: scene images run on es-generate-image.js SCENE_IMAGE_MODELS (Gemini first, the Gateway default as the fallback).
+      image: { provider: 'gateway', model: env.GENERATE_SCENE_IMAGE_MODEL || 'google/gemini-3.1-flash-image', fallback: MODELS.image, keyPresent: gateway, enabled: String(env.GENERATE_IMAGES || '').toLowerCase() !== 'off', switchedOff: featureDisabled('generate-scene-image') },
       directOpenAi: { keyPresent: Boolean(env.OPENAI_API_KEY), usedFor: 'Reels transcription last resort; Generate only with GENERATE_USE_OPENAI=true' },
     },
   };
