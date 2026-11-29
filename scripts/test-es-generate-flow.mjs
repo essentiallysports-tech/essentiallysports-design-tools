@@ -86,9 +86,13 @@ let handler = mockModules({ mcp: fakeMcp });
 let res = await post(handler, { brief: 'Patrick Mahomes after the Chiefs win: 320 YDS 3 TD 1 INT' });
 assert.equal(res.status, 200);
 assert.equal(res.body.brain, 'es-mcp:write_copy');
-assert.deepEqual(res.body.designs.map(d => d.postType), ['cover', 'stats-single-ent'], 'the too-long quote is dropped');
-assert.ok(res.body.notes.some(note => /Skipped design 2: quote/.test(note)));
-const [cover, stats] = res.body.designs;
+// (gen-iq: a stats brief leads with its stat card; the Cover follows.)
+assert.deepEqual(res.body.designs.map(d => d.postType), ['stats-single-ent', 'cover'], 'the too-long quote is dropped');
+// (gen-iq: a stats brief's family lock may refuse it before the length check does.)
+assert.ok(res.body.notes.some(note => /Skipped design 2: (?:quote|format not requested)/.test(note)));
+// (gen-iq: a stats brief leads with its stat card, so find each by template.)
+const cover = res.body.designs.find(d => d.postType === 'cover');
+const stats = res.body.designs.find(d => d.postType === 'stats-single-ent');
 assert.deepEqual(cover.lines, ['Patrick Mahomes', 'Not Done Yet']);
 assert.equal(cover.sport, 'NFL');
 assert.equal(cover.team, 'Kansas City Chiefs');
@@ -145,14 +149,15 @@ handler = mockModules();
 res = await post(handler, { brief: 'Patrick Mahomes after the Chiefs win: "We are not done yet"' });
 assert.equal(res.body.brain, 'groq:openai/gpt-oss-120b');
 assert.equal(res.body.connection.ai, 'groq');
-assert.deepEqual(res.body.designs.map(d => d.postType), ['cover', 'stats-single-ent', 'quote'], 'the repaired quote is added');
+// (gen-iq: a quote brief keeps the quote family; the quote leads, the Cover follows.)
+assert.deepEqual(res.body.designs.map(d => d.postType), ['quote', 'cover'], 'the repaired quote is added');
 assert.equal(groqRequests.length, 2, 'exactly one repair round');
 assert.equal(groqRequests[0].response_format.type, 'json_object');
 assert.match(groqRequests[0].messages[0].content, /use those exact words/, 'brief text is kept verbatim');
 assert.match(groqRequests[1].messages[0].content, /design 2: quote needs 1-3 lines of max 18 chars/, 'repair names the broken limit');
 assert.ok(groqRequests[1].messages[0].content.length < 4000, 'repair request is small (no research re-sent)');
 assert.equal(groqRequests[1].messages.length, 1);
-assert.equal(new Set(res.body.designs.map(d => d.id)).size, 3, 'unique design ids');
+assert.equal(new Set(res.body.designs.map(d => d.id)).size, 2, 'unique design ids');
 
 // 3e. Main model rate limited: the next free model runs instead.
 groqRequests.length = 0;

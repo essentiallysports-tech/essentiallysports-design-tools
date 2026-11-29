@@ -83,7 +83,8 @@ const LABEL_WORDS = [...Object.keys(LONG_LABELS), ...String(RULES.STAT_LABELS.so
   // One-letter labels (A, G, K, W, L) read as words ("30 a game"): skipped here.
   .filter(word => word.length > 1)
   .sort((a, b) => b.length - a.length);
-const LABEL_RE = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?%?)\\s*(${LABEL_WORDS.map(escapeRe).join('|')})(?![A-Za-z])`, 'gi');
+// A leading-dot decimal (".331 AVG") is one number, not 331.
+const LABEL_RE = new RegExp(`((?:\\d[\\d,]*(?:\\.\\d+)?|(?<![\\d.])\\.\\d+)%?)\\s*(${LABEL_WORDS.map(escapeRe).join('|')})(?![A-Za-z])`, 'gi');
 // The brief's own value/label pairs: { PTS: Set('30'), ... }. Only labels the
 // brief pairs with a number count, so season numbers in research never clash.
 function briefStatPairs(brief) {

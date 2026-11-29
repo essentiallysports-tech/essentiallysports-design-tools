@@ -377,7 +377,7 @@
     return Math.max(-0.75, Math.min(0.75, Math.round((rate - 0.4) * 200) / 100));
   }
 
-  function socialRules(text, { tweets = 0 } = {}) {
+  function socialRules(text, { tweets = 0, original = '' } = {}) {
     const helper = assist();
     const scores = new Map();
     const add = (value, score, why) => {
@@ -392,6 +392,20 @@
     if (tweets >= 2) add('twitter-multi', 4, `It links ${tweets} X posts`);
     if (tweets >= 1) add('twitter-quote', tweets >= 2 ? 2 : 4, 'It links an X post');
     if (!scores.has('cover')) add('cover', 1, 'A headline over a photo');
+    // The ask, read from the words (a ranking without "top N", a pasted
+    // table, two quotes, a head-to-head, a slang stat line) leads; nothing is
+    // offered that the words don't hold (no quote without quoted words, no
+    // score from "4-6 weeks").
+    const ask = readAsk(original || text);
+    if (!ask.quotes.length && ask.format !== 'quote' && ask.format !== 'two-quote') { scores.delete('quote'); scores.delete('long-quote'); scores.delete('double-entity-quote'); }
+    if (!ask.record && ask.format !== 'result') scores.delete('team-record');
+    if (!ask.h2h && ask.format !== 'comparison') scores.delete('stats-double-ent');
+    const WHY = { listicle: ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', tweet: 'It links an X post' };
+    askTemplates(ask).forEach((value, index) => {
+      if (/^twitter/.test(value) && !tweets) return;
+      add(value, 6 - index * 0.5, WHY[ask.format] || 'What the brief asks for');
+    });
+    if (!scores.has('cover')) add('cover', 1, 'A headline over a photo');
     return [...scores.values()];
   }
 
@@ -400,7 +414,7 @@
     const raw = withoutLinks(text);
     const known = templatesFor(workspace);
     let list = [];
-    if (workspace === 'instagram') list = socialRules(raw, { tweets });
+    if (workspace === 'instagram') list = socialRules(raw, { tweets, original: String(text || '') });
     else if (typeof shortlist.rules?.[workspace] === 'function') list = shortlist.rules[workspace](raw, { tweets, articles, cutouts });
     return list
       .filter(item => known[item.value] && (!available || available.includes(item.value)))
@@ -462,7 +476,8 @@
     const text = withoutLinks(brief);
     if (workspace === 'instagram') {
       if (template === 'asap-template-1') {
-        const rows = String(brief || '').split(/\n|;|•/).map(clean)
+        // "2000 drafted, 2002 first Super Bowl" on one line counts too.
+        const rows = readTimeline(brief) || String(brief || '').split(/\n|;|•/).map(clean)
           .filter(line => /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(line))
           .map(line => line.slice(0, 64)).filter(line => line.length >= 6).slice(0, 6);
         const title = clean(String(brief || '').replace(URL_RE, ' ').split(/[\n:]/)[0]).slice(0, 90);
@@ -593,6 +608,289 @@
     return out.slice(0, 3);
   }
 
+  // ─── Reading the ask (shared: the shortlist here, and the servers'
+  //     netlify/functions/_brief-intent.js) ──────────────────────────────────
+  // What the brief asks for and what it already holds, from its words only:
+  // a pasted ranking (sheet, web table, numbered lines, "1 X, 2 Y", "name 60,
+  // name 56 ... rank em"), quotes with their speakers, stat lines (labels,
+  // words, slang: "38 and 15 with 9 dimes"), a head-to-head (two stat runs),
+  // a score or record (never a date or "4-6 weeks"), a timeline, X post links.
+  // -> { format, n, locked, needsResearch, table, quotes, stats, h2h, record,
+  //      timeline, tweets, subject, subjects, topic }
+  const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20 };
+  const NUMW = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)';
+  const toNum = word => (/^\d+$/.test(word) ? Number(word) : NUM_WORDS[String(word).toLowerCase()] || null);
+  const LIST_NOUNS = 'players|people|rookies|qbs|quarterbacks|guys|teams|stars|hitters|pitchers|receivers|drivers|candidates|contracts|sluggers|names|moments|coaches|prospects|backs|guards|forwards|defenders|stadiums|games|plays|picks|golfers|fighters|athletes';
+  // A stat label as written -> the short code the templates show.
+  function statCodeOf(raw) {
+    const text = String(raw || '').trim();
+    if (/^[GAKH]$/.test(text)) return text === 'H' ? 'HITS' : text;
+    const t = text.toLowerCase().replace(/\s+/g, ' ');
+    const table = [
+      [/^(?:pts|points?)$/, 'PTS'], [/^(?:reb|rebs|rebounds?|boards)$/, 'REB'], [/^(?:ast|asts|assists?|dimes)$/, 'AST'],
+      [/^(?:stl|stls|steals?)$/, 'STL'], [/^(?:blk|blks|blocks?)$/, 'BLK'], [/^(?:tov|turnovers?)$/, 'TOV'],
+      [/^(?:yds|yards?|yd|passing yards|pass yards|rushing yards|rush yards|receiving yards)$/, 'YDS'],
+      [/^(?:td|tds|touchdowns?)$/, 'TD'], [/^(?:int|ints|interceptions?|picks)$/, 'INT'], [/^(?:rtg|rating|qbr)$/, 'RTG'],
+      [/^(?:hr|hrs|home runs?|homers?)$/, 'HR'], [/^(?:rbi|rbis)$/, 'RBI'], [/^(?:hits?)$/, 'HITS'], [/^avg$/, 'AVG'], [/^ops$/, 'OPS'], [/^era$/, 'ERA'],
+      [/^(?:k|ks|strikeouts?)$/, 'K'], [/^sog$/, 'SOG'], [/^(?:min|mins|minutes)$/, 'MIN'], [/^(?:goals?)$/, 'G'], [/^(?:saves?)$/, 'SAVES'],
+      [/^(?:sacks?)$/, 'SACKS'], [/^(?:rec|receptions?|catches)$/, 'REC'], [/^(?:ppg|apg|rpg|spg|bpg|mpg)$/, null],
+    ];
+    for (const [re, code] of table) if (re.test(t)) return code || t.toUpperCase();
+    return '';
+  }
+  const STAT_TOKEN_RE = /(^|[^\w.,])(\.\d+|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(%?)\s*(passing yards|pass yards|rushing yards|rush yards|receiving yards|home runs?|[A-Za-z]{1,14})(?![\w])/g;
+  function statTokens(text) {
+    const source = String(text || '');
+    const out = [];
+    for (const match of source.matchAll(STAT_TOKEN_RE)) {
+      const label = statCodeOf(match[4]);
+      if (!label) continue;
+      out.push({ value: `${match[2]}${match[3]}`, label, at: match.index + match[1].length, end: match.index + match[0].length });
+    }
+    // Slang: "went for 38 and 15" (points and rebounds).
+    const slang = source.match(/\b(?:went for|had|put up|dropped|drops|posted)\s+(\d{1,2})\s+and\s+(\d{1,2})\b/i);
+    if (slang && !out.some(s => s.label === 'PTS')) {
+      const at = slang.index;
+      out.push({ value: slang[1], label: 'PTS', at, end: at + 1 }, { value: slang[2], label: 'REB', at: at + 1, end: at + 2 });
+    }
+    return out.sort((a, b) => a.at - b.at);
+  }
+  // Name words just before a position ("... Allen 3,200 YDS" -> "Allen").
+  const SIDE_STOP = /^(?:vs\.?|versus|or|and|the|this|season|year|rookie|compared|head|to|by|numbers|tonight|last|night|after|game|on|in|at|with|who|is|better|\d{4})$/i;
+  function nameBefore(text) {
+    // The last stretch after a break ("Judge or Ohtani? Judge" -> "Judge").
+    const segments = String(text || '').split(/[|;:,!?()"“”]/);
+    for (let s = segments.length - 1; s >= 0; s -= 1) {
+      const words = segments[s].split(/\s+/).filter(Boolean);
+      const out = [];
+      let lower = 0;
+      for (let i = words.length - 1; i >= 0 && out.length < 3; i -= 1) {
+        const word = words[i].replace(/['’]s$/i, '');
+        if (SIDE_STOP.test(word) || /\d/.test(word)) { if (out.length) break; continue; }
+        if (!/^[A-Z]/.test(word)) { lower += 1; if (lower > 2 || (out.length && /^[A-Z]/.test(out[0]))) break; }
+        out.unshift(word);
+      }
+      if (out.length) return out.join(' ');
+    }
+    return '';
+  }
+  function readStatsAsk(text) {
+    const tokens = statTokens(text);
+    // Runs of stats with no words between them: one run per player.
+    const runs = [];
+    tokens.forEach(token => {
+      const last = runs[runs.length - 1];
+      const gap = last ? String(text).slice(last.end, token.at) : 'x';
+      if (last && !/[A-Za-z]/.test(gap.replace(/\b(?:and|with)\b/gi, ''))) { last.stats.push(token); last.end = token.end; } else runs.push({ start: token.at, end: token.end, stats: [token] });
+    });
+    let h2h = null;
+    const big = runs.filter(run => run.stats.length >= 4);
+    if (big.length >= 2) {
+      const [a, b] = big;
+      const name = run => nameBefore(String(text).slice(Math.max(0, runs[runs.indexOf(run) - 1]?.end || 0), run.start));
+      const labels = a.stats.map(s => s.label).filter((label, i, all) => all.indexOf(label) === i && b.stats.some(s => s.label === label)).slice(0, 4);
+      if (labels.length === 4) {
+        const side = run => ({ name: name(run), stats: labels.map(label => { const s = run.stats.find(x => x.label === label); return { value: s.value, label }; }) });
+        h2h = { a: side(a), b: side(b) };
+        if (!h2h.a.name || !h2h.b.name) h2h = null;
+      }
+    }
+    const seen = new Set();
+    const stats = tokens.filter(s => !seen.has(s.label) && seen.add(s.label)).map(({ value, label }) => ({ value, label }));
+    const subject = tokens.length ? nameBefore(String(text).slice(0, tokens[0].at)) : '';
+    return { stats, h2h, subject };
+  }
+  // Quotes with their speakers ("Jokic fires back: "..."").
+  const SPEAKER_STOP = /^(?:on|says|said|sed|responds|responded|fires|hits|back|after|tonight|told|on|the|radio|about|when|to|reacts?|reacting|admits|explains|adds|added|—|-)$/i;
+  function readQuotes(text) {
+    const source = String(text || '');
+    const out = [];
+    let last = 0;
+    for (const match of source.matchAll(/["“]([^"”]{2,400})["”]/g)) {
+      const before = source.slice(last, match.index);
+      last = match.index + match[0].length;
+      // The speaker is in the stretch nearest the quote ("..., Mahomes: "...""),
+      // else the one before it ("Jalen Brunson 44 PTS, after the game: "...").
+      const segments = before.split(/[,;|/]/).reverse();
+      let name = [];
+      for (const segment of segments) {
+        const words = segment.replace(/^\s*(?:vs\.?|and|but|while|then)\s+/i, '').replace(/[:—–]+/g, ' ').split(/\s+/).filter(Boolean);
+        name = [];
+        for (const word of words) {
+          if (SPEAKER_STOP.test(word) || /\d/.test(word) || name.length >= 3) break;
+          name.push(word.replace(/['’]s$/i, ''));
+        }
+        if (name.length) break;
+      }
+      out.push({ name: name.join(' '), text: clean(match[1]) });
+    }
+    return out;
+  }
+  // A score or record: "12-0", "34-6", "final 5-4"; never a date or a range of weeks.
+  function readRecord(text) {
+    const source = String(text || '').replace(/[–—]/g, '-');
+    const re = /(^|[^\d/.,-])(\d{1,3})\s?-\s?(\d{1,3})(?![\d/.-])(?!\s*(?:weeks?|wks?|days?|months?|years?|yrs?|mil|million|games? (?:out|away)|%))/g;
+    for (const match of source.matchAll(re)) {
+      if (/\bout\s*$/i.test(source.slice(Math.max(0, match.index - 6), match.index + match[1].length))) continue;
+      return `${match[2]}-${match[3]}`;
+    }
+    return '';
+  }
+  // Pasted rankings. -> { title, headers, rows: [{ rank, cells }] } or null.
+  function readTable(brief) {
+    const raw = String(brief || '');
+    const lines = raw.split('\n').map(line => line.trim()).filter(Boolean);
+    const isRank = value => /^#?\d{1,2}[.)]?$/.test(value);
+    const instructionTitle = title => (/^(?:make|create|turn|put|use|can you|please)\b/i.test(title) ? '' : title.replace(/[:\-–]\s*$/, '').trim());
+    // Sheet / tabs / pipes: each row on one line.
+    const split = lines.map(line => line.split(/\t|\s*\|\s*/).map(cell => cell.trim()).filter(Boolean));
+    const rowStart = split.findIndex(cells => cells.length >= 2 && isRank(cells[0]));
+    if (rowStart >= 0 && split.slice(rowStart).filter(cells => cells.length >= 2 && isRank(cells[0])).length >= 3) {
+      const rows = split.slice(rowStart).filter(cells => cells.length >= 2 && isRank(cells[0]));
+      const headerCells = rowStart > 0 && split[rowStart - 1].length >= 2 ? split[rowStart - 1] : [];
+      const width = rows[0].length;
+      const headers = headerCells.length === width ? headerCells.slice(1) : headerCells.slice(-(width - 1));
+      const title = instructionTitle(lines.slice(0, Math.max(0, rowStart - (headerCells.length ? 1 : 0))).join(' '));
+      return { title, headers, rows: rows.slice(0, 10).map(cells => ({ rank: cells[0].replace(/\D/g, ''), cells: cells.slice(1) })) };
+    }
+    // Web table: one cell per line, columns from "Rank" to the first "1".
+    const rankAt = lines.findIndex(line => /^(rank|rk|#|no\.?|pos(ition)?)$/i.test(line));
+    const firstRow = lines.findIndex((line, index) => index > rankAt && line === '1');
+    if (rankAt >= 0 && firstRow > rankAt + 1 && firstRow - rankAt <= 4) {
+      const width = firstRow - rankAt;
+      const rows = [];
+      for (let at = firstRow; at + width <= lines.length; at += width) {
+        const cells = lines.slice(at, at + width);
+        if (!isRank(cells[0])) break;
+        rows.push({ rank: cells[0].replace(/\D/g, ''), cells: cells.slice(1) });
+      }
+      if (rows.length >= 3) return { title: instructionTitle(lines.slice(0, rankAt).join(' ')), headers: lines.slice(rankAt + 1, firstRow), rows: rows.slice(0, 10) };
+    }
+    // Numbered lines: "1. Name", "2) Name - value".
+    const numbered = lines.map(line => line.match(/^#?(\d{1,2})[.)]\s*(.+)$/)).filter(Boolean);
+    if (numbered.length >= 3) {
+      const firstAt = lines.findIndex(line => /^#?\d{1,2}[.)]\s/.test(line));
+      const rows = numbered.slice(0, 10).map(m => {
+        const parts = m[2].split(/\s+[-–—:]\s+|,\s+/).map(part => clean(part)).filter(Boolean);
+        return { rank: String(Number(m[1])), cells: parts.length ? parts : [clean(m[2])] };
+      });
+      return { title: instructionTitle(lines.slice(0, Math.max(0, firstAt)).join(' ')), headers: [], rows };
+    }
+    // Inline ranks: "AP top 5 this week: 1 Ohio State, 2 Indiana, 3 Texas A&M".
+    const flat = clean(raw);
+    const inline = [...flat.matchAll(/(?:^|[:,;]\s*)(\d{1,2})[.)]?\s+([A-Za-z][^,;]*?)(?=\s*(?:[,;]|$))/g)];
+    if (inline.length >= 3 && inline.every((m, i) => Number(m[1]) === i + 1)) {
+      const head = flat.slice(0, inline[0].index).replace(/[:\s]+$/, '');
+      return { title: instructionTitle(head), headers: [], rows: inline.slice(0, 10).map(m => ({ rank: m[1], cells: [clean(m[2])] })) };
+    }
+    // "name value" pairs with a ranking cue: "hr leaders - cal raleigh 60, schwarber 56 ... rank em".
+    const cue = /\b(?:leaders|table|standings|rank em|rank them|ranked|ranking|top \d+)\b/i.test(flat);
+    const body = flat.replace(/\.{2,}.*$|….*$/, '').split(/:\s+|\s+-\s+/).slice(1).join(' ') || '';
+    const pairs = body.split(/,\s*/).map(part => part.trim().match(/^([A-Za-z][A-Za-z .'&-]*?)\s+(\d[\d,.]*\s*[a-z%]{0,4})$/i)).filter(Boolean);
+    if (cue && pairs.length >= 3 && pairs.length === body.split(/,\s*/).filter(p => p.trim()).length) {
+      const head = flat.split(/:\s+|\s+-\s+/)[0];
+      const unit = (pairs[0][2].match(/[a-z%]+$/i) || [''])[0];
+      const headerUnit = unit ? unit.toUpperCase() : ((head.match(/\b(hr|hrs|pts|goals|yds|tds)\b/i) || [''])[0] || 'Value').toUpperCase();
+      return {
+        title: instructionTitle(head), headers: ['Name', '-', headerUnit],
+        rows: pairs.slice(0, 10).map((m, i) => ({ rank: String(i + 1), cells: [m[1].replace(/\b[a-z]/g, c => c.toUpperCase()), '-', m[2].replace(/\s+/g, '').replace(/[a-z%]+$/i, '')] })),
+      };
+    }
+    return null;
+  }
+  // Years with what happened: "2000 drafted, 2002 first Super Bowl".
+  function readTimeline(text) {
+    const parts = String(text || '').split(/\n|;|•|,\s*(?=(?:19|20)\d{2}\b)/).map(part => clean(part));
+    const rows = parts.map(part => part.replace(/^.*?:\s*(?=(?:19|20)\d{2}\b)/, '')).filter(part => /^(?:19|20)\d{2}\b\s*\S/.test(part));
+    return rows.length >= 2 ? rows.slice(0, 6).map(row => row.replace(/^((?:19|20)\d{2})\s+(?!-)/, '$1 - ').slice(0, 64)) : null;
+  }
+  const TOPIC_STOP = new Set(('a an the of in on at to for with from by and or but is are was were be me my i we our you your it its this that these those who what whats how give make create design build need want can could please plz pls rn rite right now currently current today tonight this week season year years so far lol post posts graphic graphics something some list listicle ranked rank ranking em them top best worst greatest biggest most all time guys people players of each other use their quote quotes stats stat line from last nite night recap about new').split(' '));
+  function topicOf(text) {
+    const words = clean(String(text || '').replace(URL_RE, ' ')).toLowerCase().replace(/[^a-z0-9' -]+/g, ' ').split(/\s+/).filter(Boolean);
+    const keep = words.filter(word => !TOPIC_STOP.has(word) && !/^\d+$/.test(word) && !NUM_WORDS[word] && word.length > 1);
+    // "players" is kept when it is all there is besides a league ("nfl players").
+    const out = keep.length ? keep : words.filter(word => !/^\d+$/.test(word));
+    return out.slice(0, 4).join(' ');
+  }
+
+  // The Social templates that answer an ask, best first ([] = no lock).
+  function askTemplates(ask) {
+    if (!ask) return [];
+    const quoteFits = ask.quotes[0] && chunkWords(ask.quotes[0].text.replace(/[.,;:!]+$/, ''), 18, 3).length;
+    switch (ask.format) {
+      case 'listicle': return ask.table && ask.table.rows[0]?.cells.length >= 2 ? ['listicle-type-1', 'listicle-type-2'] : ['listicle-type-2', 'listicle-type-1'];
+      case 'two-quote': return ['double-entity-quote'];
+      case 'quote': return quoteFits || !ask.quotes.length ? ['quote', 'long-quote'] : ['long-quote', 'quote'];
+      case 'comparison': return ['stats-double-ent'];
+      case 'stats': return ask.stats.length >= 4 || ask.stats.some(stat => stat.value.length >= 5) || ask.needsResearch ? ['player-stat-line', 'stats-single-ent'] : ['stats-single-ent', 'player-stat-line'];
+      case 'result': return ['team-record'];
+      case 'timeline': return ['asap-template-1'];
+      case 'tweet': return ask.tweets >= 2 ? ['twitter-multi', 'twitter-quote'] : ['twitter-quote'];
+      default: return [];
+    }
+  }
+
+  function readAsk(brief) {
+    const raw = String(brief || '');
+    const text = clean(raw.replace(URL_RE, ' '));
+    const labelled = raw.match(/^\s*headline\s*:\s*(.+)$/im);
+    const ask = (labelled ? clean(labelled[1]) : text.slice(0, 240)).toLowerCase();
+    const table = readTable(raw);
+    const quotes = readQuotes(raw);
+    const { stats, h2h, subject: statSubject } = readStatsAsk(raw.replace(URL_RE, ' '));
+    const record = readRecord(text.replace(/["“][^"”]*["”]/g, ' '));
+    const timeline = readTimeline(raw);
+    const tweets = (raw.match(URL_RE) || []).filter(isTweet).length;
+    const nMatch = ask.match(new RegExp(`\\b(?:top|best|worst|biggest|greatest|a top)\\s+${NUMW}\\b`))
+      || ask.match(new RegExp(`\\b${NUMW}\\s+of them\\b`))
+      || ask.match(new RegExp(`\\b${NUMW}\\s+(?:best|greatest|worst|biggest|top)\\b`))
+      || ask.match(new RegExp(`\\b${NUMW}\\s+(?:[a-z]+\\s+)?(?:${LIST_NOUNS})\\b`));
+    const listAsk = /\blisticle\b|\branked list\b|\brank(?:ed|ings?)?\b|\bpower rankings?\b|\bladder\b|\bcountdown\b|\bmvp race\b|\bheisman watch\b|\bstandings\b/.test(ask)
+      || Boolean(nMatch && /\b(?:top|best|worst|biggest|greatest|of them|ranked|listicle)\b|\b(?:rookies|players|qbs|quarterbacks|guys|hitters|pitchers|receivers|sluggers|candidates|contracts)\b/.test(ask));
+    const statWord = /\bstats?\b|\bstat line\b|\bbox score\b|\bby the numbers\b/.test(ask);
+    const quoteWord = /\bquotes?\b/.test(ask);
+    const compareWord = /\bcompare\b|\bcompared\b|\bvs\.?\b|\bversus\b|\bhead to head\b|\bh2h\b|\bwho'?s better\b|\bby the numbers\b/.test(ask);
+    const NAME_SKIP = /^(?:breaking|headline|is|game|the|fans|rank|top|make|nfl|nba|wnba|mlb|nhl|cfb|ap|pl|f1|atp|wta|use|need|give|story|sport)$/i;
+    const names = (text.match(/\b[A-Z][a-zA-Z'.-]+(?:\s+[A-Z][a-zA-Z'.-]+)*/g) || [])
+      .map(name => name.split(/\s+/).filter(word => !NAME_SKIP.test(word)).join(' '))
+      .filter(name => name.length >= 3 && name !== name.toUpperCase());
+    let format = 'open';
+    let n = nMatch ? toNum(nMatch[1]) : null;
+    if (table) { format = 'listicle'; n = table.rows.length; }
+    else if (listAsk) format = 'listicle';
+    else if (quotes.length >= 2) format = 'two-quote';
+    else if (h2h) format = 'comparison';
+    else if (stats.length >= 3) format = 'stats';
+    else if (quotes.length === 1) format = 'quote';
+    else if (quoteWord && /\b(?:their|each other|both)\b/.test(ask)) format = 'two-quote';
+    else if (quoteWord) format = 'quote';
+    else if (compareWord && (/\bcompare\b|\bby the numbers\b|\bhead to head\b|\bh2h\b|\bwho'?s better\b/.test(ask) || !stats.length)) format = 'comparison';
+    else if (statWord) format = 'stats';
+    else if (record) format = 'result';
+    else if (/\bfinal score\b|\bscore today\b/.test(ask)) format = 'result';
+    else if (timeline || /\btimeline\b|\bthrough the years\b/.test(ask)) format = 'timeline';
+    else if (tweets) format = 'tweet';
+    if (n !== null) n = Math.max(3, Math.min(10, n));
+    const needsResearch = format === 'listicle' ? !table
+      : format === 'two-quote' ? quotes.length < 2
+        : format === 'quote' ? !quotes.length
+          : format === 'comparison' ? !h2h
+            : format === 'stats' ? stats.length < 3
+              : format === 'result' ? !record
+                : format === 'open' ? /^(?:make|need|give|create|can you|could you|something|please)\b|\b(?:something|post|recap|slate|pls|please)\b/.test(ask)
+                  : false;
+    const speaker = quotes.find(q => q.name)?.name || '';
+    const subject = format === 'listicle' ? ''
+      : format === 'comparison' && h2h ? h2h.a.name
+        : (format === 'quote' || format === 'two-quote') && speaker ? speaker
+          : format === 'stats' || format === 'comparison' ? (names[0] && text.indexOf(names[0]) < text.search(/\d/) ? names[0] : statSubject || names[0] || '')
+            : names[0] || '';
+    return {
+      format, n: format === 'listicle' ? n : null, locked: !['open', 'timeline', 'tweet'].includes(format), needsResearch,
+      table, quotes, stats, h2h, record, timeline, tweets, raw, subject: clean(subject), subjects: [...new Set(names)].slice(0, 4), topic: topicOf(text),
+    };
+  }
+
   // ─── The prompt's template list ──────────────────────────────────────────
   // generateShapes: es-generate TEMPLATES (server only) for Generate's ten.
   function promptTemplates(workspace, values, generateShapes = {}) {
@@ -611,5 +909,6 @@
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
+    readAsk, askTemplates, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
   };
 }));

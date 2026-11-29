@@ -74,7 +74,9 @@ const post = body => gen.handler({ httpMethod: 'POST', headers: { authorization:
 const brief = 'Caitlin Clark scores 30 PTS 9 AST 6 REB against the Sky';
 const res = await post({ brief });
 assert.equal(res.status, 200);
-const [cover, stats] = res.body.designs;
+// (gen-iq: a stats brief leads with its stat card, so find each by template.)
+const cover = res.body.designs.find(d => d.postType === 'cover');
+const stats = res.body.designs.find(d => d.postType === 'stats-single-ent');
 
 // 1. The reviewer preferred the cover's second alternative: it leads now.
 assert.deepEqual(cover.lines, ['Who Stops', 'Caitlin Clark?']);

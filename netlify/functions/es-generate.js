@@ -578,9 +578,11 @@ const COVERAGE_TTL_MS = 10 * 60 * 1000;
 
 // ES coverage for a brief: tagged stories (fast) about up to two people or
 // teams, else the slow full-text search. Returns { articles, tags }.
-async function esCoverage(brief) {
+// query (optional): the topic words to search when no tag matches ("nfl
+// players", "f1 race"); keyTerms(brief) dropped short words like "f1".
+async function esCoverage(brief, query = '') {
   const candidates = nameCandidates(brief);
-  const key = candidates.join('|') || keyTerms(brief);
+  const key = `${candidates.join('|') || keyTerms(brief)}|${query}`;
   const hit = COVERAGE_CACHE.get(key);
   if (hit && Date.now() - hit.at < COVERAGE_TTL_MS) return hit.value;
   const found = await Promise.all(candidates.map(name => esTagFor(name).catch(() => null)));
@@ -589,6 +591,7 @@ async function esCoverage(brief) {
     if (tag && !tags.some(t => t.id === tag.id) && tags.length < 2) tags.push(tag);
   });
   let articles = await esPostsByTags(tags.map(tag => tag.id)).catch(() => []);
+  if (!articles.length && query) articles = await searchEsArticles(query).catch(() => []);
   if (!articles.length) articles = await searchEsArticles(keyTerms(brief)).catch(() => []);
   const value = { articles, tags };
   if (articles.length) {
@@ -711,11 +714,11 @@ async function research(brief, mcp, tools, notes, trend = null, query = '') {
     tryTool('stats', 'Stats'),
     // ES stories tagged with the people in the brief (fast). Skipped when
     // ES MCP's query_articles supplies tagged articles instead.
-    (mcp && tools.articles?.name === 'query_articles' ? Promise.resolve({ articles: [], tags: [] }) : esCoverage(brief))
+    (mcp && tools.articles?.name === 'query_articles' ? Promise.resolve({ articles: [], tags: [] }) : esCoverage(brief, clean(query)))
       .then(coverage => { out.articles = coverage.articles; out.tags = coverage.tags; }).catch(() => {}),
   ]);
   if (!out.mcpArticles?.length && !out.articles.length && mcp && tools.articles?.name === 'query_articles') {
-    const coverage = await esCoverage(brief).catch(() => ({ articles: [], tags: [] }));
+    const coverage = await esCoverage(brief, clean(query)).catch(() => ({ articles: [], tags: [] }));
     out.articles = coverage.articles;
     out.tags = coverage.tags;
   }
@@ -1118,10 +1121,17 @@ function draftPlan(brief, found, allowedTypes) {
     // Wording comes from the brief (ES stories may cover a different moment):
     // its first clause if that fits, else just the name.
     const instruction = /^(?:make|create|do|design|give|need|want|can you|please|post)\b/i.test(brief.trim());
-    const pills = [instruction ? '' : brief.split(/[,.;:!?"“—\n]/)[0], photoQuery]
+    // Labels ("BREAKING:", "Headline:") and emoji are not post copy; a comma
+    // inside a number ("50,000") is not a clause break.
+    const words = brief.replace(/^\s*(?:breaking|headline|report|news|update|official)\s*:\s*/i, '')
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const clause = words.split(/(?<!\d),|,(?!\d)|[.;:!?"“—\n]/)[0];
+    const options = [instruction ? '' : clause, photoQuery]
       .map(text => chunkWords(titleCase(text), 20, 3))
-      .find(lines => lines.length) || [];
-    if (pills.length) designs.push({ postType: 'cover', title: pills.join(' '), fields: { pills }, photoQuery, why: 'Your text as headline pills.', sources });
+      .filter(lines => lines.length);
+    const pills = options[0] || [];
+    // The name alone is the alternative, should the clause break a style rule.
+    if (pills.length) designs.push({ postType: 'cover', title: pills.join(' '), fields: { pills }, alts: options.slice(1).map(lines => ({ pills: lines })), photoQuery, why: 'Your text as headline pills.', sources });
   }
 
   // The person writes the post: quotes come only from their text.
@@ -1503,7 +1513,48 @@ const brainName = tools => {
 };
 
 // The brief read with es-generate's own helpers (names, tables, ES URLs).
-const readBriefFor = (brief, found, allowedTypes) => director.readBrief(brief, found, allowedTypes, { nameCandidates, parseTableBrief, sportFromUrl });
+// The director's read, held to the ask (_brief-intent.js / the core's
+// readAsk): a ranking without "top N", a head-to-head with two stat lines, a
+// slang stat line, two quotes, and no "score" read from "4-6 weeks".
+const KIND_OF = { listicle: 'ranking', 'two-quote': 'quote', quote: 'quote', comparison: 'stats', stats: 'stats', result: 'result' };
+function readBriefFor(brief, found, allowedTypes) {
+  const read = director.readBrief(brief, found, allowedTypes, { nameCandidates, parseTableBrief, sportFromUrl });
+  let intent = null;
+  try { intent = INTENT.readIntent(brief, { now: new Date(clock.now()) }); } catch (error) { return read; }
+  const ask = intent.ask;
+  const allow = type => !allowedTypes.length || allowedTypes.includes(type);
+  const fits = { ...(read.fits || {}) };
+  fits['team-record'] = Boolean(ask.record) && allow('team-record');
+  if (KIND_OF[intent.format]) read.kind = KIND_OF[intent.format];
+  if (intent.format === 'listicle') { fits['listicle-type-1'] = allow('listicle-type-1'); fits['listicle-type-2'] = allow('listicle-type-2'); read.table = Boolean(ask.table && ask.table.rows[0]?.cells.length >= 2); }
+  if (ask.quotes.length) { fits.quote = allow('quote'); fits['long-quote'] = allow('long-quote'); read.quote = ask.quotes[0].text; }
+  if (ask.quotes.length >= 2) fits['double-entity-quote'] = allow('double-entity-quote');
+  if (intent.format === 'quote' && !ask.quotes.length) { fits.quote = allow('quote'); fits['long-quote'] = allow('long-quote'); }
+  if (intent.format === 'two-quote') fits['double-entity-quote'] = allow('double-entity-quote');
+  if (ask.h2h || intent.format === 'comparison') fits['stats-double-ent'] = allow('stats-double-ent');
+  else fits['stats-double-ent'] = false;
+  if (ask.stats.length >= 3 || intent.format === 'stats') { fits['stats-single-ent'] = allow('stats-single-ent'); fits['player-stat-line'] = allow('player-stat-line'); }
+  read.fits = fits;
+  read.ask = { format: intent.format, n: intent.n };
+  if (!read.subjects?.length && intent.subjects.length) read.subjects = intent.subjects.slice(0, 3);
+  return read;
+}
+// The eval hook (scripts/eval-generate.mjs): what the code reads the brief as.
+// -> { template, templates, count, needsResearch, subject }
+function briefIntent(brief, found = {}) {
+  const intent = INTENT.readIntent(brief, { now: new Date(clock.now()) });
+  const fam = INTENT.family(intent);
+  // Generate has no Timeline or X post template: those briefs are a Cover here.
+  const templates = (fam.primary || []).filter(type => TEMPLATES[type]);
+  return {
+    template: templates[0] || 'cover',
+    templates: templates.length ? templates : ['cover'],
+    count: intent.format === 'listicle' && intent.nAsked !== false ? intent.n : null,
+    needsResearch: Boolean(intent.needsResearch),
+    subject: intent.subject || intent.subjects[0] || '',
+    format: intent.format,
+  };
+}
 
 // D3 "when it runs": Claude on the Gateway (not a backup), more than one
 // design, not turned off, and research was quick enough to leave time.
@@ -1736,7 +1787,9 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     : formatPastPosts(picked);
   // The main person (or team): the top ES tag, else the names in the brief.
   // A list or a league-wide ask has no single person on it.
-  const person = intent.format === 'listicle' ? '' : (intent.subjects[0] || found.tags?.[0]?.name || nameCandidates(brief)[0] || '');
+  // A nickname or no name ("wemby", "golf post this weekend"): the person the
+  // research is about (the ES articles' own names).
+  const person = intent.format === 'listicle' ? '' : (INTENT.subjectFrom(intent, found) || found.tags?.[0]?.name || nameCandidates(brief)[0] || '');
   const wantsPhoto = !allowedTypes.length || allowedTypes.some(type => TEMPLATES[type].photo);
   // The verified photo (classicPhotos) runs while the designs are written.
   const photoTrack = { email, token, runId };
@@ -1885,6 +1938,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
       if (!seen.has(key) && designs.length < want) {
         seen.add(key);
         if (lint.lead) leads.add(lint.lead);
+        Object.defineProperty(spec, '_lead', { value: lint.lead || '', enumerable: false });
         designs.push(spec);
       }
     });
@@ -1955,25 +2009,16 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   } else if (designs.some(isRanking)) {
     designs.unshift(...designs.splice(designs.findIndex(isRanking), 1));
   }
-  // Rules fallback (the person's own words only) when no AI could run, or the
-  // AI returned nothing for a brief that has real content. An instruction with
-  // nothing true to say ("make a stats post on a random player") gets nothing.
-  const isInstruction = /^(?:make|create|do|design|give|need|want|can you|please|post)\b/i.test(brief.trim());
-  if (!designs.length && (brain === 'draft' || aiFailed || !isInstruction)) {
-    if (brain !== 'draft') notes.push('The AI was unavailable; built them from your text instead.');
-    brain = 'draft';
-    notes.push(...skipped(keepValid(draftPlan(brief, found, allowedTypes))));
-  }
   // ─── Self-check (brief intelligence) ───────────────────────────────────
   // Before anything is returned: the template answers the ask, a list has the
   // N rows asked for, no placeholder or "swap in" text, and the ask's own
   // family leads. What fails is dropped; when nothing answers the ask, the
   // design is built straight from the research (one re-plan, no AI call).
   const iq = { checked: 0, dropped: [], rebuilt: false, critic: null, cost: Number(intentCost) || 0 };
-  const built = INTENT.buildFromResearch(intent, web);
+  const built = INTENT.buildBest(intent, web);
   const dropAt = index => {
     const [gone] = designs.splice(index, 1);
-    if (gone) seen.delete(`${gone.postType}|${gone.lines.join('|')}`);
+    if (gone) { seen.delete(`${gone.postType}|${gone.lines.join('|')}`); if (gone._lead) leads.delete(gone._lead); }
     return gone;
   };
   const addBuilt = offset => {
@@ -1994,14 +2039,52 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     iq.checked = designs.length;
     const fatal = new Set(first.problems.filter(p => p.index >= 0 && (p.code === 'placeholder' || p.code === 'family' || (p.code === 'count' && built))).map(p => p.index));
     [...fatal].sort((a, b) => b - a).forEach(index => { const gone = dropAt(index); if (gone) iq.dropped.push(gone.postType); });
-    const ordered = INTENT.orderByIntent(designs, intent);
-    designs.splice(0, designs.length, ...ordered);
+    // (The final order, the ask's own family first, is set after the review.)
+    if (intent.locked) designs.splice(0, designs.length, ...designs.filter(d => INTENT.family(intent).strict.includes(d.postType)));
     const fam = INTENT.family(intent);
     const answers = spec => !fam.primary.length || fam.primary.includes(spec.postType);
-    if (intent.locked && (!designs[0] || !answers(designs[0]))) addBuilt(30);
+    // Off-ask designs step aside while the ask's own design is made (their
+    // lead lines must not block it), then follow it as extra options.
+    const held = [];
+    // A direction the editor picked (e.g. a Cover take on a stats brief) is
+    // their call: it is written as chosen, not rebuilt.
+    const editorChose = direction.source === 'chosen';
+    if (intent.locked && !editorChose && !designs.some(answers)) {
+      for (let i = designs.length - 1; i >= 0; i -= 1) if (!answers(designs[i])) held.unshift(dropAt(i));
+      addBuilt(30);
+    }
+    // Still nothing that answers the ask: one re-plan call that names it.
+    if (intent.locked && !editorChose && !designs.some(answers) && provider && !aiFailed && brain !== 'draft' && elapsed() < REPAIR_START_BY_MS) {
+      try {
+        const replan = `${prompt}\n\nYour last reply did not answer this brief. It asks for: ${intent.format}${intent.n ? ` of exactly ${intent.n} rows` : ''}. Reply again using ONLY these templates: ${INTENT.family(intent).strict.filter(type => TEMPLATES[type]).join(', ')}. Finished copy only, facts only from the brief and the research.`;
+        const problems = keepValid(designsFrom(extractJson(await chat(provider, [{ role: 'user', content: replan }]))), 40, { repairRound: true });
+        notes.push(...skipped(problems.filter(p => !fixable(p))));
+        iq.replanned = true;
+      } catch (error) { /* the check below drops what still misses */ }
+    }
+    held.forEach(spec => { if (designs.length < want && !designs.some(d => d.postType === spec.postType && d.lines.join('|') === spec.lines.join('|'))) designs.push(spec); });
+    // A locked ask never leads with an off-family design.
+    if (intent.locked) for (let i = designs.length - 1; i >= 0; i -= 1) if (!INTENT.family(intent).strict.includes(designs[i].postType)) iq.dropped.push(dropAt(i).postType);
+    // Rules fallback (the person's own words only) when no AI could run, or the
+    // AI returned nothing for a brief that has real content. An instruction with
+    // nothing true to say ("make a stats post on a random player") gets nothing.
+    const isInstruction = /^(?:make|create|do|design|give|need|want|can you|please|post)\b/i.test(brief.trim());
+    if (!designs.length && (brain === 'draft' || aiFailed || !isInstruction)) {
+      if (brain !== 'draft') notes.push('The AI was unavailable; built them from your text instead.');
+      brain = 'draft';
+      notes.push(...skipped(keepValid(draftPlan(brief, found, allowedTypes))));
+    }
+    // The rules' designs are held to a locked ask too.
+    if (intent.locked) for (let i = designs.length - 1; i >= 0; i -= 1) if (!INTENT.family(intent).strict.includes(designs[i].postType)) iq.dropped.push(dropAt(i).postType);
+    // A list, quote or stats ask that needed facts and got none: no half
+    // answer (a lone Cover beside a missing list), an honest note instead.
+    if (intent.locked && intent.needs.length && !designs.some(spec => spec.postType !== 'cover' && INTENT.family(intent).strict.includes(spec.postType))) {
+      for (let i = designs.length - 1; i >= 0; i -= 1) iq.dropped.push(dropAt(i).postType);
+    }
+    if (intent.locked && !designs.length) notes.push(intent.needs.length ? `This brief needs facts that could not be found right now (${intent.format}); add them to the brief, or try again in a moment.` : 'Nothing could be built for this brief.');
     // The cheap critic's second look at the design that leads (light tier),
     // for explicit asks (the art-director review below still scores every card).
-    if (designs[0] && intent.locked && provider?.name === 'gateway' && !provider.fallback && brain !== 'draft') {
+    if (designs[0] && intent.locked && intent.needs.length && provider?.name === 'gateway' && !provider.fallback && brain !== 'draft') {
       const verdict = await INTENT.critic(brief, designs[0], intent, { aiText: intentDeps.aiText, track: { feature: 'design-research', task: 'design-research-critic', email, token, runId } });
       iq.critic = { ok: verdict.ok, ran: verdict.ran, ...(verdict.problem ? { problem: verdict.problem } : {}) };
       iq.cost += verdict.cost;
@@ -2041,6 +2124,9 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     }
     designs.forEach(spec => { delete spec.tooCloseTo; });
   }
+  // The ask's own family leads (a list, the quote, the stat card, the score),
+  // unless the editor picked the direction.
+  if (direction.source !== 'chosen') designs.splice(0, designs.length, ...INTENT.orderByIntent(designs, intent));
   const aiMs = Date.now() - started - researchMs;
   const { candidates, pick } = await photoWork;
   // Someone else on a card (the other side of a rivalry): the same check, one
@@ -2078,6 +2164,9 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     // (e.g. the other side of a rivalry) gets their own ES photo. When the
     // photo check saw none that shows the person, the card gets no photo and
     // the candidates go to the photo picker.
+    // A rules design names whatever the brief's words held ("golf weekend"):
+    // it shows the run's subject instead.
+    if (brain === 'draft' && person && personWord && !squash(spec.photoQuery || '').includes(` ${personWord} `) && !(spec.photoQuery && INTENT.subjectsIn(spec.photoQuery).length && /[A-Z]/.test(spec.photoQuery))) spec.photoQuery = person;
     const aboutPerson = !spec.photoQuery || (personWord && squash(spec.photoQuery).includes(` ${personWord} `));
     spec.photo = !TEMPLATES[spec.postType].photo ? null
       : aboutPerson ? (pick.rejected ? null : (ordered[0] ? { ...ordered[0] } : null))
@@ -2130,6 +2219,9 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const finalCheck = INTENT.checkDesigns(designs, intent, { photoOf: spec => Boolean(spec.photo) || !emptySlot(spec), notes });
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
+  // No note or why ever hands the finishing back to the editors.
+  for (let i = notes.length - 1; i >= 0; i -= 1) if (INTENT.isPunt(notes[i])) notes.splice(i, 1);
+  designs.forEach(spec => { spec.why = INTENT.cleanWhy(spec.why, spec.postType); });
   if (!finalCheck.ok) iq.problems = finalCheck.problems.slice(0, 4).map(p => p.code);
 
   return {
@@ -2474,7 +2566,7 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 // Pure helpers, exported for scripts/test-es-generate.mjs.
-exports._test = { creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
+exports._test = { briefIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
 
 // ── Reels 2.0: lane B ── ES data for the Reels ideas room and news reels
 // (netlify/functions/_reel-ideas.js). Additive: the same functions Generate

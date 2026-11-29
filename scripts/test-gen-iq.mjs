@@ -69,7 +69,7 @@ const I = require(path.join(fnDir, '_brief-intent.js'));
   const owner = read(OWNER);
   eq([owner.format, owner.locked, owner.n, owner.sport, owner.timeframe, owner.season], ['listicle', true, 7, 'NFL', 'current', '2026'], 'owner prompt: a locked listicle of 7, NFL, this season');
   ok(owner.needs.includes('items') && owner.subjects.length === 0, 'owner prompt: the list needs research; no single person');
-  eq(owner.esQuery, 'NFL players', 'owner prompt: ES search looks for the topic, not the instruction words');
+  eq(owner.esQuery, 'nfl', 'owner prompt: ES search looks for the topic, not the instruction words ("listicle top" before)');
   eq(I.lockTypes(owner, []), ['listicle-type-2', 'listicle-type-1'], 'owner prompt: the family is locked to the two list templates');
   ok(!I.lockTypes(owner, []).includes('cover'), 'owner prompt: never a Cover');
   const qbs = read('top 5 QBs this season');
@@ -88,7 +88,7 @@ const I = require(path.join(fnDir, '_brief-intent.js'));
   eq([news.format, news.locked, I.family(news).primary], ['announcement', false, ['cover']], 'announcement: Cover is the right answer');
   const pasted = read('Top rushers so far\n1. Saquon Barkley - 1,210 YDS\n2. Derrick Henry - 1,100 YDS\n3. Jahmyr Gibbs - 1,050 YDS\n4. Bijan Robinson - 990 YDS');
   eq([pasted.format, pasted.locked, pasted.n, pasted.needs], ['listicle', true, 4, []], 'pasted ranking: a list of its own 4 rows, nothing to research');
-  eq(pasted.pasted.rows.map(r => r.entity), ['Saquon Barkley', 'Derrick Henry', 'Jahmyr Gibbs', 'Bijan Robinson'], 'pasted ranking: names kept in order');
+  eq(pasted.pasted.rows.map(r => r.cells[0]), ['Saquon Barkley', 'Derrick Henry', 'Jahmyr Gibbs', 'Bijan Robinson'], 'pasted ranking: names kept in order');
   eq(read('Angel Reese 30 PTS 16 REB 3 AST in the Dream win').sport, 'WNBA', 'a person\'s first name is never read as a team (Angel Reese is not the Angels)');
   eq(read('Caitlin Clark is changing the WNBA forever').locked, false, 'a plain headline locks nothing');
   eq(I.seasonFor('NBA', NOW), '2026-27', 'NBA season label');
@@ -135,7 +135,8 @@ const I = require(path.join(fnDir, '_brief-intent.js'));
   const cover = { postType: 'cover', fields: { pills: ["NFL'S BEST", '7 RIGHT NOW'] }, why: 'Swap in the list once the names are confirmed', photo: null };
   const check = I.checkDesigns([cover], intent, { photoOf: d => Boolean(d.photo) });
   const codes = check.problems.map(p => p.code).sort();
-  eq(codes, ['empty-photo', 'family', 'first', 'placeholder'], 'check: the owner\'s Cover fails four ways (template, first, placeholder, empty photo)');
+  eq(codes, ['empty-photo', 'family', 'first'], 'check: the owner\'s Cover fails three ways (template, first, empty photo)');
+  ok(I.isPunt(cover.why) && I.cleanWhy(cover.why, 'cover') === 'A headline over a photo', 'check: its "swap in" note is a punt and is replaced');
   const short = { postType: 'listicle-type-2', fields: { title: 'Top 7', rows: built.fields.rows.slice(0, 5) }, listicle: { rows: built.fields.rows.slice(0, 5) } };
   ok(I.checkDesigns([short], intent).problems.some(p => p.code === 'count'), 'check: 5 rows for a top 7 fails');
   ok(I.checkDesigns([built], intent).ok, 'check: the built list passes');
@@ -150,7 +151,8 @@ const I = require(path.join(fnDir, '_brief-intent.js'));
   const q = I.buildFromResearch(I.readIntent('a quote from Kelce on retirement', { now: NOW }), I.normaliseResearch(QUOTE));
   ok(q.postType === 'long-quote' && q.fields.text === KELCE_QUOTE, 'build: the exact quote');
   const paste = I.buildFromResearch(I.readIntent('Top rushers\n1. Saquon Barkley - 1,210 YDS\n2. Derrick Henry - 1,100 YDS\n3. Jahmyr Gibbs - 1,050 YDS', { now: NOW }), null);
-  eq(paste.fields.rows.map(r => r.subtitle), ['1,210 YDS', '1,100 YDS', '1,050 YDS'], 'build: a pasted list keeps its values');
+  eq(paste.postType, 'listicle-type-1', 'build: a pasted list with values is a Rankings Table');
+  eq(paste.fields.rows.map(r => r.metric2), ['1,210 YDS', '1,100 YDS', '1,050 YDS'], 'build: a pasted list keeps its values');
   // Critic (light tier, mocked).
   const seen = [];
   const verdict = await I.critic(OWNER, cover, intent, { aiText: async args => { seen.push(args); return { text: '{"ok": false, "problem": "a Cover, not a list of 7"}', cost: 0.00004 }; } });
@@ -276,6 +278,21 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
 }
 
 {
+  // The BRIEF-UI screenshot: a good list whose note punts ("swap in the list
+  // once the editors confirm the final order"). The design stays, the note
+  // is replaced; every option says how sure it is; long briefs are kept.
+  reset();
+  webReply = RESEARCH_LIST(7);
+  aiQueue.push({ subject: '', sport: 'NFL', options: [{ ...listOf(7), why: 'Top 7 for now; swap in the list once the editors confirm the final order' }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  eq(body.options[0].listicle.rows.length, 7, 'punt note: the list itself is kept');
+  ok(!I.isPunt(body.options[0].why) && !/swap in|editors confirm/i.test(JSON.stringify(body)), 'punt note: the "swap in ... once the editors confirm" note never ships');
+  ok(body.options.every(o => ['high', 'medium', 'low'].includes(o.confidence)), 'every option carries a confidence');
+  ok(I.isPunt('Use this once the lineup is set') && !I.isPunt('Check the names before posting.'), 'punt gate: hand-backs caught, real advice kept');
+  eq(T.cleanBrief('x'.repeat(2500)).length, 2000, 'briefs are kept up to 2,000 characters (the box allows 2,000)');
+}
+
+{
   // "top 5 QBs this season".
   reset();
   webReply = { confidence: 'high', asOf: '2026-11-27', items: QBS.map(([name, team, value], i) => ({ rank: i + 1, name, team, value })), sources: [{ url: 'https://www.espn.com/nfl/qbr', title: 'QBR' }] };
@@ -308,7 +325,7 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'a quote from Kelce on retirement' });
   eq(body.options[0].template, 'long-quote', 'quote: a quote leads');
   eq(body.options[0].fields.text, KELCE_QUOTE, 'quote: the exact words');
-  ok(!body.options.some(o => o.template === 'cover'), 'quote: the locked quote family leaves the Cover out');
+  ok(body.options[0].template !== 'cover', 'quote: a Cover never leads a quote brief (it may follow as a second option in the brief box)');
   ok(photoCalls.some(c => /Kelce/.test(c.args.person || '')), 'quote: a photo of Kelce is looked up');
   ok(body.photos.length > 0, 'quote: the photo slot is filled');
 }
@@ -342,8 +359,8 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief });
   eq(status, 200, 'pasted: 200 in free mode');
   eq(aiCalls.length + webCalls.length, 0, 'pasted: no AI at all');
-  eq(body.options[0].template, 'listicle-type-2', 'pasted: a Ranked List');
-  eq(body.options[0].listicle.rows.map(r => `${r.entity} | ${r.subtitle}`), ['Saquon Barkley | 1,210 YDS', 'Derrick Henry | 1,100 YDS', 'Jahmyr Gibbs | 1,050 YDS', 'Bijan Robinson | 990 YDS'], 'pasted: names and values as pasted');
+  eq(body.options[0].template, 'listicle-type-1', 'pasted: a Rankings Table');
+  eq(body.options[0].listicle.rows.map(r => `${r.entity} | ${r.metric2}`), ['Saquon Barkley | 1,210 YDS', 'Derrick Henry | 1,100 YDS', 'Jahmyr Gibbs | 1,050 YDS', 'Bijan Robinson | 990 YDS'], 'pasted: names and values as pasted');
   ok(!body.options.some(o => o.template === 'cover'), 'pasted: no Cover');
 }
 

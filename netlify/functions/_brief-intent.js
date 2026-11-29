@@ -34,6 +34,7 @@
 
 const director = require('./_creative-director.js');
 const { findSport } = require('./_lint-spec.js');
+const CORE = require('../../frameup-brief-core.js');
 
 const VERSION = '2026-11-28-iq1';
 const clean = value => String(value ?? '')
@@ -149,26 +150,18 @@ function seasonFor(sport, now = new Date()) {
 const ANNOUNCE_RE = /\b(?:announc\w*|official(?:ly)?|breaking|signs?|signed|signing|traded?|trades|re-?signs?|extension|hired|fired|named|retir(?:es|ed|ing|ement)|returns?|joins?|welcome|confirmed|launch\w*|cover image|cover post|headline post|headline)\b/i;
 const SCORE_RE = /(?:^|[^\d/.-])(\d{1,3})\s?[-–]\s?(\d{1,3})(?![\d/.-])/;
 
-// -> the ask. Pure, synchronous.
+// -> the ask. Pure, synchronous. The words-only read (format, N, pasted
+// table, quotes, stats, head-to-head, score, timeline) is the shared core's
+// readAsk (frameup-brief-core.js, also behind the brief box's shortlist);
+// this adds the sport, team, position, season and the template families.
 function readIntent(brief, { now = new Date() } = {}) {
   const text = clean(brief);
-  // The ask lives in the opening words (or a Trend brief's "Headline:" line);
-  // a pasted story further down ("...out of the top 10") never sets the format.
-  const labelled = String(brief || '').match(/^\s*headline\s*:\s*(.+)$/im);
-  const t = (labelled ? clean(labelled[1]) : text.slice(0, 220)).toLowerCase();
+  const ask = CORE.readAsk(brief);
+  const t = text.toLowerCase();
   const why = [];
-  const pasted = parseListBrief(brief);
-  const quoted = (String(brief || '').match(/["“]([^"”]{4,})["”]/) || [])[1] || '';
+  let format = ask.format;
+  if (format === 'open' && (ANNOUNCE_RE.test(t.slice(0, 240)) || /\bcover\b/.test(t))) format = 'announcement';
   const instruction = /^(?:make|create|do|design|give|build|need|want|can you|could you|please|i need|i want|show)\b/i.test(t) || /\b(?:make|create|design)\s+(?:a|an|me)\b/i.test(t);
-
-  // N: "top 7", "7 people", "list of 7", "listicle of 7", "7 best".
-  const nMatch = t.match(new RegExp(`\\b(?:top|best|worst|biggest|greatest)\\s+${NUM}\\b`))
-    || t.match(new RegExp(`\\b(?:list(?:icle)?|ranking|countdown)\\s+of\\s+${NUM}\\b`))
-    || t.match(new RegExp(`\\b${NUM}\\s+(?:best|greatest|top|biggest|worst|players|people|teams|qbs|quarterbacks|stars|names|moments|rookies)\\b`));
-  let n = nMatch ? toNumber(nMatch[1]) : null;
-  if (pasted) n = pasted.rows.length;
-  if (n !== null) n = Math.max(3, Math.min(10, n));
-
   const position = POSITIONS.find(p => p.re.test(t)) || null;
   let sport = (LEAGUES.find(l => l.re.test(t)) || {}).sport || '';
   // A team named in the brief, but never a word of a person's full name
@@ -179,91 +172,97 @@ function readIntent(brief, { now = new Date() } = {}) {
   if (!sport && teamHit?.sport) sport = teamHit.sport;
   if (!sport && position?.sport) sport = position.sport;
   sport = findSport(sport) || sport;
-  const subjects = subjectsIn(text).filter(name => !teamHit || !squash(name).includes(squash(teamHit.team)));
-  const current = /\b(?:currently|current|right now|now|this season|this year|today|so far|at the moment|in (?:20\d\d))\b/.test(t);
-  const versus = /\b(?:vs\.?|versus|head[- ]to[- ]head|h2h|compared? (?:to|with)|comparison|or)\b/.test(t)
-    && /\b(?:vs\.?|versus|head[- ]to[- ]head|h2h|compar\w+)\b/.test(t);
-  const score = text.match(SCORE_RE);
-  const statWords = (t.match(/\b\d{1,4}(?:\.\d+)?\s*(?:pts|points|reb|rebounds|ast|assists|yds|yards|td|tds|touchdowns|int|ints|sacks|hr|rbi|goals|saves|k|strikeouts)\b/g) || []).length;
+  const subjects = [...new Set([ask.subject, ...ask.subjects, ...subjectsIn(text)].filter(Boolean))]
+    .filter(name => !teamHit || !squash(name).includes(squash(teamHit.team))).slice(0, 4);
+  const current = /\b(?:currently|current|right now|rn|rite now|now|this season|this year|this week|today|tonight|so far|at the moment|in (?:20\d\d))\b/.test(t);
+  // Families: the ask's own (primary first), plus what else the brief holds
+  // (a quote beside a stat line, a score beside a quote: "multi" briefs).
+  const PRIMARY = { [ask.format]: CORE.askTemplates(ask), announcement: ['cover'] };
+  if (ask.format === 'tweet') PRIMARY.tweet = [];
+  const EXTRA = { 'two-quote': ['quote', 'long-quote'], quote: ['double-entity-quote'], comparison: ['double-entity-quote'], result: ['player-stat-line'] };
+  const signals = [];
+  const lower = t.slice(0, 240);
+  if (ask.quotes.length || /\bquotes?\b/.test(lower)) signals.push('quote', 'long-quote');
+  if (ask.quotes.length >= 2) signals.push('double-entity-quote');
+  if (ask.record) signals.push('team-record');
+  if (ask.stats.length >= 3 || /\bstats?\b/.test(lower)) signals.push('player-stat-line', 'stats-single-ent');
+  if (ask.h2h || /\bvs\.?\b|\bversus\b|\bcompare\b/.test(lower) && ask.subjects.length + subjectsIn(text).length >= 2) signals.push('stats-double-ent');
+  if (ask.table || (format !== 'listicle' && /\btop \d+\b|\brank\b/.test(lower))) signals.push('listicle-type-2', 'listicle-type-1');
+  if (/\bcover\b/.test(lower)) signals.push('cover');
+  const primary = PRIMARY[format] || [];
+  // A Cover may follow as a second option, never lead (the self-check orders
+  // the ask's own family first); a list brief gets no Cover unless it asks.
+  const coverOk = format !== 'listicle' || /\bcover\b/.test(lower);
+  const strict = primary.length ? [...new Set([...primary, ...(EXTRA[format] || []), ...signals, ...(coverOk ? ['cover'] : [])])] : [];
+  const allowed = strict;
+  const fam = { primary, strict, allowed };
+  const locked = ask.locked && primary.length > 0 && format !== 'timeline';
+  if (format !== 'open') why.push(format === 'listicle' ? (ask.table ? 'pastes a ranking' : ask.n ? `asks for a top ${ask.n}` : 'asks for a ranking')
+    : format === 'two-quote' ? 'quotes two people' : format === 'comparison' ? 'compares two sides' : format === 'result' ? `gives a result${ask.record ? ` (${ask.record})` : ''}`
+      : format === 'announcement' ? 'is a headline or announcement' : `asks for a ${format}`);
 
-  let format = 'open';
-  let locked = false;
-  if (pasted) { format = 'listicle'; locked = true; why.push('a pasted ranking'); }
-  else if (/\blisticle\b|\branking\b|\brankings\b|\brank(?:ed)?\b|\bcountdown\b|\blist of\b/.test(t) || n !== null && /\b(?:top|best|worst|biggest|greatest)\b/.test(t)) {
-    format = 'listicle'; locked = true; why.push(/\blisticle\b/.test(t) ? 'asks for a listicle' : n ? `asks for a top ${n}` : 'asks for a ranking');
-  } else if (/\bquotes?\b|\bsaid\b|\bsays\b|\bwords\b/.test(t) || quoted && /\b(?:said|says|told|after the game)\b/.test(t)) {
-    format = 'quote'; locked = /\bquotes?\b/.test(t); why.push('asks for a quote');
-  } else if (versus && (subjects.length >= 2 || /\bvs\.?\b|\bversus\b/.test(t))) {
-    format = 'comparison'; locked = true; why.push('compares two sides');
-  } else if (statWords >= 3) {
-    format = 'stats'; locked = false; why.push(`gives ${statWords} stats`);
-  } else if (score && /\b(?:win|wins|won|beat|beats|defeat\w*|loss|loses|lost|final|victory|rout\w*|edge[sd]?|score|record)\b/.test(t)) {
-    format = 'result'; locked = true; why.push(`a result (${score[1]}-${score[2]})`);
-  } else if (statWords >= 2 || /\b(?:stat line|box score|stats? (?:post|card)|stats? for|numbers)\b/.test(t)) {
-    format = 'stats'; locked = /\bstat/.test(t); why.push('asks for stats');
-  } else if (/\btimeline\b|\bthrough the years\b|\bcareer in\b|\bjourney\b/.test(t)) {
-    format = 'timeline'; locked = /\btimeline\b/.test(t); why.push('asks for a timeline');
-  } else if (ANNOUNCE_RE.test(t) || /\bcover\b/.test(t)) {
-    format = 'announcement'; locked = /\bcover\b/.test(t); why.push('a headline or announcement');
-  } else if (quoted) {
-    format = 'quote'; why.push('has a quote in it');
-  }
-
-  // What the list is of: "QBs", "NFL Players", "Teams".
   const what = position ? position.label : /\bteams?\b/.test(t) ? 'Teams' : 'Players';
-  const season = sport || position ? seasonFor(sport || position?.sport || 'NFL', now) : seasonFor('NFL', now);
-  const needsItems = format === 'listicle' && !pasted;
-  // Facts the ask needs that the brief does not give.
+  const season = seasonFor(sport || position?.sport || 'NFL', now);
   const needs = [];
-  if (needsItems) needs.push('items');
-  if (format === 'comparison' && statWords < 4) needs.push('h2h-stats');
-  // Only an explicit ask pays for a web check ("Mahomes said..." in a news
-  // brief is not a request for a quote card).
-  if (format === 'stats' && locked && statWords < 3) needs.push('stats');
-  if (format === 'quote' && locked && !quoted) needs.push('quote');
+  if (format === 'listicle' && !ask.table) needs.push('items');
+  if (format === 'comparison' && !ask.h2h) needs.push('h2h-stats');
+  if (format === 'stats' && ask.stats.length < 3) needs.push('stats');
+  if (format === 'quote' && !ask.quotes.length) needs.push('quote');
+  if (format === 'two-quote' && ask.quotes.length < 2) needs.push('quote');
+  if (format === 'result' && !ask.record) needs.push('score');
+  const n = format === 'listicle' ? (ask.n || (ask.table ? ask.table.rows.length : 5)) : null;
   const topic = format === 'listicle'
-    ? `top ${n || 5} ${sport ? `${sport} ` : ''}${position ? position.full : what.toLowerCase()} ${current ? `(${season} season, right now)` : ''}`.replace(/\s+/g, ' ').trim()
+    ? `top ${n} ${sport ? `${sport} ` : ''}${position ? position.full : ask.topic || what.toLowerCase()} ${current ? `(${season} season, right now)` : ''}`.replace(/\s+/g, ' ').trim()
     : text.slice(0, 160);
-  // What ES search should look for (not the instruction words).
-  const esQuery = subjects[0] || (teamHit?.team) || [sport, position ? position.full : format === 'listicle' ? what.toLowerCase() : ''].filter(Boolean).join(' ') || text.split(' ').slice(0, 4).join(' ');
+  // What ES search looks for: the subject, else the brief's topic words
+  // ("nfl players", "f1 race"), never the instruction words.
+  const esQuery = (format === 'listicle' ? ask.topic : (ask.subject || subjects[0] || teamHit?.team || ask.topic)) || text.split(' ').slice(0, 4).join(' ');
   return {
     version: VERSION,
     format,
     locked,
-    n: format === 'listicle' ? (n || (pasted ? pasted.rows.length : 5)) : null,
-    nAsked: n !== null,
+    family: fam,
+    n,
+    nAsked: ask.n !== null && ask.n !== undefined,
     sport,
     position: position ? position.single : '',
     positionLabel: position ? position.label : '',
     what,
     team: teamHit?.team || '',
+    subject: ask.subject || '',
     subjects,
     timeframe: current ? 'current' : '',
     season,
-    quoted,
-    pasted,
+    quoted: ask.quotes[0]?.text || '',
+    pasted: ask.table,
+    ask,
     instruction,
     needs,
+    needsResearch: ask.needsResearch,
     topic,
-    esQuery,
+    esQuery: clean(esQuery).slice(0, 80),
     confidence: format === 'open' ? 'low' : 'high',
     why,
     source: 'rules',
   };
 }
 
-// The template family for an ask: { primary, allowed } (empty = any).
+// The template family for an ask: { primary, allowed (brief box), strict (Generate) }.
 function family(intent) {
-  return FAMILIES[intent?.format] || { primary: [], allowed: [] };
+  if (intent?.family) return intent.family;
+  const fam = FAMILIES[intent?.format];
+  return fam ? { ...fam, strict: fam.strict || fam.allowed } : { primary: [], allowed: [], strict: [] };
 }
 
-// Which templates a run may use. Locked asks keep their family; the editor's
-// own picks win when they overlap, otherwise the picks stand as given.
-function lockTypes(intent, picked = [], known = null) {
+// Which templates a run may use. Locked asks keep their family (Generate:
+// the strict list, no Cover for a list, quote, stats or score brief); the
+// editor's own picks win when they overlap, otherwise the picks stand.
+function lockTypes(intent, picked = [], known = null, { strict = true } = {}) {
   const fam = family(intent);
+  const list = strict ? fam.strict : fam.allowed;
   const ok = type => !known || known.includes(type);
-  if (!intent?.locked || !fam.allowed.length) return picked;
-  const allowed = fam.allowed.filter(ok);
+  if (!intent?.locked || !list?.length) return picked;
+  const allowed = list.filter(ok);
   if (!picked.length) return allowed;
   const both = picked.filter(type => allowed.includes(type));
   return both.length ? both : picked;
@@ -450,9 +449,9 @@ function listTitle(intent, web = null) {
   const n = intent.n || web?.items?.length || 5;
   const whatLabel = intent.positionLabel || intent.what || 'Players';
   const first = [`Top ${n}`, intent.sport && !/^(?:NFL|NBA|WNBA|MLB|NHL)\b/.test(whatLabel) ? intent.sport : '', whatLabel].filter(Boolean).join(' ');
-  const second = intent.timeframe === 'current' ? 'Right Now' : `${intent.season} Season`;
   const line1 = first.length <= 30 ? first : `Top ${n} ${whatLabel}`.slice(0, 30);
-  return `${line1}\n${second}`;
+  // A second line only for "right now" (a season number would be unsourced).
+  return intent.timeframe === 'current' ? `${line1}\nRight Now` : line1;
 }
 
 function buildListicle(intent, web) {
@@ -482,13 +481,105 @@ function buildListicle(intent, web) {
   };
 }
 
-// A pasted ranking as a Ranked List, the person's exact names and values.
+// A pasted ranking, the person's exact names and values: a Rankings Table
+// when it has value columns that fit, else a Ranked List.
+function shortHeader(text, fallback) {
+  let out = '';
+  for (const word of clean(text).split(' ')) {
+    const next = out ? `${out} ${word}` : word;
+    if (next.length > 14) break;
+    out = next;
+  }
+  return out || clean(text).slice(0, 14) || fallback;
+}
 function buildPastedList(intent) {
-  const list = intent?.pasted;
-  if (!list) return null;
-  const rows = list.rows.map((row, index) => ({ rank: String(index + 1), entity: fitName(row.entity, 26), subtitle: within(row.value, 28), team: '' }));
-  const title = within(list.title, 30) ? titleCase(list.title) : listTitle({ ...intent, n: rows.length });
-  return { postType: 'listicle-type-2', title: title.replace('\n', ' '), sport: intent.sport || '', team: '', fields: { title, rows }, why: 'Your list, in your order.', sources: [], built: 'pasted' };
+  const table = intent?.pasted;
+  if (!table?.rows?.length) return null;
+  const rows = table.rows.slice(0, 10);
+  const width = Math.max(...rows.map(row => row.cells.length));
+  const pick = (row, i) => clean(row.cells[i] ?? '');
+  const titleSource = clean(table.title);
+  const title = titleSource && titleSource.length <= 60 && !/^(?:make|create|turn|use)\b/i.test(titleSource)
+    ? (titleSource === titleSource.toUpperCase() ? titleSource : titleCase(titleSource))
+    : listTitle({ ...intent, n: rows.length });
+  const fitTitle = title.length > 30 && !title.includes('\n') ? title : title;
+  const values = i => rows.every(row => within(pick(row, i), 14) || pick(row, i) === '');
+  if (width >= 2 && values(width - 1) && rows.every(row => pick(row, width - 1))) {
+    const headers = table.headers || [];
+    const last = width - 1;
+    const mid = width >= 3 ? 1 : -1;
+    return {
+      postType: 'listicle-type-1', title: fitTitle.replace('\n', ' '), sport: intent.sport || '', team: '',
+      fields: {
+        title: fitTitle,
+        entityHeader: shortHeader(headers[0] || '', intent.position || 'Name'),
+        metric1Header: shortHeader(mid >= 0 ? headers[mid] || '' : '', mid >= 0 ? 'Team' : '-'),
+        metric2Header: shortHeader(headers[last] || '', 'Value'),
+        rows: rows.map((row, i) => ({ rank: String(i + 1), entity: fitName(pick(row, 0), 26), metric1: mid >= 0 ? (within(pick(row, mid), 14) || '-') : '-', metric2: within(pick(row, last), 14), team: mid >= 0 && pick(row, mid) !== '-' ? pick(row, mid) : '' })),
+      },
+      why: 'Your table, in your order.', sources: [], built: 'pasted',
+    };
+  }
+  return {
+    postType: 'listicle-type-2', title: fitTitle.replace('\n', ' '), sport: intent.sport || '', team: '',
+    fields: { title: fitTitle, rows: rows.map((row, i) => ({ rank: String(i + 1), entity: fitName(pick(row, 0), 26), subtitle: within(row.cells.slice(1).filter(c => c && c !== '-').join(', '), 28), team: '' })) },
+    why: 'Your list, in your order.', sources: [], built: 'pasted',
+  };
+}
+
+// Designs straight from what the brief itself holds (the AI is down, in free
+// mode, or wrote something off the ask): quotes, stat lines, a head-to-head,
+// a score, a pasted table. Only the brief's own words and numbers.
+function splitName(name) {
+  const parts = clean(name).split(' ').filter(Boolean).map(word => (/^[a-z]/.test(word) ? word[0].toUpperCase() + word.slice(1) : word));
+  return { first: parts.length > 1 ? parts[0] : '', last: parts.length > 1 ? parts.slice(1).join(' ') : (parts[0] || ''), full: parts.join(' ') };
+}
+function buildFromBrief(intent) {
+  const ask = intent?.ask;
+  if (!ask) return [];
+  const out = [];
+  const base = { sport: intent.sport || '', team: intent.team || '', sources: [], built: 'brief' };
+  const add = spec => { if (spec) out.push(spec); };
+  if (ask.table) add(buildPastedList(intent));
+  if (ask.quotes.length >= 2) {
+    const [a, b] = ask.quotes;
+    const side = q => ({ quote: within(q.text.replace(/[.,]+$/, ''), 48), name: within(splitName(q.name).full, 26), context: '' });
+    const sa = side(a);
+    const sb = side(b);
+    if (sa.quote && sa.name && sb.quote && sb.name) add({ ...base, postType: 'double-entity-quote', title: `${sa.name} vs ${sb.name}`, fields: { a: sa, b: sb }, why: 'Both quotes, word for word.', photoQuery: sa.name });
+  }
+  if (ask.quotes.length) {
+    const q = ask.quotes[0];
+    const words = q.text.replace(/[.,;:!]+$/, '');
+    const lines = CORE.chunkWords(titleCase(words), 18, 3);
+    const speaker = splitName(q.name).full;
+    if (lines.length && lines.join(' ').toLowerCase() === titleCase(words).toLowerCase()) add({ ...base, postType: 'quote', title: words.slice(0, 80), fields: { lines }, why: 'Their words, as said.', photoQuery: speaker });
+    else if (q.text.length >= 20 && q.text.length <= 220) add({ ...base, postType: 'long-quote', title: q.text.slice(0, 80), fields: { text: q.text }, why: 'Their full quote.', photoQuery: speaker });
+  }
+  if (ask.h2h) {
+    const name = n => fitName(splitName(n).full, 24);
+    const side = s => ({ name: name(s.name), stats: s.stats.map(x => ({ value: within(x.value, 7), label: x.label })) });
+    const a = side(ask.h2h.a);
+    const b = side(ask.h2h.b);
+    const headline = within(`${a.name} vs ${b.name}`, 30) || 'Head to Head';
+    if ([a, b].every(s => s.name && s.stats.every(x => x.value && x.label.length <= 8))) add({ ...base, postType: 'stats-double-ent', title: headline, fields: { headline, a, b }, why: 'Both sides, the same four numbers.' });
+  }
+  if (ask.stats.length >= 3 && !ask.h2h) {
+    const who = splitName(ask.subject || intent.subjects[0] || '');
+    const stats = ask.stats.slice(0, 7);
+    if (who.last) {
+      // "vs Nuggets" in the brief is the opponent line.
+      const versus = (String(intent.ask.raw || '').match(/\b(?:vs\.?|against|over)\s+(?:the\s+)?([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)/) || [])[1] || '';
+      const opponent = versus && !squash(who.full).includes(squash(versus)) ? `V/S THE ${versus.toUpperCase()}`.slice(0, 32) : '';
+      add({ ...base, postType: 'player-stat-line', title: `${who.full} stats`, fields: { firstName: (who.first || who.last).slice(0, 18), lastName: who.first ? who.last.slice(0, 24) : who.last.slice(0, 24), opponent, stats: stats.map(s => ({ value: within(s.value, 7), label: s.label })) }, why: 'The line, as given.', photoQuery: who.full });
+      if (stats.slice(0, 3).every(s => within(s.value, 7) && s.label.length <= 8)) add({ ...base, postType: 'stats-single-ent', title: `${who.full} stats`, fields: { headline: within(who.full, 22) || within(who.last, 22), stats: stats.slice(0, 3).map(s => ({ value: s.value, label: s.label })) }, why: 'Three big numbers.', photoQuery: who.full });
+    }
+  }
+  if (ask.record) add({ ...base, postType: 'team-record', title: ask.record, team: intent.team || '', fields: { record: ask.record, subline: '' }, why: 'The score, as given.', photoQuery: intent.team || intent.subjects[0] || '' });
+  // The ask's own family first.
+  const fam = family(intent);
+  const rank = spec => { const at = fam.primary.indexOf(spec.postType); return at >= 0 ? at : 10; };
+  return out.map((spec, i) => ({ spec, i })).sort((x, y) => rank(x.spec) - rank(y.spec) || x.i - y.i).map(x => x.spec);
 }
 
 const STAT_LABEL_RE = /^(?:PTS|REB|AST|STL|BLK|YDS|TD|TDS|INT|INTS|RTG|QBR|CMP%|COMP%|REC|CAR|SACKS?|TKL|HR|RBI|AVG|ERA|OPS|SO|K|G|A|GOALS|SV%|SAVES|PPG|RPG|APG|FG%|3PM|WINS|W|L)$/;
@@ -520,10 +611,24 @@ function buildFromResearch(intent, web) {
   if (intent?.format === 'quote') return buildQuote(intent, web);
   return null;
 }
+// The best complete design for the ask: from the brief's own facts first,
+// else from the research.
+function buildBest(intent, web) {
+  return buildFromBrief(intent)[0] || buildFromResearch(intent, web) || null;
+}
 
 // ─── The self-check ────────────────────────────────────────────────────────
 // Text that hands the work back to the editor, or a template's sample copy.
 const PLACEHOLDER_RE = /\b(?:swap(?:ped)? (?:in|out)|placeholders?|tbd|tba|lorem|ipsum|insert (?:the|a|your|name)|add (?:the|your) (?:list|names?|players?|photo)|replace (?:this|with|the)|fill (?:in|this)|to be (?:added|confirmed|announced)|name here|your (?:text|headline|name) here|player [1-9]\b|team [1-9]\b|xx+|once (?:the|you|it'?s|we|they) (?:list|names?|data|research|stats?)|update (?:the|this) (?:list|names?)|when (?:the|you have the) (?:list|data))\b|\[[^\]\n]{1,30}\]|\{\{/im;
+// Text that hands the finishing back to the editors ("swap in the list once
+// the editors confirm the final order", "pending", "until the names are in").
+const PUNT_RE = /\b(?:once|until|when|after) (?:the )?(?:editors?|you|we|team|list|order|names?|data|stats?|research|numbers?|lineup)\b[^.]{0,60}\b(?:confirm\w*|final\w*|ready|available|in|known|out|set)\b|\b(?:pending|to be confirmed|tbc|confirm the (?:final )?(?:order|list|names))\b/i;
+const isPunt = text => PLACEHOLDER_RE.test(String(text || '')) || PUNT_RE.test(String(text || ''));
+// A why that punts is replaced, never shown: what the design does instead.
+const WHY_FOR = { 'listicle-type-1': 'The ranking, with its numbers', 'listicle-type-2': 'The ranking, in order', 'double-entity-quote': 'Both sides, in their own words', quote: 'Their words, as said', 'long-quote': 'Their full quote', 'stats-double-ent': 'Both sides, the same numbers', 'stats-single-ent': 'The big numbers', 'player-stat-line': 'The stat line', 'team-record': 'The score', cover: 'A headline over a photo' };
+function cleanWhy(why, type) {
+  return isPunt(why) || !String(why || '').trim() ? (WHY_FOR[type] || 'Fits the brief') : String(why);
+}
 const SAMPLE_ENTITIES = new Set([' player ', ' team ', ' name ', ' athlete ']);
 
 // Every string the design shows or says (field values, why, title), one per line.
@@ -533,7 +638,8 @@ function stringsIn(value, out = []) {
   else if (value && typeof value === 'object') Object.values(value).forEach(item => stringsIn(item, out));
   return out;
 }
-const textOf = design => [...stringsIn(design?.fields || {}), design?.why || '', design?.title || ''].join('\n');
+// The design's own text (the why is checked apart: it is fixed, not fatal).
+const textOf = design => [...stringsIn(design?.fields || {}), design?.title || ''].join('\n');
 const typeOf = design => String(design?.postType || design?.template || '');
 
 // designs: Generate specs ({ postType, fields, listicle, photo }) or brief
@@ -557,7 +663,7 @@ function checkDesigns(designs, intent, { photoOf = null, notes = [] } = {}) {
   if (designs?.length && fam.primary.length && intent?.locked && !fam.primary.includes(typeOf(designs[0]))) {
     problems.push({ index: 0, code: 'first', msg: `the first design is ${typeOf(designs[0])}, not a ${intent.format}` });
   }
-  const badNotes = (notes || []).filter(note => PLACEHOLDER_RE.test(String(note)));
+  const badNotes = (notes || []).filter(isPunt);
   if (badNotes.length) problems.push({ index: -1, code: 'note', msg: 'a note asks the editor to finish the design' });
   return { ok: !problems.length, problems };
 }
@@ -624,6 +730,28 @@ async function rowPhotos(rows, { findPhotos = null, sport = '', budgetMs = 6000,
   return { rows: out, found: out.filter(row => row.photo).length, cost: Number(cost.toFixed(5)), late: !settled };
 }
 
+// ─── Who the photo shows ──────────────────────────────────────────────────
+// The brief's full name when it gives one; else the person the research is
+// about (an ES tag, else the full names in the ES headlines, preferring one
+// that contains the brief's word: "giannis" -> "Giannis Antetokounmpo"; a
+// nickname like "wemby" takes the headlines' lead name).
+function subjectFrom(intent, found = {}) {
+  const given = clean(intent?.subject || intent?.subjects?.[0] || '');
+  if (/^[A-Z][a-zA-Z'.-]+(?:\s+[A-Z][a-zA-Z'.-]+)+$/.test(given)) return given;
+  const tag = found?.tags?.[0]?.name;
+  if (tag) return tag;
+  const names = [];
+  (found?.articles || []).slice(0, 6).forEach(article => {
+    for (const match of String(article?.title || '').matchAll(/\b[A-Z][a-zA-Z'.-]+(?:\s+[A-Z][a-zA-Z'.-]+){1,2}/g)) {
+      const words = match[0].split(/\s+/).filter(word => !NAME_STOP.has(word.toLowerCase()));
+      if (words.length >= 2) names.push(words.join(' '));
+    }
+  });
+  const word = squash(given).trim().split(' ')[0];
+  const hit = word ? names.find(name => squash(name).includes(` ${word} `)) : '';
+  return hit || names[0] || given;
+}
+
 // ─── Prompt lines ──────────────────────────────────────────────────────────
 // What the writer is told about the ask (after the cached prompt prefix).
 function promptBlock(intent, web = null) {
@@ -653,10 +781,10 @@ function hostOf(url) {
 }
 
 module.exports = {
-  VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE,
+  VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE, PUNT_RE, isPunt, cleanWhy,
   readIntent, understand, family, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
-  buildFromResearch, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
-  checkDesigns, orderByIntent, critic, rowPhotos, promptBlock,
+  buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
+  checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,
   _test: { RESEARCH_CACHE, clock, extractJson, fitName, researchKey, titleCase },
 };

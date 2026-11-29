@@ -267,8 +267,10 @@ const reset = () => { aiQueue = []; aiCalls = []; photoCalls = []; fetched.lengt
   eq(body.mode, 'free', 'free: the reply says free mode');
   ok(body.notice, 'free: with the notice');
   ok(body.options.length >= 1 && body.options.every(o => o.source === 'rules'), 'free: rules options');
-  ok(body.options.some(o => o.template === 'cover'), 'free: a Cover from the brief');
-  ok(body.options.every(o => o.lines.join(' ').split(/\s+/).every(word => BRIEF.toLowerCase().includes(word.toLowerCase().replace(/[^a-z0-9-]/g, '')) || /^\|$/.test(word))), 'free: only words from the brief');
+  // (2026-11-29, gen-iq: the brief's own stat line leads now, built from its words.)
+  ok(['player-stat-line', 'stats-single-ent'].includes(body.options[0].template), 'free: the brief\'s stat line leads');
+  const codes = { PTS: 'points', AST: 'assists', REB: 'rebounds' };
+  ok(body.options.every(o => o.lines.join(' ').split(/\s+/).every(word => BRIEF.toLowerCase().includes((codes[word] || word).toLowerCase().replace(/[^a-z0-9-]/g, '')) || /^\|$/.test(word))), 'free: only words (and stat codes of words) from the brief');
 }
 
 {

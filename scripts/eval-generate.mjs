@@ -317,6 +317,10 @@ async function runMocked() {
   const CORE = require(path.join(ROOT, 'frameup-brief-core.js'));
   B.deps.findPhotos = args => composer.assetService().findPhotos(args);
   B.deps.fetchArticle = async () => null;
+  // Brief intelligence (gen-iq): the web fact check and the light-tier reads
+  // (the ask, the critic) are their own deps; mocked mode never reaches the web.
+  B.deps.aiWebResearch = async () => { throw new Error('eval: no web research in mocked mode'); };
+  B.deps.aiLight = async () => ({ text: '{"ok": true, "problem": ""}', cost: 0 });
   B.deps.fetchTweet = async url => ({ url, authorName: 'X User', handle: 'xuser', text: state.kase?.facts?.tweet || 'A post.', dateLabel: '', metrics: '', avatarDataUrl: '', avatarUrl: '', verified: false, truncated: false });
 
   const clearCaches = () => {
