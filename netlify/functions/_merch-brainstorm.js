@@ -17,8 +17,9 @@
 // feature 'merch-brainstorm-context'). Their text is the only place numbers
 // and quotes on a line may come from.
 //
-// Turns: Basic = main tier (Haiku), Pro = best tier (Sonnet), feature
-// 'merch-brainstorm'. aiText with allowCutoff + partialItems, so a reply cut
+// Turns: Basic = Sonnet, Pro = Opus (merch.js MERCH_TIERS, AI-TOOLS 2026-11-29), feature
+// 'merch-brainstorm', with the FrameUp context and one repair turn when fewer
+// than 3 lines pass the code checks. aiText with allowCutoff + partialItems, so a reply cut
 // off at the token limit keeps its complete lines. Every line is checked in
 // code: <= 32 characters, <= 6 words, numbers only from the sources, quote
 // marks only around exact source words, no league marks / "official" /
@@ -42,7 +43,15 @@ const WEB_TIMEOUT_MS = 12000;
 // One web search (the Gateway bills $0.01 each) + Haiku reading the results.
 const WEB_CHECK = Object.freeze({ maxUses: 1, maxCostUsd: 0.01, maxTokens: 700 });
 const TURN_TOKENS = Object.freeze({ basic: 1500, pro: 2000 });
-const TURN_TIMEOUT = Object.freeze({ basic: 30000, pro: 45000 });
+// AI-TOOLS: Sonnet / Opus need a little longer than Haiku did.
+const TURN_TIMEOUT = Object.freeze({ basic: 45000, pro: 75000 });
+// A turn with fewer passing lines than this gets one repair turn.
+const TURN_MIN_GOOD = 3;
+const BRAINSTORM_QUALITY = [
+  'QUALITY BAR. The board is for lines fans would actually wear this week: their chant, their nickname, the callback only real fans get, a pun that lands in two seconds. Six genuinely different ideas beat six versions of one joke. Generic lines that fit any team ("LET\'S GO", "GAME DAY") and lines that need the article to make sense are misses.',
+  'Example of the craft (made-up story, never reuse it): source "Harbor City Gulls beat the Rivals 34-10; Marcus Reed: \'We don\'t blink\'" -> "WE DON\'T BLINK" (quote, exact words), "34-10" (stat, in the source), "GULLS DON\'T BLINK" (callback), "BIRDS OF PREY" is a miss unless fans or the sources use it.',
+  'Before you answer, check each line: at most 6 words and 32 characters; numbers and quoted words only from SOURCES, exactly; no league marks or licence words; not on the board already.',
+].join('\n');
 const ANGLES = ['quote', 'nickname', 'chant', 'callback', 'pun', 'stat', 'rivalry', 'era', 'city', 'player', 'troll'];
 const ANGLE_ALIASES = { wordplay: 'pun', 'city-pride': 'city', citypride: 'city', 'city pride': 'city', trolling: 'troll', numbers: 'stat', history: 'era' };
 const ANGLE_ASK = {
@@ -75,6 +84,12 @@ function createBrainstorm(deps) {
     headlineLine, partialItems, parseJson, usd, SPORT_LABEL, designModeOf, contentOf, trendOf, fullTrend,
     G, AI_TIER, PRO_TIER, teamPalette, hash,
   } = deps;
+  // AI-TOOLS: merch.js's tier table (Sonnet turns, Opus Pro turns, Haiku + search
+  // for the web check) and the FrameUp context; older callers without them keep
+  // the AI_TIER / PRO_TIER pair.
+  const TIERS = deps.MERCH_TIERS || { brainstorm: AI_TIER, brainstormPro: PRO_TIER, webCheck: AI_TIER };
+  const AIX = deps.AIX || require('./_ai-tools-context.js');
+  const TURN_SYSTEM = [AIX.frameupContext('merch', { brand: false }), G.BRAINSTORM_SYSTEM, BRAINSTORM_QUALITY].join('\n\n');
   const gateway = () => require('./_ai-gateway.js');
   let store = deps.store || defaultStore;
   let sources = {
@@ -199,7 +214,7 @@ function createBrainstorm(deps) {
       else if (gate?.reply) notes.push(gate.hourly ? 'Web check: hourly AI limit' : 'Web check: AI budget reached');
       else {
         webRun = step(WEB_TIMEOUT_MS, () => sources.web({
-          tier: AI_TIER,
+          tier: TIERS.webCheck,
           system: 'You check facts for a sports merch brainstorm. Answer in short plain lines, one fact per line: the key facts, nicknames and every number (scores, stats, records, dates) about the story, each with its source site in brackets. Only facts you found in search results. No opinions, no intro line.',
           prompt: `Story${sp ? ` (${(SPORT_LABEL[sp] || sp).toUpperCase()})` : ''}: ${topic}\nList the verified facts, numbers and nicknames fans use.`,
           maxUses: WEB_CHECK.maxUses, maxCostUsd: WEB_CHECK.maxCostUsd, maxTokens: WEB_CHECK.maxTokens, timeoutMs: WEB_TIMEOUT_MS,
@@ -393,15 +408,31 @@ function createBrainstorm(deps) {
     try { return JSON.parse(`"${m[1]}"`); } catch { return m[1]; }
   };
   // One AI turn. -> { items, note, cost, model, truncated } | { error: 'free'|'ai'|'garbled', cost }
-  async function runTurn(designMode, request, track) {
+  // check(item) -> { text } | { error }: the code's line check (board repeats included), for the repair turn.
+  async function runTurn(designMode, request, track, check = null) {
     const pro = designMode === 'pro';
     let result;
     try {
-      result = await gateway().aiText({
-        tier: pro ? PRO_TIER : AI_TIER, system: G.BRAINSTORM_SYSTEM, messages: [{ role: 'user', content: request }], json: true,
-        maxTokens: pro ? TURN_TOKENS.pro : TURN_TOKENS.basic, timeoutMs: pro ? TURN_TIMEOUT.pro : TURN_TIMEOUT.basic, cacheSystem: true, allowCutoff: true,
-        track: { ...track, feature: FEATURES.turns, task: pro ? 'merch-brainstorm-pro' : 'merch-brainstorm-basic' },
+      // AI-TOOLS: one repair turn when fewer than TURN_MIN_GOOD lines pass the code checks.
+      const run = await AIX.jsonCall({
+        ask: messages => gateway().aiText({
+          tier: pro ? TIERS.brainstormPro : TIERS.brainstorm, system: TURN_SYSTEM, messages, json: true,
+          maxTokens: pro ? TURN_TOKENS.pro : TURN_TOKENS.basic, timeoutMs: pro ? TURN_TIMEOUT.pro : TURN_TIMEOUT.basic, cacheSystem: true, allowCutoff: true,
+          track: { ...track, feature: FEATURES.turns, task: pro ? 'merch-brainstorm-pro' : 'merch-brainstorm-basic' },
+        }),
+        messages: [{ role: 'user', content: request }],
+        validate: (parsed, r) => {
+          const items = Array.isArray(parsed?.items) ? parsed.items : partialItems(r.text);
+          if (!items.length) return { ok: false, errors: ['the reply needs {"note": "...", "items": [{"text","angle","why","rights"}]}'] };
+          const verdicts = typeof check === 'function' ? items.map(item => ({ item, ...check(item) })) : [];
+          const good = typeof check === 'function' ? verdicts.filter(v => v.text).length : items.length;
+          const value = { items, note: parsed?.note || noteFrom(r.text), good, truncated: Boolean(r.truncated) };
+          if (good >= Math.min(TURN_MIN_GOOD, items.length) && good > 0) return { ok: true, value };
+          return { ok: false, value, errors: verdicts.filter(v => !v.text).slice(0, 6).map(v => `"${clip(String(v.item?.text || ''), 40)}": ${v.error || 'failed the checks'}`) };
+        },
+        score: v => v.good,
       });
+      result = { ...run.result, cost: run.cost, value: run.value };
     } catch (error) {
       const gw = gateway();
       if (gw.inFreeMode() || gw.isBudgetError(error)) return { error: 'free', cost: 0 };
@@ -409,11 +440,10 @@ function createBrainstorm(deps) {
       return { error: 'ai', cost: 0 };
     }
     const cost = Number(result.cost || 0);
-    const parsed = parseJson(result.text);
-    const items = Array.isArray(parsed?.items) ? parsed.items : partialItems(result.text);
-    if (result.truncated) console.warn(`merch brainstorm: reply cut off; kept ${items.length} complete lines`);
-    if (!items.length && !parsed) return { error: 'garbled', cost };
-    return { items, note: cleanText(parsed?.note || noteFrom(result.text), LIMITS.note), cost, model: result.model, truncated: Boolean(result.truncated) };
+    const value = result.value;
+    if (!value) return { error: 'garbled', cost };
+    if (value.truncated) console.warn(`merch brainstorm: reply cut off; kept ${value.items.length} complete lines`);
+    return { items: value.items, note: cleanText(value.note, LIMITS.note), cost, model: result.model, truncated: value.truncated };
   }
   // Validated, deduped new lines from AI items. -> { lines, dropped }
   function linesFromItems(items, { ctx, board, by, designMode }) {
@@ -480,11 +510,17 @@ function createBrainstorm(deps) {
     if (gate?.free) free(fellBackFor(gate));
     else {
       const request = turnRequest({ ctx, board, prompt, action });
-      let run = await runTurn(want, request, track);
+      const boardKeys = new Set((board.lines || []).map(l => key(l.text)));
+      const lineCheck = item => {
+        const verdict = checkAiLine(item, ctx.corpus);
+        if (verdict.text && boardKeys.has(key(verdict.text))) return { error: 'already on the board' };
+        return verdict.text ? { text: verdict.text } : { error: verdict.error };
+      };
+      let run = await runTurn(want, request, track, lineCheck);
       spent += run.cost || 0;
       if (run.error && run.error !== 'free' && want === 'pro') {
         fellBack = 'ai'; used = 'basic';
-        run = await runTurn('basic', request, track);
+        run = await runTurn('basic', request, track, lineCheck);
         spent += run.cost || 0;
       }
       if (run.error === 'free') free('free');

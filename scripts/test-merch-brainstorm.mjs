@@ -6,8 +6,8 @@
 //   context gathered once (trend + ES articles + web fact check), soft-fails,
 //   turn validation (invented number, unsourced quote, league mark, official,
 //   too long, duplicate dropped), a cut-off reply keeps its complete lines,
-//   actions (more-like / mix / angle / tone / audience), basic -> Haiku,
-//   pro -> Sonnet (+ fallback to Basic), free mode / weekly cap -> code lines,
+//   actions (more-like / mix / angle / tone / audience), basic -> Sonnet,
+//   pro -> Opus (+ fallback to Basic), free mode / weekly cap -> code lines,
 //   hourly limit, cost caps, star / edit / add / remove permissions, list,
 //   database store (create race, updated_at retry, busy, missing table ->
 //   memory), feature names, migration (RLS, size checks, undo).
@@ -239,14 +239,14 @@ await test('open: ES and web check soft-fail (timeout / error / free mode) and t
 });
 
 // ─── turn ─────────────────────────────────────────────────────────────────
-await test('turn (basic): Haiku, rules drop bad lines, rights flagged, turn + lines saved, cost ~$0.001', async () => {
+await test('turn (basic): Sonnet, rules drop bad lines, rights flagged, turn + lines saved, cost ~$0.01', async () => {
   fresh();
   const { body: o } = await open();
   messagesHandler = aiJson(GOOD_TURN);
   const r = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, prompt: 'snowy lines for the faithful', designMode: 'basic' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(aiCalls.length, 1);
-  assert.match(aiCalls[0].model, /haiku/);
+  assert.match(aiCalls[0].model, /sonnet/);
   assert.equal(aiCalls[0].max_tokens, 1500);
   const texts = r.body.lines.map(l => l.text);
   assert.deepEqual(texts, ['FROZEN TUNDRA FAITHFUL', '24-17 IN THE SNOW', '"FROZEN TUNDRA" ROARS', 'LOVE IN THE COLD']);
@@ -271,7 +271,7 @@ await test('turn (basic): Haiku, rules drop bad lines, rights flagged, turn + li
   const ask = aiCalls[0].messages[0].content; const askText = Array.isArray(ask) ? ask.map(x => x.text).join('') : String(ask);
   assert.match(askText, /SOURCES/); assert.match(askText, /Packers stun Rams 24-17/); assert.match(askText, /Jordan Love silences doubters/);
   assert.match(askText, /Web fact check/); assert.match(askText, /BOARD[^\n]*\n\(empty\)/); assert.match(askText, /They typed: snowy lines for the faithful/);
-  assert.ok(r.body.cost.usd > 0 && r.body.cost.usd <= 0.003, `basic turn cost ${r.body.cost.usd}`);
+  assert.ok(r.body.cost.usd > 0 && r.body.cost.usd <= 0.05, `basic turn cost ${r.body.cost.usd} (AI-TOOLS: Sonnet)`);
   assert.ok(usageRows.some(u => u.feature === 'merch-brainstorm' && u.task === 'merch-brainstorm-basic'), JSON.stringify(usageRows.map(u => [u.feature, u.task])));
   assert.equal(webCalls.length, 1, 'no web check on a turn');
   // Second turn: the board is in the prompt, repeats are dropped, chat history sent.
@@ -295,18 +295,18 @@ await test('turn: a reply cut off at the token limit keeps its complete lines', 
   assert.equal(r.body.note, 'Snow lines', 'note read from the cut-off reply');
   assert.ok(logs.some(l => /reply cut off; kept 1 complete lines/.test(l)));
 });
-await test('turn (pro): Sonnet; Pro failure falls back to one Basic run; garbled / AI down -> 502', async () => {
+await test('turn (pro): Opus; Pro failure falls back to one Basic run; garbled / AI down -> 502', async () => {
   fresh();
   const { body: o } = await open();
   messagesHandler = aiJson({ note: 'Pro lines.', items: [{ text: 'TUNDRA TOUGH', angle: 'chant', why: 'Cold-weather pride.' }] }, { input_tokens: 4500, output_tokens: 700 });
   const r = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, action: { kind: 'tone', tone: 'Funny' }, designMode: 'pro' });
   assert.equal(r.status, 200);
-  assert.match(aiCalls[0].model, /sonnet/); assert.equal(aiCalls[0].max_tokens, 2000);
+  assert.match(aiCalls[0].model, /opus/); assert.equal(aiCalls[0].max_tokens, 2000);
   assert.equal(r.body.designMode, 'pro'); assert.equal(r.body.lines[0].designMode, 'pro');
-  assert.ok(r.body.cost.usd >= 0.005 && r.body.cost.usd <= 0.02, `pro turn cost ${r.body.cost.usd}`);
+  assert.ok(r.body.cost.usd >= 0.005 && r.body.cost.usd <= 0.05, `pro turn cost ${r.body.cost.usd} (AI-TOOLS: Opus)`);
   assert.ok(usageRows.some(u => u.task === 'merch-brainstorm-pro'));
   // Pro errors -> Basic answers.
-  messagesHandler = b => (/sonnet/.test(b.model) ? reply(500, { error: { message: 'overloaded' } }) : aiJson({ note: 'Basic.', items: [{ text: 'CHEESE ON ICE', angle: 'pun', why: 'x' }] })());
+  messagesHandler = b => (/opus/.test(b.model) ? reply(500, { error: { message: 'overloaded' } }) : aiJson({ note: 'Basic.', items: [{ text: 'CHEESE ON ICE', angle: 'pun', why: 'x' }] })());
   const fb = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, prompt: 'more', designMode: 'pro' });
   assert.equal(fb.status, 200, JSON.stringify(fb.body));
   assert.equal(fb.body.fellBack, 'ai'); assert.equal(fb.body.designMode, 'basic'); assert.deepEqual(fb.body.lines.map(l => l.text), ['CHEESE ON ICE']);
@@ -327,10 +327,13 @@ await test('turn: actions (more-like, mix, audience) reach the AI; bad actions /
   const first = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, prompt: 'start', designMode: 'basic' });
   const [a, b] = first.body.lines;
   const asks = [];
-  messagesHandler = body => { const c = body.messages[0].content; asks.push(Array.isArray(c) ? c.map(x => x.text).join('') : String(c)); return aiJson({ note: 'ok', items: [{ text: `NEW LINE ${asks.length}`, angle: 'chant', why: 'x' }] })(); };
+  // AI-TOOLS: a turn whose lines all fail gets ONE repair turn (3 messages: ask, reply, problems).
+  const repairs = [];
+  messagesHandler = body => { const c = body.messages[0].content; if (body.messages.length === 1) asks.push(Array.isArray(c) ? c.map(x => x.text).join('') : String(c)); else repairs.push(String(body.messages[2].content)); return aiJson({ note: 'ok', items: [{ text: `NEW LINE ${asks.length}`, angle: 'chant', why: 'x' }] })(); };
   // Numbers in "NEW LINE 1" aren't in the sources: dropped -> 0 lines still 200 with a note.
   const more = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, action: { kind: 'more-like', lineIds: [a.id] }, designMode: 'basic' });
   assert.equal(more.status, 200); assert.deepEqual(more.body.lines, []); assert.match(more.body.note, /None of the AI's lines passed/);
+  assert.equal(repairs.length, 1, 'one repair turn'); assert.match(repairs[0], /"NEW LINE 1": 1 isn't in the sources/); assert.match(repairs[0], /Return the corrected, complete JSON only/);
   assert.match(asks[0], /More like "FROZEN TUNDRA FAITHFUL": same feel/);
   await call({ mode: 'brainstorm-turn', sessionId: o.session.id, action: { kind: 'mix', lineIds: [a.id, b.id] }, designMode: 'basic' });
   assert.match(asks[1], /Mix "FROZEN TUNDRA FAITHFUL" and "24-17 IN THE SNOW"/);

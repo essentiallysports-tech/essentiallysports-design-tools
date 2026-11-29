@@ -90,6 +90,8 @@ const store = require('./_merch-store.js');
 const { normalizeTrend, trendResearch } = require('./_trend-context.js');
 // The ES merch design guidelines the AI follows (shared with the page).
 const G = require('../../merch-guidelines.js');
+// AI-TOOLS: the FrameUp context block and the JSON check + one repair pass.
+const AIX = require('./_ai-tools-context.js');
 
 let FrameUpRules = null;
 try { FrameUpRules = require('../../frameup-rules.js'); } catch { FrameUpRules = null; }
@@ -100,8 +102,25 @@ let MerchRules = null;
 try { MerchRules = require('../../merch-rules.js'); } catch { MerchRules = null; }
 
 const FEATURES = Object.freeze({ concepts: 'merch-concepts', copy: 'merch-copy', refine: 'merch-refine', moments: 'merch-moments', brainstorm: 'merch-brainstorm', brainstormContext: 'merch-brainstorm-context' });
-const AI_TIER = 'main'; // Haiku: the cheapest model that writes reliable JSON in ES voice
-const PRO_TIER = 'best'; // Sonnet: Pro concepts and Pro refine (~$0.05 a 10-concept run, owner-approved 2026-11-28: "spend more creds if needed")
+// ─── AI-TOOLS: model tiers for every Merch AI call (one table) ─────────────
+// Owner directive 2026-11-29: the best models, full FrameUp context, must work.
+// Tiers are _ai-gateway.js MODELS keys: top = Claude Opus 5.5, best = Claude
+// Sonnet 5.5, search = Claude Haiku 5.5 + web search (AI_ECONOMY=1 still routes
+// top/best to Haiku). When AI-CORE's routing table / aiCall land, map these
+// names onto it; nothing else in this file needs to change.
+const MERCH_TIERS = Object.freeze({
+  basic: 'best', // Basic concepts (6, pills only): Sonnet
+  pro: 'top', // Pro concepts (plan + 10 designs): Opus, the art director
+  refine: 'best', // the design chat (interactive, Basic and Pro): Sonnet
+  moments: 'best', // scoring this week's headlines for merch (batches of 6, cached 30 min)
+  copy: 'best', // shop title, description and ad line
+  brainstorm: 'best', // Brainstorm room turns (interactive)
+  brainstormPro: 'top', // Pro Brainstorm turns
+  webCheck: 'search', // the Brainstorm web check: retrieval under a per-call $ cap, so Haiku + search
+});
+const MERCH_TIMEOUTS = Object.freeze({ basic: 90000, pro: 170000, refine: 60000, moments: 60000, copy: 45000 });
+const AI_TIER = MERCH_TIERS.basic; // kept for _merch-brainstorm.js and tests
+const PRO_TIER = MERCH_TIERS.pro;
 const DESIGN_MODES = ['basic', 'pro'];
 const COLLECTIONS = ['replay', 'nickname', 'quote', 'core', 'current'];
 const COLOR_KEYS = ['a', 'b', 'ink', 'white', 'black'];
@@ -572,6 +591,44 @@ function shapeErrorText(error = '') {
 // ─── AI: concepts, refine, moments and copy ────────────────────────────────
 const VOICE = (FrameUpRules?.VOICE || []).join('\n');
 
+// AI-TOOLS: what the model sees around the ES merch guidelines. The guidelines
+// (merch-guidelines.js, shared with the page) stay the rulebook; the server adds
+// the FrameUp context, worked examples and the quality bar. Static text, so the
+// system prompts stay cacheable.
+const MERCH_EXAMPLE_SOURCE = '"We don\'t blink," Marcus Reed said after the Harbor City Gulls beat the Rivals 34-10 to clinch the division.';
+const MERCH_EXAMPLES = [
+  'WORKED EXAMPLE (made-up story and team, only to show the craft: never reuse these words, names, colours or numbers).',
+  `Source: ${MERCH_EXAMPLE_SOURCE}`,
+  'Great concept 1 (the person\'s line, word for word, attributed):',
+  JSON.stringify({ collection: 'quote', title: "We Don't Blink", label: 'Signed quote', team: { id: 'harbor-city-gulls', name: 'Harbor City Gulls' }, palette: { a: '#0B2545', b: '#F2A900', ink: '#FFFFFF' }, garment: { color: '#FFFFFF', name: 'White' }, stack: [{ text: "WE DON'T", size: 'big', fill: 'a', ink: 'white' }, { text: 'BLINK', size: 'big', fill: 'a', ink: 'b' }, { text: '— MARCUS REED', size: 'small', fill: 'black', ink: 'white' }], align: 'left', rights: [{ kind: 'quote', text: "We don't blink" }, { kind: 'name', text: 'Marcus Reed' }, { kind: 'team', text: 'Harbor City Gulls' }], why: 'His exact words after the clinch: fans will say them all week.' }),
+  'Great concept 2 (the score is in the source, so it may lead):',
+  JSON.stringify({ collection: 'replay', title: 'Division Clinched', label: 'Big + mid', team: { id: 'harbor-city-gulls', name: 'Harbor City Gulls' }, palette: { a: '#0B2545', b: '#F2A900', ink: '#FFFFFF' }, garment: { color: '#0B2545', name: 'Navy' }, stack: [{ text: '34-10', size: 'big', fill: 'white', ink: 'a' }, { text: 'DIVISION', size: 'mid', fill: 'b', ink: 'a' }, { text: 'CLINCHED', size: 'mid', fill: 'b', ink: 'a' }], align: 'center', rights: [{ kind: 'team', text: 'Harbor City Gulls' }], why: 'The night they clinched, in the score fans remember.' }),
+  'Rejected by the checks (never do these): "BY 24" (24 is not written in the source, even though 34-10 implies it); "WE NEVER BLINK" (changes the quote); "OFFICIAL GULLS FAN" (licence word); "HARBOR CITY GULLS NATION FOREVER" in one row (too long: split at natural breaks); a gold pill on a white tee (no contrast); a navy pill on a black tee.',
+].join('\n');
+const MERCH_QUALITY = [
+  'QUALITY BAR. A great ES shirt is one idea a fan gets in two seconds from across a room and would wear to the next game: their words, their nickname, their moment, their rivalry. Lead with the strongest words in the source, keep every row short, and make each concept in the set feel different (collection, style, colours, garment), not the same line restyled.',
+  'Avoid generic filler that fits any team ("LET\'S GO", "GAME DAY", "FAN FOR LIFE") unless the source is about exactly that; avoid lines that only make sense with the article next to them.',
+  'Before you answer, check each concept: every number and quoted word is in the source exactly; no league marks or licence words; each row 3-16 characters where possible; every pill stands off the garment; the first concept carries the person\'s main line in full. Fix anything that fails, then answer.',
+].join('\n');
+// The system prompt for a concepts run (Basic: pills only; Pro: plan + elements).
+const merchSystem = pro => [AIX.frameupContext('merch'), pro ? G.PRO_SYSTEM : G.BASIC_SYSTEM, MERCH_EXAMPLES, MERCH_QUALITY].join('\n\n');
+const refineSystemFor = mode => [AIX.frameupContext('merch'), G.refineSystem(mode), 'Before you answer, check: the design still passes every rule above, only what the person asked changed, and the note says plainly what you did (or the closest allowed change and why).'].join('\n\n');
+// Plain words for a shapeConcept error code, for the repair turn.
+function conceptErrorWords(code = '') {
+  const c = String(code);
+  if (/^blocked:/.test(c)) {
+    if (/number/.test(c)) return 'it uses a number that is not written in the source';
+    if (/quote/.test(c)) return 'it quotes words that are not word for word in the source';
+    if (/league|official|banned|logo/.test(c)) return 'it uses a league mark, a licence word ("official" etc.) or a word ES never uses';
+    return `blocked by the rights rules (${c.slice(9, 60)})`;
+  }
+  return ({
+    'not an object': 'it is not a JSON object', collection: 'collection must be replay | nickname | quote | core | current', title: 'it has no title',
+    team: 'team must be {"id","name"} or null', palette: 'palette needs a, b and ink as #RRGGBB hex', garment: 'garment.color must be a #RRGGBB hex',
+    stack: `stack must have 1 to ${LIMITS.rows} rows`, row: 'a row needs text, size big|mid|small and fill / ink keys (a|b|ink|white|black) that differ', align: 'align must be left or center',
+  })[c] || c;
+}
+
 function parseJson(raw) {
   const s = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   try { return JSON.parse(s); } catch { /* fall through */ }
@@ -626,9 +683,13 @@ function shapePlan(raw, concepts) {
   return first ? { idea: first.title, angle: first.why || '' } : null;
 }
 
-// One concepts run in one design mode. Returns { concepts, plan, dropped, model, cost }
+// One concepts run in one design mode. Returns { concepts, plan, dropped, model, cost, repaired }
 // or { error: 'free' | 'ai' | 'garbled' | 'invalid', cost, dropped }.
-async function runConcepts(designMode, { content, source, collection, count, team, research, policy, track }) {
+// AI-TOOLS: Sonnet (Basic) / Opus (Pro) with the FrameUp context and worked
+// examples; a reply with no usable concept (garbled or every concept rejected)
+// gets ONE repair turn naming each rejection, when there is time for it.
+// deadline: ms timestamp the run (and its repair) must finish by.
+async function runConcepts(designMode, { content, source, collection, count, team, research, policy, track, deadline = Infinity }) {
   const pro = designMode === 'pro';
   const n = pro ? LIMITS.proConcepts : count;
   const ask = [
@@ -639,35 +700,52 @@ async function runConcepts(designMode, { content, source, collection, count, tea
     team?.name ? `Team: ${team.name}${team.a ? `, colours ${team.a} and ${team.b || '#ffffff'}` : ''}.` : '',
     pro ? `Return the plan and ${n} concepts, each in a DIFFERENT style from STYLES (its name in "label"). At most half of them may use elements.` : `Return ${n} concepts, each in a DIFFERENT style from STYLES (its name in "label").`,
   ].filter(Boolean).join('\n');
-  let result;
+  const tier = pro ? MERCH_TIERS.pro : MERCH_TIERS.basic;
+  const timeoutMs = pro ? MERCH_TIMEOUTS.pro : MERCH_TIMEOUTS.basic;
+  const system = merchSystem(pro);
+  const call = messages => aiText({
+    tier, system, messages, json: true,
+    // 10 Pro / 6 Basic concepts (owner, 2026-11-28: at least 20 designs a brief; merch-styles.js adds
+    // the rest in code). A reply cut off at maxTokens keeps its complete concepts (partialItems).
+    maxTokens: pro ? 12000 : 7000, timeoutMs: Math.max(15000, Math.min(timeoutMs, deadline - Date.now())), allowCutoff: true, cacheSystem: true,
+    track: { ...track, feature: FEATURES.concepts, task: pro ? 'merch-concepts-pro' : 'merch-concepts-basic' },
+  });
+  const validate = (parsed, result) => {
+    let p = parsed;
+    if (!Array.isArray(p?.concepts)) {
+      // Cut off (or a stray character after the JSON): keep every complete concept and the plan.
+      const items = partialItems(result.text, 'concepts');
+      if (items.length) p = { concepts: items, plan: partialPlan(result.text) };
+    }
+    const list = Array.isArray(p?.concepts) && p.concepts.length ? p.concepts.slice(0, LIMITS.concepts) : null;
+    if (!list) return { ok: false, errors: ['the reply had no "concepts" list in the required shape'] };
+    const shaped = list.map(c => shapeConcept(c, { content: source, policy, mode: designMode }));
+    const concepts = shaped.filter(x => x.concept).map(x => x.concept);
+    const value = { concepts, plan: p.plan, dropped: shaped.length - concepts.length };
+    if (concepts.length) return { ok: true, value };
+    return { ok: false, value, errors: shaped.map((x, i) => `concept ${i + 1} ("${clip(list[i]?.title, 40)}") was rejected: ${conceptErrorWords(x.error)}`) };
+  };
+  let run;
   try {
-    result = await aiText({
-      tier: pro ? PRO_TIER : AI_TIER, system: pro ? G.PRO_SYSTEM : G.BASIC_SYSTEM, messages: [{ role: 'user', content: ask }], json: true,
-      // 10 Pro / 6 Basic concepts (owner, 2026-11-28: at least 20 designs a brief; merch-styles.js adds
-      // the rest in code). A reply cut off at maxTokens keeps its complete concepts (partialItems).
-      maxTokens: pro ? 12000 : 7000, timeoutMs: pro ? 120000 : 60000, allowCutoff: true, cacheSystem: true, track: { ...track, feature: FEATURES.concepts, task: pro ? 'merch-concepts-pro' : 'merch-concepts-basic' },
+    run = await AIX.jsonCall({
+      ask: call, messages: [{ role: 'user', content: ask }], validate,
+      // A repair needs a full turn: only when it still fits before the deadline.
+      shouldRepair: () => deadline - Date.now() > (pro ? 60000 : 30000),
     });
   } catch (error) {
     if (inFreeMode() || isBudgetError(error)) return { error: 'free', cost: 0 };
     console.error(`merch concepts (${designMode}) failed:`, error.message);
     return { error: 'ai', cost: 0 };
   }
-  const cost = Number(result.cost || 0);
-  let parsed = parseJson(result.text);
-  if (!Array.isArray(parsed?.concepts)) {
-    // Cut off (or a stray character after the JSON): keep every complete concept and the plan.
-    const items = partialItems(result.text, 'concepts');
-    if (items.length) parsed = { concepts: items, plan: partialPlan(result.text) };
-  }
-  const list = Array.isArray(parsed?.concepts) && parsed.concepts.length ? parsed.concepts.slice(0, LIMITS.concepts) : null;
-  if (!list) return { error: 'garbled', cost };
-  const shaped = list.map(c => shapeConcept(c, { content: source, policy, mode: designMode }));
-  const concepts = shaped.filter(s => s.concept).map(s => s.concept);
-  if (!concepts.length) return { error: 'invalid', cost, dropped: shaped.length };
-  return { concepts, plan: pro ? shapePlan(parsed.plan, concepts) : null, dropped: shaped.length - concepts.length, model: result.model, cost };
+  const cost = Number(run.cost || 0);
+  if (!run.value) return { error: 'garbled', cost };
+  if (!run.value.concepts.length) return { error: 'invalid', cost, dropped: run.value.dropped };
+  const { concepts } = run.value;
+  return { concepts, plan: pro ? shapePlan(run.value.plan, concepts) : null, dropped: run.value.dropped, model: run.result.model, cost, ...(run.repaired ? { repaired: true } : {}) };
 }
 
 async function conceptsMode(body, track) {
+  const started = Date.now();
   let content = contentOf(body);
   const trend = trendOf(body);
   if (content.length < 20 && !(trend && content.length + trend.title.length >= 20)) return json(400, { ok: false, reason: 'input', error: 'Paste the story, quote or moment first (a sentence or more).' });
@@ -690,7 +768,8 @@ async function conceptsMode(body, track) {
   const full = want === 'pro' ? await fullTrend(trend) : trend;
   const source = sourceFor(content, full);
   const research = full ? trendResearch(full) : null;
-  const args = { content, source, collection, count, team, research, policy, track };
+  // The merch function may run 300 s: Pro (+ its Basic fallback, + one repair) finishes by 285 s.
+  const args = { content, source, collection, count, team, research, policy, track, deadline: started + 285000 };
   let run = await runConcepts(want, args);
   let used = want; let fellBack = ''; let spent = run.cost || 0;
   if (run.error && want === 'pro') {
@@ -704,7 +783,7 @@ async function conceptsMode(body, track) {
   if (run.error === 'ai') return json(502, { ok: false, reason: 'ai', error: "The AI couldn't come up with designs right now. Try again, or start from the ready-made designs." });
   if (run.error === 'garbled') return json(502, { ok: false, reason: 'ai', error: "The AI's answer came back garbled. Try again in a moment." });
   if (run.error === 'invalid') return freeReply('ai-invalid', fellBack, spent, { dropped: run.dropped });
-  const data = { ok: true, ai: true, concepts: run.concepts, plan: run.plan, dropped: run.dropped, model: run.model, designMode: used, mode: used, ...(fellBack ? { fellBack, note: PRO_NOTES[fellBack] } : {}) };
+  const data = { ok: true, ai: true, concepts: run.concepts, plan: run.plan, dropped: run.dropped, model: run.model, designMode: used, mode: used, ...(run.repaired ? { repaired: true } : {}), ...(fellBack ? { fellBack, note: PRO_NOTES[fellBack] } : {}) };
   cacheSet(key, data);
   return json(200, { ...data, cost: { usd: usd(spent), cached: false } });
 }
@@ -754,6 +833,9 @@ function applyIntent(intent, concept) {
 const FREE_REFINE = "Without AI, FrameUp can make simple changes: swap colours, centre, left, shorter, bigger, smaller, white tee or black tee. Try one of those, or edit the design yourself.";
 const conceptId = id => (/^[\w-]{3,60}$/.test(String(id || '')) ? String(id) : '');
 
+// AI-TOOLS: Sonnet (both modes: the chat is interactive) with the FrameUp
+// context; a garbled reply or a change the checks reject gets ONE repair turn
+// that names the problem, before the person sees an error.
 async function runRefine(designMode, { base, instruction, history, content, research, source, policy, track }) {
   const pro = designMode === 'pro';
   const { id, rights, ...design } = base;
@@ -764,24 +846,30 @@ async function runRefine(designMode, { base, instruction, history, content, rese
     history.length ? `Earlier requests in this chat (already applied): ${history.map(h => `"${h}"`).join('; ')}` : '',
     `Change: """${instruction}"""`,
   ].filter(Boolean).join('\n');
-  let result;
+  const system = refineSystemFor(designMode);
+  const call = messages => aiText({ tier: MERCH_TIERS.refine, system, messages, json: true, effort: pro ? 'medium' : 'low', maxTokens: 3000, timeoutMs: MERCH_TIMEOUTS.refine, cacheSystem: true, track: { ...track, feature: FEATURES.refine, task: pro ? 'merch-refine-pro' : 'merch-refine-basic' } });
+  const validate = p => {
+    if (!p?.concept || typeof p.concept !== 'object') return { ok: false, errors: ['the reply needs {"concept": {...the whole design...}, "note": "..."}'] };
+    // Fields the AI left out keep their old values.
+    const merged = { ...base, ...p.concept, rights: Array.isArray(p.concept.rights) ? p.concept.rights : base.rights };
+    const shaped = shapeConcept(merged, { content: source, policy, mode: designMode });
+    if (!shaped.concept) return { ok: false, value: { detail: shaped.error }, errors: [`the changed design was rejected: ${conceptErrorWords(shaped.error)}. Make the closest change the rules allow and say so in the note.`] };
+    return { ok: true, value: { concept: shaped.concept, note: p.note } };
+  };
+  let run;
   try {
-    result = await aiText({ tier: pro ? PRO_TIER : AI_TIER, system: G.refineSystem(designMode), messages: [{ role: 'user', content: ask }], json: true, maxTokens: 3000, timeoutMs: 45000, cacheSystem: true, track: { ...track, feature: FEATURES.refine, task: pro ? 'merch-refine-pro' : 'merch-refine-basic' } });
+    run = await AIX.jsonCall({ ask: call, messages: [{ role: 'user', content: ask }], validate });
   } catch (error) {
     if (inFreeMode() || isBudgetError(error)) return { error: 'free', cost: 0 };
     console.error(`merch refine (${designMode}) failed:`, error.message);
     return { error: 'ai', cost: 0 };
   }
-  const cost = Number(result.cost || 0);
-  const p = parseJson(result.text);
-  if (!p?.concept || typeof p.concept !== 'object') return { error: 'garbled', cost };
-  // Fields the AI left out keep their old values.
-  const merged = { ...base, ...p.concept, rights: Array.isArray(p.concept.rights) ? p.concept.rights : base.rights };
-  const shaped = shapeConcept(merged, { content: source, policy, mode: designMode });
-  if (!shaped.concept) return { error: 'invalid', detail: shaped.error, cost };
-  let note = clip(p.note, 160);
+  const cost = Number(run.cost || 0);
+  if (!run.value) return { error: 'garbled', cost };
+  if (!run.value.concept) return { error: 'invalid', detail: run.value.detail, cost };
+  let note = clip(run.value.note, 160);
   if (!note || OFFICIAL_RE.test(note) || ((FrameUpRules?.BANNED) || []).some(b => b.re.test(note))) note = 'Updated the design.';
-  return { concept: { ...shaped.concept, id: base.id }, note, model: result.model, cost };
+  return { concept: { ...run.value.concept, id: base.id }, note, model: run.result.model, cost, ...(run.repaired ? { repaired: true } : {}) };
 }
 
 async function refineMode(body, track) {
@@ -929,12 +1017,29 @@ function partialPlan(text) {
   if (!m) return null;
   try { return JSON.parse(m[1]); } catch { return null; }
 }
+// AI-TOOLS: Sonnet with the FrameUp context and a worked example; a reply with
+// no usable item list gets one repair turn.
+const MOMENTS_EXAMPLE = [
+  'WORKED EXAMPLE (made-up headline, only to show the craft: never reuse it).',
+  'm1 | NFL | Harbor City Gulls | Gulls\' Reed on 34-10 rout that clinched the division: "We don\'t blink"',
+  JSON.stringify({ items: [{ key: 'm1', kind: 'quote', score: 84, lines: [{ text: "WE DON'T BLINK", angle: 'quote' }, { text: '34-10', angle: 'stat' }, { text: 'DIVISION CLINCHED', angle: 'callback' }], why: 'A clinch plus a line fans can shout back: it sells while the playoff run is on.', audience: 'Gulls fans heading into the playoffs', timing: 'season', collection: 'quote' }] }),
+  'Score honestly: most headlines are 20-60. 80+ only for a quotable line, a nickname or a moment fans will still feel next month. Injury news, odds, rankings and schedules score under 25 however big the name.',
+].join('\n');
+const MOMENTS_SYSTEM_FULL = [AIX.frameupContext('merch', { brand: false }), G.MOMENTS_SYSTEM, MOMENTS_EXAMPLE].join('\n\n');
 async function scoreBatch(items, track) {
   const keys = items.map((_, n) => `m${n + 1}`);
   const lines = items.map((i, n) => `${keys[n]} | ${SPORT_LABEL[i.category] || i.category || 'Sports'}${i.team?.name ? ` | ${clip(i.team.name, 40)}` : ''} | ${clip(i.title, 200)}`).join('\n');
-  const result = await aiText({ tier: AI_TIER, system: G.MOMENTS_SYSTEM, messages: [{ role: 'user', content: `Headlines:\n${lines}` }], json: true, maxTokens: 5000, timeoutMs: 40000, cacheSystem: true, allowCutoff: true, track: { ...track, feature: FEATURES.moments } });
-  // A reply cut off at the limit still has its complete items: keep those.
-  const parsed = parseJson(result.text) || { items: partialItems(result.text) };
+  const run = await AIX.jsonCall({
+    ask: messages => aiText({ tier: MERCH_TIERS.moments, system: MOMENTS_SYSTEM_FULL, messages, json: true, maxTokens: 5000, timeoutMs: MERCH_TIMEOUTS.moments, cacheSystem: true, allowCutoff: true, track: { ...track, feature: FEATURES.moments } }),
+    messages: [{ role: 'user', content: `Headlines:\n${lines}` }],
+    // A reply cut off at the limit still has its complete items: keep those.
+    validate: (p, r) => {
+      const list = Array.isArray(p?.items) ? p.items : partialItems(r.text);
+      return list.length ? { ok: true, value: { items: list } } : { ok: false, errors: ['the reply needs {"items": [...]} with one entry per headline key (m1, m2, ...)'] };
+    },
+  });
+  const result = { ...run.result, cost: run.cost };
+  const parsed = run.value || { items: [] };
   if (result.truncated) console.warn(`merch moments: reply cut off; kept ${(parsed.items || []).length} complete items`);
   const out = new Map();
   let dropped = 0;
@@ -1046,32 +1151,45 @@ async function copyMode(body, track) {
   const key = `p2|${hash(`${kind}|${JSON.stringify(concept.stack)}|${concept.title}|${source}`)}`;
   const hit = cacheGet(key);
   if (hit) return reply(hit, { ai: true, cost: { usd: 0, cached: true } });
-  let result;
+  // AI-TOOLS: Sonnet with the FrameUp context; copy that breaks a rule gets one
+  // repair turn naming the problem before the code copy stands in.
+  const known = fold(`${source} ${concept.stack.map(r => r.text).join(' ')}`);
+  const inventedIn = text => (String(text).match(NUMBER_RE) || []).filter(n => !known.includes(fold(n)));
+  const breaks = text => [
+    OFFICIAL_RE.test(text) ? 'it claims a licence ("official", "licensed", "authentic"...)' : '',
+    ((FrameUpRules?.BANNED) || []).filter(b => b.re.test(text)).map(b => b.why).join('; '),
+    inventedIn(text).length ? `numbers not in the source or the design: ${inventedIn(text).join(', ')}` : '',
+  ].filter(Boolean);
+  const system = [
+    AIX.frameupContext('merch', { brand: false }),
+    'You write the ES Fourthwall shop copy for one fan merch design. JSON only: {"title":"...","description":"...","adLine":"..."}.',
+    'title: at most 60 characters; names the design and the product (e.g. "We Don\'t Blink Tee"). description: 2 or 3 short sentences for fans: what the design says and the moment behind it, then the product; warm, plain, no hard sell. adLine: a social ad headline for this product, at most 48 characters, fan voice, no hashtags or emojis.',
+    'Never invent numbers, facts or quotes; never call it official or licensed; never say a player or team made or endorses it.',
+    VOICE,
+  ].join('\n');
+  let run;
   try {
-    result = await aiText({
-      tier: AI_TIER, json: true, maxTokens: 1600, timeoutMs: 35000, track: { ...track, feature: FEATURES.copy },
-      system: `You write shop copy for EssentiallySports fan merch. JSON only: {"title":"...","description":"...","adLine":"..."}. Title: at most 60 characters, names the design and the product. Description: 2 or 3 short sentences for fans. adLine: a social ad headline for this product, at most 48 characters, fan voice, no hashtags or emojis. Never invent numbers, facts or quotes; never call it official or licensed.\n${VOICE}`,
+    run = await AIX.jsonCall({
+      ask: messages => aiText({ tier: MERCH_TIERS.copy, json: true, maxTokens: 1600, timeoutMs: MERCH_TIMEOUTS.copy, cacheSystem: true, track: { ...track, feature: FEATURES.copy }, system, messages }),
       messages: [{ role: 'user', content: `Product: ${template.label} (${template.name}).\nDesign rows: ${concept.stack.map(r => r.text).join(' / ')}\nDesign idea: ${concept.title}. ${concept.why}\nSource: """${source}"""` }],
+      validate: p => {
+        const copy = { title: clip(p?.title, 70), description: clip(p?.description, 500) };
+        const errors = [!copy.title ? 'title is missing' : '', !copy.description ? 'description is missing' : '', ...breaks(`${copy.title} ${copy.description}`)].filter(Boolean);
+        // The ad headline rides the same call (no extra cost); dropped if it breaks a rule.
+        const ad = clip(String(p?.adLine || '').replace(/[#]\S+/g, '').trim(), 48);
+        if (ad && !breaks(ad).length) copy.adLine = ad;
+        return errors.length ? { ok: false, errors } : { ok: true, value: copy };
+      },
     });
   } catch (error) {
     if (inFreeMode() || isBudgetError(error)) return reply(codeCopy(concept, template), { free: true, ai: false, cost: { usd: 0, cached: false } });
     console.error('merch copy failed:', error.message);
     return reply(codeCopy(concept, template), { ai: false, reason: 'ai', cost: { usd: 0, cached: false } });
   }
-  const cost = { usd: Number((result.cost || 0).toFixed(6)), cached: false };
-  const p = parseJson(result.text) || {};
-  const copy = { title: clip(p.title, 70), description: clip(p.description, 500) };
-  const allText = `${copy.title} ${copy.description}`;
-  // The ad headline rides the same call (no extra cost); dropped if it breaks a rule.
-  const ad = clip(String(p.adLine || '').replace(/[#]\S+/g, '').trim(), 48);
-  if (ad && !OFFICIAL_RE.test(ad) && !((FrameUpRules?.BANNED) || []).some(b => b.re.test(ad))
-    && !(ad.match(NUMBER_RE) || []).some(n => !fold(`${source} ${concept.stack.map(r => r.text).join(' ')}`).includes(fold(n)))) copy.adLine = ad;
-  const bad = !copy.title || !copy.description || OFFICIAL_RE.test(allText)
-    || ((FrameUpRules?.BANNED) || []).some(b => b.re.test(allText))
-    || (allText.match(NUMBER_RE) || []).some(n => !fold(`${source} ${concept.stack.map(r => r.text).join(' ')}`).includes(fold(n)));
-  if (bad) return reply(codeCopy(concept, template), { ai: false, reason: 'ai-invalid', cost });
-  cacheSet(key, copy);
-  return reply(copy, { ai: true, cost });
+  const cost = { usd: Number((run.cost || 0).toFixed(6)), cached: false };
+  if (!run.value) return reply(codeCopy(concept, template), { ai: false, reason: 'ai-invalid', cost });
+  cacheSet(key, run.value);
+  return reply(run.value, { ai: true, cost });
 }
 
 // ─── Fourthwall modes ───────────────────────────────────────────────────────
@@ -1490,7 +1608,7 @@ try { MerchPrint = require('../../merch-print.js'); } catch { MerchPrint = null;
 const brainstorm = require('./_merch-brainstorm.js').createBrainstorm({
   json, clip, fold, aiGate, isAdmin, fellBackFor, LEAGUE_MARKS, OFFICIAL_RE, BANNED: (FrameUpRules && FrameUpRules.BANNED) || [],
   quoteInSource: (q, s) => rules().quoteInSource(q, s), headlineLine, partialItems, parseJson, usd, SPORT_LABEL,
-  designModeOf, contentOf, trendOf, fullTrend: t => fullTrend(t), G, AI_TIER, PRO_TIER, hash,
+  designModeOf, contentOf, trendOf, fullTrend: t => fullTrend(t), G, AI_TIER, PRO_TIER, MERCH_TIERS, MERCH_TIMEOUTS, AIX, hash,
   teamPalette: MerchPrint && typeof MerchPrint.teamPalette === 'function' ? name => MerchPrint.teamPalette(name) : null,
 });
 
@@ -1546,7 +1664,7 @@ exports.handler = withAiMode(async function handler(event) {
 
 exports._test = {
   FEATURES, CAPS, LIMITS, COLLECTIONS, BLANKS, NOT_SET_UP, NO_PUSH, InlineRules, rules, usingDesignRules: () => Boolean(MerchRules),
-  shapeConcept, pickArea, listAreas, regionsFor, qualifies, normalizeTemplate, snapshotTemplate, templateFor, suggestedRetail, colorsFor, baseFor, sizesFor, photosOf, codeCopy, caps, capsFor, countCreate, pushers, HISTORY,
+  MERCH_TIERS, MERCH_TIMEOUTS, AI_TIER, PRO_TIER, shapeConcept, pickArea, listAreas, regionsFor, qualifies, normalizeTemplate, snapshotTemplate, templateFor, suggestedRetail, colorsFor, baseFor, sizesFor, photosOf, codeCopy, caps, capsFor, countCreate, pushers, HISTORY,
   uploadHostOk, refreshPatch,
   contentOf, trendOf, sourceFor, designModeOf, shapeElements, shapeFit, codeIntent, applyIntent, heuristicMoment, lineFromHeadline, headlineLine, MOMENT_SCORES, G,
   setClientFactory(fn) { clientFactory = fn; },
