@@ -9,6 +9,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
+// This file checks the feature's own flow on its callers' tiers; model routing
+// (best model per feature, _ai-gateway.js) is tested in test-ai-routing.mjs.
+process.env.AI_ROUTING = 'off';
 const M = require(path.resolve('video-ads-moments.js'));
 const now = Date.now();
 const hAgo = h => new Date(now - h * 3600e3).toISOString();

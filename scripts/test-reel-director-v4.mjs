@@ -773,13 +773,13 @@ await test('reel-feedback.js: log() never throws, batches up to 20, sends mode f
   globalThis.ESAuth = prev;
 });
 
-await test('Gateway: the new Reels features have readable names (caps untouched)', () => {
+await test('Gateway: the new Reels features have readable names (caps: owner policy 2026-11-29)', () => {
   assert.match(gateway.featureOffMessage('reels-critique'), /^The Reels critic is switched off/);
   assert.match(gateway.featureOffMessage('reels-director-sonnet'), /^The Reels director is switched off/);
   assert.match(gateway.featureOffMessage('reels-lessons'), /^Reels house lessons/);
   assert.match(gateway.featureOffMessage('reels-script-draft'), /^The Reels script helper/);
-  assert.equal(gateway.POLICY.userWeeklyUsd, 20);
-  assert.equal(gateway.POLICY.teamWeeklyUsd, 45);
+  assert.equal(gateway.POLICY.userWeeklyUsd, 50);
+  assert.equal(gateway.POLICY.teamWeeklyUsd, 300);
   // The daily lessons job rides the ai-budget-watch cron (the project keeps to two crons).
   const fs = require('node:fs');
   assert.match(fs.readFileSync('netlify/functions/ai-budget-watch.js', 'utf8'), /require\('\.\/_reel-lessons\.js'\)\.runLessonsJob\(\{ service: true \}\)/);
