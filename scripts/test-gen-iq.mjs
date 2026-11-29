@@ -474,6 +474,60 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   ok(over.body.notes.some(n => /6 slides and the carousel holds 5/.test(n)), 'carousel: says the rest were left out');
 }
 
+{
+  // The ES Image Pool as it answered live (2026-11-29): "Azzi Fudd" gives
+  // generic event shots first and her own captioned photo further down;
+  // "Azzi Fudd UConn" has it near the top. The real findPhotos runs (caption
+  // evidence, ranking); only the pool search and the vision check are stubbed.
+  const A = require(path.join(fnDir, '_asset-service.js'));
+  const GENERIC = ['Social Impact Summit RED CARPET', 'Dallas Wings V Connecticut Sun', 'WNBA: Dallas Wings at Golden State Valkyries', 'NCAA Womens Basketball: Final Four', 'Big East Tournament', 'Media Day', 'Fans at Gampel Pavilion', 'WNBA Draft 2026', 'Basketball practice', 'Team huddle', 'Arena view', 'Press conference', 'Sideline'];
+  const item = (id, title, caption) => ({ id, sourceUrl: `https://image-cdn.essentiallysports.com/wp-content/uploads/2025/11/${id}.jpg`, title, caption, width: 2000, height: 1400 });
+  const HER = item('azzi-fudd-uconn', 'NCAA Womens Basketball: Butler at UConn', 'STORRS, CT - NOVEMBER 14: UConn Huskies guard Azzi Fudd (35) in action during the game against Butler.');
+  const generic = GENERIC.map((t, i) => item(`generic-${i}`, t, `${t}. Photo by agency.`));
+  const realFind = T.deps.findPhotos;
+  const LIM = { ...T.LIMITS };
+  const poolWith = pickFor => {
+    const queries = [];
+    T.deps.findPhotos = (args, ctx) => {
+      photoCalls.push({ args, ctx });
+      return A.findPhotos(args, { ...ctx, deps: {
+        agency: async (q, n) => { queries.push([q, n]); return pickFor(q).slice(0, n); },
+        media: async () => [], articles: async () => [], allowed: () => true, gate: null, storageHas: null, tags: async () => [],
+        // Vision is slower than the photo step allows (the live failure).
+        verify: ctx?.deps?.verify === null ? null : () => new Promise(resolve => { const t = setTimeout(() => resolve({ verdicts: new Map(), cost: 0.02, called: true }), 1500); t.unref?.(); }),
+        vision: null,
+      } });
+    };
+    return queries;
+  };
+  const run = async aiTeam => {
+    reset();
+    A._test.PHOTO_CACHE.clear();
+    aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: aiTeam, options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Two foster brothers, Jon and Jose'] } }, { template: 'cover', why: 'Headline', fields: { pills: ['From Only Child', 'To Two Brothers'] } }] });
+    return call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  };
+  T.LIMITS.photoMs = 400;
+  // Her photo is 14th for "Azzi Fudd": the whole first page is read, by caption.
+  let queries = poolWith(() => [...generic, HER, ...generic.slice(0, 5)]);
+  let { body } = await run('');
+  ok(queries.some(([q, n]) => q === 'Azzi Fudd' && n >= 25), `pool: a person search reads the whole first page (${JSON.stringify(queries[0])})`);
+  ok(String(body.photos[0]?.sourceUrl).startsWith(HER.sourceUrl), 'pool: her captioned photo is found below the generic ones, with vision too slow');
+  ok(body.photos[0]?.verified && !body.photos.some(p => /Red Carpet|Wings/i.test(p.title)), 'pool: verified by its caption; the generic shots are not used');
+  ok(body.options.some(o => o.template === 'cover') && !body.notes.some(n => /No ES photo/.test(n)), 'pool: the Cover comes back (she has a photo)');
+  // Not under "Azzi Fudd" at all, only "Azzi Fudd UConn": the writer's team is tried.
+  queries = poolWith(q => (/uconn/i.test(q) ? [generic[0], HER] : generic));
+  ({ body } = await run('UConn Huskies'));
+  ok(queries.some(([q]) => /Azzi Fudd UConn/.test(q)), `pool: the team variant is searched (${queries.map(x => x[0]).join(' | ')})`);
+  ok(String(body.photos[0]?.sourceUrl).startsWith(HER.sourceUrl), 'pool: found with the team in the query');
+  // Nowhere in the pool: a team photo, labelled as not her.
+  queries = poolWith(q => (/^UConn Huskies$/i.test(q) ? [item('uconn-team', 'UConn Huskies celebrate', 'The UConn Huskies celebrate the national title.')] : generic));
+  ({ body } = await run('UConn Huskies'));
+  ok(body.photos.length && body.photos.every(p => p.topic && /not Azzi Fudd/.test(p.title)), `pool: a team photo is labelled "not Azzi Fudd" (${body.photos.map(p => p.title).join(' | ')})`);
+  ok(body.notes.some(n => /not Azzi Fudd/.test(n)), 'pool: the note says the photo is not her');
+  T.deps.findPhotos = realFind;
+  Object.assign(T.LIMITS, LIM);
+}
+
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────
 {
   const composer = require(path.join(fnDir, '_composer.js'));

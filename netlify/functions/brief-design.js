@@ -50,7 +50,10 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // A brief whose ask needs facts ES can't give (a current top-N, this season's
 // numbers, an exact quote) also gets one web check (webMs) before the fill;
 // the whole run stays inside the function's 30 s (doneBy).
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 4500, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
+// The photo search runs beside the writer, so it may use most of its time:
+// the vision-checked search (photoMs) and a caption-only one (photoFastMs:
+// the person's full name in an ES Image Pool caption counts, no vision) race.
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
 // ─── MODEL TIER (owner, 2026-11-29: "use the best models; cost is not a
 // problem; it must actually work") ──────────────────────────────────────
 // The template pick and the design writing (and its repair / rewrites):
@@ -179,9 +182,9 @@ async function teamStats() {
 // ─── Photos ────────────────────────────────────────────────────────────────
 // Only photos that pass the right-person check; never a graphic or a
 // text-heavy image. [] = looked, none verified; null = the check isn't available.
-async function verifiedPhotos(subject, { sport = '', team = '', others = [], track }) {
+async function verifiedPhotos(subject, { sport = '', team = '', others = [], track, ms = LIMITS.photoMs, captionOnly = false }) {
   if (!subject) return null;
-  const res = await timebox(deps.findPhotos({ person: subject, sport, teams: team ? [team] : [], others: others.slice(0, 6), count: 6, track }), LIMITS.photoMs, null);
+  const res = await timebox(deps.findPhotos({ person: subject, sport, team, teams: team ? [team] : [], others: others.slice(0, 6), count: 6, track }, captionOnly ? { deps: { verify: null, vision: null } } : undefined), ms, null);
   if (!res || res.ok === false || res.subject === null) return null;
   const raw = (res.photos || []).filter(p => p && (p.url || p.src) && p.sourceUrl);
   const checked = raw.some(p => p.verified != null);
@@ -202,6 +205,22 @@ function hasTeamGraphic(team, sport = '') {
   const inKit = (Array.isArray(KIT) ? KIT : []).some(entry => squash(entry.team) === key);
   const logo = LOGOS?.findTeam ? (LOGOS.findTeam(team, sport) || LOGOS.findTeam(team)) : null;
   return Boolean(inKit && logo);
+}
+
+// The subject's photos: the vision-checked search and the caption-only one
+// side by side (the caption one answers in a few seconds; vision may not fit
+// the time). Checked photos first, then caption matches not already in.
+async function subjectPhotos(subject, opts) {
+  const budget = Math.max(2500, opts.ms || LIMITS.photoMs);
+  const [checked, captioned] = await Promise.all([
+    verifiedPhotos(subject, { ...opts, ms: budget }).catch(() => null),
+    verifiedPhotos(subject, { ...opts, ms: Math.min(LIMITS.photoFastMs, budget), captionOnly: true }).catch(() => null),
+  ]);
+  if (!checked && !captioned) return null;
+  const seen = new Set();
+  const photos = [...(checked?.photos || []), ...(captioned?.photos || []).filter(p => p.verified)]
+    .filter(p => !seen.has(p.sourceUrl) && seen.add(p.sourceUrl)).slice(0, 6);
+  return { cost: (checked?.cost || 0) + (captioned?.cost || 0), photos, cutouts: checked?.cutouts?.length ? checked.cutouts : (captioned?.cutouts || []), visionChecked: Boolean(checked?.photos?.length) };
 }
 
 // ─── The prompt ────────────────────────────────────────────────────────────
@@ -408,7 +427,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const sportGuess = facts.article ? GEN.sportFromUrl(facts.article.url) : (intent.sport || '');
   const wantsPhoto = !ownPhoto && shortlist.some(item => CORE.templateOf(workspace, item.value)?.photo);
   const photoJob = wantsPhoto && subjectGuess
-    ? verifiedPhotos(subjectGuess, { sport: sportGuess, team: intent.team, others: names.filter(n => n !== subjectGuess).slice(0, 6), track: { ...track, feature: 'brief-design-photo' } }).catch(() => null)
+    ? subjectPhotos(subjectGuess, { sport: sportGuess, team: intent.team, others: names.filter(n => n !== subjectGuess).slice(0, 6), track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoMs, LIMITS.doneBy - elapsed() - 6000) }).catch(() => null)
       // An X handle the pool may know as written ("AdamSchefter").
       .then(res => (res?.photos?.length || !handle || subjectGuess !== author ? res : verifiedPhotos(handle, { sport: sportGuess, track: { ...track, feature: 'brief-design-photo' } }).catch(() => res)))
     : Promise.resolve(null);
@@ -572,18 +591,27 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   if (photo) cost += photo.cost;
   if (second) cost += second.cost;
   let photos = photo?.photos || [];
+  const needsPhoto = option => CORE.templateOf(workspace, option.template)?.photo;
+  // Nothing yet, and the writer named the subject's team ("UConn Huskies"):
+  // one more caption-only pool search with the team in the query.
+  const teamName = cut(ctx.team || intent.team, 40);
+  if (!ownPhoto && !photos.length && subject && teamName && options.some(needsPhoto) && timeLeft() > 2500) {
+    const more = await verifiedPhotos(subject, { sport: ctx.sport || intent.sport, team: teamName, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoFastMs, timeLeft() - 1200), captionOnly: true }).catch(() => null);
+    if (more) { cost += more.cost; photos = (more.photos || []).filter(p => p.verified); }
+  }
   // A photo template with no photo of the subject: a team or topic photo
   // (ES pool), else the team graphic in the editor; with neither, the slot
   // would print black, so that option gives way to one without a photo slot.
-  const needsPhoto = option => CORE.templateOf(workspace, option.template)?.photo;
   if (!ownPhoto && !photos.length && options.some(needsPhoto) && timeLeft() > 1500) {
     const team = ctx.team || intent.team;
     const query = team || intent.esQuery || ctx.sport || intent.sport;
     if (query) {
-      const res = await timebox(deps.findPhotos(team ? { team, query: team, sport: ctx.sport || '', count: 3 } : { query, sport: ctx.sport || intent.sport || '', count: 3 }), Math.min(LIMITS.photoMs, timeLeft() - 800), null);
+      // Caption evidence only (fast): the stand-in is labelled as not the subject anyway.
+      const res = await timebox(deps.findPhotos(team ? { team, query: team, sport: ctx.sport || '', count: 3 } : { query, sport: ctx.sport || intent.sport || '', count: 3 }, { deps: { verify: null, vision: null } }), Math.min(LIMITS.photoFastMs, timeLeft() - 800), null);
       photos = (res?.photos || []).filter(p => p && (p.url || p.src) && p.sourceUrl && p.graphic !== true && !['object', 'graphic', 'text'].includes(String(p.kind || '')))
-        .slice(0, 3).map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || query, 120), kind: String(p.kind || ''), focus: p.focus || null, topic: true }));
+        .slice(0, 3).map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(subject ? `${team ? `${team} photo` : 'Topic photo'}, not ${subject}` : (p.title || query), 120), kind: String(p.kind || ''), focus: p.focus || null, topic: true }));
       cost += Number(res?.cost) || 0;
+      if (photos.length && subject) notes.push(`No photo of ${subject} came back from the ES Image Pool, so this uses a ${team ? `${team} ` : ''}photo that is not ${subject}. Use Swap photo or your own.`);
     }
   }
   // A list, quote or stats ask that needed facts and got none: no half answer.

@@ -350,7 +350,10 @@ async function gatherPhotos(subject, deps, { light = false } = {}) {
   const gathered = [];
   await Promise.all(queryFor(subject).map(async ([matched, q], order) => {
     const [agency, articles, media] = await Promise.all([
-      deps.agency(q, light ? 6 : 12).catch(() => []),
+      // A person's own captioned photo can sit below generic event shots
+      // (live: "Azzi Fudd" -> red carpet and Wings games first), so a person
+      // search reads the pool's whole first page; captions are free to check.
+      deps.agency(q, light ? 6 : subject.kind === 'person' ? 30 : 12).catch(() => []),
       !light && order === 0 ? deps.articles(q).catch(() => []) : Promise.resolve([]),
       deps.media(q, light ? 6 : 16).catch(() => []),
     ]);
