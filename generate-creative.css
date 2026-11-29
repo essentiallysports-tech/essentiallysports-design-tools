@@ -225,9 +225,9 @@ html.gfx-open { overflow: hidden; }
 .gfx-stage__scroll.is-zoomed { place-items: start center; }
 .gfx-canvas { position: relative; flex: none; border-radius: 2px; background: #fff; box-shadow: 0 1px 2px rgb(14 16 20 / .1), 0 24px 64px -24px rgb(14 16 20 / .45); }
 .gfx-canvas canvas { display: block; border-radius: 2px; }
-.gfx-hilite { position: absolute; left: 0; top: 0; z-index: 2; box-shadow: 0 0 0 1.5px #0A7DFA, 0 0 0 9999px rgb(14 16 20 / .06); pointer-events: none; transition: transform .12s ease, width .12s ease, height .12s ease; }
+.gfx-hilite { position: absolute; left: 0; top: 0; z-index: 2; box-shadow: 0 0 0 1.5px var(--es-blue-500), 0 0 0 9999px rgb(14 16 20 / .06); pointer-events: none; transition: transform .12s ease, width .12s ease, height .12s ease; }
 .gfx-hilite[hidden] { display: none; }
-.gfx-hilite::before { content: attr(data-label); position: absolute; left: -1.5px; bottom: 100%; padding: 2px 6px; border-radius: 4px 4px 0 0; background: #0A7DFA; color: #fff; font: 600 11px/14px var(--es-font-ui); white-space: nowrap; }
+.gfx-hilite::before { content: attr(data-label); position: absolute; left: -1.5px; bottom: 100%; padding: 2px 6px; border-radius: 4px 4px 0 0; background: var(--es-blue-500); color: #fff; font: 600 11px/14px var(--es-font-ui); white-space: nowrap; }
 .gfx-busy { position: absolute; right: var(--es-space-3, 12px); top: var(--es-space-3, 12px); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: rgb(255 255 255 / .9); box-shadow: 0 1px 4px rgb(14 16 20 / .2); }
 .gfx-busy[hidden] { display: none; }
 .gfx-zoom { position: absolute; left: 50%; bottom: var(--es-space-4, 16px); display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--es-radius-control); background: var(--gfx-surface); box-shadow: inset 0 0 0 1px var(--gfx-line), 0 4px 16px -6px rgb(14 16 20 / .25); transform: translateX(-50%); }

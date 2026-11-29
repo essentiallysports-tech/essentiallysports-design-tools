@@ -151,6 +151,7 @@ const FEATURE_NAMES = [
   ['generate-assistant', 'The design assistant'],
   ['generate-scene-image', 'AI scene images'],
   ['generate', 'AI design writing'],
+  ['brief-design-edit', 'Edit with AI'],
   ['brief-design', 'Design from a brief'],
   // Generate + Design from a brief: the read of the ask, the web fact check
   // (current lists, season numbers, exact quotes) and the self-check critic.
@@ -317,6 +318,7 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'brief-design-repair', tier: 'reason', timeoutMs: 15000, why: 'Repairs a fill that failed the checks' },
   { feature: 'brief-design-rewrite', tier: 'reason', timeoutMs: 20000, latencyMs: 15000, why: 'Rewrite buttons on a brief design' },
   { feature: 'brief-design-photo', tier: 'vision', timeoutMs: 20000, why: 'Photo pick for a brief design' },
+  { feature: 'brief-design-edit', tier: 'reason', timeoutMs: 18000, latencyMs: 14000, why: 'Edit with AI on a brief design: structural edits on reason, small ones pass tier fast' },
   // Generate + brief: the read of the ask, the web fact check, the critic
   { feature: 'design-research', tier: 'search', timeoutMs: 40000, why: 'Web fact check (current lists, season numbers, quotes)' },
   { feature: 'design-research-intent', tier: 'fast', timeoutMs: 8000, why: 'Reads an unclear instruction' },
@@ -699,7 +701,9 @@ async function logUsage(track, row) {
 // the frameup_my_ai_calls_last_hour() function. Fails open: if the count can't
 // be read (function missing, timeout) the call goes ahead, so a database hiccup
 // never blocks work. The weekly Gateway cap stays the hard limit.
-const USER_HOURLY_CALL_LIMIT = Number(process.env.AI_USER_HOURLY_LIMIT || 120);
+// Owner (2026-11-30): 400 calls an hour per person (was 120) so a staffer can
+// make ~10 reels an hour on the best models; the weekly $ caps still apply.
+const USER_HOURLY_CALL_LIMIT = Number(process.env.AI_USER_HOURLY_LIMIT || 400);
 async function userOverHourlyLimit(token, limit = USER_HOURLY_CALL_LIMIT) {
   if (!token || !(limit > 0)) return false;
   try {

@@ -1784,33 +1784,33 @@ body.dashboard-page {
   --dov-ink: #0E1014;
   --dov-ink-2: #3A3F48;
   --dov-muted: #565C67;
-  --dov-brand: #0A6FDE;
-  --dov-brand-text: #085EBC;
-  --dov-brand-soft: #E8F2FF;
+  --dov-brand: var(--es-blue-600);
+  --dov-brand-text: var(--es-blue-700);
+  --dov-brand-soft: var(--es-blue-100);
   /* Status = the shared tokens (one green, one amber, one red site-wide). */
   --dov-good: var(--es-good);  --dov-good-bg: var(--es-good-soft);
   --dov-warn: var(--es-warn);  --dov-warn-bg: var(--es-warn-soft);
   --dov-bad: var(--es-bad);    --dov-bad-bg: var(--es-bad-soft);
-  --dov-info: #085EBC;  --dov-info-bg: #E8F2FF;
+  --dov-info: var(--es-blue-700);  --dov-info-bg: var(--es-blue-100);
   --dov-neutral: #3A3F48; --dov-neutral-bg: #EEF0F3;
   --dov-shadow: 0 1px 2px rgb(14 16 20 / .04), 0 8px 24px -16px rgb(14 16 20 / .12);
 }
 
 html[data-theme="dark"] body.dashboard-page {
-  --dov-surface: #1F2126;
-  --dov-soft: #2A2D34;
-  --dov-line: #2A2D34;
+  --dov-surface: var(--es-slate-800);
+  --dov-soft: var(--es-slate-700);
+  --dov-line: var(--es-slate-700);
   --dov-ink: #FFFFFF;
-  --dov-ink-2: #BFC8D9;
-  --dov-muted: #98A6BF;
-  --dov-brand: #54A4FB;
-  --dov-brand-text: #9DCBFD;
+  --dov-ink-2: var(--es-slate-100);
+  --dov-muted: var(--es-slate-200);
+  --dov-brand: var(--es-blue-400);
+  --dov-brand-text: var(--es-blue-300);
   --dov-brand-soft: rgb(10 125 250 / .2);
   --dov-good: var(--es-good-on-dark);  --dov-good-bg: var(--es-good-soft-on-dark);
   --dov-warn: var(--es-warn-on-dark);  --dov-warn-bg: var(--es-warn-soft-on-dark);
   --dov-bad: var(--es-bad-on-dark);    --dov-bad-bg: var(--es-bad-soft-on-dark);
-  --dov-info: #9DCBFD;  --dov-info-bg: rgb(10 125 250 / .2);
-  --dov-neutral: #BFC8D9; --dov-neutral-bg: #2A2D34;
+  --dov-info: var(--es-blue-300);  --dov-info-bg: rgb(10 125 250 / .2);
+  --dov-neutral: var(--es-slate-100); --dov-neutral-bg: var(--es-slate-700);
   --dov-shadow: none;
 }
 
@@ -1989,7 +1989,7 @@ body.dashboard-page .dov-meter.is-warn > span { background: #D97706; }
 body.dashboard-page .dov-meter.is-bad > span { background: #DC2626; }
 body.dashboard-page .dov-stack { gap: 2px; background: transparent; }
 body.dashboard-page .dov-stack > span { min-width: 6px; height: 100%; border-radius: 2px; }
-body.dashboard-page .dov-stack > .is-neutral { background: #8490A6; }
+body.dashboard-page .dov-stack > .is-neutral { background: var(--es-slate-300); }
 body.dashboard-page .dov-stack > .is-info { background: var(--dov-brand); }
 body.dashboard-page .dov-stack > .is-warn { background: #D97706; }
 body.dashboard-page .dov-stack > .is-good { background: #22A04B; }
@@ -2565,7 +2565,7 @@ html[data-theme="dark"] body.dashboard-page .dashboard-app .person-role-card .da
 html[data-theme="dark"] body.dashboard-page .dashboard-app :is(.feedback-summary strong, .feedback-row-head strong) { color: var(--dov-ink) !important; }
 html[data-theme="dark"] body.dashboard-page .dashboard-app .kanban-column .empty {
   background: transparent !important;
-  border-color: #3B4049 !important;
+  border-color: var(--es-slate-600) !important;
   color: var(--dov-muted) !important;
 }
 /* Equal space under the panel-head divider: the first row's own padding is the gap. */

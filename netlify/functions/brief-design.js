@@ -21,6 +21,11 @@
 // POST { mode: 'rewrite', workspace, brief, option, how: shorter|punchier|formal }
 //   One Haiku call rewrites one option's text, checked the same way.
 //
+// POST { mode: 'edit', workspace, brief, design, instruction, history, fromCanvas }
+//   Edit with AI (frameup-brief-edit.js): one plain-words change to the design
+//   on screen -> a checked patch. The work is in _brief-edit.js; this file
+//   lends it checkOption, the photo search and the facts.
+//
 // Cost: one main-tier (Haiku) call per design, about $0.001-0.003; a repair
 // or a rewrite is one more. Logged as feature "brief-design" (FEATURE_NAMES).
 const { verifyEsUser } = require('./_supabase-auth.js');
@@ -32,6 +37,7 @@ const RULES = require('../../frameup-rules.js');
 const CORE = require('../../frameup-brief-core.js');
 const GEN = require('./es-generate.js').briefKit;
 const INTENT = require('./_brief-intent.js');
+const EDITS = require('./_brief-edit.js');
 
 let ASSETS = null;
 try { ASSETS = require('./_asset-service.js'); } catch (error) { ASSETS = null; }
@@ -69,6 +75,15 @@ const callAi = args => aiCall({
   system: args.system, messages: args.messages, json: Boolean(args.json), effort: args.effort,
   maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace,
   fallbackTier: args.tier || BRIEF_WRITER_TIER,
+});
+// Edit with AI: its own route (brief-design-edit), the tier by the size of
+// the change (fast = Sonnet 5.5 for small edits, reason = Opus 5.5 for
+// structural ones), Haiku last.
+const callEdit = args => aiCall({
+  feature: 'brief-design-edit', tier: args.tier,
+  system: args.system, messages: args.messages, json: Boolean(args.json), effort: args.effort,
+  maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace,
+  fallbackTier: 'main',
 });
 const callResearch = args => aiCall({
   feature: args.track?.feature || 'design-research', research: true, tier: RESEARCH_ROUTE_TIER,
@@ -150,6 +165,7 @@ const deps = {
   // own routes (design-research-intent / -subject / -critic), no context pack.
   aiLight: args => aiCall({ feature: args.track?.task || args.track?.feature || 'design-research', system: args.system, messages: args.messages, json: Boolean(args.json), maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, fallbackTier: args.tier || 'light', context: false }),
   aiWebResearch: callResearch,
+  aiEdit: callEdit,
   fetchArticle,
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
@@ -878,6 +894,22 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
   }
 }
 
+// ─── Edit with AI ──────────────────────────────────────────────────────────
+function editDesign(body, { canAi, token, email }) {
+  return EDITS.edit({
+    workspace: body.workspace, brief: body.brief, design: body.design, instruction: String(body.instruction || ''),
+    history: body.history, fromCanvas: body.fromCanvas === true, options: body.options, current: Number(body.current) || 0,
+    track: { email, token },
+    kit: {
+      canAi, isBudgetError,
+      aiText: deps.aiEdit,
+      checkOption,
+      findPhotos: (args, ctx) => deps.findPhotos(args, ctx),
+      gatherFacts: brief => gatherFacts(brief, CORE.linksIn(brief)),
+    },
+  });
+}
+
 // ─── Handler ───────────────────────────────────────────────────────────────
 const cleanBrief = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
 
@@ -891,8 +923,17 @@ exports.handler = withAiMode(async function handler(event) {
     const workspace = String(body.workspace || 'instagram');
     if (!CORE.WORKSPACES[workspace] || !Object.keys(CORE.templatesFor(workspace)).length) return json(400, { error: 'Design from a brief is not available in this editor yet.' });
     const brief = cleanBrief(body.brief);
-    if (brief.length < 3) return json(400, { error: 'Describe what you need in a few words.' });
     const token = tokenOf(event);
+    if (body.mode === 'edit') {
+      // A design opened from the canvas has no brief: the edit still works.
+      const [gate, overHour] = await Promise.all([aiSpendGate(token, { feature: 'brief-design-edit' }), userOverHourlyLimit(token)]);
+      const free = freeModeGate(gate);
+      if (gate && !free) return json(gate.status, { error: gate.error, reason: gate.reason });
+      if (overHour && !free) return json(429, { error: "You've made a lot of changes this hour. Take a short break and try again soon.", reason: 'limit' });
+      const result = await editDesign({ ...body, workspace, brief: brief.length >= 3 ? brief : '' }, { canAi: !free && gatewayConfigured() && !inFreeMode(), token, email: auth.user.email });
+      return json(result.status, result.body);
+    }
+    if (brief.length < 3) return json(400, { error: 'Describe what you need in a few words.' });
     const mode = body.mode === 'rewrite' ? 'rewrite' : 'design';
     const feature = mode === 'rewrite' ? `brief-design-rewrite-${CORE.REWRITES[body.how] ? body.how : 'other'}` : 'brief-design';
     const [gate, overHour] = await Promise.all([aiSpendGate(token, { feature }), userOverHourlyLimit(token)]);
@@ -923,4 +964,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, callAi, callResearch, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

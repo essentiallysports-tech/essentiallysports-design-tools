@@ -311,7 +311,7 @@ body.account-v2 .acc-theme {
 body.account-v2 .acc-theme:hover { box-shadow: inset 0 0 0 1px var(--es-ink-3); }
 body.account-v2 .acc-theme input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
 body.account-v2 .acc-theme:has(input:checked) { box-shadow: inset 0 0 0 2px var(--es-brand, #0A7DFA); background: var(--es-brand-soft, #E8F2FF); }
-body.account-v2 .acc-theme:has(input:focus-visible) { outline: var(--es-focus-outline, 2px solid #0A6FDE); outline-offset: var(--es-focus-offset, 2px); }
+body.account-v2 .acc-theme:has(input:focus-visible) { outline: var(--es-focus-outline, 2px solid var(--es-blue-600)); outline-offset: var(--es-focus-offset, 2px); }
 body.account-v2 .acc-theme__label { display: flex; align-items: center; gap: var(--es-space-2, 8px); padding: 0 var(--es-space-1, 4px); color: var(--es-ink); font-size: 14px; font-weight: 500; }
 body.account-v2 .acc-theme__label svg { width: var(--es-icon-sm, 16px); height: var(--es-icon-sm, 16px); color: var(--es-ink-3); }
 body.account-v2 .acc-theme:has(input:checked) .acc-theme__label svg { color: var(--es-brand-text, #0A62C7); }
@@ -333,17 +333,17 @@ body.account-v2 .acc-preview {
 body.account-v2 .acc-preview i { display: block; border-radius: 4px; background: #E6E9EE; }
 body.account-v2 .acc-preview b { display: grid; grid-template-rows: 18% 1fr 1fr; gap: 6px; }
 body.account-v2 .acc-preview b i { background: #FFFFFF; box-shadow: inset 0 0 0 1px #DFE2E7; }
-body.account-v2 .acc-preview b i:first-child { width: 60%; background: #0A7DFA; box-shadow: none; }
-body.account-v2 .acc-preview--dark { background: #101114; box-shadow: inset 0 0 0 1px #2A2D34; }
-body.account-v2 .acc-preview--dark i { background: #1F2126; }
-body.account-v2 .acc-preview--dark b i { background: #1F2126; box-shadow: inset 0 0 0 1px #2A2D34; }
-body.account-v2 .acc-preview--dark b i:first-child { background: #54A4FB; }
+body.account-v2 .acc-preview b i:first-child { width: 60%; background: var(--es-blue-500); box-shadow: none; }
+body.account-v2 .acc-preview--dark { background: var(--es-black); box-shadow: inset 0 0 0 1px var(--es-slate-700); }
+body.account-v2 .acc-preview--dark i { background: var(--es-slate-800); }
+body.account-v2 .acc-preview--dark b i { background: var(--es-slate-800); box-shadow: inset 0 0 0 1px var(--es-slate-700); }
+body.account-v2 .acc-preview--dark b i:first-child { background: var(--es-blue-400); }
 body.account-v2 .acc-preview--system { position: relative; }
 body.account-v2 .acc-preview--system::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, transparent 50%, #101114 50%);
+  background: linear-gradient(135deg, transparent 50%, var(--es-black) 50%);
   border-radius: inherit;
 }
 html[data-theme="dark"] body.account-v2 .acc-theme:has(input:checked) { background: rgb(84 164 251 / .12); box-shadow: inset 0 0 0 2px var(--es-blue-400, #54A4FB); }
@@ -358,7 +358,7 @@ body.account-v2 .acc-switch span { width: 100%; height: 100%; border-radius: 999
 body.account-v2 .acc-switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgb(14 16 20 / .2); transition: transform var(--es-dur, 160ms) var(--es-ease, ease); }
 body.account-v2 .acc-switch input:checked + span { background: var(--es-brand-fill, #0A6FDE); }
 body.account-v2 .acc-switch input:checked + span::after { transform: translateX(16px); }
-body.account-v2 .acc-switch input:focus-visible + span { outline: var(--es-focus-outline, 2px solid #0A6FDE); outline-offset: var(--es-focus-offset, 2px); }
+body.account-v2 .acc-switch input:focus-visible + span { outline: var(--es-focus-outline, 2px solid var(--es-blue-600)); outline-offset: var(--es-focus-offset, 2px); }
 html[data-theme="dark"] body.account-v2 .acc-switch span { background: var(--es-slate-500, #5C6373); }
 html[data-theme="dark"] body.account-v2 .acc-switch input:checked + span { background: var(--es-blue-500, #0A7DFA); }
 body.account-v2 .acc-row__control .acc-switch { width: 40px; }
