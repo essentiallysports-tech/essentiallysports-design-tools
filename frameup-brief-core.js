@@ -76,7 +76,7 @@
         photo: true,
         layouts: ['default'],
         use: 'Headline + bullet points card over a photo of the subject (like "Aaron Donald has already completed 2 workouts with Rams"): a headline plus 2-6 short rows. Use it for a headline with bullet facts (a Google Doc slide, a list of facts about one story) and for dated moments in time order. Rows only from the brief or the facts.',
-        shape: '{"title": "10-90 chars, the headline (the brief\'s own headline word for word when it gives one)", "rows": ["6-64 chars each: one bullet fact, or a date, a dash, what happened; tighten long bullets, keep names and numbers", 2 to 6 rows, in the brief\'s order]}',
+        shape: '{"title": "10-140 chars, the headline (the brief\'s own headline word for word when it gives one)", "rows": ["3-200 chars each (long rows wrap): one bullet, copied word for word when the brief gives bullets, or a date, a dash, what happened", 2 to 6 rows, in the brief\'s order]}',
       },
       'twitter-quote': {
         label: 'Tweet / X Post',
@@ -256,10 +256,12 @@
     if (workspace === 'instagram') {
       switch (template) {
         case 'asap-template-1': {
-          const title = within(f.title, 10, 90);
-          const rows = (Array.isArray(f.rows) ? f.rows : []).map(row => within(typeof row === 'string' ? row : row?.text, 6, 64));
-          if (!title) return { error: 'timeline title needs 10-90 chars' };
-          if (rows.length < 2 || rows.length > 6 || rows.some(row => !row)) return { error: 'timeline needs 2-6 rows of 6-64 chars' };
+          // Long rows wrap in the card (it steps its type down to fit), so a
+          // person's full bullet fits as written.
+          const title = within(f.title, 10, 140);
+          const rows = (Array.isArray(f.rows) ? f.rows : []).map(row => within(typeof row === 'string' ? row : row?.text, 3, 200));
+          if (!title) return { error: 'the card title needs 10-140 chars' };
+          if (rows.length < 2 || rows.length > 6 || rows.some(row => !row)) return { error: 'the card needs 2-6 rows of 3-200 chars' };
           return { fields: { title, rows }, lines: [title, ...rows] };
         }
         case 'twitter-quote':
@@ -482,9 +484,10 @@
         // word, and one fitted row per bullet.
         const ask = readAsk(brief);
         if (ask.headline && ask.bullets.length >= 2) {
+          // The person's words as written (only casing may change).
           const title = recase(ask.headline);
-          const rows = ask.bullets.map(row => fitRow(row, 64)).filter(row => row.length >= 6).slice(0, 6);
-          if (title.length >= 10 && title.length <= 90 && rows.length >= 2) return { title, rows };
+          const rows = ask.bullets.map(clean).filter(row => row.length >= 3 && row.length <= 200).slice(0, 6);
+          if (title.length >= 10 && title.length <= 140 && rows.length >= 2) return { title, rows };
         }
         // "2000 drafted, 2002 first Super Bowl" on one line counts too.
         const rows = readTimeline(brief) || String(brief || '').split(/\n|;|•/).map(clean)

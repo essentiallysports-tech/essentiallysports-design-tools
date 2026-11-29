@@ -509,6 +509,8 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const sections = workspace === 'instagram' ? (intent.sections || []).slice(1, MAX_SLIDES) : [];
   const slideAsk = sections.length ? `\n- The brief is a carousel. "options" are for slide 1 only. Also return "slides": [{"n": <slide number>, "template": "<id>", "fields": {...}}] with one design for each later slide (${sections.map(sec => `slide ${sec.n}: "${sec.title}"`).join('; ')}), each picked by that slide's own shape (a headline with bullets: asap-template-1; a quote: quote; a stat line: player-stat-line), its title used word for word.` : '';
   let aiSlides = [];
+  // Templates left out because the person's words don't fit them as written.
+  const unfit = new Set();
   // The side-by-side research joins once the writer has answered (its facts
   // check the writer's numbers and build the researched list).
   let joined = !sideBySide;
@@ -538,8 +540,17 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       aiSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, MAX_SLIDES) : [];
       const raw = (Array.isArray(parsed.options) ? parsed.options : []).slice(0, OPTION_COUNT + 1);
       const failed = [];
+      const headlined = new Set();
       raw.forEach((item, index) => {
-        if (workspace === 'instagram' && item?.fields) INTENT.keepHeadline(item.template, item.fields, intent);
+        // The person's words as written (headline, bullets, quotes): a design
+        // that can't hold them whole is left out, never shortened.
+        if (workspace === 'instagram' && item?.fields && !INTENT.keepUserText(item.template, item.fields, intent)) { unfit.add(item.template); return; }
+        // A second Cover / card that now says the same headline is the same
+        // design: skipped here, not sent to a repair round.
+        if (workspace === 'instagram' && intent.headline && ['cover', 'asap-template-1'].includes(item?.template)) {
+          if (headlined.has(item.template)) return;
+          headlined.add(item.template);
+        }
         const result = checkOption(workspace, item, ctx, index);
         if (result.option) options.push({ ...result.option, source: 'ai' });
         else failed.push({ item, errors: result.errors });
@@ -561,7 +572,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
           cost += Number(repair.cost) || 0;
           const fixed = GEN.extractJson(repair.text);
           (Array.isArray(fixed?.options) ? fixed.options : []).slice(0, failed.length).forEach((item, index) => {
-            if (workspace === 'instagram' && item?.fields) INTENT.keepHeadline(item.template, item.fields, intent);
+            if (workspace === 'instagram' && item?.fields && !INTENT.keepUserText(item.template, item.fields, intent)) { unfit.add(item.template); return; }
             const result = checkOption(workspace, item, ctx, raw.length + index);
             if (result.option) options.push({ ...result.option, source: 'ai', repaired: true });
           });
@@ -617,7 +628,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const fromBrief = builtAll.map(spec => ({ template: spec.postType, why: spec.why, fields: spec.fields }));
     [...fromBrief, ...rulesOptions(workspace, brief, shortlist, ctx)].forEach((item, index) => {
       if (options.length >= OPTION_COUNT || !familyOk(item.template)) return;
-      if (workspace === 'instagram' && item.fields) INTENT.keepHeadline(item.template, item.fields = { ...item.fields }, intent);
+      if (workspace === 'instagram' && item.fields && !INTENT.keepUserText(item.template, item.fields = { ...item.fields }, intent)) { unfit.add(item.template); return; }
       const result = checkOption(workspace, item, ctx, options.length + index);
       if (!result.option) return;
       const key = optionKey(result.option);
@@ -766,7 +777,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const slideCtx = { ...ctx, brief: `${brief}`, leads: new Map() };
     const tryOne = item => {
       if (!item?.template || !item.fields || typeof item.fields !== 'object') return null;
-      INTENT.keepHeadline(item.template, item.fields, own);
+      if (!INTENT.keepUserText(item.template, item.fields, own)) return null;
       const result = checkOption(workspace, item, slideCtx, 0);
       return result.option || null;
     };
@@ -787,6 +798,8 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     if (option && !ownPhoto && !photos.length && !teamGraphic && needsPhoto(option) && option.template !== 'asap-template-1') option = null;
     if (option) slides.push({ n: sec.n, title: sec.title, option: { ...option, source, id: `brief-${clock.now().toString(36)}-s${sec.n}`, rank: 0 } });
   });
+  if (unfit.size && !options.some(o => unfit.has(o.template))) notes.push(`Your words are used exactly as written, so ${[...unfit].map(t => CORE.labelOf(workspace, t) || t).join(' and ')} ${unfit.size > 1 ? 'were' : 'was'} left out: ${unfit.size > 1 ? 'they' : 'it'} can't hold the full text.`);
+  if ((intent.bullets || []).length > 6) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
   const totalSlides = (intent.sections || []).length;
   if (totalSlides > MAX_SLIDES) notes.push(`This brief has ${totalSlides} slides and the carousel holds ${MAX_SLIDES}, so slides ${MAX_SLIDES + 1}-${totalSlides} were left out.`);
   const researchNote = INTENT.researchNote(intent, web);

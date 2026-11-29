@@ -93,7 +93,8 @@ const api = async (req, url, body) => {
     const cover = { template: 'cover', label: 'Cover Image', why: 'Your headline over a photo', layout: 'stagger', fields: { pills: ['Azzi Went From Being', 'an Only Child to', 'Having Two Brothers'] }, lines: ['Azzi Went From Being', 'an Only Child to', 'Having Two Brothers'], listicle: null, sport: 'WNBA', team: '', warnings: [], source: 'rules' };
     const quote = { template: 'quote', label: 'Quote', why: 'Their words, as said', layout: 'logo-bottom', fields: { lines: ['They Are The', 'Reason I Play'] }, lines: ['They Are The', 'Reason I Play'], listicle: null, sport: 'WNBA', team: '', warnings: [], source: 'rules' };
     return { status: 200, delay: 400, body: {
-      options: withIds([card('Azzi Went From Being an Only Child to Having Two Brothers', ['Adopted by Tim Fudd as a toddler', 'Two foster brothers, Jon and Jose']), cover]),
+      // The owner's four bullets, word for word (the longest is 111 chars).
+      options: withIds([card('Azzi Went From Being an Only Child to Having Two Brothers', ['When Azzi was a toddler, she was adopted by Tim Fudd, who was married to Katie Smrcka-Duffy.', "Tim's mother, Georgia Hecker, regularly fostered children at her home outside Atlanta.", 'Before passing away from lung cancer in 2011, she was fostering two boys, Jon and Jose.', 'Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.']), cover]),
       slides: [{ n: 2, title: 'THE BROTHERS ARE HER BIGGEST FANS', option: { ...card('The Brothers Are Her Biggest Fans', ['Jon and Jose travel to her games', 'Courtside for the title']), id: 'brief-qa-s2', rank: 0 } }, { n: 3, title: 'IN HER OWN WORDS', option: { ...quote, id: 'brief-qa-s3', rank: 0 } }],
       slideCount: 3, photos: [{ url: '/__qa/photo/lebron-1.svg', title: 'Azzi Fudd' }], tweets: [], subject: 'Azzi Fudd', notes: [], engine: 'ai', ms: 400, costUsd: 0.004,
     } };
@@ -405,6 +406,12 @@ try {
   await submit();
   expect(await waitFor(resultShown, 15000), 'carousel: ready');
   expect(await waitFor(`activeInstagramSlide === 0 && state.postType === 'asap-template-1'`, 8000), 'carousel: back on slide 1, the bullet card');
+  // Owner, 2026-11-29: the full bullets, never cut, all inside the card.
+  await evaluate(`render(), true`);
+  expect(await evaluate(`state.asapTemplate1Data.rows.filter(r => r.text).map(r => r.text.length).join(',') === '92,86,87,111'`), 'bullet card: the four bullets are stored whole (no 90-char cut)');
+  const fit = await evaluate(`JSON.stringify(window.FrameUpEditorBridge.asapTemplate1LastFit)`);
+  if (SHOTS) { const png = await evaluate(`document.getElementById('preview').toDataURL('image/png')`); fs.writeFileSync(path.join(SHOTS, 'bullet-card-azzi.png'), Buffer.from(String(png).split(',')[1] || '', 'base64')); }
+  expect(fit && !JSON.parse(fit).overflow && JSON.parse(fit).rows.length === 4 && JSON.parse(fit).rows.some(n => n > 1), `bullet card: every row fits inside the card, long ones wrap (${fit})`);
   expect(await evaluate(`instagramSlideStates[1].postType === 'asap-template-1' && instagramSlideStates[1].asapTemplate1Data.title === 'The Brothers Are Her Biggest Fans'`), 'carousel: slide 2 is its bullet card with its own title');
   expect(await evaluate(`instagramSlideStates[2].postType === 'quote'`), 'carousel: slide 3 is the quote');
   expect(await evaluate(`/Slides 2-3 of the carousel/.test(document.querySelector('.fu-brief-dock').textContent)`), 'carousel: the panel says slides 2-3 were filled');

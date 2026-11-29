@@ -9981,7 +9981,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 
 <script src="listicle-data.js?v=20261118-rel2"></script>
 <script src="listicle-type2-data.js?v=20261118-rel2"></script>
-<script src="asap-template-data.js"></script>
+<script src="asap-template-data.js?v=20261129-geniq9"></script>
 <script src="social-stat-templates.js?v=20261118-rel2"></script>
 <script src="logo-library-data.js?v=20261118-rel2"></script>
 <script src="logo-library.js?v=20261118-rel2"></script>
@@ -16837,14 +16837,11 @@ function fitAsapTemplate1RowText(ctx, text, maxWidth, startSize, minSize) {
     size -= 1;
   }
   ctx.font = `700 ${Math.round(size)}px "Roboto Condensed", "Roboto Condensed", sans-serif`;
-  let display = value;
-  if (ctx.measureText(display).width > maxWidth) {
-    while (display.length > 1 && ctx.measureText(`${display}…`).width > maxWidth) {
-      display = display.slice(0, -1).trim();
-    }
-    display = `${display}…`;
-  }
-  return { text: display, size };
+  if (ctx.measureText(value).width <= maxWidth) return { text: value, lines: [value], size };
+  // Too long for one line at the smallest size: the row wraps onto more lines
+  // (the words are never cut; the card grows or the type steps down to fit).
+  const lines = wrapAsapTemplate1Words(ctx, value, maxWidth);
+  return { text: lines[0] || '', lines, size };
 }
 
 function wrapAsapTemplate1Words(ctx, text, maxWidth) {
@@ -16898,6 +16895,8 @@ function fitAsapTemplate1Title(ctx, text, maxWidth, fontSize) {
   };
 }
 
+// How the last bullet card fitted: { overflow, rows: [lines per row] } (QA checks read it).
+let asapTemplate1LastFit = null;
 function drawAsapTemplate1Post(ctx, W, H, scale) {
   const L = ASAP_TEMPLATE1_LAYOUT;
   const sx = value => Math.round(value * scale);
@@ -16933,15 +16932,23 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
   const contentWidth = cardWidth - sx(L.cardPaddingX) * 2 - sx(L.accentLineWidth) - sx(L.accentLineGap);
 
   const titleFontSize = L.titleFontSize * scale;
-  const title = fitAsapTemplate1Title(ctx, data.title, contentWidth, titleFontSize);
-
   const textX = contentX + sx(L.accentLineWidth) + sx(L.accentLineGap);
   const rowTextWidth = contentWidth - sx(L.bulletSize) - sx(L.bulletGap);
-  const measuredRows = rows.map(row => fitAsapTemplate1RowText(ctx, row.text, rowTextWidth, L.rowFontStart * scale, L.rowFontMin * scale));
-  const rowHeights = measuredRows.map(row => Math.round(row.size * 1.15));
-  const rowsHeight = rowHeights.reduce((sum, height) => sum + height, 0) + Math.max(0, measuredRows.length - 1) * sx(L.rowGap);
-  const cardContentHeight = title.renderedHeight + (measuredRows.length ? sx(L.titleGapBelow) + rowsHeight : 0);
+  // Long rows wrap; when the card would pass its room, the title and rows step
+  // down together (to 60%) so every word stays inside the card.
+  const layoutAt = factor => {
+    const fitTitle = fitAsapTemplate1Title(ctx, data.title, contentWidth, titleFontSize * factor);
+    const fitRows = rows.map(row => fitAsapTemplate1RowText(ctx, row.text, rowTextWidth, L.rowFontStart * scale * factor, L.rowFontMin * scale * factor));
+    const heights = fitRows.map(row => Math.round(row.size * 1.15) * Math.max(1, row.lines.length));
+    const allRows = heights.reduce((sum, height) => sum + height, 0) + Math.max(0, fitRows.length - 1) * sx(L.rowGap);
+    return { title: fitTitle, measuredRows: fitRows, rowHeights: heights, contentHeight: fitTitle.renderedHeight + (fitRows.length ? sx(L.titleGapBelow) + allRows : 0) };
+  };
   const cardMaxHeight = H - cardBottomInset - (sx(L.safeInset) + logoHeight + sx(20));
+  let layout = layoutAt(1);
+  for (let factor = 0.95; factor >= 0.6 && sx(L.cardPaddingTop) + layout.contentHeight + sx(L.cardPaddingBottom) > cardMaxHeight; factor -= 0.05) layout = layoutAt(factor);
+  const { title, measuredRows, rowHeights } = layout;
+  const cardContentHeight = layout.contentHeight;
+  asapTemplate1LastFit = { overflow: sx(L.cardPaddingTop) + cardContentHeight + sx(L.cardPaddingBottom) > cardMaxHeight, rows: measuredRows.map(row => row.lines.length) };
   const cardHeight = clamp(sx(L.cardPaddingTop) + cardContentHeight + sx(L.cardPaddingBottom), sx(L.cardMinHeight), cardMaxHeight);
   const cardY = H - cardBottomInset - cardHeight;
 
@@ -16975,7 +16982,8 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
   let rowY = textTop + title.renderedHeight + sx(L.titleGapBelow);
   measuredRows.forEach((row, index) => {
     const rowHeight = rowHeights[index];
-    const centerY = Math.round(rowY + rowHeight / 2);
+    const lineHeight = Math.round(rowHeight / Math.max(1, row.lines.length));
+    const centerY = Math.round(rowY + lineHeight / 2);
     const bulletSize = Math.round(sx(L.bulletSize));
     const bulletX = Math.round(contentX);
     const bulletY = Math.round(centerY - bulletSize / 2);
@@ -16986,11 +16994,14 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
     ctx.font = `700 ${Math.round(row.size)}px "Roboto Condensed", "Roboto Condensed", sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    const rowMetrics = ctx.measureText(row.text);
-    const rowCapAscent = Number.isFinite(rowMetrics.actualBoundingBoxAscent) ? rowMetrics.actualBoundingBoxAscent : row.size * 0.72;
-    const rowCapDescent = Number.isFinite(rowMetrics.actualBoundingBoxDescent) ? rowMetrics.actualBoundingBoxDescent : row.size * 0.18;
-    const rowBaselineY = Math.round(centerY + (rowCapAscent - rowCapDescent) / 2);
-    ctx.fillText(row.text, contentX + bulletSize + sx(L.bulletGap), rowBaselineY);
+    row.lines.forEach((line, lineIndex) => {
+      const lineCenterY = Math.round(rowY + lineHeight * lineIndex + lineHeight / 2);
+      const rowMetrics = ctx.measureText(line);
+      const rowCapAscent = Number.isFinite(rowMetrics.actualBoundingBoxAscent) ? rowMetrics.actualBoundingBoxAscent : row.size * 0.72;
+      const rowCapDescent = Number.isFinite(rowMetrics.actualBoundingBoxDescent) ? rowMetrics.actualBoundingBoxDescent : row.size * 0.18;
+      const rowBaselineY = Math.round(lineCenterY + (rowCapAscent - rowCapDescent) / 2);
+      ctx.fillText(line, contentX + bulletSize + sx(L.bulletGap), rowBaselineY);
+    });
 
     if (index < measuredRows.length - 1) {
       const dividerY = rowY + rowHeight + Math.round(sx(L.rowGap) / 2);
@@ -22593,6 +22604,7 @@ window.FrameUpEditorBridge = {
   get activeYoutubeVariation() { return activeYoutubeVariation; },
   get activeNewsletterAsset() { return activeNewsletterAsset; },
   get activeInstagramSlide() { return activeInstagramSlide; },
+  get asapTemplate1LastFit() { return asapTemplate1LastFit; },
   get instagramSlideStates() { return instagramSlideStates; },
   get INSTAGRAM_POST_TYPES() { return INSTAGRAM_POST_TYPES; },
   get COVER_LAYER_LABELS() { return COVER_LAYER_LABELS; },
@@ -25221,6 +25233,6 @@ loadFont().then(() => render());
 <!-- Panel layout prototypes (PANEL-UX lane): loaded only with ?panel=tabs|focus|steps; nothing loads without the flag. -->
 <script>(function () { var m = /[?&]panel=(tabs|focus|steps)\b/i.exec(location.search); if (!m) return; document.documentElement.setAttribute('data-panel-ux', m[1].toLowerCase()); var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'frameup-panel-ux.css?v=20261129-pux1'; document.head.appendChild(l); var s = document.createElement('script'); s.src = 'frameup-panel-ux.js?v=20261129-pux1'; s.defer = true; document.body.appendChild(s); })();</script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261128-briefui1">
-<script src="frameup-brief.js?v=20261129-geniq8"></script>
+<script src="frameup-brief.js?v=20261129-geniq9"></script>
 </body>
 </html>

@@ -9,7 +9,8 @@
   const ROW_COUNT = 6;
   const LIMITS = Object.freeze({
     title: 140,
-    row: 90,
+    // A bullet row wraps onto more lines in the card, so a full sentence fits.
+    row: 200,
   });
   const DEFAULT_ROWS = Object.freeze([
     '5th August - 1st workout with Rams',

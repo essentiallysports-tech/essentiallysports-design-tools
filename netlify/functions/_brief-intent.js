@@ -721,8 +721,9 @@ function buildFromBrief(intent) {
     const sentences = intent.format === 'story' ? clean(ask.raw).split(/(?<=[.!?])\s+/).filter(Boolean) : [];
     const head = ask.headline || (sentences[0] || '').replace(/[.!?]+$/, '');
     const title = CORE.recase(head);
-    const rows = (ask.bullets.length ? ask.bullets : sentences.slice(1)).map(row => CORE.fitRow(row, 64)).filter(row => row.length >= 6).slice(0, 6);
-    if (title.length >= 10 && title.length <= 90 && rows.length >= 2) add({ ...base, postType: 'asap-template-1', title, fields: { title, rows }, why: 'The headline with its facts, as bullets.', photoQuery: intent.subject || '', briefOnly: true });
+    // The person's own words, as written: the card wraps long rows.
+    const rows = (ask.bullets.length ? ask.bullets : sentences.slice(1)).map(clean).filter(row => row.length >= 3 && row.length <= 200).slice(0, 6);
+    if (title.length >= 10 && title.length <= 140 && rows.length >= 2) add({ ...base, postType: 'asap-template-1', title, fields: { title, rows }, why: 'The headline with its facts, as bullets.', photoQuery: intent.subject || '', briefOnly: true });
     const pills = CORE.chunkWords(title, 20, 4);
     if (pills.length) add({ ...base, postType: 'cover', title, fields: { pills }, why: 'Your headline over a photo.', photoQuery: intent.subject || '' });
   }
@@ -773,15 +774,72 @@ function buildBest(intent, web) {
 // in place). -> true when the headline was put back.
 // The bullet card carries every bullet (up to its 6 rows): when the writer
 // left any out, the rows are the brief's own bullets, fitted. -> true if changed.
+// (Owner, 2026-11-29: "it is changing the copy, it shouldn't do that".) The
+// person's bullets go on the card word for word, in order: any row the writer
+// reworded, shortened or dropped is put back as written. -> true if changed.
 function keepBullets(template, fields, intent) {
   const bullets = intent?.format === 'bullets' ? (intent.bullets || intent.ask?.bullets || []) : [];
   if (template !== 'asap-template-1' || !fields || bullets.length < 2) return false;
-  const want = Math.min(6, bullets.length);
-  const rows = Array.isArray(fields.rows) ? fields.rows : [];
-  if (rows.length >= want) return false;
-  fields.rows = bullets.slice(0, 6).map(row => CORE.fitRow(row, 64)).filter(row => row.length >= 6);
+  const want = bullets.slice(0, 6).map(clean);
+  const rows = Array.isArray(fields.rows) ? fields.rows.map(row => clean(typeof row === 'string' ? row : row?.text)) : [];
+  if (rows.length === want.length && rows.every((row, i) => squash(row) === squash(want[i]))) return false;
+  fields.rows = want;
   return true;
 }
+
+// Quotes are the speaker's words as given: a quote template carries one of
+// the brief's quotes in full. -> 'ok' | 'fixed' | 'unfit' (no layout of this
+// template holds the whole quote: the option is left out).
+function keepQuotes(template, fields, intent) {
+  const quotes = (intent?.ask?.quotes || []).map(q => ({ ...q, text: clean(q.text).replace(/^["“]|["”]$/g, '') })).filter(q => q.text.length >= 2);
+  if (!quotes.length || !fields) return 'ok';
+  const isQuote = text => quotes.some(q => squash(q.text) === squash(text));
+  // The brief quote this text was cut from (a trimmed quote). Text that is
+  // in no quote is left to the quote check (it is invented: repaired or dropped).
+  const best = text => (squash(text).trim() ? quotes.find(q => squash(q.text).includes(squash(text))) : null);
+  if (template === 'quote') {
+    const said = (fields.lines || []).join(' ');
+    if (isQuote(said)) return 'ok';
+    const q = best(said);
+    if (!q) return 'ok';
+    const lines = CORE.chunkWords(q.text.replace(/[.,;:!]+$/, ''), 18, 3);
+    if (!lines.length || squash(lines.join(' ')) !== squash(q.text)) return 'unfit';
+    fields.lines = lines;
+    return 'fixed';
+  }
+  if (template === 'long-quote') {
+    if (isQuote(fields.text)) return 'ok';
+    const q = best(fields.text);
+    if (!q) return 'ok';
+    if (q.text.length < 20 || q.text.length > 220) return 'unfit';
+    fields.text = q.text;
+    return 'fixed';
+  }
+  if (template === 'double-entity-quote') {
+    let state = 'ok';
+    for (const side of ['a', 'b']) {
+      const s = fields[side];
+      if (!s || isQuote(s.quote)) continue;
+      const q = best(s.quote);
+      if (!q) continue;
+      if (q.text.length > 48) return 'unfit';
+      s.quote = q.text;
+      state = 'fixed';
+    }
+    return state;
+  }
+  return 'ok';
+}
+
+// Everything the person wrote, kept as written on one design (headline,
+// bullets, quotes). -> false when the design can't hold their words (leave it out).
+function keepUserText(template, fields, intent) {
+  if (!fields) return true;
+  if (keepHeadline(template, fields, intent) === 'unfit') return false;
+  return keepQuotes(template, fields, intent) !== 'unfit';
+}
+// -> true (put back) | false (already right / no headline) | 'unfit' (this
+// template can't hold the headline whole: never a shortened version).
 function keepHeadline(template, fields, intent) {
   keepBullets(template, fields, intent);
   const head = CORE.recase(intent?.headline || intent?.ask?.headline || '');
@@ -791,12 +849,13 @@ function keepHeadline(template, fields, intent) {
     const pills = Array.isArray(fields.pills) ? fields.pills : [];
     if (same(pills.join(' '))) return false;
     const fit = CORE.chunkWords(head, 20, 4);
-    if (!fit.length) return false;
+    if (!fit.length) return 'unfit';
     fields.pills = fit;
     return true;
   }
   if (template === 'asap-template-1') {
-    if (same(fields.title) || head.length < 10 || head.length > 90) return false;
+    if (same(fields.title)) return false;
+    if (head.length < 10 || head.length > 140) return 'unfit';
     fields.title = head;
     return true;
   }
@@ -950,7 +1009,8 @@ function promptBlock(intent, web = null) {
   if (intent.format === 'comparison' && web?.players?.length === 2) lines.push('- Head-to-Head: the same 4 stat labels for both players, values exactly as the web research gives them.');
   if (intent.format === 'quote') lines.push('- Only words the person actually said (in the brief or the research), copied exactly.');
   if (intent.headline) lines.push(`- The brief gives its own headline: "${intent.headline}". Use it word for word as the headline (Cover pills split over lines, the asap-template-1 title); change only casing and line breaks, never the words.`);
-  if (intent.format === 'bullets') lines.push(`- asap-template-1 is the headline + bullet points card: exactly ${Math.min(6, (intent.bullets || []).length)} rows, one per bullet, in the brief's order, each tightened to 64 chars, keeping the names and numbers. Never drop a bullet.`);
+  if (intent.format === 'bullets') lines.push(`- asap-template-1 is the headline + bullet points card: exactly ${Math.min(6, (intent.bullets || []).length)} rows, one per bullet, in the brief's order, each copied WORD FOR WORD (the card wraps long rows). Never reword, shorten or drop a bullet.`);
+  if (intent.ask?.quotes?.length) lines.push('- Quotes are copied word for word and in full; never trim or paraphrase what someone said.');
   if (fam.primary.length > 1) lines.push(`- Options use different templates (${fam.primary.join(', ')}), not three wordings of one template.`);
   lines.push('- Every field is finished copy: never a placeholder, "TBD", sample name or an instruction to the editor (no "swap in", "add the list", "once you have").');
   return lines.join('\n');
@@ -971,7 +1031,7 @@ function hostOf(url) {
 
 module.exports = {
   VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE, PUNT_RE, isPunt, cleanWhy,
-  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
+  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, keepQuotes, keepUserText, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
   buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
   checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,

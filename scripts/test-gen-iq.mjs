@@ -388,6 +388,7 @@ const AZZI = [
   '• Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.',
 ].join('\n');
 const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
+const CORE_ASK_BULLETS = () => require(path.join(root, 'frameup-brief-core.js')).readAsk(AZZI).bullets;
 {
   const CORE = require(path.join(root, 'frameup-brief-core.js'));
   const ask = CORE.readAsk(AZZI);
@@ -398,7 +399,7 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   eq(CORE.askTemplates(ask), ['asap-template-1', 'cover'], 'azzi: the bullet card, then a Cover');
   ok(!ask.subjects.some(n => /\.|AZZI WENT/.test(n)), 'azzi: names never cross a sentence or an ALL-CAPS line');
   eq(CORE.shortlist(AZZI)[0].value, 'asap-template-1', 'azzi: the shortlist leads with the bullet card');
-  ok(CORE.fitRow(ask.bullets[3]).length <= 64 && CORE.fitRow(ask.bullets[2]) === 'She was fostering two boys, Jon and Jose', 'azzi: bullets fit a row (clauses dropped, no ellipsis)');
+  eq(CORE.rulesFill('instagram', 'asap-template-1', AZZI).rows, ask.bullets, 'azzi: the rules fill puts the bullets on the card word for word');
   const intent = I.readIntent(AZZI, { now: NOW });
   eq(intent.subject, 'Azzi Fudd', 'azzi: "Azzi" + "adopted by Tim Fudd" -> Azzi Fudd');
   eq(intent.esQuery, 'Azzi Fudd', 'azzi: ES research looks for her');
@@ -426,7 +427,7 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   eq(body.options[0].template, 'asap-template-1', 'azzi e2e: the bullet card leads');
   ok(new Set(body.options.map(o => o.template)).size >= 2, 'azzi e2e: options use different templates');
   eq(body.options[0].fields.title, AZZI_HEAD, 'azzi e2e: the card keeps the headline');
-  ok(body.options[0].fields.rows.length === 4 && body.options[0].fields.rows.every(r => r.length <= 64), 'azzi e2e: four fitted rows');
+  eq(body.options[0].fields.rows, CORE_ASK_BULLETS(), 'azzi e2e: the four bullets word for word (owner: "it shouldn\'t change the copy")');
   ok(body.options.filter(o => o.template === 'cover').every(o => o.fields.pills.join(' ') === AZZI_HEAD), 'azzi e2e: every Cover says the headline word for word');
   eq(photoCalls[0]?.args.person, 'Azzi Fudd', 'azzi e2e: the ES Image Pool is searched for Azzi Fudd');
   ok(body.photos[0]?.verified && body.photos[0]?.person === 'Azzi Fudd', 'azzi e2e: a verified pool photo of her');
@@ -567,7 +568,7 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   reset();
   aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Grandmother Georgia Hecker fostered children', 'Tim and Katie adopted Jon and Jose'] } }] });
   const bullets = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
-  eq(bullets.body.options[0].fields.rows.length, 4, 'bullets: all four bullets are on the card (the writer gave three)');
+  eq(bullets.body.options[0].fields.rows, CORE_ASK_BULLETS(), 'bullets: the writer\'s three reworded rows give way to the four bullets as written');
 }
 
 {
@@ -621,6 +622,29 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   eq(sent[0]?.model, 'anthropic/claude-opus-5.5', 'writer route: Opus 5.5 first');
   ok(Array.isArray(sent[0].system) && sent[0].system.length >= 2 && /BRIEF SYSTEM/.test(JSON.stringify(sent[0].system.slice(-1))), 'writer route: the context pack, then the brief prompt');
   ok(out.context?.sections?.length > 0, 'writer route: aiCall reports the context slices used');
+}
+
+{
+  // Owner, 2026-11-29 (live Azzi): "it is changing the copy, it shouldn't do
+  // that". The person's words are used as written, everywhere.
+  const intent = I.readIntent(AZZI, { now: NOW });
+  const live = { title: 'Azzi went from only child to two brothers', rows: ['ADOPTED AS A TODDLER BY TIM FUDD, MARRIED TO KATIE SMRCKA-DUFFY', "TIM'S MOTHER, GEORGIA HECKER, FOSTERED KIDS OUTSIDE ATLANTA", 'SHE FOSTERED JON AND JOSE BEFORE PASSING IN 2011', 'TIM AND KATIE TOOK IN THE BOYS, THEN 7 AND 5'] };
+  ok(I.keepUserText('asap-template-1', live, intent), 'verbatim: the card can hold the full text');
+  eq(live.rows, intent.bullets, 'verbatim: the reworded rows (live screenshot) are put back word for word');
+  eq(live.title, AZZI_HEAD, 'verbatim: the headline too (casing only)');
+  const said = 'I still love this game, and I am not ready to walk away from it yet';
+  const q = I.readIntent(`Travis Kelce on retirement: "${said}"`, { now: NOW });
+  const trimmed = { text: 'I still love this game' };
+  ok(I.keepQuotes('long-quote', trimmed, q) === 'fixed' && trimmed.text === said, 'verbatim: a trimmed quote is put back in full');
+  eq(I.keepQuotes('quote', { lines: ['Still Love', 'This Game'] }, q), 'unfit', 'verbatim: a quote too long for the short Quote card leaves that card out (never trimmed)');
+  const long = I.readIntent('SLIDE 1 - THIS HEADLINE IS FAR TOO LONG TO FIT INTO FOUR SHORT COVER PILLS WITHOUT CUTTING WORDS\n• one fact here\n• another fact', { now: NOW });
+  eq(I.keepHeadline('cover', { pills: ['Too Long', 'Cut Down'] }, long), 'unfit', 'verbatim: a headline a Cover cannot hold whole leaves the Cover out');
+  reset();
+  aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: live }, { template: 'cover', why: 'Headline', fields: { pills: ['From Only Child', 'To Two Brothers'] } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  const card = body.options.find(o => o.template === 'asap-template-1');
+  eq(card.fields.rows, intent.bullets, 'verbatim e2e: the card shows the four bullets as written');
+  ok(body.options.filter(o => o.template === 'cover').every(o => o.fields.pills.join(' ') === AZZI_HEAD), 'verbatim e2e: the Cover shows the headline as written');
 }
 
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────

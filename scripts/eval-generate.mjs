@@ -511,6 +511,24 @@ async function runMocked() {
         const why = [...headlineWhy('ai', ai.body?.options), ...headlineWhy('rules', rules.body?.options), ...headlineWhy('gen', (oracle.body?.designs || []).map(d => ({ template: d.postType, fields: d.fields })))];
         checks['iq2.headline'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
       }
+      // The person's words as written: every bullet card row is their bullet,
+      // every quote card a full quote from the brief (owner, 2026-11-29).
+      {
+        const CORE2 = CORE;
+        const ask = CORE2.readAsk(kase.brief);
+        const norm = t => normName(t);
+        const why = [];
+        const runs = [['ai', ai.body?.options], ['rules', rules.body?.options]];
+        runs.forEach(([name, options]) => (options || []).forEach(o => {
+          if (o.template === 'asap-template-1' && ask.bullets?.length >= 2) {
+            const rows = (o.fields?.rows || []).map(norm);
+            const want = ask.bullets.slice(0, 6).map(norm);
+            if (rows.join('|') !== want.join('|')) why.push(`${name} card rows differ from the bullets`);
+            if (rows.length > 6 || rows.some(r => r.length > 200)) why.push(`${name} card would overflow`);
+          }
+        }));
+        if (why.length || ask.bullets?.length) checks['iq2.verbatim'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
       if (ex.diverse) {
         const kinds = new Set((ai.body?.options || []).map(o => o.template));
         checks['iq2.diverse'] = kinds.size >= 2 ? { ok: true } : { ok: false, why: `options all ${[...kinds].join(',') || 'missing'}` };
@@ -537,6 +555,21 @@ async function runMocked() {
         checks['iq2.lazy'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
       }
     }
+    // Quotes as written (every case with a quote in the brief).
+    {
+      const quotes = CORE.readAsk(kase.brief).quotes.map(q => normName(q.text)).filter(Boolean);
+      if (quotes.length) {
+        const why = [];
+        const check = (name, options) => (options || []).forEach(o => {
+          const text = o.template === 'quote' ? (o.fields?.lines || []).join(' ') : o.template === 'long-quote' ? o.fields?.text : null;
+          if (text != null && !quotes.includes(normName(text))) why.push(`${name} ${o.template} "${String(text).slice(0, 40)}" is not a full quote from the brief`);
+          if (o.template === 'double-entity-quote') ['a', 'b'].forEach(side => { const t = o.fields?.[side]?.quote; if (t && !quotes.includes(normName(t))) why.push(`${name} two-person quote side ${side} trimmed`); });
+        });
+        check('rules', rules.body?.options);
+        check('ai', ai.body?.options);
+        checks['iq2.quotes'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
+    }
     const pass = Object.values(checks).every(c => c.ok);
     results.push({ id: kase.id, family: kase.family, sport: kase.sport, tags: kase.tags, pass, checks, ...(ARGS.verbose ? { detail } : {}) });
     if (ARGS.verbose) console.log(JSON.stringify({ id: kase.id, pass, checks, detail }, null, 1));
@@ -549,7 +582,7 @@ async function runMocked() {
 //   _test.briefIntent(brief, found = {}) -> { template, templates?, count: number|null, needsResearch: boolean, subject? }
 // (template / templates: TEMPLATES keys, best first), the eval adds a gen.intent
 // check per case: family, row count and needs-research against the suite.
-const CHECK_ORDER = ['gen.route', 'gen.intent', 'gen.research', 'gen.deliver', 'gen.placeholder', 'gen.numbers', 'gen.lazy', 'gen.fallback', 'brief.route', 'brief.rules', 'brief.deliver', 'brief.placeholder', 'brief.numbers', 'iq2.subject', 'iq2.photo', 'iq2.headline', 'iq2.diverse', 'iq2.slides', 'iq2.lazy'];
+const CHECK_ORDER = ['gen.route', 'gen.intent', 'gen.research', 'gen.deliver', 'gen.placeholder', 'gen.numbers', 'gen.lazy', 'gen.fallback', 'brief.route', 'brief.rules', 'brief.deliver', 'brief.placeholder', 'brief.numbers', 'iq2.subject', 'iq2.photo', 'iq2.headline', 'iq2.diverse', 'iq2.slides', 'iq2.lazy', 'iq2.verbatim', 'iq2.quotes'];
 const CHECK_TEXT = {
   'gen.route': 'Generate: the code read of the brief points at the right template family',
   'gen.intent': 'Generate: _test.briefIntent gets the family, row count and needs-research right',
@@ -570,6 +603,8 @@ const CHECK_TEXT = {
   'iq2.diverse': 'The three options use more than one template when more than one fits',
   'iq2.slides': 'SLIDE 2..N sections each get a design by their own shape (carousel, max 5 slides)',
   'iq2.lazy': 'An AI reply of three rewritten Covers is fixed: bullet card leads, headline restored, options diverse',
+  'iq2.verbatim': 'Bullet card rows are the brief\'s bullets word for word (max 6, each within the card\'s 200 chars)',
+  'iq2.quotes': 'Quote cards carry a full quote from the brief, never a trimmed one',
 };
 const pct = (n, d) => (d ? `${Math.round((n / d) * 100)}%` : '-');
 const pad = (text, n) => String(text).slice(0, n).padEnd(n);

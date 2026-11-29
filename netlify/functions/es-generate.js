@@ -1765,6 +1765,9 @@ async function onBrand({ images, note = '', token, email, steer }) {
   const made = await generate({
     brief, formats: [], count: Math.min(MAX_DESIGNS, Math.max(2, directions.length)), token, email, steer,
     directions: directions.length ? directions : true, offsetMs: visionMs, quietRefit: true,
+    // The brief here is written by the code from the screenshots, not typed by
+    // the person: no word-for-word rule on it.
+    userText: false,
   });
   return {
     status: 200,
@@ -1791,7 +1794,7 @@ function designsPerDirection(n, want) {
 
 // offsetMs: time already spent before this call (the on-brand vision read),
 // so the late-run guards still keep the whole request inside the limit.
-async function generate({ brief, formats, count, avoid, token, email, steer = '', directions: chosenDirections = true, offsetMs = 0, quietRefit = false, trend = null }) {
+async function generate({ brief, formats, count, avoid, token, email, steer = '', directions: chosenDirections = true, offsetMs = 0, quietRefit = false, trend = null, userText = true }) {
   const started = clock.now() - Math.max(0, Number(offsetMs) || 0);
   const elapsed = () => clock.now() - started;
   const runId = newRunId();
@@ -1897,11 +1900,22 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     const checked = checkFields(spec.postType, spec.postType === 'cover' ? { pills: lines } : { lines });
     return checked.error ? null : { ...spec, lines: checked.lines, fields: checked.fields };
   };
+  let headlineUsed = false;
   const keepValid = (list, offset = 0, { repairRound = false } = {}) => {
     const problems = [];
     list.forEach((raw, index) => {
       // The brief's own headline stays word for word (fit and casing only).
-      if (raw && raw.fields && typeof raw.fields === 'object' && intent?.headline) INTENT.keepHeadline(raw.postType, raw.fields, intent);
+      // The person's words as written (headline, quotes); a design that can't
+      // hold them whole is skipped quietly (no repair round, no shortening).
+      // The headline (a carousel's: slide 1's title) goes on the first Cover
+      // only: two Covers with the same words would fail the repeat check and
+      // cost a repair round. Not for a brief the code wrote (Bring it on-brand).
+      if (userText && raw && raw.fields && typeof raw.fields === 'object' && intent) {
+        const headlineHere = raw.postType === 'cover' && !headlineUsed;
+        if (headlineHere && intent.headline) headlineUsed = true;
+        const fits = headlineHere ? INTENT.keepUserText(raw.postType, raw.fields, intent) : INTENT.keepQuotes(raw.postType, raw.fields, intent) !== 'unfit';
+        if (!fits) return;
+      }
       const checked = checkSpec(raw, index + offset, allowedTypes, researchUrls);
       if (checked.error) return problems.push({ error: checked.error, raw });
       let spec = checked.spec;
