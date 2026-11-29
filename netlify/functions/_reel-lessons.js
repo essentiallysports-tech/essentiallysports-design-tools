@@ -8,7 +8,9 @@
 //   summarize                      code ($0): the last 30 days -> counts and
 //       before -> after pairs per style (what keeps changing, what survives).
 //   runLessonsJob                  daily (rides the ai-budget-watch cron) or an
-//       admin's button: summary -> one Haiku call -> frameup_reel_lessons.
+//       admin's button: summary -> one Opus 5.5 call (LESSONS_TIER, with the
+//       Reels Studio context so lessons name real modules / media kinds; one
+//       repair turn on bad JSON) -> frameup_reel_lessons.
 //       Skipped ($0) when the summary has not changed since the last run or
 //       there is too little feedback. Cost logged as reels-lessons.
 //   loadLessons / topLessons       the top lessons for a style (+ 'all'),
@@ -17,6 +19,11 @@
 const crypto = require('node:crypto');
 const { authConfig } = require('./_supabase-auth.js');
 const gateway = () => require('./_ai-gateway.js');
+const CTX = require('./_reel-ai-context.js');
+// ─── Model: the one place this file picks it (AI-CORE's tier table later) ─
+// A daily job on a small summary: the best model costs cents a day.
+const LESSONS_TIER = 'top'; // anthropic/claude-opus-5.5
+const LESSONS_CALL = { effort: 'medium', maxTokens: 6000, timeoutMs: 60000 };
 
 const FEEDBACK = 'frameup_reel_feedback';
 const LESSONS = 'frameup_reel_lessons';
@@ -128,12 +135,18 @@ const hashOf = summary => crypto.createHash('sha256').update(JSON.stringify(summ
 
 // ─── Distil (one Haiku call) ─────────────────────────────────────────────
 const LESSONS_SYSTEM = [
-  'You turn editing data from the ES reels team into short house lessons for the AI that plans reels (the director) and the AI that checks them (the critic).',
-  'The data: per style, what editors changed in AI-planned reels in the last 30 days (module swaps, media swaps, text edits with samples, deleted beats) and how many reels were exported and posted.',
-  'A change editors keep making means the AI should do it from the start; what survives into posted reels is working.',
-  'Return JSON only: {"lessons":[{"style":"breakdown|casefile|outlier|hotseat|all","lesson":"one imperative sentence, <= 160 characters","evidence":12}]}',
-  'At most 6 lessons per style. evidence = how many events back it (from the data). Only lessons the data supports; no generic advice. Never name a person or quote a script.',
-].join('\n');
+  'You turn editing data from the ES reels team into short house lessons for the AI that plans reels (the director) and the AI that checks them (the critic). Both read your lessons in every prompt, so each lesson must be something they can do differently when they plan media kinds, modules, stamps, tags, headlines, chapters or the close.',
+  CTX.PRODUCT,
+  `STYLES:\n${CTX.styleLines()}`,
+  `MODULES:\n${CTX.moduleLines()}`,
+  'MEDIA KINDS: clip, presser, photo, cards, cutout, none.',
+  [
+    'THE DATA: per style, what editors changed in AI-planned reels in the last 30 days (module swaps "before -> after", media swaps with the reason, text edits with samples, deleted beats, regenerations, Find clips clicks) and how many reels were exported and posted.',
+    'HOW TO READ IT: a change editors keep making means the AI should do it from the start ("bars -> compare x9" => plan a compare for before/after claims). What survives into exported and posted reels is working; keep it. A swap with a reason (wrong player, static, off-topic) is a sourcing lesson for the media subject or kind. Ignore one-offs (fewer than 3 events).',
+    'WRITE: one imperative sentence per lesson (<= 160 characters), concrete and checkable, naming the module, media kind or element ("Use compare, not statTiles, when the words give a before and after."). No generic advice ("make it engaging"), never name a person, never quote a script, never invent numbers.',
+    'Return ONE JSON object only: {"lessons":[{"style":"breakdown|casefile|outlier|hotseat|all","lesson":"...","evidence":12}]}. At most 6 lessons per style; evidence = how many events back it (from the data). No lessons the data does not support: an empty list is fine.',
+  ].join('\n'),
+].join('\n\n');
 function cleanLessons(parsed, summary) {
   const max = Object.values(summary).reduce((n, g) => n + Object.values(g.events).reduce((a, b) => a + b, 0), 0);
   const per = {};
@@ -186,15 +199,22 @@ async function runLessonsJob({ service = false, token = '', track = null, force 
     if (gate) return { ok: true, skipped: gate.reason || 'budget', rows: rows.length, cost: 0 };
   }
   if (!ai.gatewayConfigured()) return { ok: true, skipped: 'ai-off', rows: rows.length, cost: 0 };
-  const reply = await ai.aiText({
-    tier: 'main', system: LESSONS_SYSTEM, cacheSystem: false, json: true, effort: 'low', maxTokens: 1200, timeoutMs: 25000,
-    messages: [{ role: 'user', content: `LAST ${LIMITS.days} DAYS (${rows.length} events):\n${JSON.stringify(summary)}` }],
-    track: track ? { ...track, feature: FEATURE } : undefined,
+  // Strict: a lessons array of {style, lesson, evidence}; one repair turn when it is not one.
+  const check = parsed => {
+    const items = parsed && parsed.lessons;
+    if (!Array.isArray(items)) return { value: null, problems: ['"lessons" must be an array.'] };
+    // A stray short or long item is cleaned in code (cleanLessons), not repaired.
+    return { value: parsed, problems: items.length && !items.some(l => l && typeof l.lesson === 'string') ? ['Each lesson needs a "lesson" sentence.'] : [] };
+  };
+  const reply = await CTX.askJson({
+    api: ai, tier: LESSONS_TIER, system: LESSONS_SYSTEM, cacheSystem: false,
+    user: `LAST ${LIMITS.days} DAYS (${rows.length} events):\n${JSON.stringify(summary)}`,
+    effort: LESSONS_CALL.effort, maxTokens: LESSONS_CALL.maxTokens, timeoutMs: LESSONS_CALL.timeoutMs,
+    track: track ? { ...track, feature: FEATURE } : null, check,
   });
   const cost = Number(reply.cost) || 0;
   if (service) await logCronUsage(cost, reply.model || '', fetchImpl);
-  let parsed = null;
-  try { parsed = require('./_reel-director.js')._test.extractJson(reply.text); } catch { parsed = null; }
+  const parsed = reply.value;
   const lessons = cleanLessons(parsed, summary);
   if (!lessons.length) return { ok: true, skipped: 'no-lessons', rows: rows.length, cost };
   // Replace the set: the new lessons go in, then the older rows go.
@@ -233,4 +253,4 @@ function topLessons(items, style, n = 6) {
   return (items || []).slice().sort((a, b) => (a.style === style ? 0 : 1) - (b.style === style ? 0 : 1) || b.evidence - a.evidence).slice(0, n);
 }
 
-module.exports = { FEEDBACK, LESSONS, FEATURE, EVENTS, LATE_EVENTS, STYLES, LIMITS, CRON_EMAIL, LESSONS_SYSTEM, cleanFeedback, saveFeedback, summarize, hashOf, cleanLessons, runLessonsJob, loadLessons, topLessons, CACHE };
+module.exports = { LESSONS_TIER, LESSONS_CALL, FEEDBACK, LESSONS, FEATURE, EVENTS, LATE_EVENTS, STYLES, LIMITS, CRON_EMAIL, LESSONS_SYSTEM, cleanFeedback, saveFeedback, summarize, hashOf, cleanLessons, runLessonsJob, loadLessons, topLessons, CACHE };

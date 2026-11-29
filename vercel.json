@@ -177,7 +177,7 @@
       "maxDuration": 120
     },
     "api/reel-maker.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/clips-prefetch.js": {
       "maxDuration": 60

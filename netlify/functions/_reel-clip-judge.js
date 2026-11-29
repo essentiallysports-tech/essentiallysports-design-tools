@@ -13,14 +13,30 @@
 //                subjects: [{ key, label }], budgetUsd, track, model? })
 //     -> { ok, judgements: { [url]: judgement }, cost, model, cached, skipped }
 //
-// Model: REELS_CLIP_JUDGE_MODEL or google/gemini-3.8-flash (newest Gateway
-// Flash, good on sports frames, ~$0.004 per 3 clips); Claude Haiku 5.5 when
-// Gemini fails. One call per request (<= 3 clips). Cached per clip URL for
+// Model: see "Models" below (REEL_JUDGE_MODEL; REELS_CLIP_JUDGE_MODEL
+// overrides). One call per request (<= 4 clips). Cached per clip URL for
 // 6 h on the warm server (the page caches 7 days). Every call is logged
 // (feature reels-clip-judge). The caller checks aiSpendGate first; the
-// per-reel cap ($0.10) is enforced here from budgetUsd before any call.
-const { logUsage, featureDisabled, gatewayConfigured } = require('./_ai-gateway.js');
+// per-reel cap (reel-clips.js JUDGE.maxUsdPerReel, $0.03) is enforced here
+// from budgetUsd before any call, at the model's real price.
+const { logUsage, featureDisabled, gatewayConfigured, PRICES: GATEWAY_PRICES } = require('./_ai-gateway.js');
 const C = require('../../reel-clips.js');
+
+// ─── Models: the one place this file picks them ──────────────────────────
+// Owner (2026-11-29): the best vision model. The strongest the Gateway has
+// here is Claude Opus 5.5 (REEL_JUDGE_BEST). It is NOT the default yet: the
+// per-reel judge cap (reel-clips.js JUDGE.maxUsdPerReel, $0.03) covers one
+// Opus call of 4 clips, so Opus by default would judge 4 clips a reel instead
+// of 24 and confirm FEWER clips. Raising that cap to ~$0.40 is an AI-cap
+// change and needs the owner's yes; then set REEL_JUDGE_MODEL to
+// REEL_JUDGE_BEST (or REELS_CLIP_JUDGE_MODEL=anthropic/claude-opus-5.5).
+// Until then: Gemini 3.8 Flash (strong on sports frames, ~$0.004 a call),
+// Claude Haiku 5.5 when it fails. Prices for Claude come from the Gateway's
+// table so a logged cost is never under-counted.
+const REEL_JUDGE_BEST = 'anthropic/claude-opus-5.5';
+const REEL_JUDGE_MODEL = C.JUDGE.model;
+const REEL_JUDGE_FALLBACK = C.JUDGE.fallback;
+const JUDGE_TIMEOUT_MS = 40000;
 
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1';
 const FEATURE = 'reels-clip-judge';
@@ -30,21 +46,32 @@ const DATA_URL = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_FRAME_CHARS = 90000;
 
 const clean = (v, n = 200) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
-const modelFor = () => clean(process.env.REELS_CLIP_JUDGE_MODEL, 80) || C.JUDGE.model;
+const modelFor = () => clean(process.env.REELS_CLIP_JUDGE_MODEL, 80) || REEL_JUDGE_MODEL;
+// Claude 5.5 models think (adaptive) and reject a non-default temperature.
+const isClaude = model => /^anthropic\//.test(String(model || ''));
 
 const SYSTEM = [
-  'You judge short sports video clips for an EssentiallySports vertical reel.',
-  'For each clip you get its post text and a few frames in time order.',
-  'Report only what the frames and the post text show. Name a player only when a jersey name or number, a caption or the post text identifies them; otherwise leave players empty. Never guess.',
-  'Answer with JSON only: {"clips":[{"i":0,"kind":"game-action|highlight-replay|celebration|practice|press-conference|interview|crowd-stadium|graphic-or-text|studio-talk|other","teams":["..."],"players":["..."],"quality":0-10,"action":[0-10 per frame],"relevance":{"<subject key>":0-10},"moment":{"<subject key>":0-10},"segment":{"start":seconds,"end":seconds},"textOverlay":true|false,"note":"<= 10 words"}]}',
-  'quality: sharp, well framed, no big watermark, letterbox or burned-in text = high.',
-  'action: how much sport is happening in that frame (a play, a catch, a run, a celebration = high; a scoreboard, a talking head, a logo slate = low).',
-  'relevance: for every subject key given, how well this clip shows that subject (the named player or team on screen = 8-10; the right team but another player = 5-6; unrelated = 0-2). Be strict: a clip is used on a scene only at 7 or more.',
-  'moment: for every subject that names a moment, how well the clip shows THAT moment (the season, the play, the injury, the game named); 0 when it shows something else, 5 when unclear. Omit subjects without a moment.',
-  'segment: the best part of the clip for the subject, in seconds, using the frame times given (e.g. the frames around the play or the answer). Omit when unsure.',
+  'You are the clip judge for EssentiallySports (ES) Reels Studio. ES editors make 9:16 sports "breakdown" reels; each scene needs real footage of exactly what its words are about (a named player, team, game or play). You look at a few frames of each candidate clip (in time order, with their times) and its post text, and you say what it really shows. A clip you pass goes on air under that scene; a wrong player or a studio show on air is the worst outcome, a missed good clip is a smaller one.',
+  'IDENTIFY ONLY FROM EVIDENCE: a jersey name or number you can read, a team uniform and colours plus a team logo or broadcast score bug, an on-screen caption, or the post text. Name a player only when one of those identifies them; otherwise leave players empty. Never guess from body type, position or "who it probably is". Uniform colours alone can name a team only when they are unmistakable and match the post text.',
+  'Answer with ONE JSON object only (no prose): {"clips":[{"i":0,"kind":"game-action|highlight-replay|celebration|practice|press-conference|interview|crowd-stadium|graphic-or-text|studio-talk|other","teams":["..."],"players":["..."],"quality":0-10,"action":[0-10 per frame],"relevance":{"<subject key>":0-10},"moment":{"<subject key>":0-10},"segment":{"start":seconds,"end":seconds},"textOverlay":true|false,"note":"<= 10 words: what it shows"}]}',
+  'kind: game-action = live play from a broadcast or the stands; highlight-replay = a replay or a cut-down of plays; press-conference / interview = a person talking to media at a podium or on the field; studio-talk = analysts at a desk; graphic-or-text = a stat card, a slate, a tweet screenshot.',
+  'quality 0-10: sharp, well framed, no big watermark, no letterbox bars, little burned-in text = high; blurry, tiny, filmed off a screen, mostly text = low.',
+  'action 0-10 per frame: how much sport is happening (a snap, a catch, a run, a hit, a swing, a celebration = high; a scoreboard, a talking head, a logo slate, the crowd = low).',
+  'relevance 0-10 for EVERY subject key given: the named player clearly on screen, or the named team playing = 8-10; the right team but another player, or the player not clearly identifiable = 5-6; another team or an unrelated clip = 0-2. A press conference of that person counts fully only when the subject is about what they said. Be strict: a clip is used only at 7 or more.',
+  'moment 0-10 for every subject that names a moment (a season, a game, an opponent, a play, an injury): how well the clip shows THAT moment. 0 when it clearly shows something else, 5 when you cannot tell. Omit subjects without a moment.',
+  'segment: the best 2-8 s of the clip for the subject, in seconds, from the frame times given (around the play, the catch, the answer). Omit when unsure.',
 ].join('\n');
 
-function priceOf(model) { return C.PRICES[model] || C.PRICES[C.JUDGE.model]; }
+function priceOf(model) { return C.PRICES[model] || (GATEWAY_PRICES && GATEWAY_PRICES[model]) || C.PRICES[C.JUDGE.model]; }
+// The cap check for one call, at this model's real price (+ thinking for Claude).
+function estimateFor(model, clips, frames) {
+  const base = C.judgeCost({ clips, frames, model: C.PRICES[model] ? model : C.JUDGE.model });
+  if (C.PRICES[model] || !priceOf(model)) return base;
+  const p = priceOf(model);
+  const input = C.JUDGE.promptTokens + clips * (frames * C.JUDGE.tokensPerFrame + 80);
+  const output = clips * C.JUDGE.outTokensPerClip + (isClaude(model) ? 600 : 0);
+  return (input * p.input + output * p.output) / 1e6;
+}
 function costOf(model, usage) { const p = priceOf(model); return ((usage.input || 0) * p.input + (usage.output || 0) * p.output) / 1e6; }
 
 function userContent(clips, subjects) {
@@ -57,12 +84,16 @@ function userContent(clips, subjects) {
 }
 
 // One Gateway call (OpenAI-compatible: works for Gemini and Claude).
-async function callModel({ model, clips, subjects, timeoutMs = 25000, fetchImpl = fetch }) {
+async function callModel({ model, clips, subjects, timeoutMs = JUDGE_TIMEOUT_MS, fetchImpl = fetch }) {
   const response = await fetchImpl(`${GATEWAY}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', Authorization: `Bearer ${process.env.AI_GATEWAY_API_KEY}` },
     body: JSON.stringify({
-      model, max_tokens: 300 + clips.length * 300, temperature: 0.1,
+      // Claude: room for its (adaptive) thinking and no temperature (Claude
+      // 5.5 models reject a non-default one: the Haiku fallback could never
+      // have answered with temperature 0.1).
+      model, max_tokens: isClaude(model) ? 3000 + clips.length * 400 : 300 + clips.length * 300,
+      ...(isClaude(model) ? {} : { temperature: 0.1 }),
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: userContent(clips, subjects) }],
     }),
@@ -116,14 +147,14 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
   // The per-reel cap: never start a call the budget cannot cover.
   const budget = Math.max(0, Math.min(C.JUDGE.maxUsdPerReel, Number(budgetUsd)));
   const primary = modelFor();
-  const estimate = C.judgeCost({ clips: todo.length, frames: Math.max(...todo.map(c => c.frames.length)), model: primary });
+  const estimate = estimateFor(primary, todo.length, Math.max(...todo.map(c => c.frames.length)));
   if (!(budget > 0) || estimate > budget) return { ok: true, judgements, cost: 0, model: '', cached: list.length - todo.length, skipped: todo.length, capped: true };
 
   let cost = 0;
   let used = '';
-  for (const model of [primary, C.JUDGE.fallback].filter((m, i, a) => a.indexOf(m) === i)) {
+  for (const model of [primary, REEL_JUDGE_FALLBACK].filter((m, i, a) => a.indexOf(m) === i)) {
     const started = now();
-    if (model !== primary && cost + C.judgeCost({ clips: todo.length, model }) > budget) break;
+    if (model !== primary && cost + estimateFor(model, todo.length, C.JUDGE.framesPerClip) > budget) break;
     try {
       const { parsed, usage } = await callModel({ model, clips: todo, subjects: subs, fetchImpl });
       const c = costOf(model, usage);
@@ -151,4 +182,4 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
   return { ok: true, judgements, cost: Number(cost.toFixed(6)), model: used, cached: list.length - todo.length, skipped: 0 };
 }
 
-module.exports = { judgeClips, callModel, SYSTEM, FEATURE, CACHE, _test: { userContent, costOf } };
+module.exports = { judgeClips, callModel, SYSTEM, FEATURE, CACHE, REEL_JUDGE_MODEL, REEL_JUDGE_BEST, REEL_JUDGE_FALLBACK, JUDGE_TIMEOUT_MS, _test: { userContent, costOf, estimateFor, isClaude, priceOf } };
