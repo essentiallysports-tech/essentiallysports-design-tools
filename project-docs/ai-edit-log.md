@@ -4,6 +4,10 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Hourly AI call cap 120 → 400 per person (owner decision)
+
+- `_ai-gateway.js` USER_HOURLY_CALL_LIMIT default 400 (env AI_USER_HOURLY_LIMIT still overrides). Live QA hit the 120 cap after ~3 best-model reels in an hour; the owner chose 400. Weekly caps unchanged ($50 person / $300 team).
+
 ## 2026-11-30 — Suhail (Claude, POLISH lane): one design system and plain copy across FrameUp (branch feat/site-polish)
 - Status: in progress. Slice 1 committed (0c9648c), slices 2 and 3 committed, not pushed. No AI, no env vars, no migration; exports untouched (artwork, stages, pills skipped; index.html export templates not edited).
 - Slice 1 (shared tokens + auth):
