@@ -48,8 +48,8 @@
       --text-primary: var(--es-navy);
       --text-secondary: var(--es-text-muted);
       --tag-cream: var(--es-warn-soft);
-      --radius-sm: 10px;
-      --button-radius: 14px;
+      --radius-sm: var(--es-radius-control);
+      --button-radius: var(--es-radius-control);
       --shadow-md: 0 15px 27px rgba(0,0,0,0.1);
     }
 
@@ -168,7 +168,7 @@
       height: 58px;
       overflow: hidden;
       border: 1px solid #FFFFFF;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       background: var(--es-sunk);
       box-shadow: 0 0 21px rgba(0, 0, 0, .04);
       transition: height .16s var(--es-ease);
@@ -295,7 +295,7 @@
       width: 100%;
       border: 0;
       min-height: 42px;
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: transparent;
       color: #000000;
       display: flex;
@@ -415,7 +415,7 @@
       width: 42px;
       height: 42px;
       border: 1px solid var(--line);
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: var(--white);
       color: var(--es-navy);
       display: grid;
@@ -459,7 +459,7 @@
       width: 100%;
       min-height: 46px;
       border: 0;
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: transparent;
       color: var(--es-navy);
       display: flex;
@@ -492,7 +492,7 @@
       width: 100%;
       height: 44px;
       border: 0;
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: transparent;
       color: var(--es-navy);
       font-family: var(--font-ui);
@@ -543,7 +543,7 @@
       min-height: 54px;
       min-width: 0;
       border: 1px solid transparent;
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: transparent;
       color: var(--es-navy);
       display: grid;
@@ -568,7 +568,7 @@
     .history-icon {
       width: 34px;
       height: 34px;
-      border-radius: 10px;
+      border-radius: var(--es-radius-control);
       background: var(--white);
       border: 1px solid var(--line);
       display: grid;
@@ -607,7 +607,7 @@
     .setting-link {
       min-height: 44px;
       border: 1px solid transparent;
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: transparent;
       color: var(--es-navy);
       display: flex;
@@ -647,7 +647,7 @@
     .ai-logo-wrap {
       width: 94px;
       height: 94px;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       display: grid;
       place-items: center;
       margin-bottom: 50px;
@@ -657,7 +657,7 @@
     .ai-logo {
       width: 94px;
       height: 94px;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       display: block;
     }
 
@@ -928,7 +928,7 @@
       min-width: 0;
       overflow: hidden;
       border: 1.5px solid var(--es-ink-3);
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: var(--es-soft);
       display: flex;
       flex-direction: column;
@@ -1088,7 +1088,7 @@
 
     .message {
       border: 1px solid var(--line);
-      border-radius: 14px;
+      border-radius: var(--es-radius-container);
       background: rgba(255,255,255,.9);
       padding: 15px 18px;
       color: var(--es-navy);
@@ -1443,7 +1443,7 @@
         right: 12px;
         width: min(222px, calc(100vw - 24px));
         height: 54px;
-        border-radius: 20px;
+        border-radius: var(--es-radius-container);
       }
       .profile-menu.is-open {
         height: 226px;
@@ -1626,7 +1626,7 @@
       flex: 0 0 auto;
       overflow: visible;
       border: 1px solid transparent;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       background: transparent;
       box-shadow: none;
     }
@@ -1660,7 +1660,7 @@
       margin: 0;
       padding: 10px;
       border: 1px solid #FFFFFF;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       background: var(--es-sunk);
       box-shadow: 0 18px 38px rgba(14, 16, 20, .12);
       opacity: 0;
@@ -1780,11 +1780,11 @@
       .prompt-shell { padding-left: var(--es-space-5, 20px); }
     }
   </style>
-  <link rel="stylesheet" href="../site-mobile-chrome.css?v=20261117-ready1">
-<link rel="stylesheet" href="../theme.css?v=20261117-ready1">
-  <link rel="stylesheet" href="../site-chrome.css?v=20261120-rel2">
+  <link rel="stylesheet" href="../site-mobile-chrome.css?v=20261130-polish1">
+<link rel="stylesheet" href="../theme.css?v=20261130-polish1">
+  <link rel="stylesheet" href="../site-chrome.css?v=20261130-polish1">
   <link rel="stylesheet" href="../cta-hover.css?v=20261115-btn1">
-  <link rel="stylesheet" href="../design-tokens.css?v=20261121-rel2">
+  <link rel="stylesheet" href="../design-tokens.css?v=20261130-polish1">
   <script src="../theme.js?v=20261120-rel2"></script>
   <script src="../site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="../site-chrome.js?v=20261120-rel2"></script>

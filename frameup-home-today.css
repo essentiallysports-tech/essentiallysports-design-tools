@@ -247,7 +247,7 @@ a.home-today__trend-title:focus-visible,
 .home-today__item:hover { background: var(--ht-sunk); }
 .home-today__item.is-skeleton { cursor: default; }
 .home-today__item.is-skeleton:hover { background: none; }
-.home-today__thumb { display: grid; flex: none; place-items: center; width: 40px; height: 50px; overflow: hidden; border-radius: 8px; background: var(--ht-sunk); box-shadow: inset 0 0 0 1px var(--ht-line); }
+.home-today__thumb { display: grid; flex: none; place-items: center; width: 40px; height: 50px; overflow: hidden; border-radius: var(--es-radius-control); background: var(--ht-sunk); box-shadow: inset 0 0 0 1px var(--ht-line); }
 .home-today__thumb.es-tile { height: 40px; box-shadow: none; }
 .home-today__thumb img { width: 100%; height: 100%; object-fit: cover; }
 .home-today__item-text { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
@@ -270,7 +270,7 @@ a.home-today__trend-title:focus-visible,
   max-width: calc(100% - 12px);
   overflow: hidden;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--es-radius-chip);
   background: rgb(14 16 20 / .72);
   color: var(--es-white);
   font-size: 11px;
@@ -306,7 +306,7 @@ a.home-today__trend-title:focus-visible,
   left: 50%;
   z-index: 2;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--ht-ink);
   color: var(--ht-surface);
   font-size: 12px;

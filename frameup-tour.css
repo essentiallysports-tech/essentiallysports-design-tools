@@ -78,7 +78,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
 /* The cut-out: a soft rounded box whose page-sized shadow dims the rest. */
 .fu-tour__spot {
   position: fixed;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   box-shadow:
     0 0 0 1.5px var(--fu-ring),
     0 0 0 6px var(--fu-halo),
@@ -98,7 +98,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
   box-sizing: border-box;
   width: min(360px, calc(100vw - 32px));
   padding: var(--es-space-5, 20px);
-  border-radius: var(--es-radius-container, 16px);
+  border-radius: var(--es-radius-container, 12px);
   background: var(--fu-surface);
   box-shadow: var(--fu-shadow), inset 0 0 0 1px var(--fu-line);
   color: var(--fu-ink);
@@ -125,7 +125,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: var(--es-radius-chip, 10px);
+  border-radius: var(--es-radius-chip, 6px);
   background: var(--fu-tile);
   color: var(--fu-brand-text);
 }
@@ -343,7 +343,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
   width: 44px;
   height: 44px;
   margin-bottom: var(--es-space-4, 16px);
-  border-radius: var(--es-radius-control, 12px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--ais-gradient-fill, linear-gradient(120deg, #085ebc, #0a6fde));
   color: #FFFFFF;
 }
@@ -422,7 +422,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
   min-height: 56px;
   padding: var(--es-space-2, 8px);
   border: 0;
-  border-radius: var(--es-radius-control, 12px);
+  border-radius: var(--es-radius-control, 8px);
   background: transparent;
   color: var(--fu-ink);
   font: inherit;
@@ -473,7 +473,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
   gap: var(--es-space-3, 12px);
   width: min(380px, calc(100vw - 32px));
   padding: var(--es-space-4, 16px);
-  border-radius: var(--es-radius-container, 16px);
+  border-radius: var(--es-radius-container, 12px);
   background: var(--fu-surface);
   box-shadow: var(--fu-shadow), inset 0 0 0 1px var(--fu-line);
   color: var(--fu-ink);
@@ -495,7 +495,7 @@ html[data-theme="dark"] :is(.fu-tour, .fu-tour-toast, .fu-tour-help, .fu-offer, 
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: var(--es-radius-chip, 10px);
+  border-radius: var(--es-radius-chip, 6px);
   background: var(--fu-tile);
   color: var(--fu-brand-text);
 }

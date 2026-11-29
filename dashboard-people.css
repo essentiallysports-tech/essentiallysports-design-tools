@@ -31,7 +31,7 @@
   align-items: center;
   gap: var(--es-space-2, 8px);
   padding: 0 var(--es-field-pad-x, 12px);
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--es-bg, #ffffff);
   box-shadow: inset 0 0 0 1px var(--es-line-2, #8a919e);
   color: var(--es-ink-3, #565c67);
@@ -80,7 +80,7 @@
 .pv-notice {
   margin: 0;
   padding: var(--es-space-3, 12px) var(--es-space-4, 16px);
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--es-warn-soft);
   color: var(--es-warn);
   font-size: 14px;
@@ -95,7 +95,7 @@
 
 .pv-list {
   display: grid;
-  border-radius: var(--es-radius-container, 16px);
+  border-radius: var(--es-radius-container, 12px);
   box-shadow: inset 0 0 0 1px var(--es-line, #dfe2e7);
   background: var(--es-bg, #ffffff);
 }
@@ -165,7 +165,7 @@
   gap: 6px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--es-sunk, #f0f2f5);
   color: var(--es-ink-2, #3a3f48);
   font: 500 14px/1 var(--es-font-ui);
@@ -253,13 +253,13 @@
 
 .pv-row--skeleton { grid-template-columns: 40px 1fr; }
 .pv-row--skeleton .pv-avatar { background: var(--es-sunk, #f0f2f5); }
-.pv-line { height: 12px; width: 40%; border-radius: 6px; background: var(--es-sunk, #f0f2f5); }
+.pv-line { height: 12px; width: 40%; border-radius: var(--es-radius-chip); background: var(--es-sunk, #f0f2f5); }
 
 .pv-empty { padding: var(--es-space-8, 32px); text-align: center; }
 .pv-empty p { margin: 0; color: var(--es-ink-3, #565c67); }
 
 .pv-audit {
-  border-radius: var(--es-radius-container, 16px);
+  border-radius: var(--es-radius-container, 12px);
   box-shadow: inset 0 0 0 1px var(--es-line, #dfe2e7);
   background: var(--es-bg, #ffffff);
 }
@@ -274,7 +274,7 @@
   cursor: pointer;
 }
 
-.pv-audit summary:focus-visible { outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); border-radius: var(--es-radius-container, 16px); }
+.pv-audit summary:focus-visible { outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); border-radius: var(--es-radius-container, 12px); }
 
 .pv-audit-list {
   list-style: none;
@@ -301,7 +301,7 @@
   width: min(460px, calc(100vw - 32px));
   padding: 0;
   border: 0;
-  border-radius: var(--es-radius-container, 16px);
+  border-radius: var(--es-radius-container, 12px);
   background: var(--es-bg, #ffffff);
   color: var(--es-ink, #0e1014);
   box-shadow: var(--es-shadow-float, 0 24px 60px rgba(14, 16, 20, .2));

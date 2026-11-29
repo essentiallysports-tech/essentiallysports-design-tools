@@ -662,7 +662,7 @@ html[data-theme="dark"] body.dashboard-page .export-preview-panel {
 html[data-theme="dark"] body.dashboard-page .export-preview-panel img {
   background: transparent !important;
   border: 0 !important;
-  border-radius: 16px;
+  border-radius: var(--es-radius-container);
   clip-path: inset(0 round 16px);
 }
 

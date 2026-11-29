@@ -56,7 +56,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: var(--es-bg);
   box-shadow: var(--es-shadow-pill);
   color: var(--es-ink-2);
@@ -103,7 +103,7 @@
   display: inline-flex;
   gap: 2px;
   padding: 4px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #efeff1;
 }
 .es-segmented--full { display: flex; box-sizing: border-box; width: 100%; } /* border-box: the track padding no longer pushes it 8px past its column */
@@ -116,7 +116,7 @@
   min-height: 36px;
   padding: 0 14px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: transparent;
   color: var(--es-ink-3);
   cursor: pointer;
@@ -144,8 +144,8 @@
 .es-segmented__item--icon { flex: 0 0 auto; min-width: 36px; padding: 0 10px; }
 /* Compact: dense editor panels only (the editor inspector). 32px segments in
    a 3px track = 38px. Every feature page uses the standard 44px control. */
-.es-segmented--sm { padding: 3px; gap: 2px; border-radius: 12px; }
-.es-segmented--sm .es-segmented__item { min-height: 32px; padding: 0 10px; border-radius: 9px; font-size: 13px; }
+.es-segmented--sm { padding: 3px; gap: 2px; border-radius: var(--es-radius-control); }
+.es-segmented--sm .es-segmented__item { min-height: 32px; padding: 0 10px; border-radius: var(--es-radius-control); font-size: 13px; }
 .es-segmented--sm .es-segmented__item--icon { min-width: 32px; padding: 0 8px; }
 
 /* ─── Underline tabs ─────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ html[data-theme="dark"] .es-tabs__ink { background: #54A4FB; }
   min-height: 32px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: var(--es-bg);
   box-shadow: inset 0 0 0 1px var(--es-line-2);
   color: var(--es-ink);
@@ -316,7 +316,7 @@ html[data-theme="dark"] .es-tabs__ink { background: #54A4FB; }
   min-height: 40px;
   padding: 0 8px 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
   background: #efeff1;
   color: var(--es-ink-3);
   cursor: text;
@@ -346,7 +346,7 @@ html[data-theme="dark"] .es-tabs__ink { background: #54A4FB; }
   min-height: 44px;
   padding: 0 14px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
   background: var(--es-bg);
   box-shadow: inset 0 0 0 1px var(--es-line-2);
   color: var(--es-ink);
@@ -390,7 +390,7 @@ textarea.es-input { min-height: 96px; padding: 12px 14px; resize: vertical; line
 .es-menu {
   min-width: 240px;
   padding: 6px;
-  border-radius: 16px;
+  border-radius: var(--es-radius-container);
   background: var(--es-bg);
   box-shadow: var(--es-shadow-float), inset 0 0 0 1px var(--es-line);
   font-family: var(--es-font-ui);
@@ -412,7 +412,7 @@ textarea.es-input { min-height: 96px; padding: 12px 14px; resize: vertical; line
   min-height: 36px;
   padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: transparent;
   color: var(--es-ink);
   cursor: pointer;
@@ -461,7 +461,7 @@ textarea.es-input { min-height: 96px; padding: 12px 14px; resize: vertical; line
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: var(--es-tile-blue);
   color: var(--es-tile-blue-ink);
   font-family: var(--es-font-ui);
@@ -600,7 +600,7 @@ html.es-shell-ready .es-sidebar { transition: width var(--es-dur-step) var(--es-
   gap: 12px;
   min-height: 40px;
   padding: 0 10px;
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
   color: var(--es-ink-2);
   font-size: var(--es-type-nav-size);
   font-weight: var(--es-type-nav-weight);
@@ -945,7 +945,7 @@ html.es-shell.es-sidebar-collapsed { --es-shell-offset: var(--es-sidebar-w-colla
     height: 36px;
     padding: 0;
     border: 0 !important;
-    border-radius: 10px;
+    border-radius: var(--es-radius-control);
     background: var(--es-bg);
     box-shadow: var(--es-shadow-pill);
     color: var(--es-ink-2);
@@ -964,7 +964,7 @@ html.es-shell.es-sidebar-collapsed { --es-shell-offset: var(--es-sidebar-w-colla
   min-height: 44px;
   justify-content: flex-start;
   padding: 0 10px !important;
-  border-radius: 12px !important;
+  border-radius: var(--es-radius-control) !important;
 }
 .es-sidebar .profile-trigger:hover { background: var(--es-hover) !important; }
 .es-sidebar .profile-trigger > svg { margin-left: auto; transform: rotate(180deg); }
@@ -1081,7 +1081,7 @@ html[data-theme="dark"] body.reels-page .reels-first-step { color: var(--es-ink-
 .home-recent__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .home-recent__card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px; border: 0; border-radius: var(--es-radius-container); background: var(--es-surface, #fff); box-shadow: inset 0 0 0 1px var(--es-line); color: var(--es-ink); font: inherit; text-align: left; cursor: pointer; transition: box-shadow .16s var(--es-ease), transform .16s var(--es-ease); }
 .home-recent__card:hover, .home-recent__card:focus-visible { transform: translateY(-1px); box-shadow: 0 8px 22px rgb(14 16 20 / .1), inset 0 0 0 1px var(--es-line); }
-.home-recent__thumb { display: grid; flex: none; place-items: center; width: 56px; height: 56px; overflow: hidden; border-radius: 10px; background: var(--es-sunk); }
+.home-recent__thumb { display: grid; flex: none; place-items: center; width: 56px; height: 56px; overflow: hidden; border-radius: var(--es-radius-control); background: var(--es-sunk); }
 .home-recent__thumb img { width: 100%; height: 100%; object-fit: contain; }
 .home-recent__text { display: grid; gap: 2px; min-width: 0; }
 .home-recent__text strong { overflow: hidden; font-size: 14px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
@@ -1096,7 +1096,7 @@ html[data-theme="dark"] .home-recent__thumb { background: #3B4049; }
   max-width: 1280px;
   margin: 0 auto;
   padding: 32px;
-  border-radius: 24px;
+  border-radius: var(--es-radius-container);
   background: var(--es-bg);
   box-shadow: var(--es-shadow-soft), inset 0 0 0 1px var(--es-line);
   font-family: var(--es-font-ui);
@@ -1116,10 +1116,10 @@ html[data-theme="dark"] .home-recent__thumb { background: #3B4049; }
 .home-start__step {
   position: relative;
   padding: 20px;
-  border-radius: 16px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
 }
-.home-start__icon { width: 40px !important; height: 40px !important; border-radius: 12px !important; }
+.home-start__icon { width: 40px !important; height: 40px !important; border-radius: var(--es-radius-control) !important; }
 .home-start__icon svg { width: 20px; height: 20px; }
 .home-start__num {
   position: absolute;
@@ -1150,7 +1150,7 @@ html[data-theme="dark"] .home-recent__thumb { background: #3B4049; }
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: var(--es-ink);
   text-decoration: none;
   transition: background-color var(--es-dur) var(--es-ease);
@@ -1382,7 +1382,7 @@ body.dashboard-page .export-list-preview {
   height: 52px !important;
   padding: 0 !important;
   border: 0 !important;
-  border-radius: 10px !important;
+  border-radius: var(--es-radius-control) !important;
   overflow: hidden;
   background: var(--es-sunk) !important;
   box-shadow: inset 0 0 0 1px var(--es-line) !important;
@@ -1521,7 +1521,7 @@ body.dashboard-page .presence-state.is-offline { color: var(--es-ink-3) !importa
   padding: 0 !important;
   overflow: hidden;
   border: 0 !important;
-  border-radius: 20px !important;
+  border-radius: var(--es-radius-container) !important;
   background: var(--es-bg) !important;
   box-shadow: var(--es-shadow-float), inset 0 0 0 1px var(--es-line) !important;
   animation: none !important;
@@ -1540,7 +1540,7 @@ body.dashboard-page .presence-state.is-offline { color: var(--es-ink-3) !importa
   max-height: 100% !important;
   object-fit: contain !important;
   border: 0 !important;
-  border-radius: 12px !important;
+  border-radius: var(--es-radius-control) !important;
   background: transparent !important;
   box-shadow: 0 1px 2px rgb(14 16 20 / .08), 0 8px 24px -12px rgb(14 16 20 / .25);
 }
@@ -1601,7 +1601,7 @@ body.dashboard-page .presence-state.is-offline { color: var(--es-ink-3) !importa
   place-items: center;
   padding: 0 !important;
   border: 0 !important;
-  border-radius: 10px !important;
+  border-radius: var(--es-radius-control) !important;
   background: var(--es-bg) !important;
   box-shadow: var(--es-shadow-pill) !important;
   color: var(--es-ink-2) !important;
@@ -1725,7 +1725,7 @@ html[data-theme="dark"] body.dashboard-page .export-list-row .export-list-time {
 .es-sidebar__section { margin-bottom: 8px; }
 .es-sidebar__label { padding: 10px 8px 4px; letter-spacing: .02em; }
 /* On the 8px grid: logo, search and nav icons share one 8px inset (Pages QA 2026-11-21). */
-.es-sidebar .es-nav-item { gap: 8px; min-height: 34px; padding: 0 8px; border-radius: 10px; }
+.es-sidebar .es-nav-item { gap: 8px; min-height: 34px; padding: 0 8px; border-radius: var(--es-radius-control); }
 .es-sidebar .es-nav-item + .es-nav-item { margin-top: 2px; }
 .es-sidebar .es-nav-item svg { width: 18px; height: 18px; }
 .es-sidebar .es-nav-item .es-badge { min-height: 18px; padding: 0 6px; font-size: 11px; }
@@ -1868,7 +1868,7 @@ html.es-shell .home-recent__text { gap: var(--es-space-1) !important; }
   margin: 0;
   padding: var(--es-space-2) var(--es-space-3);
   border: 1px solid var(--es-line);
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: var(--es-bg);
   color: var(--es-ink);
   font: var(--es-type-meta-weight, 400) var(--es-type-meta-size, 13px)/16px var(--es-font-ui);
@@ -1908,7 +1908,7 @@ button.es-usage__card:focus-visible { outline: var(--es-focus-outline); outline-
   overscroll-behavior: contain;
   padding: var(--es-space-4);
   border: 1px solid var(--es-line);
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
   background: var(--es-bg);
   box-shadow: 0 16px 40px rgb(14 16 20 / .12);
   color: var(--es-ink);
@@ -1947,7 +1947,7 @@ button.es-usage__card:focus-visible { outline: var(--es-focus-outline); outline-
   min-height: 44px !important;
   gap: var(--es-space-2) !important;
   padding: 0 var(--es-space-2) !important;
-  border-radius: 10px !important;
+  border-radius: var(--es-radius-control) !important;
 }
 .es-sidebar .profile-menu[data-profile-popover-version="2"] > .profile-trigger:hover,
 .es-sidebar .profile-menu[data-profile-popover-version="2"] > .profile-trigger:focus-visible,

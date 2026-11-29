@@ -70,7 +70,7 @@ body.profile-page {
 
 .profile-page .account-card {
   border: 1px solid var(--profile-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--profile-surface);
   box-shadow: 0 12px 34px rgba(16, 24, 40, .055);
 }
@@ -161,7 +161,7 @@ body.profile-page {
 .profile-page .field textarea {
   min-height: var(--es-field-h, 40px);
   border: 1px solid var(--es-line-2);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: var(--profile-ink);
   padding: 0 var(--es-field-pad-x, 12px);
   font-family: var(--es-font-ui);
