@@ -11,9 +11,13 @@
 //           editor, frameup-brief-apply.js); one automatic repair, the rest
 //           become small notes.
 //   Ready   the best option opens in the editor as ONE undo step; the three
-//           options show as live thumbnails (best first); a small bar offers
-//           Try another template, Rewrite (shorter / punchier / formal), Swap
+//           options show as large live previews (best first) with labelled
+//           actions: Try another, Rewrite (shorter / punchier / formal), Swap
 //           photo and Export.
+//   Where   a 48 px strip at the top of the canvas column (same height in every
+//           state, so the canvas never moves) opens a docked panel that never
+//           covers the design: over the settings column on desktop, a bottom
+//           sheet on phones and tablets (canvas scaled to fit above it).
 //   Learn   a usage row when a brief design opens ('brief-design') and when it
 //           is exported ('brief-export', kept or changed); the server folds
 //           the team's acceptance per template into the matcher.
@@ -79,6 +83,8 @@
     download: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
     code: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>',
     undo: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg>',
+    check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>',
     chevron: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
   };
 
@@ -86,6 +92,8 @@
   // The steps shown while the request runs (the server does them in one go).
   const STEPS = ['Reading your brief', 'Picking a template', 'Writing it', 'Checking the design'];
   const STEP_AT_MS = [0, 1200, 2600];
+  // Option previews are drawn at this width (sharp at the panel's sizes).
+  const THUMB_W = 360;
   function noteList({ notes = [], warnings = [], fixed = [], left = [], notice = '' } = {}) {
     const out = [];
     if (notice) out.push({ tone: 'info', text: notice });
@@ -253,77 +261,164 @@
   }
 
   // ─── UI ───────────────────────────────────────────────────────────────────
-  let root = null;
+  // Two parts, so the design is never covered and the canvas never moves:
+  //   the strip   one 48 px row at the top of the canvas column, the same
+  //               height in every state (idle, designing, ready, error). It
+  //               opens the panel and says what the brief is doing.
+  //   the panel   docked, never over the canvas: on desktop it sits over the
+  //               editor's right-hand settings column (close it to fine-tune);
+  //               on phones and tablets (the editor's 900 px sheet layout) it
+  //               is a bottom sheet and the canvas is scaled to fit above it,
+  //               like the editor's own sheets.
+  // The panel holds the composer (grows with the brief, then scrolls), the
+  // brief you sent (full text, Show all, Edit brief), the steps while it
+  // designs, a plain error with Try again, and the result: template + note in
+  // full, large option previews and labelled actions.
+  const MAX_BRIEF = 2000;
+  const PHONE = window.matchMedia('(max-width: 900px)');
+  let root = null; // the strip
+  let dock = null; // the panel
   let els = {};
   let ownPhoto = null;
   let session = null;
   let running = null; // AbortController
   let stepTimers = [];
+  let view = 'compose'; // compose | progress | error | result
+  let dockOpen = false;
+  let editing = false; // the composer is open again over a sent brief
+  let sentBrief = '';
+  let sentOpen = false;
+
+  const firstLine = text => String(text || '').split('\n').find(line => line.trim()) || '';
+  const count = n => Number(n || 0).toLocaleString('en-US');
 
   function build() {
-    const section = document.createElement('section');
-    section.className = 'fu-brief';
-    section.setAttribute('aria-label', 'Design from a brief');
-    section.innerHTML = `
-      <form class="fu-brief__bar" novalidate>
-        <span class="fu-brief__spark" aria-hidden="true">${ICON.spark}</span>
-        <textarea id="fu-brief-input" class="fu-brief__input" rows="1" maxlength="1500" placeholder="Describe what you need…" aria-label="Describe what you need" aria-describedby="fu-brief-hint" autocomplete="off" spellcheck="true"></textarea>
-        <span id="fu-brief-hint" hidden>Type a headline or story, paste an article or X post link, or add your own photo. Press Enter to design.</span>
-        <button type="button" class="fu-brief__icon" data-brief="attach" aria-label="Add your own photo" title="Add your own photo">${ICON.image}</button>
-        <input type="file" accept="image/*" class="fu-brief__file" tabindex="-1" aria-hidden="true" hidden>
-        <button type="submit" class="fu-brief__go" data-brief="go" aria-label="Design it">${ICON.arrow}<span class="fu-brief__go-text">Design</span></button>
-      </form>
-      <div class="fu-brief__chip" hidden>
-        <img alt="" class="fu-brief__chip-img">
-        <span class="fu-brief__chip-text">Your photo</span>
-        <button type="button" class="fu-brief__chip-x" data-brief="unattach" aria-label="Remove your photo">${ICON.close}</button>
-      </div>
-      <div class="fu-brief__panel" hidden>
-        <div class="fu-brief__progress" hidden>
-          <span class="fu-brief__spinner" aria-hidden="true"></span>
-          <span class="fu-brief__step"></span>
-          <button type="button" class="fu-brief__link" data-brief="cancel">Cancel</button>
-        </div>
-        <div class="fu-brief__error" role="alert" hidden>
-          <span class="fu-brief__error-text"></span>
-          <button type="button" class="fu-brief__link" data-brief="retry">Try again</button>
-        </div>
-        <div class="fu-brief__result" hidden>
-          <div class="fu-brief__head">
-            <p class="fu-brief__why"></p>
-            <button type="button" class="fu-brief__x" data-brief="close" aria-label="Close the brief results">${ICON.close}</button>
+    const strip = document.createElement('section');
+    strip.className = 'fu-brief';
+    strip.setAttribute('aria-label', 'Design from a brief');
+    strip.innerHTML = `
+      <button type="button" class="fu-brief__launch" data-brief="open" aria-controls="fu-brief-dock" aria-expanded="false">
+        <span class="fu-brief__launch-icon" aria-hidden="true"></span>
+        <span class="fu-brief__launch-text"></span>
+        <span class="fu-brief__launch-state" hidden></span>
+        <span class="fu-brief__launch-cta"></span>
+      </button>
+      <p class="fu-brief__sr" role="status" aria-live="polite"></p>`;
+
+    const panel = document.createElement('aside');
+    panel.className = 'fu-brief-dock';
+    panel.id = 'fu-brief-dock';
+    panel.hidden = true;
+    panel.setAttribute('aria-labelledby', 'fu-brief-title');
+    panel.innerHTML = `
+      <header class="fu-brief-dock__head">
+        <span class="fu-brief-dock__grip" aria-hidden="true"></span>
+        <span class="fu-brief-dock__mark" aria-hidden="true">${ICON.spark}</span>
+        <h2 class="fu-brief-dock__title" id="fu-brief-title">Design from a brief</h2>
+        <button type="button" class="fu-brief__x" data-brief="close" aria-label="Close the brief panel" title="Close (Esc)">${ICON.close}</button>
+      </header>
+      <div class="fu-brief-dock__body">
+        <section class="fu-brief__sent" aria-labelledby="fu-brief-sent-label" hidden>
+          <div class="fu-brief__sent-head">
+            <h3 class="fu-brief__eyebrow" id="fu-brief-sent-label">Your brief</h3>
+            <span class="fu-brief__sent-count"></span>
           </div>
-          <div class="fu-brief__opts" role="radiogroup" aria-label="Design options, best first"></div>
-          <div class="fu-brief__actions" role="toolbar" aria-label="Brief design actions">
-            <button type="button" class="fu-brief__act" data-brief="another" aria-label="Try another template" title="Try another template">${ICON.grid}<span class="fu-brief__act-text">Try another</span></button>
-            <div class="fu-brief__menu-wrap">
-              <button type="button" class="fu-brief__act" data-brief="rewrite" aria-haspopup="menu" aria-expanded="false" aria-label="Rewrite text" title="Rewrite text">${ICON.pen}<span class="fu-brief__act-text">Rewrite</span>${ICON.chevron}</button>
-              <div class="fu-brief__menu" role="menu" hidden>
-                <button type="button" role="menuitem" data-how="shorter">Shorter</button>
-                <button type="button" role="menuitem" data-how="punchier">Punchier</button>
-                <button type="button" role="menuitem" data-how="formal">More formal</button>
+          <p class="fu-brief__sent-text" id="fu-brief-sent-text"></p>
+          <div class="fu-brief__sent-actions">
+            <button type="button" class="fu-brief__link" data-brief="more" aria-expanded="false" aria-controls="fu-brief-sent-text" hidden>Show all</button>
+            <button type="button" class="fu-brief__link" data-brief="edit">${ICON.pen}<span>Edit brief</span></button>
+          </div>
+        </section>
+        <form class="fu-brief__composer" novalidate>
+          <label class="fu-brief__eyebrow" for="fu-brief-input">Describe what you need</label>
+          <div class="fu-brief__field">
+            <textarea id="fu-brief-input" class="fu-brief__input" rows="3" maxlength="${MAX_BRIEF}" placeholder="Describe what you need… e.g. LeBron drops 41 as the Lakers beat the Suns" aria-describedby="fu-brief-hint fu-brief-count" autocomplete="off" spellcheck="true"></textarea>
+            <div class="fu-brief__chip" hidden>
+              <img alt="" class="fu-brief__chip-img">
+              <span class="fu-brief__chip-text">Your photo</span>
+              <button type="button" class="fu-brief__chip-x" data-brief="unattach" aria-label="Remove your photo" title="Remove your photo">${ICON.close}</button>
+            </div>
+            <div class="fu-brief__field-foot">
+              <button type="button" class="fu-brief__tool" data-brief="attach" aria-label="Add your own photo" title="Add your own photo (or paste / drop one)">${ICON.image}<span>Photo</span></button>
+              <input type="file" accept="image/*" class="fu-brief__file" tabindex="-1" aria-hidden="true" hidden>
+              <span class="fu-brief__count" id="fu-brief-count">0 / ${count(MAX_BRIEF)}</span>
+            </div>
+          </div>
+          <p class="fu-brief__hint" id="fu-brief-hint">Words, a stat line, an ES article or X post link. Enter designs it, Shift + Enter adds a line.</p>
+          <div class="fu-brief__composer-actions">
+            <button type="button" class="fu-brief__btn" data-brief="discard" hidden>Cancel</button>
+            <button type="submit" class="fu-brief__go" data-brief="go">${ICON.spark}<span class="fu-brief__go-text">Design</span></button>
+          </div>
+        </form>
+        <div class="fu-brief__panel" hidden>
+          <div class="fu-brief__progress" hidden>
+            <div class="fu-brief__status-row">
+              <span class="fu-brief__spinner" aria-hidden="true"></span>
+              <h3 class="fu-brief__status">Designing from your brief</h3>
+              <button type="button" class="fu-brief__btn" data-brief="cancel">Cancel</button>
+            </div>
+            <ol class="fu-brief__steps">${STEPS.map((step, i) => `<li data-step="${i}" data-state="next">${step}</li>`).join('')}</ol>
+            <div class="fu-brief__skeletons" aria-hidden="true"><span></span><span></span><span></span></div>
+          </div>
+          <div class="fu-brief__error" role="alert" hidden>
+            <span class="fu-brief__error-icon" aria-hidden="true">${ICON.alert}</span>
+            <div class="fu-brief__error-body">
+              <h3 class="fu-brief__status">That didn’t work</h3>
+              <p class="fu-brief__error-text"></p>
+              <div class="fu-brief__error-actions">
+                <button type="button" class="fu-brief__btn" data-brief="retry">Try again</button>
+                <button type="button" class="fu-brief__btn is-quiet" data-brief="edit" data-edit="error">Edit brief</button>
               </div>
             </div>
-            <button type="button" class="fu-brief__act" data-brief="swap" aria-label="Swap photo">${ICON.swap}<span class="fu-brief__act-text">Swap photo</span></button>
-            <button type="button" class="fu-brief__act" data-brief="export" aria-label="Export" title="Export">${ICON.download}<span class="fu-brief__act-text">Export</span></button>
-            <button type="button" class="fu-brief__act" data-brief="restore" aria-label="Restore what was there" title="Undo doesn't cover HTML widgets: this puts back what was there" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
           </div>
-          <ul class="fu-brief__notes"></ul>
+          <div class="fu-brief__result" hidden>
+            <div class="fu-brief__head">
+              <span class="fu-brief__badge">${ICON.check}<span>Ready</span></span>
+              <p class="fu-brief__why"></p>
+            </div>
+            <div class="fu-brief__opts-head">
+              <h3 class="fu-brief__eyebrow" id="fu-brief-opts-label">Options</h3>
+              <span class="fu-brief__opts-hint">Best first. Pick one to open it.</span>
+            </div>
+            <div class="fu-brief__opts" role="radiogroup" aria-labelledby="fu-brief-opts-label"></div>
+            <div class="fu-brief__actions" role="group" aria-label="Change this design">
+              <button type="button" class="fu-brief__act" data-brief="another" title="Open the next option">${ICON.grid}<span class="fu-brief__act-text">Try another</span></button>
+              <div class="fu-brief__menu-wrap">
+                <button type="button" class="fu-brief__act" data-brief="rewrite" aria-haspopup="menu" aria-expanded="false" title="Rewrite the text on the design">${ICON.pen}<span class="fu-brief__act-text">Rewrite</span>${ICON.chevron}</button>
+                <div class="fu-brief__menu" role="menu" aria-label="Rewrite the text" hidden>
+                  <button type="button" role="menuitem" data-how="shorter">Shorter</button>
+                  <button type="button" role="menuitem" data-how="punchier">Punchier</button>
+                  <button type="button" role="menuitem" data-how="formal">More formal</button>
+                </div>
+              </div>
+              <button type="button" class="fu-brief__act" data-brief="swap">${ICON.swap}<span class="fu-brief__act-text">Swap photo</span></button>
+              <button type="button" class="fu-brief__act" data-brief="export" title="Export">${ICON.download}<span class="fu-brief__act-text">Export</span></button>
+              <button type="button" class="fu-brief__act" data-brief="restore" title="Undo doesn't cover HTML widgets: this puts back what was there" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
+            </div>
+            <ul class="fu-brief__notes" aria-label="Notes on this design"></ul>
+          </div>
         </div>
-      </div>
-      <p class="fu-brief__sr" role="status" aria-live="polite"></p>`;
-    const q = selector => section.querySelector(selector);
+      </div>`;
+
+    const s = selector => strip.querySelector(selector);
+    const q = selector => panel.querySelector(selector);
     els = {
-      form: q('.fu-brief__bar'), input: q('.fu-brief__input'), file: q('.fu-brief__file'), go: q('[data-brief="go"]'),
+      launch: s('.fu-brief__launch'), launchIcon: s('.fu-brief__launch-icon'), launchText: s('.fu-brief__launch-text'),
+      launchState: s('.fu-brief__launch-state'), launchCta: s('.fu-brief__launch-cta'), live: s('[role="status"]'),
+      body: q('.fu-brief-dock__body'),
+      sent: q('.fu-brief__sent'), sentText: q('.fu-brief__sent-text'), sentCount: q('.fu-brief__sent-count'), more: q('[data-brief="more"]'),
+      form: q('.fu-brief__composer'), input: q('.fu-brief__input'), file: q('.fu-brief__file'), go: q('[data-brief="go"]'),
+      discard: q('[data-brief="discard"]'), countLine: q('.fu-brief__count'),
       chip: q('.fu-brief__chip'), chipImg: q('.fu-brief__chip-img'), chipText: q('.fu-brief__chip-text'),
-      panel: q('.fu-brief__panel'), progress: q('.fu-brief__progress'), step: q('.fu-brief__step'),
+      panel: q('.fu-brief__panel'), progress: q('.fu-brief__progress'), steps: [...panel.querySelectorAll('.fu-brief__steps li')],
       error: q('.fu-brief__error'), errorText: q('.fu-brief__error-text'), retry: q('[data-brief="retry"]'),
       result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes'),
       rewrite: q('[data-brief="rewrite"]'), menu: q('.fu-brief__menu'), swap: q('[data-brief="swap"]'), another: q('[data-brief="another"]'),
-      exportBtn: q('[data-brief="export"]'), restoreBtn: q('[data-brief="restore"]'), live: q('[role="status"]'),
+      exportBtn: q('[data-brief="export"]'), restoreBtn: q('[data-brief="restore"]'),
     };
-    wire(section);
-    return section;
+    dock = panel;
+    wire(strip, panel);
+    return strip;
   }
 
   function announce(text) {
@@ -341,14 +436,211 @@
   function autoGrow() {
     const input = els.input;
     if (!input) return;
+    const n = input.value.length;
+    els.countLine.textContent = `${count(n)} / ${count(MAX_BRIEF)}`;
+    els.countLine.toggleAttribute('data-near', n > MAX_BRIEF - 200);
+    if (!input.offsetParent) return; // hidden: measured when it shows
     input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
+    const max = parseFloat(getComputedStyle(input).maxHeight) || 320;
+    input.style.height = `${Math.min(input.scrollHeight + 2, max)}px`;
   }
-  function showPanel(part) {
-    els.panel.hidden = !part;
-    ['progress', 'error', 'result'].forEach(name => { els[name].hidden = name !== part; });
-    root.classList.toggle('is-open', Boolean(part));
-    refit();
+
+  // ─── Where the panel sits ─────────────────────────────────────────────────
+  // Desktop: over the editor's settings column (.panel), under its Export row.
+  // Phones / tablets: a bottom sheet above the editor's tab bar.
+  function place() {
+    if (!dock) return;
+    const sheet = PHONE.matches;
+    dock.classList.toggle('is-sheet', sheet);
+    const set = (name, px) => dock.style.setProperty(name, `${Math.round(px)}px`);
+    if (sheet) {
+      const nav = document.querySelector('.mobile-editor-nav');
+      const navRect = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect() : null;
+      set('--fbd-bottom', navRect && navRect.height ? Math.max(0, innerHeight - navRect.top) : 0);
+      return;
+    }
+    const column = document.querySelector('.panel');
+    const r = column && column.offsetParent !== null ? column.getBoundingClientRect() : null;
+    if (r && r.width >= 240) {
+      const head = column.querySelector('.studio-export-section');
+      const hr = head && head.offsetParent !== null ? head.getBoundingClientRect() : null;
+      const top = hr && hr.height && hr.bottom > r.top && hr.bottom < r.top + 160 ? hr.bottom : r.top;
+      set('--fbd-left', r.left);
+      set('--fbd-width', r.width);
+      set('--fbd-top', Math.max(0, top));
+      set('--fbd-bottom', Math.max(0, innerHeight - r.bottom));
+    } else {
+      const width = Math.min(380, innerWidth);
+      set('--fbd-left', innerWidth - width);
+      set('--fbd-width', width);
+      set('--fbd-top', 0);
+      set('--fbd-bottom', 0);
+    }
+  }
+
+  // Phones: keep the whole canvas visible above the sheet (the same scale the
+  // editor uses above its own sheets). Desktop never needs it.
+  let fitted = false;
+  let fitTimer = null;
+  function fitCanvas() {
+    const wrap = document.querySelector('.canvas-wrap');
+    const stack = root?.parentElement?.classList.contains('canvas-stack') ? root.parentElement : null;
+    const want = wrap && PHONE.matches && dockOpen && dock && !dock.hidden && root?.isConnected;
+    if (!want) {
+      if (fitted) {
+        if (wrap) { wrap.style.transform = ''; wrap.style.transformOrigin = ''; }
+        if (stack) stack.style.transform = '';
+        fitted = false;
+      }
+      return;
+    }
+    wrap.style.transform = '';
+    if (stack) stack.style.transform = '';
+    const headerBottom = document.querySelector('.mobile-editor-topbar')?.getBoundingClientRect().bottom || 56;
+    const sheetTop = dock.getBoundingClientRect().top;
+    // The strip and the canvas move up together under the top bar first
+    // (a short canvas, like YouTube's, sits lower in the column)…
+    let stripRect = root.getBoundingClientRect();
+    if (stack && stripRect.top > headerBottom + 8) {
+      stack.style.transform = `translateY(${Math.round(headerBottom + 8 - stripRect.top)}px)`;
+      stripRect = root.getBoundingClientRect();
+      fitted = true;
+    }
+    // …then the canvas is scaled to the space left above the sheet.
+    const top = stripRect.bottom;
+    const rect = wrap.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    if (rect.top >= top && rect.bottom <= sheetTop - 8) return;
+    const available = sheetTop - top - 16;
+    const scale = Math.max(0.3, Math.min(1, available / rect.height));
+    const targetTop = top + 8 + Math.max(0, (available - rect.height * scale) / 2);
+    wrap.style.transformOrigin = 'top center';
+    wrap.style.transform = `translateY(${Math.round(targetTop - rect.top)}px) scale(${scale.toFixed(3)})`;
+    fitted = true;
+  }
+  // After the editor's own fit (it resets the transform 180 ms after a resize).
+  const scheduleFit = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { place(); fitCanvas(); }, 240); };
+
+  // ─── Paint: one place that turns the state into the page ─────────────────
+  function paintStrip() {
+    if (!root) return;
+    const option = session && (session.options[session.current] || session.options[0]);
+    let icon = ICON.spark;
+    let text = '<span class="fu-brief__launch-placeholder">Describe what you need…</span>';
+    let state = '';
+    let cta = dockOpen ? 'Hide' : 'Design';
+    let label = 'Design from a brief';
+    root.dataset.state = running ? 'progress' : view;
+    if (running) {
+      icon = '<span class="fu-brief__spinner"></span>';
+      text = '<strong>Designing from your brief…</strong>';
+      cta = dockOpen ? 'Hide' : 'Show';
+      label = 'Designing from your brief';
+    } else if (view === 'error') {
+      icon = ICON.alert;
+      text = `<strong>That didn’t work</strong>${dockOpen ? '' : '<span class="fu-brief__launch-sub"> · open to see why</span>'}`;
+      cta = dockOpen ? 'Hide' : 'Show';
+      label = 'Design from a brief: that didn’t work';
+    } else if (view === 'result' && option) {
+      icon = ICON.check;
+      text = `<strong>${esc(option.label)}</strong>`;
+      state = `Option ${session.current + 1} of ${session.options.length}`;
+      cta = dockOpen ? 'Hide' : 'Options';
+      label = `Design from a brief: ${option.label} is on the canvas, option ${session.current + 1} of ${session.options.length}`;
+    }
+    els.launchIcon.innerHTML = icon;
+    els.launchText.innerHTML = text;
+    els.launchState.textContent = state;
+    els.launchState.hidden = !state;
+    els.launchCta.textContent = cta;
+    els.launchCta.classList.toggle('is-primary', !dockOpen && !running && view === 'compose');
+    els.launch.setAttribute('aria-expanded', String(dockOpen));
+    els.launch.setAttribute('aria-label', `${label}. ${dockOpen ? 'Hide' : 'Show'} the brief panel`);
+    els.launch.title = dockOpen ? 'Hide the brief panel' : 'Open the brief panel';
+  }
+
+  function paint() {
+    if (!dock) return;
+    const composing = !sentBrief || editing;
+    els.form.hidden = !composing;
+    els.sent.hidden = composing;
+    els.discard.hidden = !(editing && sentBrief);
+    els.go.querySelector('.fu-brief__go-text').textContent = sentBrief && editing ? 'Design again' : 'Design';
+    if (sentBrief) {
+      els.sentText.textContent = sentBrief;
+      els.sentCount.textContent = `${count(sentBrief.length)} characters`;
+    }
+    els.sent.classList.toggle('is-open', sentOpen);
+    els.more.textContent = sentOpen ? 'Show less' : 'Show all';
+    els.more.setAttribute('aria-expanded', String(sentOpen));
+    els.panel.hidden = !dockOpen || view === 'compose';
+    ['progress', 'error', 'result'].forEach(name => { els[name].hidden = name !== view; });
+    dock.hidden = !dockOpen;
+    dock.dataset.state = running ? 'progress' : view;
+    root?.classList.toggle('is-open', dockOpen);
+    paintStrip();
+    if (dockOpen) {
+      requestAnimationFrame(() => {
+        autoGrow();
+        // "Show all" only when the brief is longer than the preview.
+        if (!sentOpen && !els.sent.hidden) els.more.hidden = els.sentText.scrollHeight <= els.sentText.clientHeight + 1;
+        else if (els.sent.hidden) els.more.hidden = true;
+        if (PHONE.matches) scheduleFit();
+      });
+    } else {
+      fitCanvas();
+    }
+  }
+  function setView(next) {
+    view = next;
+    paint();
+  }
+
+  function openDock(focus = 'auto') {
+    if (!dock) return;
+    if (!dock.isConnected) document.body.appendChild(dock);
+    const was = dockOpen;
+    dockOpen = true;
+    place();
+    paint();
+    const ws = page();
+    if (EDITORS.has(ws)) renderer(ws).catch(() => {});
+    if (focus === 'none') return;
+    requestAnimationFrame(() => {
+      if (focus === 'input' || (!els.form.hidden && (focus === 'auto'))) { els.input.focus({ preventScroll: true }); return; }
+      if (was && focus === 'auto') return;
+      const target = (view === 'result' && els.opts.querySelector('[aria-checked="true"]')) || (view === 'error' && els.retry && !els.retry.hidden && els.retry) || dock.querySelector('[data-brief="close"]');
+      target?.focus({ preventScroll: true });
+    });
+  }
+  function closeDock({ restoreFocus = true } = {}) {
+    if (!dock) return;
+    const hadFocus = dock.contains(document.activeElement);
+    dockOpen = false;
+    closeMenu();
+    paint();
+    if (restoreFocus && hadFocus && root?.isConnected) els.launch.focus({ preventScroll: true });
+  }
+  // Kept for the earlier name (⌘K / Escape paths call it).
+  function closePanel() { closeDock(); }
+
+  function startEdit() {
+    editing = true;
+    if (!els.input.value.trim() && sentBrief) els.input.value = sentBrief;
+    openDock('none');
+    paint();
+    requestAnimationFrame(() => {
+      els.input.focus({ preventScroll: true });
+      const end = els.input.value.length;
+      try { els.input.setSelectionRange(end, end); } catch (error) { /* not a text field yet */ }
+      autoGrow();
+    });
+  }
+  function stopEdit() {
+    editing = false;
+    els.input.value = sentBrief;
+    paint();
+    requestAnimationFrame(() => dock.querySelector('.fu-brief__sent [data-brief="edit"]')?.focus({ preventScroll: true }));
   }
 
   function setOwnPhoto(photo) {
@@ -360,46 +652,59 @@
     } else {
       els.chipImg.removeAttribute('src');
     }
-    refit();
   }
   async function takeFile(file) {
     try {
       setOwnPhoto(await readPhoto(file));
+      if (sentBrief && !editing) startEdit(); else openDock('input');
       announce('Your photo is attached. It will be used on the design.');
     } catch (error) {
       window.showToast?.(error.message, 'error');
     }
   }
 
-  function wire(section) {
-    els.form.addEventListener('submit', event => { event.preventDefault(); run(); });
-    els.input.addEventListener('input', autoGrow);
-    // One line when you're not typing in it, so the canvas keeps its room.
-    els.input.addEventListener('blur', () => { els.input.style.height = ''; els.input.scrollTop = 0; refit(); });
-    els.input.addEventListener('focus', () => { autoGrow(); refit(); });
-    els.input.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); run(); }
-      else if (event.key === 'Escape') { event.preventDefault(); if (!els.panel.hidden && !running) closePanel(); else els.input.blur(); }
-    });
-    els.input.addEventListener('focus', () => { const ws = page(); if (EDITORS.has(ws)) renderer(ws).catch(() => {}); }, { once: false });
-    els.input.addEventListener('paste', event => {
-      const file = [...(event.clipboardData?.files || [])].find(item => item.type.startsWith('image/'));
-      if (file) { event.preventDefault(); takeFile(file); }
-    });
-    section.addEventListener('dragover', event => { if ([...(event.dataTransfer?.items || [])].some(i => i.kind === 'file')) { event.preventDefault(); root.classList.add('is-drop'); } });
-    section.addEventListener('dragleave', () => root.classList.remove('is-drop'));
-    section.addEventListener('drop', event => {
+  function wire(strip, panel) {
+    const onDragOver = event => { if ([...(event.dataTransfer?.items || [])].some(i => i.kind === 'file')) { event.preventDefault(); strip.classList.add('is-drop'); panel.classList.add('is-drop'); } };
+    const onDragLeave = () => { strip.classList.remove('is-drop'); panel.classList.remove('is-drop'); };
+    const onDrop = event => {
       const file = [...(event.dataTransfer?.files || [])].find(item => item.type.startsWith('image/'));
-      root.classList.remove('is-drop');
+      onDragLeave();
       if (!file) return;
       event.preventDefault();
       event.stopPropagation();
       takeFile(file);
+    };
+    [strip, panel].forEach(node => {
+      node.addEventListener('dragover', onDragOver);
+      node.addEventListener('dragleave', onDragLeave);
+      node.addEventListener('drop', onDrop);
+    });
+    els.launch.addEventListener('click', () => { if (dockOpen) closeDock(); else openDock(); });
+
+    els.form.addEventListener('submit', event => { event.preventDefault(); run(); });
+    els.input.addEventListener('input', autoGrow);
+    els.input.addEventListener('focus', () => { const ws = page(); if (EDITORS.has(ws)) renderer(ws).catch(() => {}); });
+    els.input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); run(); }
+      else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (editing && sentBrief) stopEdit(); else closeDock();
+      }
+    });
+    els.input.addEventListener('paste', event => {
+      const file = [...(event.clipboardData?.files || [])].find(item => item.type.startsWith('image/'));
+      if (file) { event.preventDefault(); takeFile(file); }
     });
     els.file.addEventListener('change', () => { const file = els.file.files?.[0]; els.file.value = ''; if (file) takeFile(file); });
-    section.addEventListener('click', event => {
+    panel.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('[role="menu"]')) return;
+      event.preventDefault();
+      closeDock();
+    });
+    panel.addEventListener('click', event => {
       const button = event.target.closest('[data-brief], [data-how], [data-option]');
-      if (!button || !section.contains(button)) return;
+      if (!button || !panel.contains(button)) return;
       if (button.dataset.how) { closeMenu(); rewrite(button.dataset.how); return; }
       if (button.dataset.option != null) { pick(Number(button.dataset.option)); return; }
       switch (button.dataset.brief) {
@@ -407,7 +712,10 @@
         case 'unattach': setOwnPhoto(null); els.input.focus(); break;
         case 'cancel': cancel(); break;
         case 'retry': run(); break;
-        case 'close': closePanel(); break;
+        case 'close': closeDock(); break;
+        case 'more': sentOpen = !sentOpen; paint(); break;
+        case 'edit': startEdit(); break;
+        case 'discard': stopEdit(); break;
         case 'another': another(); break;
         case 'rewrite': toggleMenu(); break;
         case 'swap': swapPhoto(); break;
@@ -416,6 +724,7 @@
         default: break;
       }
     });
+    els.opts.addEventListener('load', paintShape, true);
     els.opts.addEventListener('keydown', event => {
       const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
       if (!(event.key in keys) || !session) return;
@@ -431,6 +740,24 @@
       else if (event.key === 'ArrowUp') { event.preventDefault(); items[(index - 1 + items.length) % items.length].focus(); }
       else if (event.key === 'Escape') { event.preventDefault(); closeMenu(); els.rewrite.focus(); }
     });
+    // Geometry follows the window and the editor's settings column.
+    window.addEventListener('resize', () => { if (dockOpen) scheduleFit(); });
+    PHONE.addEventListener?.('change', () => { place(); paint(); if (!PHONE.matches) fitCanvas(); });
+    if ('ResizeObserver' in window) {
+      const watch = new ResizeObserver(() => { if (dockOpen) scheduleFit(); });
+      watch.observe(panel);
+      const column = document.querySelector('.panel');
+      if (column) watch.observe(column);
+      // The canvas changes size when an option opens another template (a
+      // transform doesn't change its layout size, so this never loops).
+      const wrap = document.querySelector('.canvas-wrap');
+      if (wrap) watch.observe(wrap);
+    }
+    // A phone editor sheet (Content, Media…) takes the bottom of the screen:
+    // the brief sheet steps aside.
+    new MutationObserver(() => {
+      if (dockOpen && PHONE.matches && document.body.classList.contains('is-mobile-sheet-open')) closeDock({ restoreFocus: false });
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
   function toggleMenu() {
@@ -445,17 +772,26 @@
     els.rewrite.setAttribute('aria-expanded', 'false');
   }
 
+  function markStep(index) {
+    (els.steps || []).forEach((li, i) => {
+      li.dataset.state = i < index ? 'done' : i === index ? 'now' : 'next';
+      if (i === index) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    });
+  }
   function setSteps(on) {
     stepTimers.forEach(clearTimeout);
     stepTimers = [];
     if (!on) return;
-    STEP_AT_MS.forEach((ms, i) => stepTimers.push(setTimeout(() => { els.step.textContent = `${STEPS[i]}…`; }, ms)));
+    markStep(0);
+    STEP_AT_MS.forEach((ms, i) => stepTimers.push(setTimeout(() => markStep(i), ms)));
   }
   function setBusy(busy) {
-    root.classList.toggle('is-busy', busy);
+    root?.classList.toggle('is-busy', busy);
+    dock?.classList.toggle('is-busy', busy);
     els.go.disabled = busy;
     els.input.setAttribute('aria-busy', String(busy));
-    root.querySelectorAll('.fu-brief__act, .fu-brief__opt').forEach(button => { button.disabled = busy || button.dataset.off === 'true'; });
+    dock.querySelectorAll('.fu-brief__act, .fu-brief__opt').forEach(button => { button.disabled = busy || button.dataset.off === 'true'; });
+    paintStrip();
   }
 
   function cancel() {
@@ -463,28 +799,26 @@
     running = null;
     setSteps(false);
     setBusy(false);
-    showPanel(session ? 'result' : null);
+    setView(session ? 'result' : 'compose');
+    if (!session) { editing = Boolean(sentBrief); paint(); }
     announce('Stopped.');
-  }
-  function closePanel() {
-    closeMenu();
-    showPanel(null);
-    els.input.focus();
   }
   function fail(error) {
     setSteps(false);
     setBusy(false);
     els.errorText.textContent = error.message || 'Something went wrong. Try again.';
     els.retry.hidden = error.reason === 'free' || error.reason === 'feature-off';
-    showPanel('error');
+    if (!dockOpen) openDock('none');
+    setView('error');
   }
 
   // ─── Run ──────────────────────────────────────────────────────────────────
   async function run() {
     const ws = page();
-    const brief = els.input.value.trim();
+    const brief = els.input.value.trim().slice(0, MAX_BRIEF);
     if (!EDITORS.has(ws)) return;
     if (brief.length < 3) {
+      editing = true;
       fail(new Error('Describe what you need in a few words, or paste a link.'));
       els.input.focus();
       return;
@@ -493,11 +827,14 @@
     const controller = new AbortController();
     running = controller;
     const started = performance.now();
+    sentBrief = brief;
+    sentOpen = false;
+    editing = false;
     await libs;
     renderer(ws).catch(() => {});
     setBusy(true);
-    els.step.textContent = `${STEPS[0]}…`;
-    showPanel('progress');
+    if (!dockOpen) openDock('none');
+    setView('progress');
     setSteps(true);
     announce('Designing from your brief.');
     const timeout = setTimeout(() => controller.abort(), 30000);
@@ -519,7 +856,7 @@
     clearTimeout(timeout);
     if (running !== controller) return;
     setSteps(false);
-    els.step.textContent = `${STEPS[3]}…`;
+    markStep(3);
     const options = (data.options || []).filter(option => option && option.template);
     if (!options.length) { running = null; fail(new Error('Nothing in that brief could fill a template. Add a name, a headline or a link.')); return; }
     const photos = [...(ownPhoto ? [ownPhoto] : []), ...(data.photos || []).map(p => ({ url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' }))];
@@ -541,11 +878,12 @@
     setBusy(false);
     session.readyMs = Math.round(performance.now() - started);
     root.dataset.readyMs = String(session.readyMs);
-    showPanel('result');
+    setView('result');
     paintResult();
     announce(`Ready: ${options[0].label}. ${options.length} options. Undo returns to your previous design.`);
     renderThumbs(controller);
   }
+
 
   function ctxFor(index) {
     const photo = session.photos[session.photoIndex] || null;
@@ -613,8 +951,8 @@
     if (canvas) {
       try {
         const out = document.createElement('canvas');
-        out.width = 240;
-        out.height = Math.round(240 * canvas.height / canvas.width);
+        out.width = THUMB_W;
+        out.height = Math.round(THUMB_W * canvas.height / canvas.width);
         out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
         session.thumbs[index] = out.toDataURL('image/jpeg', 0.82);
       } catch (error) { /* a cross-origin photo taints the canvas: no thumb */ }
@@ -630,7 +968,7 @@
     for (const i of todo) {
       if (session !== mine || controller.signal.aborted) return;
       try {
-        const shot = await api.thumb(mine.options[i], ctxFor(i), 240);
+        const shot = await api.thumb(mine.options[i], ctxFor(i), THUMB_W);
         if (session !== mine) return;
         if (!shot) { els.opts.querySelector(`[data-option="${i}"]`)?.classList.remove('is-loading'); continue; }
         mine.thumbs[i] = shot.dataUrl;
@@ -640,21 +978,44 @@
     }
   }
 
+  // The canvas shape, so the previews and their placeholders keep it.
+  function canvasShape() {
+    // The previews' own shape once one has loaded (newsletter options can
+    // be other assets than the one on screen), else the canvas.
+    const shot = [...(els.opts?.querySelectorAll('.fu-brief__thumb') || [])].find(img => img.naturalWidth);
+    const canvas = document.getElementById('preview');
+    const w = shot?.naturalWidth || canvas?.width || 4;
+    const h = shot?.naturalHeight || canvas?.height || 5;
+    return { ratio: `${w} / ${h}`, wide: w / h > 1.2 };
+  }
+  function paintShape() {
+    const shape = canvasShape();
+    dock?.style.setProperty('--fb-ar', shape.ratio);
+    if (els.opts) els.opts.dataset.shape = shape.wide ? 'wide' : 'tall';
+    dock?.querySelector('.fu-brief__skeletons')?.setAttribute('data-shape', shape.wide ? 'wide' : 'tall');
+  }
+
   function renderOptions() {
-    els.opts.innerHTML = session.options.map((option, i) => `
-      <button type="button" class="fu-brief__opt${Apply().isHtml(session.ws, option.template) ? ' is-html' : ' is-loading'}" role="radio" aria-checked="false" data-option="${i}" aria-label="${esc(`${option.label}${i === 0 ? ', best match' : ''}: ${option.why}`)}" title="${esc(`${option.label}: ${option.why}`)}">
-        <span class="fu-brief__thumb-box">${Apply().isHtml(session.ws, option.template) ? `<span class="fu-brief__thumb-html" aria-hidden="true">${ICON.code}</span>` : '<img class="fu-brief__thumb" alt="">'}</span>
+    paintShape();
+    els.opts.innerHTML = session.options.map((option, i) => {
+      const html = Apply().isHtml(session.ws, option.template);
+      return `
+      <button type="button" class="fu-brief__opt${html ? ' is-html' : ' is-loading'}" role="radio" aria-checked="false" data-option="${i}" aria-label="${esc(`${option.label}${i === 0 ? ', best match' : ''}: ${option.why}`)}" title="${esc(`${option.label}: ${option.why}`)}">
+        <span class="fu-brief__thumb-box">${html ? `<span class="fu-brief__thumb-html" aria-hidden="true">${ICON.code}<span>HTML</span></span>` : '<img class="fu-brief__thumb" alt="">'}</span>
         <span class="fu-brief__opt-text">
-          <span class="fu-brief__opt-label">${esc(option.label)}</span>
           <span class="fu-brief__opt-meta">${i === 0 ? 'Best match' : `Option ${i + 1}`}</span>
+          <span class="fu-brief__opt-label">${esc(option.label)}</span>
         </span>
-      </button>`).join('');
+      </button>`;
+    }).join('');
   }
 
   function paintResult() {
     if (!session) return;
     const option = session.options[session.current] || session.options[0];
-    els.why.innerHTML = `<strong>${esc(option.label)}</strong><span aria-hidden="true"> · </span>${esc(option.why)}`;
+    paintShape();
+    // The template and its note, in full (no clamp).
+    els.why.innerHTML = `<strong class="fu-brief__tpl">${esc(option.label)}</strong><span class="fu-brief__sep" aria-hidden="true"> · </span><span class="fu-brief__note-text">${esc(option.why)}</span>`;
     els.opts.querySelectorAll('.fu-brief__opt').forEach(button => {
       const i = Number(button.dataset.option);
       const on = i === session.current;
@@ -670,16 +1031,16 @@
     els.swap.disabled = swapOff;
     els.swap.title = !hasPhoto ? 'This template has no photo' : session.photos.length < 2 ? 'No other checked photos for this brief' : 'Use the next checked photo';
     const exportLabel = html ? 'Copy HTML' : 'Export';
-    els.exportBtn.setAttribute('aria-label', exportLabel);
-    els.exportBtn.title = exportLabel;
+    els.exportBtn.title = html ? 'Copy the widget HTML' : 'Export this design';
     els.exportBtn.querySelector('.fu-brief__act-text').textContent = exportLabel;
     els.restoreBtn.hidden = !(html && session.restore?.[option.template]);
     els.another.dataset.off = String(session.options.length < 2);
     els.another.disabled = session.options.length < 2;
+    els.another.title = session.options.length < 2 ? 'Only one option this time' : 'Open the next option';
     const notes = noteList({ notes: session.notes, warnings: option.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
     els.notes.innerHTML = notes.map(note => `<li class="fu-brief__note" data-tone="${note.tone}">${esc(note.text)}</li>`).join('');
     els.notes.hidden = !notes.length;
-    refit();
+    paintStrip();
   }
 
   async function pick(index) {
@@ -766,6 +1127,7 @@
     announce('Restored what was there before.');
   }
 
+
   // ─── Mount / unmount with the page ───────────────────────────────────────
   function available(ws) {
     const core = Core();
@@ -781,9 +1143,11 @@
     const want = available(ws) && stack;
     if (!want) {
       if (root?.isConnected) { root.remove(); refit(); }
+      if (dockOpen) closeDock({ restoreFocus: false });
       return;
     }
     if (!root) root = build();
+    if (!dock.isConnected) document.body.appendChild(dock);
     const before = widgetMode ? pane : stack.firstElementChild;
     if (root.parentElement !== stack || (widgetMode && root.nextElementSibling !== pane)) {
       stack.insertBefore(root, before);
@@ -791,19 +1155,28 @@
     }
     root.classList.toggle('is-widget', Boolean(widgetMode));
     root.dataset.workspace = ws;
-    if (session && session.ws !== ws) { session = null; showPanel(null); }
+    if (session && session.ws !== ws) {
+      session = null;
+      sentBrief = '';
+      editing = false;
+      view = 'compose';
+      closeMenu();
+    }
+    paint();
   }
 
   function focusBrief() {
     if (!EDITORS.has(page())) {
-      const go = () => { mount(); els.input?.focus(); };
+      const go = () => { mount(); focusBrief(); };
       window.addEventListener('hashchange', () => setTimeout(go, 120), { once: true });
       location.hash = 'instagram';
       return;
     }
     mount();
-    els.input?.focus();
-    els.input?.select();
+    // A new brief: the composer, with what was there selected.
+    if (sentBrief) editing = true;
+    openDock('input');
+    requestAnimationFrame(() => els.input?.select());
   }
 
   // Newsletter: the asset is an editor global that Undo / Redo don't move, so
@@ -881,7 +1254,7 @@
   }).catch(error => console.warn('[brief] could not start:', error));
 
   window.FrameUpBrief = Object.freeze({
-    VERSION, STEPS, noteList, paletteFor, focus: focusBrief,
+    VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: () => openDock(), close: () => closeDock(),
     session: () => session, applied: () => applied, origin: originNow, enabled,
   });
 })();

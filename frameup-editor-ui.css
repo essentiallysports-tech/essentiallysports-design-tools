@@ -622,3 +622,14 @@ html[data-theme="dark"][data-studio-shell] body.is-mobile-workspace-active .mobi
   /* The button's aria-label and tooltip still say "Saved …". */
   html.es-shell.es-editor .es-topbar .editor-save-chip__label { display: none; }
 }
+
+/* Narrow laptops (901-1023, editor layout from 901 since 2026-11-29): the top
+   bar has ~300px between the Layers rail and the inspector. 32px buttons 4px
+   apart leave the template chip room for its name ("Cover Image" was cut to
+   "Cov" at 920). */
+@media (min-width: 901px) and (max-width: 1023px) {
+  html.es-shell.es-editor .es-topbar { gap: 8px; }
+  html.es-shell.es-editor .es-topbar .studio-history-group { gap: 4px !important; }
+  html.es-shell.es-editor .es-topbar .studio-history-group :is(.studio-zoom-btn, .fu-tour-help) { width: 32px !important; min-width: 32px !important; height: 32px !important; }
+  html.es-shell.es-editor .es-topbar .fu-view-btn { width: 32px; height: 32px; }
+}
