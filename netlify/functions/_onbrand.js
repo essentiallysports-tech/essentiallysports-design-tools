@@ -3,9 +3,9 @@
 // the slides of a carousel made elsewhere), critiques it against the ES
 // guidelines (es-guidelines.js), and plans its ES version.
 //
-//   critique({ images, note, track })  one vision call (Gateway "main" tier,
-//     Haiku), logged as feature 'generate-onbrand'. Never throws: returns
-//     { critique: null } on any failure.
+//   critique({ images, note, track })  one vision call (AI-TOOLS: Opus 5.5,
+//     Sonnet as the fallback, one repair turn), logged as feature
+//     'generate-onbrand'. Never throws: returns { critique: null } on any failure.
 //   validateCritique(parsed)  never trusts the model: issues must cite a real
 //     guideline id; numbers must appear in the text read off that slide.
 //   briefFrom(critique, note)  the facts the ES version may use (the image's
@@ -15,6 +15,17 @@
 //     path in es-generate.js (no extra director call).
 const GUIDE = require('../../es-guidelines.js');
 const gateway = () => require('./_ai-gateway.js');
+const AIX = require('./_ai-tools-context.js');
+
+// ─── AI-TOOLS: the model tier for the on-brand read (one marked constant) ──
+// Owner directive 2026-11-29: the best models, full FrameUp context. Opus 5.5
+// vision (_ai-gateway.js MODELS 'top') reads every word and number off the
+// slides exactly; if Opus fails for a non-budget reason, Sonnet 5.5 ('best')
+// reads once instead. A reply the checks cannot use gets ONE repair turn.
+// The whole read stays well inside es-generate's 180 s (Generate runs after it
+// with offsetMs). Map onto AI-CORE's routing table when it lands.
+const ONBRAND_TIERS = Object.freeze({ read: 'top', fallback: 'best' });
+const ONBRAND_TIMEOUTS = Object.freeze({ read: 45000, fallback: 25000 });
 
 const MAX_IMAGES = 6;
 const MAX_IMAGE_CHARS = 1_600_000; // ~1.2 MB of JPEG per slide after base64
@@ -64,9 +75,17 @@ function SYSTEM() {
     'issues: what breaks the rules, most important first, each { "rule": "<id>", "slide": n, "what": "what you see, in under 14 words", "why": "why ES does not do it, in under 16 words" }. Max 8.',
     'keep: up to 3 things worth keeping (the story, a strong number, a hook), under 12 words each.',
     'read: who it is about, their team (full name as written or obvious from the design), the sport/league, and the story in one line.',
+    // AI-TOOLS: an example of an exact read, and the self-check.
+    'Example of an exact read (made-up slide): text ["CLARK EFFECT", "2.6M", "AVERAGE VIEWERS"] -> numbers [{"value":"2.6M","label":"AVERAGE VIEWERS"}]; never "2.6 million" or "2,600,000", never a number you inferred. An issue cites a real id, e.g. {"rule":"font-family","slide":1,"what":"Headline set in a wide grotesque, not Acumin","why":"ES headlines use Acumin Pro Condensed Black only"}.',
+    'Before you answer, check: every number and quote is copied exactly as it appears on that slide; every issue uses an id from the list above; slides are in order.',
     'Reply with JSON only:',
     '{"read":{"subject":"","team":"","sport":"","story":""},"headline":"","slides":[{"role":"","text":[""],"numbers":[{"value":"","label":""}],"quote":"","entities":[""]}],"issues":[{"rule":"","slide":1,"what":"","why":""}],"keep":[""]}',
   ].join('\n');
+}
+// What the model is sent: the FrameUp context (with the ES templates it maps
+// slides onto) ahead of the creative director's brief. Static, so cached.
+function SYSTEM_FULL() {
+  return [AIX.frameupContext('onbrand', { templates: true }), SYSTEM()].join('\n\n');
 }
 
 // Never trusts the model. Returns null when nothing usable came back.
@@ -179,26 +198,43 @@ function conceptsFrom(critique, mapping = []) {
   return out;
 }
 
-async function critique({ images, note = '', track = null, timeoutMs = 25000 } = {}) {
+async function critique({ images, note = '', track = null, timeoutMs = ONBRAND_TIMEOUTS.read } = {}) {
   const result = { critique: null, cost: 0, model: '' };
-  try {
-    const { aiText } = gateway();
-    const content = [{ type: 'text', text: `${images.length > 1 ? `A ${images.length}-slide carousel, in order.` : 'One design.'}${note ? ` The editor adds: ${clean(note).slice(0, 400)}` : ''}` }];
-    images.forEach((image, index) => content.push(
-      { type: 'text', text: `Slide ${index + 1}:` },
-      { type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } },
-    ));
-    const reply = await aiText({
-      tier: 'main', system: SYSTEM(), cacheSystem: true, messages: [{ role: 'user', content }], effort: 'low', maxTokens: 2600, timeoutMs,
+  const { aiText, isBudgetError } = gateway();
+  const content = [{ type: 'text', text: `${images.length > 1 ? `A ${images.length}-slide carousel, in order.` : 'One design.'}${note ? ` The editor adds: ${clean(note).slice(0, 400)}` : ''}` }];
+  images.forEach((image, index) => content.push(
+    { type: 'text', text: `Slide ${index + 1}:` },
+    { type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } },
+  ));
+  const system = SYSTEM_FULL();
+  const read = (tier, ms) => AIX.jsonCall({
+    ask: messages => aiText({
+      tier, system, cacheSystem: true, messages, effort: 'low', maxTokens: 3000, timeoutMs: ms,
       track: track ? { ...track, feature: 'generate-onbrand' } : undefined,
-    });
-    result.cost = Number(reply.cost) || 0;
-    result.model = reply.model || '';
-    result.critique = validateCritique(extractJson(reply.text), { imageCount: images.length });
+    }),
+    messages: [{ role: 'user', content }],
+    validate: parsed => {
+      const checked = validateCritique(parsed, { imageCount: images.length });
+      return checked ? { ok: true, value: checked } : { ok: false, errors: ['nothing usable came back: give the slides with the text read off each one, and issues that cite a rule id from the list'] };
+    },
+  });
+  try {
+    let run;
+    try {
+      run = await read(ONBRAND_TIERS.read, timeoutMs);
+    } catch (error) {
+      if (isBudgetError?.(error) || error?.code === 'feature-off') throw error;
+      console.warn(`onbrand: ${ONBRAND_TIERS.read} read failed (${String(error?.message || error).slice(0, 80)}); trying ${ONBRAND_TIERS.fallback}`);
+      run = await read(ONBRAND_TIERS.fallback, ONBRAND_TIMEOUTS.fallback);
+    }
+    result.cost = Number(run.cost) || 0;
+    result.model = run.result?.model || '';
+    result.critique = run.value || null;
+    if (run.repaired) result.repaired = true;
     return result;
   } catch (error) {
-    return { ...result, error: gateway().isBudgetError?.(error) ? 'budget' : 'failed' };
+    return { ...result, error: isBudgetError?.(error) ? 'budget' : 'failed' };
   }
 }
 
-module.exports = { readImages, SYSTEM, validateCritique, briefFrom, conceptsFrom, critique, MAX_IMAGES, _test: { extractJson } };
+module.exports = { readImages, SYSTEM, SYSTEM_FULL, ONBRAND_TIERS, ONBRAND_TIMEOUTS, validateCritique, briefFrom, conceptsFrom, critique, MAX_IMAGES, _test: { extractJson } };
