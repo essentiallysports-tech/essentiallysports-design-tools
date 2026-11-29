@@ -92,6 +92,10 @@
   // The steps shown while the request runs (the server does them in one go).
   const STEPS = ['Reading your brief', 'Picking a template', 'Writing it', 'Checking the design'];
   const STEP_AT_MS = [0, 1200, 2600];
+  // A brief that needs a live web check (a current top N, this season's
+  // numbers, an exact quote) takes longer: its steps say what is happening.
+  const RESEARCH_STEPS = ['Reading your brief', 'Checking the web for current facts', 'Writing it and finding photos', 'Checking the design'];
+  const RESEARCH_STEP_AT_MS = [0, 1500, 16000];
   // Option previews are drawn at this width (sharp at the panel's sizes).
   const THUMB_W = 360;
   function noteList({ notes = [], warnings = [], fixed = [], left = [], notice = '' } = {}) {
@@ -778,12 +782,14 @@
       if (i === index) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
     });
   }
-  function setSteps(on) {
+  function setSteps(on, { research = false } = {}) {
     stepTimers.forEach(clearTimeout);
     stepTimers = [];
     if (!on) return;
+    const labels = research ? RESEARCH_STEPS : STEPS;
+    (els.steps || []).forEach((li, i) => { if (labels[i]) li.textContent = labels[i]; });
     markStep(0);
-    STEP_AT_MS.forEach((ms, i) => stepTimers.push(setTimeout(() => markStep(i), ms)));
+    (research ? RESEARCH_STEP_AT_MS : STEP_AT_MS).forEach((ms, i) => stepTimers.push(setTimeout(() => markStep(i), ms)));
   }
   function setBusy(busy) {
     root?.classList.toggle('is-busy', busy);
@@ -835,8 +841,10 @@
     setBusy(true);
     if (!dockOpen) openDock('none');
     setView('progress');
-    setSteps(true);
-    announce('Designing from your brief.');
+    let research = false;
+    try { research = ws === 'instagram' && Boolean(Core()?.readAsk?.(brief)?.needsResearch); } catch (error) { research = false; }
+    setSteps(true, { research });
+    announce(research ? 'Designing from your brief. Checking the web for current facts first, which can take up to a minute.' : 'Designing from your brief.');
     // The server may take up to ~55 s when a brief needs a live web check.
     const timeout = setTimeout(() => controller.abort(), 60000);
     let data;
