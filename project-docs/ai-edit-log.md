@@ -4,6 +4,20 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Suhail (Claude, POLISH lane): one design system and plain copy across FrameUp (branch feat/site-polish)
+- Status: in progress. Slice 1 committed (0c9648c), slice 2 committed, not pushed. No AI, no env vars, no migration; exports untouched (artwork, stages, pills skipped; index.html export templates not edited).
+- Slice 1 (shared tokens + auth):
+  - Radius scale is square-ish (owner): `--es-radius-chip` 6, `--es-radius-control` 8, `--es-radius-container` 12, pill 999 unchanged. Buttons use the control token. Page-local radius aliases point at the ES tokens; 469 literal UI radii mapped onto the scale across shared and page CSS.
+  - Auth pages: "Log in" (verb) on the tab and button, no redundant helper under the Log in form, shorter confirmation / reset / callback / 404 copy, "Forgot password?" is a brand-blue link in light too.
+  - UI Library radius tiles and project-docs/frameup-design-system.md updated.
+  - New `scripts/check-design-lint.mjs` + `scripts/design-lint-baseline.json` (in the suite): fails when off-token colours, non-ES fonts, off-scale radii or `!important` go up in any page CSS / inline style. Lower the baseline with `--update` after a cleanup.
+- Slice 2 (home, AI Studio, guides, shared AI surfaces):
+  - `--ais-glow` / `--ais-glow-strong` are a neutral lift (light and dark), so AI prompt boxes and AI card hovers no longer throw a blue/cyan halo anywhere (Merch prompt, Generate cards, Video Ads trend/variant hovers, Brainstorm). The moving rim still marks AI; the primary button rim is unchanged.
+  - Exact ES palette hex literals (blue 100-700, black, slate 100-800) in shared/owned CSS replaced by their `--es-*` tokens (same values): es-ui.css, dashboard-ui-system.css, ai-studio.css, generate.html, account pages and more (colour drift 3860 -> 3612).
+  - No monospace in the UI: dashboard error detail and the Posted card id use Roboto with tabular figures.
+  - Copy: workspace card lines on Home and ES AI (were "Create Eye-catching posts that stop the scroll." etc.), the Home FAQ banner and "Questions?" block, How FrameUp works lead / brand-rules lines, ES AI greeting (no "!", sentence case), Tool Feedback success ("Thanks, got it").
+- Owner split (2026-11-30): POLISH-2 owns the page-specific CSS/HTML/copy of reels, reel-maker, video-ads, merch, trend-design, gallery and image-pool; this lane owns the shared files, auth, dashboard, how-frameup-works, generate, ai-page, tool-feedback, requests and the editor shell outside the panel and bottom bar.
+
 ## 2026-11-30 — Reels clip judge on Claude Opus 5.5 (owner approved in chat)
 
 - `reel-clips.js` JUDGE: model `anthropic/claude-opus-5.5`, fallback `google/gemini-3.8-flash`, `maxUsdPerReel` 0.03 → **0.40** (owner: "approve clip judge", 2026-11-30). Opus price row added; Claude calls count ~1,000 thinking tokens as output in `judgeCost`.

@@ -192,7 +192,7 @@ html[data-theme="dark"] .home-today .home-today__spot-title { color: var(--ht-in
 .home-today__more:focus-visible,
 .home-today__spot-title a:focus-visible,
 a.home-today__trend-title:focus-visible,
-.home-today__bar:focus-visible { outline: var(--es-focus-outline, 2px solid #0A6FDE); outline-offset: var(--es-focus-offset, 2px); border-radius: var(--es-radius-chip); }
+.home-today__bar:focus-visible { outline: var(--es-focus-outline, 2px solid var(--es-blue-600)); outline-offset: var(--es-focus-offset, 2px); border-radius: var(--es-radius-chip); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .home-today__tool, .home-today__shot { transition: box-shadow var(--es-dur, 160ms) var(--es-ease), transform var(--es-dur, 160ms) var(--es-ease); }
   .home-today__tool:hover { transform: translateY(-1px); }

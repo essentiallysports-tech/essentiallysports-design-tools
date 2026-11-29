@@ -287,8 +287,10 @@
   --ais-gradient-fill: linear-gradient(120deg, #085ebc 0%, #0a6fde 60%, #0a6fde 100%);
   --ais-gradient-soft: linear-gradient(120deg, rgb(10 125 250 / .08), rgb(84 164 251 / .07) 50%, rgb(0 179 230 / .08));
   --ais-sheen: linear-gradient(100deg, transparent 20%, rgb(84 164 251 / .24) 42%, rgb(0 179 230 / .18) 56%, transparent 78%);
-  --ais-glow: 0 12px 32px -16px rgb(10 125 250 / .6), 0 0 40px -20px rgb(0 179 230 / .5);
-  --ais-glow-strong: 0 22px 44px -22px rgb(10 125 250 / .55), 0 0 48px -20px rgb(0 179 230 / .45);
+  /* AI surfaces lift like any floating card: no blue/cyan halo (site polish
+     2026-11-30, "no stray glows"). The moving rim still marks AI. */
+  --ais-glow: 0 1px 2px rgb(14 16 20 / .04), 0 8px 24px -18px rgb(14 16 20 / .28);
+  --ais-glow-strong: 0 1px 2px rgb(14 16 20 / .05), 0 12px 32px -16px rgb(14 16 20 / .3);
 }
 
 html[data-theme="dark"] {
@@ -310,7 +312,8 @@ html[data-theme="dark"] {
   --es-btn-disabled-bg: #2A2D34;
   --es-btn-disabled-ink: #98A6BF;     /* 5.6:1 on #2A2D34 */
   --ais-gradient-soft: linear-gradient(120deg, rgb(10 125 250 / .18), rgb(84 164 251 / .14) 50%, rgb(0 179 230 / .16));
-  --ais-glow: 0 12px 32px -14px rgb(10 125 250 / .55), 0 0 40px -18px rgb(0 179 230 / .45);
+  --ais-glow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px -18px rgb(0 0 0 / .7);
+  --ais-glow-strong: 0 1px 2px rgb(0 0 0 / .3), 0 12px 32px -16px rgb(0 0 0 / .75);
 }
 
 /* Surfaces that stay light in dark mode (the editor's white canvas) keep

@@ -1784,7 +1784,7 @@
 <link rel="stylesheet" href="../theme.css?v=20261130-polish1">
   <link rel="stylesheet" href="../site-chrome.css?v=20261130-polish1">
   <link rel="stylesheet" href="../cta-hover.css?v=20261115-btn1">
-  <link rel="stylesheet" href="../design-tokens.css?v=20261130-polish1">
+  <link rel="stylesheet" href="../design-tokens.css?v=20261130-polish2">
   <script src="../theme.js?v=20261120-rel2"></script>
   <script src="../site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="../site-chrome.js?v=20261120-rel2"></script>
@@ -1876,7 +1876,7 @@
             <img class="ai-logo" src="assets/es-ai-logo.webp" alt="ES AI">
           </div>
 
-          <p class="greeting" id="greeting">It's Late Night, Suhail!</p>
+          <p class="greeting" id="greeting">Good evening</p>
           <h2 class="headline" aria-label="ES AI suggestions">
             <span class="sr-only">Create Feature Images. Enhance Images. Create a Youtube Thumbnail. Write a Copy For Me.</span>
             <span class="headline-text" aria-hidden="true">Create Feature Images</span>
@@ -1926,7 +1926,7 @@
               </div>
               <div class="workspace-card-body">
                 <h3 class="workspace-card-title">Social Media</h3>
-                <p class="workspace-card-subtitle">Create Eye-catching posts that stop the scroll.</p>
+                <p class="workspace-card-subtitle">Covers, quotes, stats, rankings and carousels.</p>
                 <div class="workspace-card-action">
                   <a class="workspace-cta" href="../index.html#instagram">Create Now <span class="ui-arrow-right" aria-hidden="true"></span></a>
                 </div>
@@ -1939,7 +1939,7 @@
               </div>
               <div class="workspace-card-body">
                 <h3 class="workspace-card-title">YouTube</h3>
-                <p class="workspace-card-subtitle">Design Bold Thumbnails to maximize your CTR.</p>
+                <p class="workspace-card-subtitle">Thumbnails with one or two players, or a quote.</p>
                 <div class="workspace-card-action">
                   <a class="workspace-cta" href="../index.html#youtube">Create Now <span class="ui-arrow-right" aria-hidden="true"></span></a>
                 </div>
@@ -1952,7 +1952,7 @@
               </div>
               <div class="workspace-card-body">
                 <h3 class="workspace-card-title">Newsletter</h3>
-                <p class="workspace-card-subtitle">Create Headers, widgets &amp; feature visuals.</p>
+                <p class="workspace-card-subtitle">Headers, widgets and feature images.</p>
                 <div class="workspace-card-action">
                   <a class="workspace-cta" href="../index.html#newsletter">Create Now <span class="ui-arrow-right" aria-hidden="true"></span></a>
                 </div>
@@ -2216,10 +2216,10 @@
 
     function setGreeting() {
       const hour = new Date().getHours();
-      const dayPart = hour < 12 ? 'Good Morning' : hour < 18 ? 'Good Afternoon' : hour < 22 ? 'Good Evening' : "It's Late Night";
+      const dayPart = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
       const firstName = cleanVisitorName(inferVisitorProfile().name).split(' ')[0];
       const isPlaceholderName = !firstName || /^guest$/i.test(firstName);
-      document.getElementById('greeting').textContent = `${dayPart}, ${isPlaceholderName ? 'there' : firstName}!`;
+      document.getElementById('greeting').textContent = isPlaceholderName ? dayPart : `${dayPart}, ${firstName}`;
     }
 
     function addConversation(prompt) {
