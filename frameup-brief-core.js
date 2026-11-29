@@ -1032,6 +1032,24 @@
     };
   }
 
+  // One short example per Social template (shape and tone only; the facts in
+  // a design always come from the brief or the research).
+  const EXAMPLES = {
+    instagram: {
+      cover: '{"pills": ["Caitlin Clark", "Is Back"]} for "Caitlin Clark returns from injury"',
+      quote: '{"lines": ["We Just", "Find Ways"]} for Mahomes: "We just find ways"',
+      'long-quote': '{"text": "I still love this game, and I am not ready to walk away from it yet"}',
+      'double-entity-quote': '{"a": {"quote": "He is the best", "name": "LeBron James", "context": ""}, "b": {"quote": "Respect goes both ways", "name": "Stephen Curry", "context": ""}}',
+      'stats-single-ent': '{"headline": "Josh Allen", "stats": [{"value": "3,200", "label": "YDS"}, {"value": "28", "label": "TD"}, {"value": "6", "label": "INT"}]}',
+      'stats-double-ent': '{"headline": "Mahomes vs Allen", "a": {"name": "Patrick Mahomes", "stats": [4 x {"value", "label"}]}, "b": {same labels}}',
+      'player-stat-line': '{"firstName": "Jalen", "lastName": "Brunson", "opponent": "V/S THE CELTICS", "stats": [{"value": "44", "label": "PTS"}, {"value": "9", "label": "AST"}, {"value": "5", "label": "REB"}]}',
+      'team-record': '{"record": "31-28", "subline": "CHIEFS OVER BILLS"}',
+      'listicle-type-1': 'a top 5 table: title, three column headers, 5 rows with two values each',
+      'listicle-type-2': 'a top 7 list: title, 7 rows of name + team/one fact',
+      'asap-template-1': '{"title": "Aaron Donald has already completed 2 workouts with Rams", "rows": ["5th August - 1st workout with Rams", "7th August - 2nd workout with Rams"]}; a Google Doc slide "SLIDE 1 - HEADLINE" + bullets -> that headline as the title, one row per bullet',
+    },
+  };
+
   // ─── The prompt's template list ──────────────────────────────────────────
   // generateShapes: es-generate TEMPLATES (server only) for Generate's ten.
   function promptTemplates(workspace, values, generateShapes = {}) {
@@ -1041,7 +1059,9 @@
       const shape = own.shape || gen.shape || '{}';
       const use = own.use || gen.use || own.label;
       const layouts = layoutsFor(workspace, value);
-      return `- "${value}" (${own.label || value}): ${use}\n  fields: ${shape}${layouts.length > 1 ? `\n  layout: one of ${layouts.map(l => `"${l}"`).join(', ')}` : ''}`;
+      const photo = own.photo === undefined ? '' : `\n  photo: ${own.photo ? 'shows a photo of the subject (the ES Image Pool fills it)' : 'no photo needed'}`;
+      const example = EXAMPLES[workspace]?.[value] ? `\n  example: ${EXAMPLES[workspace][value]}` : '';
+      return `- "${value}" (${own.label || value}): ${use}\n  fields: ${shape}${layouts.length > 1 ? `\n  layout: one of ${layouts.map(l => `"${l}"`).join(', ')}` : ''}${photo}${example}`;
     }).join('\n');
   }
 

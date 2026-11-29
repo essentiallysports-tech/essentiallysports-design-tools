@@ -50,7 +50,15 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // A brief whose ask needs facts ES can't give (a current top-N, this season's
 // numbers, an exact quote) also gets one web check (webMs) before the fill;
 // the whole run stays inside the function's 30 s (doneBy).
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 4500, aiMs: 7000, repairBy: 4800, repairMs: 3200, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 4500, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
+// ─── MODEL TIER (owner, 2026-11-29: "use the best models; cost is not a
+// problem; it must actually work") ──────────────────────────────────────
+// The template pick and the design writing (and its repair / rewrites):
+// 'best' = Claude Sonnet 5.5 on the Gateway (_ai-gateway.js MODELS.best).
+// 'top' (Opus 5.5) does not fit the 30 s function with a repair. The small
+// reads around it (the ask, the subject, the critic) stay on 'light'.
+// To be replaced by the AI-CORE lane's tier table / aiCall when it lands.
+const BRIEF_WRITER_TIER = 'best';
 const OPTION_COUNT = 3;
 // The Social carousel holds five slides (index.html instagramSlideStates).
 const MAX_SLIDES = 5;
@@ -208,7 +216,9 @@ function systemPrompt(workspace) {
     '- Facts, names, numbers, scores, dates and quotes come ONLY from the brief, the linked article or the ES facts given. Never invent or round a number; leave out what you do not have.',
     '- Quote templates only for words someone actually said, copied exactly from the brief or the facts.',
     '- Stats templates only when the brief or facts give those stats.',
-    '- Prefer the shortlisted templates, best first. Two options may share a template only with clearly different wording or layout.',
+    '- Pick by the shape of the brief: a headline with bullet facts (a Google Doc slide) -> asap-template-1, the headline + bullet points card, then a Cover with the same headline; a ranking -> a list template; someone\'s exact words -> a quote template; one game\'s numbers -> player-stat-line; a score or record -> team-record; plain news or an announcement -> cover.',
+    '- When the brief gives its own headline (a slide title, a "Headline:" line), use it word for word; only casing and line breaks may change.',
+    '- Prefer the shortlisted templates, best first. The three options use different templates whenever more than one fits; two options may share a template only when nothing else fits.',
     '- When the brief asks for a format (a listicle or top-N, a comparison, a quote, a result), every option answers in that format; a Cover is never the answer to a list.',
     '- Every field and every "why" is finished copy: never a placeholder, sample name, "TBD", or an instruction to the editor ("swap in", "add the list", "once you have").',
     'Reply with JSON only:',
@@ -421,11 +431,12 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   if (canAi) {
     try {
       const reply = await deps.aiText({
-        tier: 'main',
+        tier: BRIEF_WRITER_TIER,
         system: systemPrompt(workspace),
         cacheSystem: true,
         messages: [{ role: 'user', content: userPrompt({ brief, shortlist, facts, tweets, ownPhoto, ask: `${ask}${slideAsk}` }) }],
-        effort: 'low', maxTokens: slideAsk ? 2600 : 1800, timeoutMs: LIMITS.aiMs, track,
+        // Inside the function's 30 s: what the web check and reads left.
+        effort: 'low', maxTokens: slideAsk ? 2600 : 1800, timeoutMs: Math.max(6000, Math.min(LIMITS.aiMs, LIMITS.doneBy - elapsed() - 3500)), track,
       });
       cost += Number(reply.cost) || 0;
       const parsed = GEN.extractJson(reply.text) || {};
@@ -444,7 +455,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       // One repair call for what broke, while there is time for it.
       if (failed.length && options.length < OPTION_COUNT && clock.now() - aiStarted < LIMITS.repairBy && elapsed() < LIMITS.doneBy - LIMITS.repairMs - 2000) {
         const repair = await deps.aiText({
-          tier: 'main',
+          tier: BRIEF_WRITER_TIER,
           system: systemPrompt(workspace),
           cacheSystem: true,
           messages: [{ role: 'user', content: [
@@ -452,7 +463,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
             `These options broke a rule. Fix each one (same template unless the fix needs another), changing nothing else:\n${failed.map(f => `${JSON.stringify(f.item).slice(0, 900)}\nProblems: ${f.errors.join(' | ')}`).join('\n\n')}`,
             `Reply with JSON only: {"options": [...the fixed options, same shape]}`,
           ].join('\n\n') }],
-          effort: 'low', maxTokens: 1400, timeoutMs: LIMITS.repairMs, track: { ...track, feature: 'brief-design-repair' },
+          effort: 'low', maxTokens: 1400, timeoutMs: Math.min(LIMITS.repairMs, LIMITS.doneBy - elapsed() - 2000), track: { ...track, feature: 'brief-design-repair' },
         }).catch(error => { if (isBudgetError(error)) throw error; return null; });
         if (repair) {
           cost += Number(repair.cost) || 0;
@@ -699,7 +710,7 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
   const ctx = { brief, corpus: [facts.corpus, ...tweets.map(t => t.text)].join('\n'), leads: new Map(), tweets: own.needs ? [{}, {}, {}] : [], urls: new Set([...facts.urls, ...((option.fields?.items || []).map(item => item?.url)), option.fields?.url].filter(Boolean)), sport: cut(option.sport, 20), team: cut(option.team, 40) };
   try {
     const reply = await deps.aiText({
-      tier: 'main',
+      tier: BRIEF_WRITER_TIER,
       system: systemPrompt(workspace),
       cacheSystem: true,
       messages: [{ role: 'user', content: [
@@ -709,7 +720,7 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
         facts.digest ? `ES facts you may use:\n${facts.digest}` : '',
         `Reply with JSON only: {"template": "${option.template}", "why": "${cut(option.why, 80)}", "fields": {...}}`,
       ].filter(Boolean).join('\n\n') }],
-      effort: 'low', maxTokens: 1200, timeoutMs: 8000, track: { feature: `brief-design-rewrite-${how}`, email, token },
+      effort: 'low', maxTokens: 1200, timeoutMs: 15000, track: { feature: `brief-design-rewrite-${how}`, email, token },
     });
     const parsed = GEN.extractJson(reply.text) || {};
     const result = checkOption(workspace, { ...parsed, template: option.template, layout: option.layout }, ctx, 0);
