@@ -41,7 +41,8 @@ if (suite.cases.length < 80) problems.push(`the suite has ${suite.cases.length} 
 // 2. The mocked eval runs (and, when asked, does not regress).
 const jsonPath = path.join(os.tmpdir(), `frameup-check-generate-eval-${process.pid}.json`);
 const args = ['scripts/eval-generate.mjs', '--quiet', '--json', jsonPath];
-const blocking = /^(1|true|yes)$/i.test(process.env.EVAL_GENERATE_BLOCKING || '');
+// Blocking by default since the GENERATE-IQ fix (107/107). EVAL_GENERATE_BLOCKING=0 reports only.
+const blocking = !/^(0|false|no)$/i.test(process.env.EVAL_GENERATE_BLOCKING || '1');
 if (blocking) args.push('--no-regress');
 if (process.env.EVAL_GENERATE_MIN_PASS) args.push('--min-pass', process.env.EVAL_GENERATE_MIN_PASS);
 const run = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: 5 * 60 * 1000 });
