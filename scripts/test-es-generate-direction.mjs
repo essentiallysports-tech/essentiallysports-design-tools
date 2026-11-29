@@ -134,7 +134,8 @@ assert.equal(res.body.direction.read.moment, 'Clark carried the Fever past the S
 assert.match(res.body.runId, /^run-/);
 assert.equal(res.body.learning.corpus, 'rich');
 assert.ok(res.body.meta.ms.direction >= 0);
-assert.ok(res.body.meta.costUsd > 0.005 && res.body.meta.costUsd < 0.03, `a directed run costs under 3 cents (got ${res.body.meta.costUsd})`);
+// The writer runs on Opus 5.5 through aiCall since 2026-11-29 (owner: best models; was Haiku, under 3 cents).
+assert.ok(res.body.meta.costUsd > 0.005 && res.body.meta.costUsd < 0.15, `a directed run costs under 15 cents (got ${res.body.meta.costUsd})`);
 const features = seen.usage.map(row => row.feature);
 assert.ok(features.includes('generate-director'), 'the director is tracked under its own feature');
 assert.deepEqual([...new Set(features)].sort(), ['generate', 'generate-director', 'generate-photo-pick', 'generate-review']);

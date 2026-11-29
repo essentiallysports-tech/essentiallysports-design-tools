@@ -20,6 +20,7 @@ const onBrandKit = require('./_onbrand.js');
 const GUIDE = require('../../es-guidelines.js');
 const BRAND_KIT = require('../../brand-kit.js');
 const { isMcpConfigured, createSession } = require('./_es-mcp.js');
+const { aiCall } = require('./_ai-call.js');
 const { gatewayConfigured, aiText, aiWebResearch, isBudgetError, logBackupCall, userOverHourlyLimit, aiSpendGate, freeModeGate, inFreeMode, withAiMode, MODELS: AI_MODELS } = require('./_ai-gateway.js');
 const RULES = require('../../frameup-rules.js');
 const { lintSpec, applyPatch, findTeam } = require('./_lint-spec.js');
@@ -938,7 +939,9 @@ async function chat(provider, messages) {
   if (provider.name === 'gateway' && !provider.fallback) {
     try {
       const split = splitPrompt(messages);
-      const { text, model, cost } = await aiText({ tier: 'main', system: split.system, messages: split.messages, cacheSystem: Boolean(split.system), effort: 'low', maxTokens: 6000, timeoutMs: 25000, track: provider.track });
+      // AI-CORE: the writer's route (generate: reason = Opus 5.5, 75 s; then
+      // Sonnet; Haiku last) with the FrameUp context pack ahead of the prompt.
+      const { text, model, cost } = await aiCall({ feature: provider.track?.feature || 'generate', system: split.system, messages: split.messages, maxTokens: 6000, track: provider.track || {}, workspace: 'instagram', fallbackTier: 'main', deps: { aiText } });
       provider.used = model;
       provider.cost = (provider.cost || 0) + cost;
       return text;
@@ -1344,7 +1347,8 @@ async function pickPhotoNow(person, shown, track) {
   const content = [{ type: 'text', text: `Which photo best shows ${person} for a sports Instagram post? Prefer ${person} clearly visible and recognisable (ideally alone, face visible, sharp). Avoid graphics, collages, text-heavy images and photos of other people. Reply with JSON only: {"best": <photo number, or 0 if none shows ${person}>}` }];
   shown.forEach((candidate, index) => content.push({ type: 'text', text: `Photo ${index + 1}:` }, { type: 'image', source: { type: 'url', url: candidate.sourceUrl } }));
   try {
-    const { text, cost } = await aiText({ tier: 'main', messages: [{ role: 'user', content }], effort: 'low', maxTokens: 2000, timeoutMs: 15000, track: { ...track, feature: 'generate-photo-pick' } });
+    // AI-CORE: the photo pick's route (vision = Opus 5.5, 30 s), Haiku last.
+    const { text, cost } = await aiCall({ feature: 'generate-photo-pick', messages: [{ role: 'user', content }], maxTokens: 2000, track: { ...track, feature: 'generate-photo-pick' }, fallbackTier: 'main', deps: { aiText } });
     const parsed = extractJson(text);
     const best = Number(parsed?.best);
     const picked = best >= 1 && best <= shown.length;
@@ -1610,7 +1614,8 @@ const directionOut = (concept, picked = []) => ({
 const WEB_RESEARCH_MS = 30000; // the research tier is Sonnet with web search (slower than Haiku)
 const intentDeps = {
   aiText: (...args) => aiText(...args),
-  aiWebResearch: (...args) => aiWebResearch(...args),
+  // The web check: Sonnet 5.5 + web search through aiCall (Opus + search is too slow).
+  aiWebResearch: args => aiCall({ feature: args.track?.feature || 'design-research', research: true, tier: 'fast', system: args.system, prompt: args.prompt, maxUses: args.maxUses, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, maxCostUsd: args.maxCostUsd, track: args.track || {}, fallbackTier: 'best', context: false, deps: { aiWebResearch } }),
   // ES tags for a first name or nickname ("Azzi" -> "Azzi Fudd").
   esTags: name => require('./_imagery.js').esTagFetch(name),
 };

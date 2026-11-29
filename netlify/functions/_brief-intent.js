@@ -446,11 +446,11 @@ function salvageItems(text) {
 // ─── Research to fill the gaps (web, through the Gateway) ─────────────────
 const RESEARCH_CACHE = new Map();
 const RESEARCH_TTL_MS = 6 * 60 * 60 * 1000;
-// ─── RESEARCH TIER (owner, 2026-11-29: best models for intelligence) ───
-// The web fact check runs on 'best' (Claude Sonnet 5.5 with web search, via
-// _ai-gateway.js aiWebResearch). Search results are long inputs, so a call
-// costs about $0.08-0.15 (3 searches at $0.01 + Sonnet tokens); the per-call
-// cap allows that. To be replaced by the AI-CORE lane's tier table.
+// The web fact check: the caller routes it (brief-design / es-generate:
+// aiCall feature design-research, pinned to Sonnet 5.5 + web search);
+// RESEARCH_TIER is only the caller's own model at the end of that chain.
+// Search results are long inputs: about $0.08-0.15 a call (3 searches at
+// $0.01 + Sonnet tokens); the per-call cap allows that.
 const RESEARCH_TIER = 'best';
 const RESEARCH_MAX_USD = 0.25;
 const clock = { now: () => Date.now() };
@@ -526,7 +526,8 @@ async function researchGaps(intent, { aiWebResearch = null, track = null, timeou
       system: 'You are the research desk for EssentiallySports, a US sports media brand. You only report facts you found in sources today. Reply with JSON only.',
       prompt: researchPrompt(intent, now),
       maxUses: 3,
-      maxTokens: 3000,
+      // The JSON for 10 rows is ~900 tokens; less to write is a faster reply.
+      maxTokens: 2000,
       timeoutMs,
       maxCostUsd,
       track,

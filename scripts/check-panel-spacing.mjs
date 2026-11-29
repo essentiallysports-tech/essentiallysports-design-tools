@@ -24,6 +24,8 @@
 // Run:   node scripts/check-panel-spacing.mjs     (skips if Chrome isn't installed)
 // Narrow: PANEL_ONLY=1024:dark:youtube[:template]
 // Screenshots: PANEL_SHOTS=/abs/dir  (one panel shot per section per state; use with PANEL_ONLY)
+// Layout prototypes: PANEL_UX=tabs|focus|steps opens index.html?panel=<option> and audits every view
+//   of the option on desktop (tabs / steps / focus rows); phones and tablets keep the sheets.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,6 +47,7 @@ const THEMES = ['light', 'dark'];
 const WORKSPACES = ['instagram', 'youtube', 'newsletter'];
 const ONLY = (process.env.PANEL_ONLY || '').split(':').map(s => s.trim());
 const SHOTS = process.env.PANEL_SHOTS || '';
+const UX = /^(tabs|focus|steps)$/.test(process.env.PANEL_UX || '') ? process.env.PANEL_UX : '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.otf': 'font/otf', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
@@ -441,8 +444,8 @@ async function bootTab(tab, width, theme, ws) {
   for (let i = 0; i < 40 && (await tab.evaluate('location.href').catch(() => '')) !== `${base}/__blank`; i++) await sleep(150);
   await tab.evaluate(SESSION);
   await tab.evaluate(`(() => { try { localStorage.setItem('frameup.theme', ${JSON.stringify(theme)}); localStorage.setItem('es-theme', ${JSON.stringify(theme)}); } catch {} return 1; })()`);
-  await tab.send('Page.navigate', { url: `${base}/index.html#${ws}` });
-  for (let i = 0; i < 60; i++) { await sleep(400); const ok = await tab.evaluate("Boolean(document.querySelector('.app[data-workspace] > .panel')) && document.documentElement.style.visibility !== 'hidden' && Boolean(window.FrameUpEditorUI?.ready)").catch(() => false); if (ok) break; }
+  await tab.send('Page.navigate', { url: `${base}/index.html${UX ? '?panel=' + UX : ''}#${ws}` });
+  for (let i = 0; i < 60; i++) { await sleep(400); const ok = await tab.evaluate("Boolean(document.querySelector('.app[data-workspace] > .panel')) && document.documentElement.style.visibility !== 'hidden' && Boolean(window.FrameUpEditorUI?.ready)" + (UX ? " && Boolean(window.FrameUpPanelUX?.ready)" : '')).catch(() => false); if (ok) break; }
   const where = await tab.evaluate('location.pathname + location.hash');
   if (/login/.test(where)) throw new Error('page went to ' + where + ' (sign-in gate)');
   await tab.evaluate(`document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)})`);
@@ -489,10 +492,18 @@ async function runState(tab, width, theme, ws, v, first) {
   const out = []; let n = 0; const where = `${width}/${theme}/${ws}/${v}`;
   await tab.evaluate(`window.__panelDrive.select(${JSON.stringify(ws)}, ${JSON.stringify(v)})`);
   if (width > 900) {
-    const res = await tab.evaluate('window.__panelDrive.desktop()'); n++;
-    for (const m of [...res.panel.issues, ...await hover(tab, String(width), `${width}-${theme}-${ws}-${v}`)]) out.push(`${where}: ${m}`);
-    if (process.env.PANEL_DEBUG) console.log(where, JSON.stringify(res.panel.geo));
-    await shots(tab, `${width}-${theme}-${ws}-${v}`);
+    // Default panel: one pass. A layout prototype: one pass per view (tab / step / row).
+    const views = UX ? await tab.evaluate('window.FrameUpPanelUX.refresh()') : [''];
+    if (UX && !views.length) out.push(`${where}: panel-ux: no views`);
+    for (const view of views) {
+      if (view) { await tab.evaluate(`window.FrameUpPanelUX.show(${JSON.stringify(view)})`); await sleep(150); }
+      const at = view ? `${where}[${view}]` : where; const tag = `${width}-${theme}-${ws}-${v}${view ? '-' + view : ''}`;
+      const res = await tab.evaluate('window.__panelDrive.desktop()'); n++;
+      for (const m of [...res.panel.issues, ...await hover(tab, String(width), tag)]) out.push(`${at}: ${m}`);
+      if (process.env.PANEL_DEBUG) console.log(at, JSON.stringify(res.panel.geo));
+      await shots(tab, tag);
+    }
+    if (UX && views.length) await tab.evaluate(`window.FrameUpPanelUX.show(${JSON.stringify(views[0])})`);
   } else {
     // No sheet open: the canvas and its dock (slide pager) on their own.
     const c = await tab.evaluate('window.__panelDrive.canvas()'); n++;
