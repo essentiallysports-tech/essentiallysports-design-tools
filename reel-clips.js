@@ -33,10 +33,14 @@
   // ($0.10 / $0.50, vision) is the fallback when Gemini fails.
   // Reels v3: up to 24 candidates per reel (was 8), 4 per call, capped at
   // $0.03 a reel (24 x 3 frames ~ $0.030 on Gemini 3.8 Flash).
+  // Owner (2026-11-30, approved in chat): the judge runs on the best vision
+  // model, Claude Opus 5.5, with Gemini 3.8 Flash as the fallback, and the
+  // per-reel cap is $0.40 (judging all 24 clips on Opus is ~$0.25-0.30).
   const JUDGE = {
-    model: 'google/gemini-3.8-flash',
-    fallback: 'anthropic/claude-haiku-5.5',
-    maxUsdPerReel: 0.03,
+    model: 'anthropic/claude-opus-5.5',
+    fallback: 'google/gemini-3.8-flash',
+    maxUsdPerReel: 0.40,
+    thinkingTokens: 1000, // Claude 5.5 thinks before it answers; counted as output
     maxClips: 24,
     perCall: 4, // clips per request (4 x 3 small JPEGs ~ 160-240 KB; the mode allows 320 KB)
     framesPerClip: 3,
@@ -57,6 +61,7 @@
     'google/gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
     'anthropic/claude-haiku-5.5': { input: 0.10, output: 0.50 },
     'anthropic/claude-sonnet-5.5': { input: 2, output: 10 },
+    'anthropic/claude-opus-5.5': { input: 4, output: 20 },
   };
   const KINDS = ['game-action', 'highlight-replay', 'celebration', 'practice', 'press-conference', 'interview', 'crowd-stadium', 'graphic-or-text', 'studio-talk', 'other'];
   // How much each kind of footage suits a reel beat (moving sport first).
@@ -743,7 +748,7 @@
   function judgeCost({ clips = 1, frames = JUDGE.framesPerClip, model = JUDGE.model } = {}) {
     const price = PRICES[model] || PRICES[JUDGE.model];
     const input = JUDGE.promptTokens + clips * (frames * JUDGE.tokensPerFrame + 80);
-    const output = clips * JUDGE.outTokensPerClip;
+    const output = clips * JUDGE.outTokensPerClip + (/^anthropic\//.test(model) ? JUDGE.thinkingTokens : 0);
     return (input * price.input + output * price.output) / 1e6;
   }
   // Estimate for a reel (cost panel): the clips we would judge, minus cached ones.

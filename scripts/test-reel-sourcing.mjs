@@ -150,7 +150,7 @@ await test('gatedPicks: an irrelevant clip is refused -> verified photo; no phot
   assert.ok(C.fallbackBlock({ text: 'x', stat: { value: '45', label: 'TD' } }).type === 'statTiles');
 });
 
-await test('judge queue: up to 24 candidates, round-robin over scenes, judged clips skipped; cost cap $0.03', () => {
+await test('judge queue: up to 24 candidates, round-robin over scenes, judged clips skipped; cost cap $0.40 (Opus judge, owner 2026-11-30)', () => {
   const many = Array.from({ length: 20 }, (_, i) => clip(`c${i}`, `Aaron Rodgers play ${i}`));
   const other = Array.from({ length: 20 }, (_, i) => clip(`k${i}`, `George Kittle play ${i}`));
   const q = C.judgeQueue([{ beatId: 'b1', subject: C.subjectOfBeat(PLAN.beats[0], PLAN), clips: many }, { beatId: 'b2', subject: C.subjectOfBeat(PLAN.beats[1], PLAN), clips: other }], { judged: url => url.endsWith('/c0') });
@@ -158,9 +158,10 @@ await test('judge queue: up to 24 candidates, round-robin over scenes, judged cl
   assert.ok(!q.some(e => e.url.endsWith('/c0')));
   assert.equal(q.filter(e => e.beatIds.includes('b1')).length, 12, 'both scenes get turns');
   assert.equal(C.JUDGE.maxClips, 24);
-  assert.equal(C.JUDGE.maxUsdPerReel, 0.03);
+  assert.equal(C.JUDGE.maxUsdPerReel, 0.40);
+  assert.equal(C.JUDGE.model, 'anthropic/claude-opus-5.5');
   const reel = Math.ceil(24 / C.JUDGE.perCall) * C.judgeCost({ clips: C.JUDGE.perCall });
-  assert.ok(reel <= 0.031, `24 clips cost ~$${reel.toFixed(4)}`);
+  assert.ok(reel <= C.JUDGE.maxUsdPerReel, `24 clips cost ~$${reel.toFixed(4)}`);
 });
 
 await test('clip judge: rates the moment per subject, needs it in the cache, 4 clips a call, logged as reels-clip-judge', async () => {
@@ -175,7 +176,7 @@ await test('clip judge: rates the moment per subject, needs it in the cache, 4 c
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ clips: [{ i: 0, kind: 'game-action', quality: 8, action: [8, 8, 8], relevance: { 'aaron rodgers': 9 }, moment: { 'aaron rodgers': 7 } }] }) } }], usage: { prompt_tokens: 3000, completion_tokens: 200 } }), { status: 200 });
   };
   const clips = Array.from({ length: 5 }, (_, i) => ({ url: `https://x.com/j${i}`, text: 'Aaron Rodgers', frames: [frame, frame, frame], times: [1, 2, 3] }));
-  const out = await judge.judgeClips({ clips, subjects: [{ key: 'aaron rodgers', label: 'Aaron Rodgers', moment: '2011 season' }], budgetUsd: 0.03, fetchImpl, track: null });
+  const out = await judge.judgeClips({ clips, subjects: [{ key: 'aaron rodgers', label: 'Aaron Rodgers', moment: '2011 season' }], budgetUsd: 0.40, fetchImpl, track: null });
   assert.equal(out.ok, true);
   const user = sent[0].messages[1].content;
   assert.match(user[0].text, /\[moment: 2011 season\]/);
@@ -183,7 +184,7 @@ await test('clip judge: rates the moment per subject, needs it in the cache, 4 c
   assert.equal(user.filter(p => p.type === 'image_url').length, 12, '4 clips x 3 frames in one call');
   assert.equal(out.judgements['https://x.com/j0'].moment['aaron rodgers'], 7);
   // Cached for the same subject + moment; a new moment needs a fresh look.
-  const again = await judge.judgeClips({ clips: clips.slice(0, 1), subjects: [{ key: 'aaron rodgers', label: 'Aaron Rodgers', moment: '2011 season' }], budgetUsd: 0.03, fetchImpl });
+  const again = await judge.judgeClips({ clips: clips.slice(0, 1), subjects: [{ key: 'aaron rodgers', label: 'Aaron Rodgers', moment: '2011 season' }], budgetUsd: 0.40, fetchImpl });
   assert.equal(again.cached, 1);
   assert.equal(sent.length, 1);
   assert.equal(judge.FEATURE, 'reels-clip-judge');
@@ -457,7 +458,7 @@ await test('ReelSourcing.mediaFor: samples the judge queue, judges 4 at a time w
   RS._test.reset();
   const sceneReply = {
     ok: true, esStyle: 'gametape', subjects: [{ key: 'aaron rodgers', label: 'Aaron Rodgers', moment: '2011 season' }, { key: 'george kittle', label: 'George Kittle' }],
-    judge: { ready: true, maxClips: 24, perCall: 4, maxUsdPerReel: 0.03 },
+    judge: { ready: true, maxClips: 24, perCall: 4, maxUsdPerReel: 0.40 },
     beats: [
       { beatId: 'b1', wants: 'clip', subject: C.subjectOfBeat(PLAN.beats[0], PLAN), clips: [CROWD, RODGERS], photos: [photoOut('rodgers')] },
       { beatId: 'b2', wants: 'clip', subject: C.subjectOfBeat(PLAN.beats[1], PLAN), clips: [KITTLE, ...Array.from({ length: 5 }, (_, i) => clip(`kx${i}`, 'Niners'))], photos: [] },
@@ -483,7 +484,7 @@ await test('ReelSourcing.mediaFor: samples the judge queue, judges 4 at a time w
   const out = await RS.mediaFor(PLAN, 'gametape', { api, loadVideo: async () => ({}), sampleClip: async () => ({ samples: [{ t: 0.5, motion: 0.5 }, { t: 3, motion: 0.9 }], frames: [frame, frame, frame], times: [1, 2, 3] }) });
   const judgeCalls = sent.filter(b => b.mode === 'clip-judge');
   assert.equal(judgeCalls.length, 2, '8 clips in batches of 4');
-  assert.ok(judgeCalls.every(b => b.clips.length <= 4 && b.budgetUsd <= 0.03));
+  assert.ok(judgeCalls.every(b => b.clips.length <= 4 && b.budgetUsd <= 0.40));
   assert.equal(judgeCalls[0].subjects[0].moment, '2011 season');
   assert.equal(out.beats.b1.pick.kind, 'clip');
   assert.equal(out.beats.b1.pick.clip.url, RODGERS.url);
