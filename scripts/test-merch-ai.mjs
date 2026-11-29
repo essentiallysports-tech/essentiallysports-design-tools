@@ -135,7 +135,7 @@ await test('concepts basic: Sonnet, 6 by default, elements stripped, no plan', a
   messagesHandler = aiJson({ plan: { idea: 'x', angle: 'y' }, concepts: [withEls([{ type: 'rule', position: 'below', color: 'b', weight: 'thick' }]), good] });
   const r = await call({ mode: 'concepts', content: SOURCE, designMode: 'basic' });
   assert.equal(r.status, 200);
-  assert.ok(aiCalls[0].model.includes('sonnet'), aiCalls[0].model);
+  assert.ok(aiCalls[0].model.includes('haiku'), `AI_ROUTING=off in this file: the caller's last-resort model (${aiCalls[0].model})`);
   assert.match(JSON.stringify(aiCalls[0].messages), /Return 6 concepts, each in a DIFFERENT style/);
   assert.equal(aiCalls[0].max_tokens, 7000, 'Basic room for 6 concepts');
   assert.match(JSON.stringify(aiCalls[0].system), /Stacked words/, 'named styles');
@@ -167,7 +167,8 @@ await test('concepts pro: Opus, 10, plan, trend context, strict elements, fit, l
   messagesHandler = aiJson({ plan: { idea: 'Showtime, the era fans replay', angle: 'Magic in his own words, while the throwback talk is hot' }, concepts: proConcepts });
   const r = await call({ mode: 'concepts', content: { text: SOURCE, url: '', trend: { id: 't-magic', title: feedItem.title, sport: 'others' } }, designMode: 'pro' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.ok(aiCalls[0].model.includes('opus'), aiCalls[0].model);
+  assert.ok(aiCalls[0].model.includes('haiku'), aiCalls[0].model);
+  assert.match(JSON.stringify(aiCalls[0].system), /PRO ELEMENTS/, 'the Pro prompt');
   const sent = JSON.stringify(aiCalls[0]);
   assert.match(sent, /PRO ELEMENTS/);
   assert.match(sent, /Return the plan and 10 concepts, each in a DIFFERENT style/);
@@ -190,7 +191,7 @@ await test('concepts pro: Opus, 10, plan, trend context, strict elements, fit, l
   ]);
   assert.ok(!('elements' in plain));
   assert.deepEqual(plain.fit, { scale: 0.7, topIn: null });
-  assert.ok(r.body.cost.usd >= 0.009, `Opus cost ${r.body.cost.usd}`);
+  assert.ok(r.body.cost.usd > 0, `cost ${r.body.cost.usd}`);
   // Cached for 30 minutes.
   const again = await call({ mode: 'concepts', content: { text: SOURCE, url: '', trend: { id: 't-magic', title: feedItem.title, sport: 'others' } }, designMode: 'pro' });
   assert.equal(again.body.cost.cached, true);
@@ -213,7 +214,7 @@ await test('concepts: a reply cut off at max_tokens keeps its complete concepts 
   assert.equal(M.partialPlan('{"concepts":['), null);
   // Cut off before any whole concept: garbled, then the Basic run.
   fresh();
-  messagesHandler = b => (b.model.includes('opus') ? reply(200, { stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: 'text', text: '{"plan":{"idea":"x","angle":"y"},"concepts":[{"title":"Sho' }] }) : aiJson({ concepts: [good] })());
+  messagesHandler = b => (/PRO ELEMENTS/.test(JSON.stringify(b.system)) ? reply(200, { stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: 'text', text: '{"plan":{"idea":"x","angle":"y"},"concepts":[{"title":"Sho' }] }) : aiJson({ concepts: [good] })());
   const g = await call({ mode: 'concepts', content: SOURCE, designMode: 'pro' });
   assert.equal(g.body.designMode, 'basic');
   assert.equal(g.body.fellBack, 'ai');
@@ -262,17 +263,17 @@ await test('concepts pro: switched off -> fellBack free; Basic free has no fellB
 });
 await test('concepts pro: AI error -> one Basic run (fellBack ai, no elements)', async () => {
   fresh();
-  messagesHandler = b => (b.model.includes('opus') ? reply(500, { error: { message: 'overloaded' } }) : aiJson({ concepts: [withEls([{ type: 'rule', position: 'below', color: 'b' }])] })());
+  messagesHandler = b => (/PRO ELEMENTS/.test(JSON.stringify(b.system)) ? reply(500, { error: { message: 'overloaded' } }) : aiJson({ concepts: [withEls([{ type: 'rule', position: 'below', color: 'b' }])] })());
   const r = await call({ mode: 'concepts', content: SOURCE, designMode: 'pro' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.fellBack, 'ai');
   assert.equal(r.body.designMode, 'basic');
   assert.match(r.body.note, /Basic/);
   assert.ok(!('elements' in r.body.concepts[0]));
-  assert.ok(aiCalls.some(c => c.model.includes('opus')) && aiCalls.some(c => c.model.includes('sonnet')));
+  assert.ok(aiCalls.some(c => /PRO ELEMENTS/.test(JSON.stringify(c.system))) && aiCalls.some(c => !/PRO ELEMENTS/.test(JSON.stringify(c.system))), 'a Pro call, then a Basic one');
   // Pro returns nothing valid -> Basic too.
   fresh();
-  messagesHandler = b => aiJson({ concepts: b.model.includes('opus') ? [quoteFake] : [good] })();
+  messagesHandler = b => aiJson({ concepts: /PRO ELEMENTS/.test(JSON.stringify(b.system)) ? [quoteFake] : [good] })();
   const v = await call({ mode: 'concepts', content: SOURCE, designMode: 'pro' });
   assert.equal(v.body.fellBack, 'ai');
   assert.equal(v.body.concepts.length, 1);
@@ -329,7 +330,7 @@ await test('refine basic: Sonnet, id kept, elements stripped, history sent, cach
   const body = { mode: 'refine', concept: { ...good, id: 'mc-keep02' }, content: PAGE, instruction: 'add his name under it', history: ['shorter', 'use purple'], designMode: 'basic' };
   const r = await call(body);
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.ok(aiCalls[0].model.includes('sonnet'));
+  assert.ok(aiCalls[0].model.includes('haiku'), 'AI_ROUTING=off: the caller model');
   assert.match(JSON.stringify(aiCalls[0].messages), /use purple/);
   assert.equal(r.body.concept.id, 'mc-keep02');
   assert.equal(r.body.note, 'Put the name under the headline.');
@@ -345,7 +346,7 @@ await test('refine pro: Sonnet keeps valid elements; invented number -> 422', as
   messagesHandler = aiJson({ concept: withEls([{ type: 'number', text: '32', color: 'a', position: 'behind' }]), note: 'Added his number behind the stack.' });
   const r = await call({ mode: 'refine', concept: good, content: SOURCE, instruction: 'put his number behind it', designMode: 'pro' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.ok(aiCalls[0].model.includes('sonnet'));
+  assert.ok(aiCalls[0].model.includes('haiku'), 'AI_ROUTING=off: the caller model');
   assert.equal(r.body.concept.elements[0].text, '32');
   messagesHandler = aiJson({ concept: withEls([{ type: 'number', text: '23', color: 'a', position: 'behind' }]), note: 'x' });
   const bad = await call({ mode: 'refine', concept: good, content: SOURCE, instruction: 'put 23 behind it', designMode: 'pro' });
@@ -432,7 +433,7 @@ await test('moments: keyed scoring, 3 shirt lines, why/audience/timing, 30-min c
   const r = await call({ mode: 'moments' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(aiCalls.length, 1);
-  assert.ok(aiCalls[0].model.includes('sonnet'));
+  assert.ok(aiCalls[0].model.includes('haiku'), 'AI_ROUTING=off: the caller model');
   assert.ok(r.body.moments.length === 3, 'folded storyline items skipped');
   const [top] = r.body.moments;
   assert.equal(top.id, 'trend-m1-a1b2c3d4e5f6'); assert.equal(top.kind, 'quote'); assert.equal(top.score, 91); assert.equal(top.ai, true);

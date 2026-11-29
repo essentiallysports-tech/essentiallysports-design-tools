@@ -25,9 +25,9 @@ const RULES = require('../../frameup-rules.js');
 const gateway = () => require('./_ai-gateway.js');
 const AIX = require('./_ai-tools-context.js');
 // ─── AI-TOOLS: model tiers for the design assistant (one marked table) ─────
-// _ai-gateway.js MODELS keys (best = Sonnet 5.5; AI_ECONOMY=1 routes it to
-// Haiku). Map onto AI-CORE's routing table when it lands.
-const ASSIST_TIERS = Object.freeze({ simple: 'best', complex: 'best' });
+// AI-CORE route tiers through aiCall (fast = Sonnet 5.5, Haiku last; the
+// route's 20 s latency cap applies), with the shared FrameUp context pack.
+const ASSIST_TIERS = Object.freeze({ simple: 'fast', complex: 'fast' });
 const ASSIST_EFFORT = Object.freeze({ simple: 'low', complex: 'medium' });
 const ASSIST_TIMEOUT_MS = 35000;
 const clean = (value, max = 300) => String(value == null ? '' : value).replace(/<[^>]*>/g, ' ').replace(/[{}`]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -199,7 +199,7 @@ async function assist({ instruction, scene, history = [], context = {}, track = 
   }
 
   // 2. One AI call.
-  const { aiText, gatewayConfigured, isBudgetError } = gateway();
+  const { gatewayConfigured, isBudgetError } = gateway();
   if (gatewayConfigured && !gatewayConfigured()) return { status: 503, body: { error: 'The AI assistant is not available right now. Simple asks (brighten the photo, bigger number, more drama) still work.', reason: 'off' } };
   const kind = COMPLEX.test(text) || text.split(/\band\b/i).length > 2 ? 'complex' : 'simple';
   const tier = ASSIST_TIERS[kind];
@@ -207,10 +207,10 @@ async function assist({ instruction, scene, history = [], context = {}, track = 
   let run;
   try {
     run = await AIX.jsonCall({
-      ask: messages => aiText({
-        tier, system, cacheSystem: true, messages, effort: ASSIST_EFFORT[kind],
+      ask: messages => AIX.toolCall({
+        feature: 'generate-assistant', tier, system, messages, effort: ASSIST_EFFORT[kind],
         maxTokens: kind === 'complex' ? 1800 : 1200, timeoutMs,
-        track: track ? { ...track, feature: 'generate-assistant' } : undefined,
+        track: track ? { ...track, feature: 'generate-assistant' } : {},
       }),
       messages: [{ role: 'user', content: request({ instruction: text, scene, history: turns, ctx }) }],
       validate: parsed => {

@@ -65,12 +65,12 @@ const fresh = () => { aiCalls = []; usageRows = []; delete process.env.AI_DISABL
 
 // ─── _ai-tools-context.js ──────────────────────────────────────────────────
 const AIX = require(p('_ai-tools-context.js'));
-await test('context: the FrameUp block names the tool, the ES brand, voice, facts and (opt-in) templates', () => {
+await test('context: the tool brief names the tool, facts and how answers are used; brand / voice / templates opt-in (the shared pack has them)', () => {
   const merch = AIX.frameupContext('merch');
-  for (const re of [/^FRAMEUP CONTEXT/, /internal AI design studio/, /This tool: Merch Designs/, /#0A7DFA/, /Acumin Pro Condensed Black/, /No emojis/, /never guess/, /END FRAMEUP CONTEXT$/]) assert.match(merch, re);
-  assert.ok(!/ES TEMPLATES/.test(merch), 'templates only on request');
+  for (const re of [/^FRAMEUP TOOL BRIEF/, /This tool: Merch Designs/, /never guess/, /How your answer is used/, /END TOOL BRIEF$/]) assert.match(merch, re);
+  for (const re of [/ES TEMPLATES/, /ES BRAND/, /ES VOICE/]) assert.ok(!re.test(merch), `${re} only on request`);
   assert.match(AIX.frameupContext('onbrand', { templates: true }), /listicle-type-2 \(Ranked List\)/);
-  assert.ok(!/ES BRAND/.test(AIX.frameupContext('video-ads', { brand: false })));
+  assert.match(AIX.frameupContext('video-ads', { brand: true, voice: true }), /#0A7DFA[\s\S]*No emojis/);
   assert.equal(AIX.frameupContext('merch'), AIX.frameupContext('merch'), 'static (cacheable)');
   for (const tool of Object.keys(AIX.TOOLS)) assert.match(AIX.frameupContext(tool), /This tool: /, tool);
 });
@@ -131,9 +131,9 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   const invented = { ...good, title: 'Seven', stack: [{ text: '7 TITLES', size: 'big', fill: 'a', ink: 'white' }] };
   const resetMerch = () => { fresh(); M.reset(); };
 
-  await test('merch: one marked tier table (Sonnet Basic / chat, Opus Pro, Haiku + search for the web check)', () => {
-    assert.deepEqual({ ...M.MERCH_TIERS }, { basic: 'best', pro: 'top', refine: 'best', moments: 'best', copy: 'best', brainstorm: 'best', brainstormPro: 'top', webCheck: 'search' });
-    assert.equal(M.AI_TIER, 'best'); assert.equal(M.PRO_TIER, 'top');
+  await test('merch: one marked tier table of AI-CORE route tiers (reason; fast for the two chats; Haiku + search for the web check)', () => {
+    assert.deepEqual({ ...M.MERCH_TIERS }, { basic: 'reason', pro: 'reason', refine: 'fast', moments: 'reason', copy: 'reason', brainstorm: 'fast', brainstormPro: 'reason', webCheck: 'search' });
+    assert.equal(M.AI_TIER, 'main'); assert.equal(M.PRO_TIER, 'reason');
     assert.ok(M.MERCH_TIMEOUTS.pro >= 120000 && M.MERCH_TIMEOUTS.pro + M.MERCH_TIMEOUTS.basic <= 285000, 'Pro + its Basic fallback fit the 300 s function');
   });
   await test('merch concepts: the system prompt carries the FrameUp context, the guidelines, worked examples and the quality bar', async () => {
@@ -142,10 +142,10 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
     const r = await call({ mode: 'concepts', content: SOURCE });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const sys = sysText(aiCalls[0]);
-    for (const re of [/FRAMEUP CONTEXT/, /This tool: Merch Designs/, /THE ES PILL/, /WORKED EXAMPLE/, /Rejected by the checks/, /QUALITY BAR/, /word for word/]) assert.match(sys, re);
+    for (const re of [/^# FrameUp context[\s\S]*## Merch Designs/, /FRAMEUP TOOL BRIEF/, /This tool: Merch Designs/, /THE ES PILL/, /WORKED EXAMPLE/, /Rejected by the checks/, /QUALITY BAR/, /word for word/]) assert.match(sys, re);
     assert.ok(!/PRO ELEMENTS/.test(sys), 'Basic stays pills only');
-    assert.match(aiCalls[0].model, /sonnet/);
-    assert.ok(aiCalls[0].system[0].cache_control, 'static system prompt is cached');
+    assert.match(aiCalls[0].model, /opus/, 'aiCall: the reason tier');
+    assert.ok(aiCalls[0].system[0].cache_control, 'the shared pack is the cached first block');
     // The worked example's own JSON passes the code checks against its source (it teaches a valid shape).
     const ex = sys.split('\n').filter(l => l.startsWith('{"collection"')).map(l => JSON.parse(l));
     assert.equal(ex.length, 2);
@@ -168,12 +168,21 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
     const v = await call({ mode: 'concepts', content: SOURCE });
     assert.equal(aiCalls.length, 2); assert.equal(v.body.free, true); assert.equal(v.body.reason, 'ai-invalid');
   });
-  await test('merch concepts pro: Opus; garbled twice -> one Basic (Sonnet) run', async () => {
+  await test('merch concepts pro: Opus; garbled twice -> one Basic run; an Opus error falls to Sonnet inside the call', async () => {
     resetMerch();
-    messagesHandler = b => (/opus/.test(b.model) ? textReply('sorry, no designs') : aiJson({ concepts: [good] })());
+    const isPro = b => /PRO ELEMENTS/.test(JSON.stringify(b.system));
+    messagesHandler = b => (isPro(b) ? textReply('sorry, no designs') : aiJson({ concepts: [good] })());
     const r = await call({ mode: 'concepts', content: SOURCE, designMode: 'pro' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(aiCalls.map(c => c.model.split('/')[1].split('-')[1]), ['opus', 'opus', 'sonnet']);
+    assert.deepEqual(aiCalls.map(c => [c.model.split('/')[1].split('-')[1], isPro(c)]), [['opus', true], ['opus', true], ['opus', false]]);
+    resetMerch();
+    messagesHandler = b => (/opus/.test(b.model) ? reply(529, { error: { message: 'overloaded' } }) : aiJson({ concepts: [good] })());
+    const f = await call({ mode: 'concepts', content: SOURCE, designMode: 'pro' });
+    assert.equal(f.body.designMode, 'pro', 'the chain answered on Sonnet: no Basic fallback needed');
+    assert.deepEqual(aiCalls.map(c => c.model.split('/')[1].split('-')[1]), ['opus', 'sonnet']);
+    resetMerch();
+    messagesHandler = b => (isPro(b) ? textReply('sorry, no designs') : aiJson({ concepts: [good] })());
+    await call({ mode: 'concepts', content: SOURCE, designMode: 'pro' });
     assert.equal(r.body.designMode, 'basic'); assert.equal(r.body.fellBack, 'ai');
     assert.match(sysText(aiCalls[0]), /PRO ELEMENTS/);
   });
@@ -185,8 +194,8 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(aiCalls.length, 2);
     assert.match(lastUser(aiCalls[1]), /the changed design was rejected: it uses a number that is not written in the source/);
-    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT/);
-    assert.match(aiCalls[0].model, /sonnet/);
+    assert.match(sysText(aiCalls[0]), /# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF/);
+    assert.match(aiCalls[0].model, /sonnet/, 'the chat stays on the fast tier');
     assert.equal(r.body.concept.stack[0].text, 'SHOWTIME ERA');
     resetMerch();
     messagesHandler = aiJson(bad);
@@ -202,8 +211,8 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
     assert.equal(aiCalls.length, 2);
     assert.match(lastUser(aiCalls[1]), /claims a licence/);
     assert.equal(r.body.copy.title, 'Showtime Tee'); assert.equal(r.body.copy.adLine, 'Showtime, on a tee');
-    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT/);
-    assert.match(aiCalls[0].model, /sonnet/);
+    assert.match(sysText(aiCalls[0]), /# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF/);
+    assert.match(aiCalls[0].model, /opus/);
     resetMerch();
     messagesHandler = aiJson({ title: 'Official Showtime Tee', description: 'The licensed tee.' });
     const v = await call({ mode: 'copy', concept: good, content: SOURCE, blank: 'tee' });
@@ -232,8 +241,8 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   V.useLearning({});
   const post = body => handler({ httpMethod: 'POST', headers: { authorization: 'Bearer tok' }, body: JSON.stringify(body) }).then(r => ({ status: r.statusCode, body: JSON.parse(r.body) }));
   const goodVariant = style => ({ style, headline: style === 'highlight' ? 'THE GULLS CAME ALL THE WAY BACK' : 'The Gulls came all the way back.', highlight: style === 'highlight' ? 'CAME ALL THE WAY BACK' : '', body: ['The Huddle is a free email for NFL fans.', 'One email with the games that matter.'], cta: 'SIGN UP THE HUDDLE', why: 'the moment' });
-  await test('video ads: one marked tier table (Opus copy, Sonnet chat / grammar / titles, find-clips unchanged)', () => {
-    assert.deepEqual({ ...V.VIDEO_ADS_TIERS }, { copy: 'top', chat: 'best', grammar: 'best', momentTitles: 'best', findClips: 'search' });
+  await test('video ads: one marked tier table (reason copy, fast chat / grammar / titles, find-clips unchanged)', () => {
+    assert.deepEqual({ ...V.VIDEO_ADS_TIERS }, { copy: 'reason', chat: 'fast', grammar: 'fast', momentTitles: 'fast', findClips: 'search' });
     const vercel = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
     assert.ok(vercel.functions['api/video-ads.js'].maxDuration >= 2 * V.VIDEO_ADS_TIMEOUTS.copy / 1000, 'two Opus copy attempts fit the function');
   });
@@ -245,8 +254,8 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.match(aiCalls[0].model, /opus/);
     const sys = sysText(aiCalls[0]);
-    for (const re of [/FRAMEUP CONTEXT/, /This tool: Video Ads/, /newsletter sign-up video ads/, /WORKED EXAMPLE/, /Rejected by the checks/, /Before you answer, check every variant/]) assert.match(sys, re);
-    assert.ok(!/ES BRAND/.test(sys), 'ad copy gets voice + facts, not the pill rules');
+    for (const re of [/^# FrameUp context[\s\S]*## Video Ads/, /FRAMEUP TOOL BRIEF/, /This tool: Video Ads/, /newsletter sign-up video ads/, /WORKED EXAMPLE/, /Rejected by the checks/, /Before you answer, check every variant/]) assert.match(sys, re);
+    assert.ok(!/ES BRAND rules/.test(sys), 'ad copy gets the Video Ads slice, not the pill rules');
     assert.ok(aiCalls[0].system[0].cache_control);
     assert.equal(aiCalls.length, 2, "one repair turn"); assert.match(lastUser(aiCalls[1]), /broke the rules: the number 99 is not in the moment/);
     assert.ok(r.body.variants.length >= 2);
@@ -277,7 +286,7 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(aiCalls.length, 2);
     assert.match(aiCalls[0].model, /sonnet/);
-    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT/); assert.match(sysText(aiCalls[0]), /Subject-verb agreement/);
+    assert.match(sysText(aiCalls[0]), /FRAMEUP TOOL BRIEF/); assert.match(sysText(aiCalls[0]), /Subject-verb agreement/);
     assert.deepEqual(r.body.issues.map(i => i.suggestion), ["It's free"]);
   });
   await test('video ads moment titles: the titler knows the moments rail and the grounding rule', () => {
@@ -292,8 +301,8 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   delete require.cache[p('_ad-rating.js')];
   const R = require(p('_ad-rating.js'));
   await test('ad rating: Opus vision from one marked constant, FrameUp context ahead of the unchanged rubric', () => {
-    assert.equal(R.AD_RATING_TIER, 'top');
-    assert.ok(R.SYSTEM_FULL.startsWith('FRAMEUP CONTEXT') && R.SYSTEM_FULL.endsWith(R.SYSTEM_PROMPT));
+    assert.equal(R.AD_RATING_TIER, 'vision');
+    assert.ok(R.SYSTEM_FULL.startsWith('FRAMEUP TOOL BRIEF') && R.SYSTEM_FULL.endsWith(R.SYSTEM_PROMPT));
     assert.match(R.SYSTEM_FULL, /This tool: Ad rating/);
     assert.equal(R.RUBRIC_VERSION, 'frameup-newsletter-v1.0.0', 'scores stay comparable');
     const vercel = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
@@ -313,13 +322,13 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   const full = { headline: 'They sell time saved, in short video.', working: [{ id: '101', why: 'Leads with "5 stories" and free.' }], testing: [{ id: '102', what: 'Social proof.' }], trends: [{ label: 'Offers', detail: 'Free in the first line.' }], notWorking: [], ideas: ['the-huddle', 'es-dugout', 'essentially-cfb', 'the-huddle', 'es-dugout'].map(ideas) };
   await test('competitor ads: Opus, medium effort, FrameUp context; too few usable ideas -> one repair turn', async () => {
     fresh(); MA.resetCache();
-    assert.equal(MA.ANALYZE_TIER, 'top');
+    assert.equal(MA.ANALYZE_TIER, 'reason');
     messagesHandler = sequence([{ ...full, ideas: [{ ...ideas('the-huddle'), headline: 'Join 2 million fans.' }] }, full]);
     const r = await post({ mode: 'analyze', target: 'Sample Daily', ads: MA.cleanAds(ads) });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(aiCalls.length, 2);
     assert.match(aiCalls[0].model, /opus/); assert.equal(aiCalls[0].output_config.effort, 'medium');
-    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT[\s\S]*This tool: Competitor ads[\s\S]*performance-ad strategist/);
+    assert.match(sysText(aiCalls[0]), /^# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF[\s\S]*This tool: Competitor ads[\s\S]*performance-ad strategist/);
     assert.match(lastUser(aiCalls[1]), /only 0 ideas passed/);
     assert.equal(r.body.analysis.ideas.length, 5); assert.equal(r.body.repaired, true);
   });
@@ -331,19 +340,19 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   const OB = require(p('_onbrand.js'));
   const images = [{ mediaType: 'image/jpeg', data: '/9j/AAAA' }];
   const RAW = { read: { subject: 'Caitlin Clark', team: 'Indiana Fever', sport: 'WNBA', story: 'Record audience' }, headline: 'Clark Effect', slides: [{ role: 'stats', text: ['CLARK EFFECT', '2.6M', 'AVERAGE VIEWERS'], numbers: [{ value: '2.6M', label: 'AVERAGE VIEWERS' }], quote: '', entities: [] }], issues: [{ rule: 'font-family', slide: 1, what: 'Wide grotesque headline', why: 'ES uses Acumin only' }], keep: ['The 2.6M number'] };
-  await test('on-brand: Opus vision with the FrameUp context + templates; an unusable read gets one repair turn', async () => {
+  await test('on-brand: the vision tier (Opus) with the shared pack (templates) + tool brief; an unusable read gets one repair turn', async () => {
     fresh();
-    assert.deepEqual({ ...OB.ONBRAND_TIERS }, { read: 'top', fallback: 'best' });
+    assert.deepEqual({ ...OB.ONBRAND_TIERS }, { read: 'vision' });
     messagesHandler = sequence(['Looks nice!', RAW]);
     const r = await OB.critique({ images, note: 'Fever vs Dream' });
     assert.equal(aiCalls.length, 2);
     assert.match(aiCalls[0].model, /opus/);
-    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT[\s\S]*ES TEMPLATES[\s\S]*creative director of EssentiallySports[\s\S]*Example of an exact read/);
+    assert.match(sysText(aiCalls[0]), /^# FrameUp context[\s\S]*## Templates[\s\S]*FRAMEUP TOOL BRIEF[\s\S]*creative director of EssentiallySports[\s\S]*Example of an exact read/);
     assert.match(lastUser(aiCalls[1]), /nothing usable came back/);
     assert.equal(aiCalls[1].messages[0].content.filter(b => b.type === 'image').length, 1, 'the repair turn still has the slide');
     assert.equal(r.critique.slides[0].numbers[0].value, '2.6M'); assert.equal(r.repaired, true);
   });
-  await test('on-brand: Opus down (not the budget) -> Sonnet reads once; a budget error is not retried', async () => {
+  await test('on-brand: Opus down (not the budget) -> Sonnet reads in the same call; a budget error is not retried', async () => {
     fresh();
     messagesHandler = b => (/opus/.test(b.model) ? reply(529, { error: { message: 'overloaded' } }) : textReply(JSON.stringify(RAW)));
     const r = await OB.critique({ images });
@@ -364,16 +373,16 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   const entry = id => ({ id, why: 'A comeback that matters to fans', titles: ['Gulls rally past Rivals 24-20', 'Gulls erase 17-point hole', 'Rivals let one slip'], hook: 'Down 17, the Gulls refused to fold.' });
   await test('trends: Sonnet first with the FrameUp context + example; one repair when under half the stories come back', async () => {
     fresh(); T.reset();
-    assert.deepEqual({ ...T.TRENDS_TIERS }, { primary: 'best', fallback: 'light', backup: 'backup' });
+    assert.deepEqual({ ...T.TRENDS_TIERS }, { primary: 'fast', fallback: 'light', backup: 'backup' });
     messagesHandler = sequence(['nope', { items: [entry('t1'), entry('t2')] }]);
     const r = await T.enrich(stories, { feature: 'trend-enrich' });
     assert.equal(aiCalls.length, 2);
     assert.match(aiCalls[0].model, /sonnet/);
-    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT[\s\S]*This tool: Trends[\s\S]*Example \(made-up story/);
+    assert.match(sysText(aiCalls[0]), /^# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF[\s\S]*This tool: Trends[\s\S]*Example \(made-up story/);
     assert.match(lastUser(aiCalls[1]), /needs \{"items"/);
     assert.deepEqual(Object.keys(r.items).sort(), ['t1', 't2']);
   });
-  await test('trends: Sonnet down -> the light tier answers (the old chain still works)', async () => {
+  await test('trends: Sonnet down -> the light model answers in the same aiCall', async () => {
     fresh(); T.reset();
     messagesHandler = () => reply(500, { error: { message: 'overloaded' } });
     chatHandler = () => reply(200, { choices: [{ message: { content: JSON.stringify({ items: [entry('t1'), entry('t2')] }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 100 } });

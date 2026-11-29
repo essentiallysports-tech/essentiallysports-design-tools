@@ -67,16 +67,15 @@ const AIX = require('./_ai-tools-context.js');
 
 // ─── AI-TOOLS: model tiers for the Video Ads AI calls (one table) ──────────
 // Owner directive 2026-11-29: the best models, full FrameUp context, must work.
-// Tiers are _ai-gateway.js MODELS keys: top = Claude Opus 5.5, best = Claude
-// Sonnet 5.5, search = Claude Haiku 5.5 + web search (AI_ECONOMY=1 still routes
-// top/best to Haiku). Map these onto AI-CORE's routing table when it lands.
-//   copy: the ad copy writer (3 variants, checked + repaired): Opus.
-//   chat / grammar: interactive, so Sonnet.
-//   momentTitles: short grounded titles for the moments rail: Sonnet.
-//   findClips: unchanged on purpose. The model only lists X post URLs it saw;
-//     code verifies every clip, and the per-call $ caps (FIND_CLIPS) assume
-//     Haiku's price for the search results it reads. Also used by Reels sourcing.
-const VIDEO_ADS_TIERS = Object.freeze({ copy: 'top', chat: 'best', grammar: 'best', momentTitles: 'best', findClips: 'search' });
+// AI-CORE route tiers for aiCall (AIX.toolCall): reason = Opus 5.5, fast =
+// Sonnet 5.5, with the shared FrameUp context pack and the fallback chain.
+//   copy: the ad copy writer (3 variants, checked + repaired): reason.
+//   chat / grammar: interactive, so fast.
+//   momentTitles: short grounded titles for the moments rail: fast (light last).
+//   findClips: an _ai-gateway.js MODELS key, unchanged on purpose (aiWebResearch,
+//     not aiCall). The model only lists X post URLs it saw; code verifies every
+//     clip, and the per-call $ caps (FIND_CLIPS) assume Haiku. Reels shares it.
+const VIDEO_ADS_TIERS = Object.freeze({ copy: 'reason', chat: 'fast', grammar: 'fast', momentTitles: 'fast', findClips: 'search' });
 const VIDEO_ADS_TIMEOUTS = Object.freeze({ copy: 75000, chat: 40000, grammar: 35000, momentTitles: 20000 });
 
 // The learning loop (_ad-learning.js) is optional: without it, copy works as before.
@@ -1388,7 +1387,7 @@ async function titleMoments(moments, track) {
     ...need.map((m, i) => `${i + 1}. ${clean(m.sourceText, 280)}`),
   ].join('\n');
   try {
-    const result = await aiText({ tier: VIDEO_ADS_TIERS.momentTitles, system: MOMENT_TITLE_SYSTEM, messages: [{ role: 'user', content: prompt }], json: true, maxTokens: MOMENTS.titleMaxTokens, timeoutMs: VIDEO_ADS_TIMEOUTS.momentTitles, track: { ...track, feature: MOMENTS.titleFeature } });
+    const result = await AIX.toolCall({ tier: VIDEO_ADS_TIERS.momentTitles, fallbackTier: 'light', system: MOMENT_TITLE_SYSTEM, messages: [{ role: 'user', content: prompt }], json: true, maxTokens: MOMENTS.titleMaxTokens, timeoutMs: VIDEO_ADS_TIMEOUTS.momentTitles, track: { ...track, feature: MOMENTS.titleFeature } });
     if (result.cost > MOMENTS.titleMaxUsd) console.warn(`video-ads moment titles cost ${result.cost.toFixed(4)} over ${MOMENTS.titleMaxUsd}`);
     const parsed = extractJson(result.text) || {};
     const got = new Map();
@@ -1929,7 +1928,7 @@ const COPY_SYSTEM = [
   'Before you answer, check every variant: the free offer is named; each sentence is 14 words or fewer; every number is in the brief; highlight is an exact phrase of its headline; no banned words; the three angles really differ. Fix anything that fails, then answer.',
 ].join('\n');
 // The writer's full system prompt: the FrameUp context (Video Ads, voice and facts) + the copy rules.
-const COPY_SYSTEM_FULL = [AIX.frameupContext('video-ads', { brand: false }), COPY_SYSTEM].join('\n\n');
+const COPY_SYSTEM_FULL = [AIX.frameupContext('video-ads'), COPY_SYSTEM].join('\n\n');
 
 // Lessons from past ads (never blocks: empties on any problem or after 3s).
 // Examples in the requested style come first.
@@ -2046,7 +2045,7 @@ async function copy(body, track) {
   for (let attempt = 0; attempt < 2 && good.length < 2; attempt += 1) {
     // COPY_SYSTEM_FULL is static and over the cache minimum: cached reads cost 10%.
     // AI-TOOLS: Opus writes; the existing second attempt is the one repair turn.
-    const result = await aiText({ tier: VIDEO_ADS_TIERS.copy, system: COPY_SYSTEM_FULL, cacheSystem: true, messages, json: true, maxTokens: 3200, timeoutMs: VIDEO_ADS_TIMEOUTS.copy, track: { ...track, feature: 'video-ads-copy' } });
+    const result = await AIX.toolCall({ tier: VIDEO_ADS_TIERS.copy, effort: 'low', system: COPY_SYSTEM_FULL, cacheSystem: true, messages, json: true, maxTokens: 3200, timeoutMs: VIDEO_ADS_TIMEOUTS.copy, track: { ...track, feature: 'video-ads-copy' } });
     cost += result.cost;
     const parsed = extractJson(result.text);
     if (parsed?.skip && !Array.isArray(parsed?.variants)) { lastErrors = [`the AI skipped: ${clean(parsed.skip, 80)}`]; allErrors = [...allErrors, ...lastErrors]; break; }
@@ -2195,7 +2194,7 @@ async function chat(body, track) {
   // AI-TOOLS: Sonnet; a reply that is not JSON, or a patch the checks reject,
   // gets ONE repair turn with the exact problems before the editor sees it.
   const run = await AIX.jsonCall({
-    ask: messages => aiText({ tier: VIDEO_ADS_TIERS.chat, system, cacheSystem: true, messages, json: true, maxTokens: 1800, timeoutMs: VIDEO_ADS_TIMEOUTS.chat, track: { ...track, feature: 'video-ads-chat' } }),
+    ask: messages => AIX.toolCall({ tier: VIDEO_ADS_TIERS.chat, system, cacheSystem: true, messages, json: true, maxTokens: 1800, timeoutMs: VIDEO_ADS_TIMEOUTS.chat, track: { ...track, feature: 'video-ads-chat' } }),
     messages: turns,
     validate: parsed => {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !clean(parsed.reply, 1500)) return { ok: false, errors: ['the reply needs {"reply": "...", "patch": {...} or null, "variants": [...] or null}'] };
@@ -2306,7 +2305,7 @@ const GRAMMAR_SYSTEM = [
   // AI-TOOLS: one example, so "original" is always an exact, minimal snippet.
   'Example: body[0] "Its free and it take one minute." -> {"issues":[{"field":"body","index":0,"original":"Its free","suggestion":"It\'s free","reason":"Missing apostrophe"},{"field":"body","index":0,"original":"it take","suggestion":"it takes","reason":"Subject-verb agreement"}]}. Not issues: "SIGN UP THE HUDDLE" (intentional caps), a sentence fragment like "Your team. Your Sunday." (house style), team or newsletter names.',
 ].join('\n');
-const GRAMMAR_SYSTEM_FULL = [AIX.frameupContext('video-ads', { brand: false, facts: false }), GRAMMAR_SYSTEM].join('\n\n');
+const GRAMMAR_SYSTEM_FULL = [AIX.frameupContext('video-ads', { facts: false }), GRAMMAR_SYSTEM].join('\n\n');
 
 const grammarKey = (brandId, copyIn) => JSON.stringify([String(brandId || ''), copyIn]);
 function grammarCached(body) {
@@ -2329,7 +2328,7 @@ async function grammar(body, track) {
   // AI-TOOLS: Sonnet; a reply that is not {"issues": [...]} gets one repair turn
   // (unsafe suggestions are still dropped in code, never sent back).
   const run = await AIX.jsonCall({
-    ask: messages => aiText({ tier: VIDEO_ADS_TIERS.grammar, system: GRAMMAR_SYSTEM_FULL, cacheSystem: true, messages, json: true, maxTokens: GRAMMAR.maxTokens, timeoutMs: VIDEO_ADS_TIMEOUTS.grammar, track: { ...track, feature: 'video-ads-grammar' } }),
+    ask: messages => AIX.toolCall({ tier: VIDEO_ADS_TIERS.grammar, system: GRAMMAR_SYSTEM_FULL, cacheSystem: true, messages, json: true, maxTokens: GRAMMAR.maxTokens, timeoutMs: VIDEO_ADS_TIMEOUTS.grammar, track: { ...track, feature: 'video-ads-grammar' } }),
     messages: [{ role: 'user', content: ask }],
     validate: parsed => {
       const list = Array.isArray(parsed) ? parsed : parsed?.issues;

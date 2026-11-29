@@ -15,15 +15,15 @@
 // runs); it was ~$0.001 on Haiku.
 
 const { aiText } = require('./_ai-gateway.js');
-const { frameupContext } = require('./_ai-tools-context.js');
+const { frameupContext, toolCall } = require('./_ai-tools-context.js');
 
 // ─── AI-TOOLS: the model tier for ad ratings (one marked constant) ──────────
-// Owner directive 2026-11-29: the best models, full FrameUp context. Opus 5.5
-// (vision) reads the frames; _ai-gateway.js MODELS key 'top' (AI_ECONOMY=1
-// routes it to Haiku). Map onto AI-CORE's routing table when it lands.
+// Owner directive 2026-11-29: the best models, full FrameUp context. AI-CORE's
+// 'vision' route tier (Opus 5.5, then Sonnet, then Haiku) through aiCall, with
+// the shared FrameUp context pack ahead of the rubric.
 // Two attempts at most (the second is the repair turn), each up to 50 s:
 // api/ad-rating.js has 120 s.
-const AD_RATING_TIER = 'top';
+const AD_RATING_TIER = 'vision';
 const AD_RATING_TIMEOUT_MS = 50000;
 const { AD_BRANDS, SIZES, STYLES } = require('../../video-ads-brands.js');
 
@@ -500,7 +500,7 @@ function toPublicResult(scored, review, ctx, meta) {
 
 const MAX_TOKENS = 2500;
 // What the reviewer is sent: the FrameUp context, then the rubric (static, cached).
-const SYSTEM_FULL = `${frameupContext('ad-rating', { brand: false })}\n\n${SYSTEM_PROMPT}`;
+const SYSTEM_FULL = `${frameupContext('ad-rating')}\n\n${SYSTEM_PROMPT}`;
 
 /**
  * Rates one video ad from its frames. Throws on gateway errors (callers check
@@ -521,7 +521,7 @@ async function rateCreative({ frames, context, track, tier = AD_RATING_TIER, tim
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     let text = '';
     try {
-      const reply = await aiText({ tier, system: SYSTEM_FULL, cacheSystem: true, messages, effort: 'low', maxTokens: MAX_TOKENS, timeoutMs, track: trackInfo });
+      const reply = await toolCall({ feature: trackInfo?.feature || 'video-ads-rating', tier, system: SYSTEM_FULL, messages, effort: 'low', maxTokens: MAX_TOKENS, timeoutMs, track: trackInfo || {} });
       text = reply.text;
       cost += reply.cost || 0;
       model = reply.model;

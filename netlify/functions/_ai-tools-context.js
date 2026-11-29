@@ -2,11 +2,16 @@
 // AI-TOOLS lane: what every non-Generate AI feature tells its model about
 // FrameUp, and one structured-output helper.
 //
-//   frameupContext(tool, opts)  a "FRAMEUP CONTEXT" block for a system prompt:
-//     what FrameUp is, what this tool is for and who uses it, the ES brand and
-//     voice rules (from frameup-rules.js / es-guidelines.js, so the prompts and
-//     the code checks read the same rulebook), the facts rule, and (opts.templates)
-//     the ES editor templates. Static text, so prompts that use it stay cacheable.
+//   toolCall(opts)  AI-CORE's aiCall (_ai-call.js): the feature's route tier
+//     (or the marked tier the caller passes: reason | fast | vision | search),
+//     the shared FrameUp context pack (_frameup-context.js) as the cached first
+//     system block, then the feature's own prompt. Budgets, free mode, kill
+//     switches, usage rows and the model fallback chain all apply.
+//   frameupContext(tool, opts)  the AI-TOOLS "tool brief" that rides in the
+//     feature's own prompt, after the shared pack: what this tool is for, the
+//     facts and rights rule, and how FrameUp uses the answer. The pack already
+//     carries the product, brand, voice and templates, so those blocks are
+//     opt-in here (opts.brand / opts.voice / opts.templates). Static text.
 //   jsonCall({ ask, messages, validate })  one model call, strict JSON parse,
 //     the caller's validation, and at most ONE repair pass that sends the exact
 //     problems back. Returns { value, result, cost, repaired, errors }.
@@ -14,11 +19,8 @@
 //     stray prose tolerated).
 //
 // Owner directive (2026-11-29, AI-TOOLS lane): best models, full FrameUp
-// context, it must actually work. AI-CORE is adding a tier routing table,
-// aiCall and _frameup-context.js to _ai-gateway.js; when they land,
-// frameupContext() and jsonCall() delegate to them and each feature's tier
-// constant maps onto the routing table (tiny diffs). Until then every feature
-// keeps calling aiText with its tier from one marked constant in its own file.
+// context, it must actually work. Each feature keeps its tier in one marked
+// constant in its own file, as an AI-CORE route tier, and calls toolCall.
 
 let RULES = null;
 try { RULES = require('../../frameup-rules.js'); } catch { RULES = null; }
@@ -78,17 +80,17 @@ const HOW_LINES = Object.freeze([
 
 // tool: a TOOLS key. opts.templates adds the template list; opts.brand / opts.voice
 // can switch those blocks off (e.g. a proofreader does not need the visual rules).
-function frameupContext(tool, { templates = false, brand = true, voice = true, facts = true } = {}) {
+function frameupContext(tool, { templates = false, brand = false, voice = false, facts = true } = {}) {
   const lines = [
-    'FRAMEUP CONTEXT',
-    'FrameUp is EssentiallySports\' internal AI design studio (frameup.essentiallysports.com). ES social editors, newsletter, video and growth teams use it to make on-brand Instagram posts, YouTube thumbnails, newsletter images, reels, video ads and merch. Every output is checked by a person before it is posted; your job is to hand them the strongest, on-brand, factually safe draft.',
+    'FRAMEUP TOOL BRIEF',
+    'Every FrameUp output is checked by a person before it is posted; your job is to hand them the strongest, on-brand, factually safe draft.',
     TOOLS[tool] ? `This tool: ${TOOLS[tool]}` : '',
     ...(brand ? ['ES BRAND', ...BRAND_LINES] : []),
     ...(voice ? ['ES VOICE', ...voiceLines()] : []),
     ...(facts ? ['FACTS AND RIGHTS', ...FACT_LINES] : []),
     ...(templates ? ['ES TEMPLATES (id (name): what it is for)', ...TEMPLATE_LINES.map(t => `- ${t}`)] : []),
     ...HOW_LINES,
-    'END FRAMEUP CONTEXT',
+    'END TOOL BRIEF',
   ];
   return lines.filter(Boolean).join('\n');
 }
@@ -160,4 +162,15 @@ async function jsonCall({ ask, messages, validate, shouldRepair = () => true, sc
   return { value: keep.value, result: keep === recheck ? second : first, cost, repaired: true, errors: recheck.errors.slice(0, maxErrors) };
 }
 
-module.exports = { frameupContext, jsonCall, extractJson, TOOLS, TEMPLATE_LINES, BRAND_LINES, FACT_LINES };
+// AI-CORE's aiCall with the AI-TOOLS defaults. feature comes from opts.feature
+// or track.feature (it picks the route, the context slices and the usage row).
+// tier: an AI-CORE route tier ('reason' | 'fast' | 'vision' | 'search'); omit
+// it to use the feature's route. fallbackTier: the last model ('main' = Haiku,
+// 'light' for tiny jobs). Set maxTokens / timeoutMs to what the call needs:
+// the router runs the best model only when its expected time fits.
+function toolCall({ feature, track = {}, tier, fallbackTier = 'main', ...rest } = {}) {
+  const { aiCall } = require('./_ai-call.js');
+  return aiCall({ ...rest, feature: feature || track.feature, track, ...(tier ? { tier } : {}), fallbackTier });
+}
+
+module.exports = { toolCall, frameupContext, jsonCall, extractJson, TOOLS, TEMPLATE_LINES, BRAND_LINES, FACT_LINES };

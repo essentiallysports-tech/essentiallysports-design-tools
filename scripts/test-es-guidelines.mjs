@@ -163,8 +163,8 @@ let res = await post({ mode: 'onbrand', images: [IMG, IMG, IMG], note: 'Fever vs
 assert.equal(res.status, 200, JSON.stringify(res.body).slice(0, 200));
 assert.equal(seen.vision.length, 1, 'one vision call for the whole carousel');
 const vision = seen.vision[0];
-assert.equal(vision.model, 'anthropic/claude-opus-5.5', 'AI-TOOLS: the vision read runs on Opus');
-assert.match(JSON.stringify(vision.system), /FRAMEUP CONTEXT[\s\S]*This tool: Bring it on-brand/, 'FrameUp context ahead of the director brief');
+assert.equal(vision.model, 'anthropic/claude-haiku-5.5', 'AI_ROUTING=off in this file: the caller model');
+assert.match(JSON.stringify(vision.system), /# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF[\s\S]*This tool: Bring it on-brand/, 'the shared pack, then the tool brief, ahead of the director brief');
 assert.equal(vision.messages[0].content.filter(b => b.type === 'image').length, 3);
 assert.match(JSON.stringify(vision.system), /no-outlined-type \[must\]/, 'the critique is asked against the ES rule ids');
 assert.ok(seen.usage.some(row => row.feature === 'generate-onbrand'), 'vision cost is logged under its own feature');

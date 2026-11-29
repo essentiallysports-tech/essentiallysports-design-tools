@@ -120,7 +120,7 @@ _test.resetClaims();
 claimRows = [{ brand_id: 'the-huddle', claims: ['Free to sign up', 'One email each morning'], approved: true }];
 res = await post({ mode: 'copy', brandId: 'the-huddle', sport: 'nfl', notes: 'Chiefs win again.' });
 assert.equal(res.status, 200, JSON.stringify(res.body));
-assert.equal(lastMessages.model, 'anthropic/claude-opus-5.5');
+assert.equal(lastMessages.model, 'anthropic/claude-haiku-5.5', 'AI_ROUTING=off in this file: the caller model');
 assert.ok(Array.isArray(lastMessages.system) && lastMessages.system[0].cache_control?.type === 'ephemeral', 'COPY_SYSTEM is marked cacheable');
 assert.ok(_test.COPY_SYSTEM.length >= 1024, 'over the cache minimum');
 assert.match(_test.COPY_SYSTEM, /55\+/);

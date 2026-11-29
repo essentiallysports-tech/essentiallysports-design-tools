@@ -34,12 +34,13 @@ const { verifyEsUser, bearerToken } = require('./_supabase-auth.js');
 const AIX = require('./_ai-tools-context.js');
 // ─── AI-TOOLS: model tiers for Trends AI (one marked table) ────────────────
 // Owner directive 2026-11-29: the best models, full FrameUp context, must work.
-// primary: Sonnet 5.5 (_ai-gateway.js MODELS 'best'; fast enough for a card the
-// editor is looking at, 6 stories a call, cached 6 h per trend). If it fails
-// (not a budget / switch-off), the old chain runs: light tier, then the
-// backup model or Groq. Map onto AI-CORE's routing table when it lands.
-const TRENDS_TIERS = Object.freeze({ primary: 'best', fallback: 'light', backup: 'backup' });
-const TRENDS_TIMEOUTS = Object.freeze({ primary: 25000, fallback: 15000 });
+// primary: AI-CORE's 'fast' route tier (Sonnet 5.5) through aiCall, with the
+// shared FrameUp context pack; fast enough for a card the editor is looking at
+// (6 stories a call, cached 6 h per trend). fallback: the light model key, last
+// in the same call. If the whole call fails (not a budget / switch-off), the
+// backup model or Groq answers. api/trend-design.js has 60 s.
+const TRENDS_TIERS = Object.freeze({ primary: 'fast', fallback: 'light', backup: 'backup' });
+const TRENDS_TIMEOUTS = Object.freeze({ primary: 30000, fallback: 15000 });
 const { gatewayConfigured, aiText, isBudgetError, logBackupCall, userOverHourlyLimit, aiSpendGate, featureDisabled, freeModeGate, inFreeMode, withAiMode } = require('./_ai-gateway.js');
 let TEAMS = null;
 try { TEAMS = require('../../video-ads-teams.js'); } catch (error) { /* team logos are optional */ }
@@ -399,8 +400,8 @@ function parseTitles(text) {
   return titles;
 }
 
-// One JSON call. AI-TOOLS: Sonnet on the Gateway first; on a failure that is not
-// a budget or a switch-off, the light tier; then the backup model on the
+// One JSON call. AI-TOOLS: aiCall, Sonnet then the light tier in one call; on
+// a failure that is not a budget or a switch-off, the backup model on the
 // Gateway, or Groq / opt-in OpenAI (logged as "<feature>-backup"). `messages`
 // (optional) replaces the single user turn, for the repair turn.
 async function lightJson({ system, user, messages: turnsIn, maxTokens }, track) {
@@ -409,18 +410,14 @@ async function lightJson({ system, user, messages: turnsIn, maxTokens }, track) 
   let lastError = null;
   const stop = error => isBudgetError(error) || error?.code === 'feature-off';
   if (gatewayConfigured()) {
+    // aiCall: the fast tier (Sonnet) with the shared FrameUp context pack, the
+    // light tier last in the same call (AIX.toolCall fallbackTier).
     try {
-      const { text, cost } = await aiText({ tier: TRENDS_TIERS.primary, system, cacheSystem: true, messages: turns, json: true, maxTokens: Math.max(maxTokens, 1200), timeoutMs: TRENDS_TIMEOUTS.primary, track });
+      const { text, cost } = await AIX.toolCall({ feature: track?.feature || 'trend', tier: TRENDS_TIERS.primary, fallbackTier: TRENDS_TIERS.fallback, system, messages: turns, json: true, maxTokens: Math.max(maxTokens, 1200), timeoutMs: TRENDS_TIMEOUTS.primary, track: track || {} });
       return { text, cost };
     } catch (error) {
       lastError = error;
       if (stop(error)) throw error;
-    }
-    try {
-      const { text, cost } = await aiText({ tier: TRENDS_TIERS.fallback, system, messages: turns, json: true, maxTokens, timeoutMs: TRENDS_TIMEOUTS.fallback, track });
-      return { text, cost };
-    } catch (error) {
-      lastError = error;
     }
   }
   if (!provider) {

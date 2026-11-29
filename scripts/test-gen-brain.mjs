@@ -315,7 +315,7 @@ const bigNumber = nflPlan.directions.find(d => d.archetype === 'big-number')?.ca
   aiReplies = [{ reply: 'Punchier headline, darker mist.', ops: [{ op: 'text', target: { role: 'headline' }, text: 'Burrow torches Pittsburgh' }, { op: 'text', target: { type: 'number' }, text: '500 YARDS' }, { op: 'fix', name: 'darker-mist' }, { op: 'palette', palette: 'team:Nowhere' }, { op: 'replace', scene: { kind: 'composed', layers: [] } }], suggestions: ['Add the logo', 'Try 3 lines'] }];
   res = await D.assist({ instruction: 'make the headline punchier', scene: bigNumber, context: ctx, history: [{ role: 'user', text: 'hi' }] });
   const call = aiRequests.at(-1);
-  assert.ok(call.model.includes('sonnet'), 'AI-TOOLS: Sonnet for every ask');
+  assert.ok(/sonnet|haiku/.test(call.model), `fast tier, or the caller model with routing off (${call.model})`);
   assert.equal(call.output_config.effort, 'low', 'low effort for copy edits');
   assert.ok(call.messages[0].content.includes('Editor: make the headline punchier'));
   assert.ok(call.messages[0].content.includes('Conversation so far'), 'multi-turn context');
@@ -328,13 +328,13 @@ const bigNumber = nflPlan.directions.find(d => d.archetype === 'big-number')?.ca
   // Sonnet for layout changes; photo ids map to this design's ES photos only.
   aiReplies = [{ reply: 'Rebuilt as a versus.', ops: [{ op: 'photo', photo: 'p1' }, { op: 'photo', photo: 'p9' }] }];
   res = await D.assist({ instruction: 'rearrange it into a different layout with the photo', scene: bigNumber, context: ctx });
-  assert.ok(aiRequests.at(-1).model.includes('sonnet'), 'Sonnet for layout changes');
+  assert.ok(/sonnet|haiku/.test(aiRequests.at(-1).model), 'fast tier for layout changes');
   assert.equal(aiRequests.at(-1).output_config.effort, 'medium', 'medium effort for layout changes');
   assert.equal(D.normalizeOps([{ op: 'photo', photo: 'p9' }], D.cleanContext(ctx, bigNumber)).length, 0);
   assert.equal(D.normalizeOps([{ op: 'palette', palette: 'es' }], D.cleanContext(ctx, bigNumber))[0].colors[0], '#033162');
   // AI-TOOLS: the FrameUp context in the system prompt; a reply whose ops all
   // fail gets ONE repair turn naming the problem; no ops is a valid answer.
-  assert.match(JSON.stringify(aiRequests.at(-1).system), /FRAMEUP CONTEXT[\s\S]*This tool: The design assistant[\s\S]*senior designer at EssentiallySports/);
+  assert.match(JSON.stringify(aiRequests.at(-1).system), /# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF[\s\S]*This tool: The design assistant[\s\S]*senior designer at EssentiallySports/);
   let before = aiRequests.length;
   aiReplies = [{ reply: 'Swapped the photo.', ops: [{ op: 'photo', photo: 'p9' }] }, { reply: 'Darker mist instead.', ops: [{ op: 'fix', name: 'darker-mist' }] }];
   res = await D.assist({ instruction: 'make the headline punchier and moodier', scene: bigNumber, context: ctx });

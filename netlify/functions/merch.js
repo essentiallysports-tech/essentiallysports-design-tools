@@ -104,22 +104,24 @@ try { MerchRules = require('../../merch-rules.js'); } catch { MerchRules = null;
 const FEATURES = Object.freeze({ concepts: 'merch-concepts', copy: 'merch-copy', refine: 'merch-refine', moments: 'merch-moments', brainstorm: 'merch-brainstorm', brainstormContext: 'merch-brainstorm-context' });
 // ─── AI-TOOLS: model tiers for every Merch AI call (one table) ─────────────
 // Owner directive 2026-11-29: the best models, full FrameUp context, must work.
-// Tiers are _ai-gateway.js MODELS keys: top = Claude Opus 5.5, best = Claude
-// Sonnet 5.5, search = Claude Haiku 5.5 + web search (AI_ECONOMY=1 still routes
-// top/best to Haiku). When AI-CORE's routing table / aiCall land, map these
-// names onto it; nothing else in this file needs to change.
+// Every call goes through AI-CORE's aiCall (AIX.toolCall): these are its route
+// tiers (reason = Opus 5.5, fast = Sonnet 5.5; each falls back reason -> fast ->
+// Haiku inside the call's timeout), and the shared FrameUp context pack rides
+// as the cached first system block. Same as AI-CORE's FEATURE_ROUTES except the
+// two interactive chats, which stay on fast. AI_ROUTING=off / AI_ECONOMY=1 or an
+// AI_ROUTE_<FEATURE> pin still win.
 const MERCH_TIERS = Object.freeze({
-  basic: 'best', // Basic concepts (6, pills only): Sonnet
-  pro: 'top', // Pro concepts (plan + 10 designs): Opus, the art director
-  refine: 'best', // the design chat (interactive, Basic and Pro): Sonnet
-  moments: 'best', // scoring this week's headlines for merch (batches of 6, cached 30 min)
-  copy: 'best', // shop title, description and ad line
-  brainstorm: 'best', // Brainstorm room turns (interactive)
-  brainstormPro: 'top', // Pro Brainstorm turns
-  webCheck: 'search', // the Brainstorm web check: retrieval under a per-call $ cap, so Haiku + search
+  basic: 'reason', // Basic concepts (6, pills only)
+  pro: 'reason', // Pro concepts (plan + 10 designs): the art director
+  refine: 'fast', // the design chat (interactive, Basic and Pro)
+  moments: 'reason', // scoring this week's headlines for merch (batches of 6, cached 30 min)
+  copy: 'reason', // shop title, description and ad line
+  brainstorm: 'fast', // Brainstorm room turns (interactive)
+  brainstormPro: 'reason', // Pro Brainstorm turns
+  webCheck: 'search', // the Brainstorm web check: _ai-gateway.js MODELS key (Haiku + search; AI-CORE keeps per-call $ caps on Haiku)
 });
 const MERCH_TIMEOUTS = Object.freeze({ basic: 90000, pro: 170000, refine: 60000, moments: 60000, copy: 45000 });
-const AI_TIER = MERCH_TIERS.basic; // kept for _merch-brainstorm.js and tests
+const AI_TIER = 'main'; // the last-resort model key (Haiku), kept for _merch-brainstorm.js and tests
 const PRO_TIER = MERCH_TIERS.pro;
 const DESIGN_MODES = ['basic', 'pro'];
 const COLLECTIONS = ['replay', 'nickname', 'quote', 'core', 'current'];
@@ -703,8 +705,8 @@ async function runConcepts(designMode, { content, source, collection, count, tea
   const tier = pro ? MERCH_TIERS.pro : MERCH_TIERS.basic;
   const timeoutMs = pro ? MERCH_TIMEOUTS.pro : MERCH_TIMEOUTS.basic;
   const system = merchSystem(pro);
-  const call = messages => aiText({
-    tier, system, messages, json: true,
+  const call = messages => AIX.toolCall({
+    tier, system, messages, json: true, effort: 'low',
     // 10 Pro / 6 Basic concepts (owner, 2026-11-28: at least 20 designs a brief; merch-styles.js adds
     // the rest in code). A reply cut off at maxTokens keeps its complete concepts (partialItems).
     maxTokens: pro ? 12000 : 7000, timeoutMs: Math.max(15000, Math.min(timeoutMs, deadline - Date.now())), allowCutoff: true, cacheSystem: true,
@@ -847,7 +849,7 @@ async function runRefine(designMode, { base, instruction, history, content, rese
     `Change: """${instruction}"""`,
   ].filter(Boolean).join('\n');
   const system = refineSystemFor(designMode);
-  const call = messages => aiText({ tier: MERCH_TIERS.refine, system, messages, json: true, effort: pro ? 'medium' : 'low', maxTokens: 3000, timeoutMs: MERCH_TIMEOUTS.refine, cacheSystem: true, track: { ...track, feature: FEATURES.refine, task: pro ? 'merch-refine-pro' : 'merch-refine-basic' } });
+  const call = messages => AIX.toolCall({ tier: MERCH_TIERS.refine, system, messages, json: true, effort: pro ? 'medium' : 'low', maxTokens: 3000, timeoutMs: MERCH_TIMEOUTS.refine, cacheSystem: true, track: { ...track, feature: FEATURES.refine, task: pro ? 'merch-refine-pro' : 'merch-refine-basic' } });
   const validate = p => {
     if (!p?.concept || typeof p.concept !== 'object') return { ok: false, errors: ['the reply needs {"concept": {...the whole design...}, "note": "..."}'] };
     // Fields the AI left out keep their old values.
@@ -1025,12 +1027,12 @@ const MOMENTS_EXAMPLE = [
   JSON.stringify({ items: [{ key: 'm1', kind: 'quote', score: 84, lines: [{ text: "WE DON'T BLINK", angle: 'quote' }, { text: '34-10', angle: 'stat' }, { text: 'DIVISION CLINCHED', angle: 'callback' }], why: 'A clinch plus a line fans can shout back: it sells while the playoff run is on.', audience: 'Gulls fans heading into the playoffs', timing: 'season', collection: 'quote' }] }),
   'Score honestly: most headlines are 20-60. 80+ only for a quotable line, a nickname or a moment fans will still feel next month. Injury news, odds, rankings and schedules score under 25 however big the name.',
 ].join('\n');
-const MOMENTS_SYSTEM_FULL = [AIX.frameupContext('merch', { brand: false }), G.MOMENTS_SYSTEM, MOMENTS_EXAMPLE].join('\n\n');
+const MOMENTS_SYSTEM_FULL = [AIX.frameupContext('merch'), G.MOMENTS_SYSTEM, MOMENTS_EXAMPLE].join('\n\n');
 async function scoreBatch(items, track) {
   const keys = items.map((_, n) => `m${n + 1}`);
   const lines = items.map((i, n) => `${keys[n]} | ${SPORT_LABEL[i.category] || i.category || 'Sports'}${i.team?.name ? ` | ${clip(i.team.name, 40)}` : ''} | ${clip(i.title, 200)}`).join('\n');
   const run = await AIX.jsonCall({
-    ask: messages => aiText({ tier: MERCH_TIERS.moments, system: MOMENTS_SYSTEM_FULL, messages, json: true, maxTokens: 5000, timeoutMs: MERCH_TIMEOUTS.moments, cacheSystem: true, allowCutoff: true, track: { ...track, feature: FEATURES.moments } }),
+    ask: messages => AIX.toolCall({ tier: MERCH_TIERS.moments, effort: 'low', system: MOMENTS_SYSTEM_FULL, messages, json: true, maxTokens: 5000, timeoutMs: MERCH_TIMEOUTS.moments, cacheSystem: true, allowCutoff: true, track: { ...track, feature: FEATURES.moments } }),
     messages: [{ role: 'user', content: `Headlines:\n${lines}` }],
     // A reply cut off at the limit still has its complete items: keep those.
     validate: (p, r) => {
@@ -1161,7 +1163,7 @@ async function copyMode(body, track) {
     inventedIn(text).length ? `numbers not in the source or the design: ${inventedIn(text).join(', ')}` : '',
   ].filter(Boolean);
   const system = [
-    AIX.frameupContext('merch', { brand: false }),
+    AIX.frameupContext('merch'),
     'You write the ES Fourthwall shop copy for one fan merch design. JSON only: {"title":"...","description":"...","adLine":"..."}.',
     'title: at most 60 characters; names the design and the product (e.g. "We Don\'t Blink Tee"). description: 2 or 3 short sentences for fans: what the design says and the moment behind it, then the product; warm, plain, no hard sell. adLine: a social ad headline for this product, at most 48 characters, fan voice, no hashtags or emojis.',
     'Never invent numbers, facts or quotes; never call it official or licensed; never say a player or team made or endorses it.',
@@ -1170,7 +1172,7 @@ async function copyMode(body, track) {
   let run;
   try {
     run = await AIX.jsonCall({
-      ask: messages => aiText({ tier: MERCH_TIERS.copy, json: true, maxTokens: 1600, timeoutMs: MERCH_TIMEOUTS.copy, cacheSystem: true, track: { ...track, feature: FEATURES.copy }, system, messages }),
+      ask: messages => AIX.toolCall({ tier: MERCH_TIERS.copy, effort: 'low', json: true, maxTokens: 1600, timeoutMs: MERCH_TIMEOUTS.copy, cacheSystem: true, track: { ...track, feature: FEATURES.copy }, system, messages }),
       messages: [{ role: 'user', content: `Product: ${template.label} (${template.name}).\nDesign rows: ${concept.stack.map(r => r.text).join(' / ')}\nDesign idea: ${concept.title}. ${concept.why}\nSource: """${source}"""` }],
       validate: p => {
         const copy = { title: clip(p?.title, 70), description: clip(p?.description, 500) };

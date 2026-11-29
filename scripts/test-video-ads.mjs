@@ -596,7 +596,7 @@ grammarReply = [
 res = await post({ mode: 'grammar', brandId: 'es-dugout', copy: gCopy });
 assert.equal(res.status, 200, JSON.stringify(res.body));
 assert.equal(grammarCalls, 1);
-assert.equal(grammarRequest.model, 'anthropic/claude-sonnet-5.5', 'Sonnet (AI-TOOLS grammar tier)');
+assert.equal(grammarRequest.model, 'anthropic/claude-haiku-5.5', 'AI_ROUTING=off in this file: the caller model');
 assert.match(JSON.stringify(grammarRequest.system), /grammar, spelling and punctuation ONLY/);
 assert.deepEqual(res.body.issues.map(i => i.original), ['Their back', 'the the', 'story , free']);
 assert.equal(res.body.issues[2].index, 0);

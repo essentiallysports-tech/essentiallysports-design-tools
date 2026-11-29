@@ -249,7 +249,7 @@ await test('turn (basic): Sonnet, rules drop bad lines, rights flagged, turn + l
   const r = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, prompt: 'snowy lines for the faithful', designMode: 'basic' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(aiCalls.length, 1);
-  assert.match(aiCalls[0].model, /sonnet/);
+  assert.match(aiCalls[0].model, /haiku/, 'AI_ROUTING=off in this file: the caller model');
   assert.equal(aiCalls[0].max_tokens, 1500);
   const texts = r.body.lines.map(l => l.text);
   assert.deepEqual(texts, ['FROZEN TUNDRA FAITHFUL', '24-17 IN THE SNOW', '"FROZEN TUNDRA" ROARS', 'LOVE IN THE COLD']);
@@ -304,12 +304,12 @@ await test('turn (pro): Opus; Pro failure falls back to one Basic run; garbled /
   messagesHandler = aiJson({ note: 'Pro lines.', items: [{ text: 'TUNDRA TOUGH', angle: 'chant', why: 'Cold-weather pride.' }] }, { input_tokens: 4500, output_tokens: 700 });
   const r = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, action: { kind: 'tone', tone: 'Funny' }, designMode: 'pro' });
   assert.equal(r.status, 200);
-  assert.match(aiCalls[0].model, /opus/); assert.equal(aiCalls[0].max_tokens, 2000);
+  assert.match(aiCalls[0].model, /haiku/); assert.equal(aiCalls[0].max_tokens, 2000, 'the Pro turn');
   assert.equal(r.body.designMode, 'pro'); assert.equal(r.body.lines[0].designMode, 'pro');
-  assert.ok(r.body.cost.usd >= 0.005 && r.body.cost.usd <= 0.05, `pro turn cost ${r.body.cost.usd} (AI-TOOLS: Opus)`);
+  assert.ok(r.body.cost.usd > 0 && r.body.cost.usd <= 0.05, `pro turn cost ${r.body.cost.usd}`);
   assert.ok(usageRows.some(u => u.task === 'merch-brainstorm-pro'));
   // Pro errors -> Basic answers.
-  messagesHandler = b => (/opus/.test(b.model) ? reply(500, { error: { message: 'overloaded' } }) : aiJson({ note: 'Basic.', items: [{ text: 'CHEESE ON ICE', angle: 'pun', why: 'x' }] })());
+  messagesHandler = b => (b.max_tokens === 2000 ? reply(500, { error: { message: 'overloaded' } }) : aiJson({ note: 'Basic.', items: [{ text: 'CHEESE ON ICE', angle: 'pun', why: 'x' }] })());
   const fb = await call({ mode: 'brainstorm-turn', sessionId: o.session.id, prompt: 'more', designMode: 'pro' });
   assert.equal(fb.status, 200, JSON.stringify(fb.body));
   assert.equal(fb.body.fellBack, 'ai'); assert.equal(fb.body.designMode, 'basic'); assert.deepEqual(fb.body.lines.map(l => l.text), ['CHEESE ON ICE']);

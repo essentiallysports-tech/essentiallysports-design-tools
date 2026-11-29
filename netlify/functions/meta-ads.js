@@ -545,7 +545,7 @@ const ANALYZE_SYSTEM = [
   'Before you answer, check: every id is from the list and in the right bucket; no number appears unless it is in that ad\'s own text; ideas carry no digits at all; each highlight is copied exactly from its headline; exactly 5 ideas cover all three newsletters.',
   'Return JSON only.',
 ].join('\n');
-const ANALYZE_SYSTEM_FULL = [frameupContext('competitor-ads', { brand: false }), ANALYZE_SYSTEM].join('\n\n');
+const ANALYZE_SYSTEM_FULL = [frameupContext('competitor-ads'), ANALYZE_SYSTEM].join('\n\n');
 
 function analyzePrompt(ads, target, groups) {
   const line = a => JSON.stringify({ id: a.id, page: a.pageName, format: a.mediaType, cards: a.cardCount || undefined, active: a.isActive, cta: a.ctaText || undefined, platforms: a.platforms, title: a.title || undefined, body: a.body || undefined, variants: a.variants || undefined, bucket: groups.working.includes(a) ? 'long-running' : groups.testing.includes(a) ? 'new' : groups.stopped.includes(a) ? 'stopped-quickly' : undefined });
@@ -655,11 +655,11 @@ function freeAnalysis(ads, groups) {
 }
 
 // AI-TOOLS: the model tier for the competitor read (one marked constant).
-// Owner directive 2026-11-29: the best models, full FrameUp context. Opus 5.5
-// (_ai-gateway.js MODELS 'top'; AI_ECONOMY=1 routes it to Haiku); medium effort:
-// it is a strategy read, cached 6 h per ad set. Up to 2 calls (one repair) of
-// 50 s each inside api/meta-ads.js's 120 s. Map onto AI-CORE's table when it lands.
-const ANALYZE_TIER = 'top';
+// Owner directive 2026-11-29: the best models, full FrameUp context. AI-CORE's
+// 'reason' route tier (Opus 5.5 -> Sonnet -> Haiku) through aiCall, with the
+// shared FrameUp context pack; medium effort: it is a strategy read, cached 6 h
+// per ad set. Up to 2 calls (one repair) of 50 s each inside api/meta-ads.js's 120 s.
+const ANALYZE_TIER = 'reason';
 const ANALYZE_TIMEOUT_MS = 50000;
 async function analyzeMode(body, track) {
   const ads = cleanAds(body.ads);
@@ -681,7 +681,7 @@ async function analyzeMode(body, track) {
   let run;
   try {
     run = await AIX.jsonCall({
-      ask: messages => aiText({ tier: ANALYZE_TIER, system: ANALYZE_SYSTEM_FULL, cacheSystem: true, messages, json: true, effort: 'medium', maxTokens: 4000, timeoutMs: ANALYZE_TIMEOUT_MS, track: { ...track, feature: FEATURES.analyze } }),
+      ask: messages => AIX.toolCall({ tier: ANALYZE_TIER, system: ANALYZE_SYSTEM_FULL, messages, json: true, effort: 'medium', maxTokens: 4000, timeoutMs: ANALYZE_TIMEOUT_MS, track: { ...track, feature: FEATURES.analyze } }),
       messages: [{ role: 'user', content: analyzePrompt(ads, target, groups) }],
       validate: parsed => {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, errors: ['the reply must be the JSON object asked for'] };

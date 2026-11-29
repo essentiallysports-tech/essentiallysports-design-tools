@@ -304,7 +304,7 @@ await test('concepts: strict shape, exact quotes, no invented numbers, no league
   assert.equal(a.palette.a, '#552583');
   assert.ok(a.rights.some(x => x.kind === 'team' && x.text === 'Lakers'));
   assert.equal(q.collection, 'quote');
-  assert.ok(sent.model.includes('sonnet'), sent.model);
+  assert.ok(sent.model.includes('haiku'), `AI_ROUTING=off in this file: the caller model (${sent.model})`);
   assert.match(JSON.stringify(sent.system), /word for word/);
   assert.match(JSON.stringify(sent.system), /No emojis/, 'ES VOICE included');
   assert.ok(usageRows.some(u => u.feature === 'merch-concepts'));

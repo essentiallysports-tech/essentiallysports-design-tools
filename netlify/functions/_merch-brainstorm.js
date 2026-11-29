@@ -17,7 +17,7 @@
 // feature 'merch-brainstorm-context'). Their text is the only place numbers
 // and quotes on a line may come from.
 //
-// Turns: Basic = Sonnet, Pro = Opus (merch.js MERCH_TIERS, AI-TOOLS 2026-11-29), feature
+// Turns: Basic = fast (Sonnet), Pro = reason (Opus) through aiCall (merch.js MERCH_TIERS), feature
 // 'merch-brainstorm', with the FrameUp context and one repair turn when fewer
 // than 3 lines pass the code checks. aiText with allowCutoff + partialItems, so a reply cut
 // off at the token limit keeps its complete lines. Every line is checked in
@@ -87,9 +87,9 @@ function createBrainstorm(deps) {
   // AI-TOOLS: merch.js's tier table (Sonnet turns, Opus Pro turns, Haiku + search
   // for the web check) and the FrameUp context; older callers without them keep
   // the AI_TIER / PRO_TIER pair.
-  const TIERS = deps.MERCH_TIERS || { brainstorm: AI_TIER, brainstormPro: PRO_TIER, webCheck: AI_TIER };
+  const TIERS = deps.MERCH_TIERS || { brainstorm: 'fast', brainstormPro: 'reason', webCheck: 'search' };
   const AIX = deps.AIX || require('./_ai-tools-context.js');
-  const TURN_SYSTEM = [AIX.frameupContext('merch', { brand: false }), G.BRAINSTORM_SYSTEM, BRAINSTORM_QUALITY].join('\n\n');
+  const TURN_SYSTEM = [AIX.frameupContext('merch'), G.BRAINSTORM_SYSTEM, BRAINSTORM_QUALITY].join('\n\n');
   const gateway = () => require('./_ai-gateway.js');
   let store = deps.store || defaultStore;
   let sources = {
@@ -415,7 +415,7 @@ function createBrainstorm(deps) {
     try {
       // AI-TOOLS: one repair turn when fewer than TURN_MIN_GOOD lines pass the code checks.
       const run = await AIX.jsonCall({
-        ask: messages => gateway().aiText({
+        ask: messages => AIX.toolCall({
           tier: pro ? TIERS.brainstormPro : TIERS.brainstorm, system: TURN_SYSTEM, messages, json: true,
           maxTokens: pro ? TURN_TOKENS.pro : TURN_TOKENS.basic, timeoutMs: pro ? TURN_TIMEOUT.pro : TURN_TIMEOUT.basic, cacheSystem: true, allowCutoff: true,
           track: { ...track, feature: FEATURES.turns, task: pro ? 'merch-brainstorm-pro' : 'merch-brainstorm-basic' },

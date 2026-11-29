@@ -272,7 +272,7 @@ feeds = {
   assert.equal(res.body.ai, true);
   assert.equal(aiCalls.length, 1, 'one call covers every requested trend');
   assert.equal(aiCalls[0].model, 'anthropic/claude-sonnet-5.5', 'AI-TOOLS: Sonnet first');
-  assert.match(JSON.stringify(aiCalls[0].system), /FRAMEUP CONTEXT[\s\S]*This tool: Trends/, 'FrameUp context in the prompt');
+  assert.match(JSON.stringify(aiCalls[0].system), /# FrameUp context[\s\S]*FRAMEUP TOOL BRIEF[\s\S]*This tool: Trends/, 'the shared pack + the tool brief in the prompt');
   assert.ok(aiCalls[0].max_tokens <= 3000, 'output is capped');
   assert.ok(!aiCalls[0].messages.at(-1).content.includes('ignored'), 'prompt uses the server copy of a known trend');
   assert.equal(Object.keys(res.body.items).length, nfl.length);

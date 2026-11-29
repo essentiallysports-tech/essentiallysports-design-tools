@@ -331,7 +331,7 @@ await test('analyze prompt: buckets in code, ids only, no numbers rule', () => {
   assert.match(prompt, /Essentially|essentially-cfb\|es-dugout\|the-huddle/);
   assert.match(M.ANALYZE_SYSTEM, /Do not write any number/);
   assert.match(M.ANALYZE_SYSTEM, /Essentially CFB.*ES Dugout.*The Huddle/s);
-  assert.equal(M.ANALYZE_TIER, 'top', 'AI-TOOLS: Opus reads the competitor ads');
+  assert.equal(M.ANALYZE_TIER, 'reason', 'AI-TOOLS: the reason tier (Opus) reads the competitor ads');
 });
 await test('invented numbers: allowed only when in the ads', () => {
   const allowed = M.allowedNumbers(M.cleanAds(clientAds));
@@ -347,7 +347,7 @@ await test('analyze: parse, keep known ids, drop invented numbers, fix highlight
   messagesHandler = body => { sent = body; return reply(200, { stop_reason: 'end_turn', usage: { input_tokens: 6000, output_tokens: 1500 }, content: [{ type: 'text', text: '```json\n' + JSON.stringify(good) + '\n```' }] }); };
   const r = await call({ mode: 'analyze', target: 'Sample Sports Daily', ads: clientAds });
   assert.equal(r.status, 200);
-  assert.match(sent.model, /opus/);
+  assert.match(sent.model, /haiku/, 'AI_ROUTING=off in this file: the caller model');
   const A = r.body.analysis;
   assert.deepEqual(A.working.map(w => w.id), ['1000000000000001'], 'only long-running, known ids');
   assert.deepEqual(A.testing.map(w => w.id), ['1000000000000005']);

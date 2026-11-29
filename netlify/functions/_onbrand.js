@@ -3,8 +3,8 @@
 // the slides of a carousel made elsewhere), critiques it against the ES
 // guidelines (es-guidelines.js), and plans its ES version.
 //
-//   critique({ images, note, track })  one vision call (AI-TOOLS: Opus 5.5,
-//     Sonnet as the fallback, one repair turn), logged as feature
+//   critique({ images, note, track })  one vision call (AI-TOOLS: aiCall
+//     'vision' tier, one repair turn), logged as feature
 //     'generate-onbrand'. Never throws: returns { critique: null } on any failure.
 //   validateCritique(parsed)  never trusts the model: issues must cite a real
 //     guideline id; numbers must appear in the text read off that slide.
@@ -18,14 +18,14 @@ const gateway = () => require('./_ai-gateway.js');
 const AIX = require('./_ai-tools-context.js');
 
 // ─── AI-TOOLS: the model tier for the on-brand read (one marked constant) ──
-// Owner directive 2026-11-29: the best models, full FrameUp context. Opus 5.5
-// vision (_ai-gateway.js MODELS 'top') reads every word and number off the
-// slides exactly; if Opus fails for a non-budget reason, Sonnet 5.5 ('best')
-// reads once instead. A reply the checks cannot use gets ONE repair turn.
-// The whole read stays well inside es-generate's 180 s (Generate runs after it
-// with offsetMs). Map onto AI-CORE's routing table when it lands.
-const ONBRAND_TIERS = Object.freeze({ read: 'top', fallback: 'best' });
-const ONBRAND_TIMEOUTS = Object.freeze({ read: 45000, fallback: 25000 });
+// Owner directive 2026-11-29: the best models, full FrameUp context. AI-CORE's
+// 'vision' route tier through aiCall (Opus 5.5 reads every word and number off
+// the slides exactly; the chain falls back to Sonnet, then Haiku, inside the
+// timeout), with the shared FrameUp context pack (templates included). A reply
+// the checks cannot use gets ONE repair turn. The read stays well inside
+// es-generate's 300 s (Generate runs after it with offsetMs).
+const ONBRAND_TIERS = Object.freeze({ read: 'vision' });
+const ONBRAND_TIMEOUTS = Object.freeze({ read: 60000 });
 
 const MAX_IMAGES = 6;
 const MAX_IMAGE_CHARS = 1_600_000; // ~1.2 MB of JPEG per slide after base64
@@ -85,7 +85,7 @@ function SYSTEM() {
 // What the model is sent: the FrameUp context (with the ES templates it maps
 // slides onto) ahead of the creative director's brief. Static, so cached.
 function SYSTEM_FULL() {
-  return [AIX.frameupContext('onbrand', { templates: true }), SYSTEM()].join('\n\n');
+  return [AIX.frameupContext('onbrand'), SYSTEM()].join('\n\n');
 }
 
 // Never trusts the model. Returns null when nothing usable came back.
@@ -200,7 +200,7 @@ function conceptsFrom(critique, mapping = []) {
 
 async function critique({ images, note = '', track = null, timeoutMs = ONBRAND_TIMEOUTS.read } = {}) {
   const result = { critique: null, cost: 0, model: '' };
-  const { aiText, isBudgetError } = gateway();
+  const { isBudgetError } = gateway();
   const content = [{ type: 'text', text: `${images.length > 1 ? `A ${images.length}-slide carousel, in order.` : 'One design.'}${note ? ` The editor adds: ${clean(note).slice(0, 400)}` : ''}` }];
   images.forEach((image, index) => content.push(
     { type: 'text', text: `Slide ${index + 1}:` },
@@ -208,9 +208,9 @@ async function critique({ images, note = '', track = null, timeoutMs = ONBRAND_T
   ));
   const system = SYSTEM_FULL();
   const read = (tier, ms) => AIX.jsonCall({
-    ask: messages => aiText({
-      tier, system, cacheSystem: true, messages, effort: 'low', maxTokens: 3000, timeoutMs: ms,
-      track: track ? { ...track, feature: 'generate-onbrand' } : undefined,
+    ask: messages => AIX.toolCall({
+      feature: 'generate-onbrand', tier, system, messages, effort: 'low', maxTokens: 3000, timeoutMs: ms,
+      track: track ? { ...track, feature: 'generate-onbrand' } : {},
     }),
     messages: [{ role: 'user', content }],
     validate: parsed => {
@@ -219,14 +219,7 @@ async function critique({ images, note = '', track = null, timeoutMs = ONBRAND_T
     },
   });
   try {
-    let run;
-    try {
-      run = await read(ONBRAND_TIERS.read, timeoutMs);
-    } catch (error) {
-      if (isBudgetError?.(error) || error?.code === 'feature-off') throw error;
-      console.warn(`onbrand: ${ONBRAND_TIERS.read} read failed (${String(error?.message || error).slice(0, 80)}); trying ${ONBRAND_TIERS.fallback}`);
-      run = await read(ONBRAND_TIERS.fallback, ONBRAND_TIMEOUTS.fallback);
-    }
+    const run = await read(ONBRAND_TIERS.read, timeoutMs);
     result.cost = Number(run.cost) || 0;
     result.model = run.result?.model || '';
     result.critique = run.value || null;
