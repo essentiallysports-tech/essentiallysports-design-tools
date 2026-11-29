@@ -8,7 +8,7 @@
   --dash-muted: var(--es-ink-3);
   --dash-blue: var(--es-brand-fill);
   --dash-blue-soft: var(--es-brand-soft);
-  --dash-radius: 14px;
+  --dash-radius: var(--es-radius-container);
 }
 
 html,
@@ -75,7 +75,7 @@ body {
   align-items: center;
   gap: 10px;
   border: 1px solid var(--dash-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--dash-panel);
   box-shadow: 0 1px 2px rgba(14, 16, 20, .03);
 }
@@ -143,7 +143,7 @@ body {
   gap: 8px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: var(--es-ink-2);
   font-size: 13px;
   font-weight: 700;
@@ -277,7 +277,7 @@ body {
   gap: 8px;
   padding: 0 10px;
   border: 1px solid var(--dash-line-strong);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   color: var(--dash-muted);
 }
@@ -384,7 +384,7 @@ body {
   display: grid;
   place-items: center;
   border: 1px solid var(--es-brand-tint);
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: var(--dash-blue-soft);
   color: var(--es-brand-fill-press);
   font-size: 13px;
@@ -578,7 +578,7 @@ body {
 .note-input {
   min-height: 34px;
   border: 1px solid var(--dash-line-strong);
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   padding: 0 9px;
   color: var(--dash-ink);
   font-size: 12px;
@@ -763,7 +763,7 @@ th {
   --text-primary: var(--es-ink);
   --text-secondary: var(--es-ink-2);
   --tag-cream: var(--es-warn-soft);
-  --radius-sm: 10px;
+  --radius-sm: var(--es-radius-control);
   --shadow-md: 0 18px 38px rgba(3, 49, 98, .12);
   --motion-smooth: var(--es-ease);
   --font-heading:  var(--es-font-display);
@@ -989,7 +989,7 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
   flex: 0 0 auto;
   overflow: visible;
   border: 1px solid transparent;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   box-shadow: none;
   transition: background-color .16s var(--motion-smooth), border-color .16s var(--motion-smooth), box-shadow .16s var(--motion-smooth);
@@ -1092,7 +1092,7 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
   margin: 0;
   padding: 10px;
   border: 1px solid #fff;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
   box-shadow: 0 18px 38px rgba(14, 16, 20, .12);
   opacity: 0;
@@ -1120,7 +1120,7 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
   gap: 12px;
   padding: 0 14px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   color: #000;
   font-family: var(--es-font-ui);
@@ -1328,7 +1328,7 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
     min-width: 170px;
     max-width: calc(100vw - 24px);
     height: 54px;
-    border-radius: 20px;
+    border-radius: var(--es-radius-container);
   }
 
   .profile-trigger {
@@ -1470,7 +1470,7 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
   gap: 10px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   color: var(--es-ink-2);
   font-size: 15px;
@@ -1564,14 +1564,14 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--dash-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #eef3f8;
 }
 
 .segmented-control button {
   min-width: 92px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   color: var(--es-ink-3);
   cursor: pointer;
@@ -1827,7 +1827,7 @@ html.has-dashboard-admin .navbar-menu [data-admin-only].is-admin-visible {
   width: 100%;
   min-height: 38px;
   border: 1px solid var(--dash-line-strong);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   padding: 0 10px;
   color: var(--dash-ink);
   font-size: 13px;
@@ -2016,7 +2016,7 @@ body[data-dashboard-view="activity"] .activity-list {
 .sidebar-workspace {
   min-height: 66px;
   border-color: var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
 }
 
 .workspace-mark {
@@ -2069,7 +2069,7 @@ body[data-dashboard-view="activity"] .activity-list {
   min-height: 50px;
   grid-template-columns: 28px minmax(0, 1fr) auto;
   gap: 12px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: var(--es-ink);
   font-size: 18px;
   font-weight: 800;
@@ -2126,7 +2126,7 @@ body[data-dashboard-view="activity"] .activity-list {
   width: min(440px, 32vw);
   height: 48px;
   border-color: var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
 }
 
 .command-search input {
@@ -2159,7 +2159,7 @@ body[data-dashboard-view="activity"] .activity-list {
   width: 42px;
   height: 42px;
   border-color: var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
 }
 
 .metric-icon svg {
@@ -2175,7 +2175,7 @@ body[data-dashboard-view="activity"] .activity-list {
 
 .panel {
   border-color: var(--es-brand-soft);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
 }
 
 .panel-head {
@@ -2203,13 +2203,13 @@ body[data-dashboard-view="activity"] .activity-list {
 .segmented-control {
   min-height: 48px;
   border-color: var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-brand-soft);
 }
 
 .segmented-control button {
   min-width: 132px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: var(--es-ink-3);
   font-size: 18px;
 }
@@ -2217,7 +2217,7 @@ body[data-dashboard-view="activity"] .activity-list {
 .filter {
   min-height: 46px;
   border-color: var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   font-size: 16px;
   font-weight: 800;
 }
@@ -2228,7 +2228,7 @@ body[data-dashboard-view="activity"] .activity-list {
 
 .kanban-column {
   border-color: var(--es-brand-soft);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
 }
 
@@ -2282,7 +2282,7 @@ body[data-dashboard-view="activity"] .activity-list {
   overflow: hidden;
   display: grid;
   border: 1px solid var(--es-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 18px 38px rgba(14, 16, 20, .08);
 }
@@ -2398,7 +2398,7 @@ body[data-dashboard-view="activity"] .activity-list {
   margin: 0;
   padding: 24px;
   border: 1px solid rgba(181, 216, 253, .65);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 28px 72px rgba(0, 0, 0, .35);
   animation: dashboardViewEnter .24s cubic-bezier(.16, 1, .3, 1) both;
@@ -2411,7 +2411,7 @@ body[data-dashboard-view="activity"] .activity-list {
   object-fit: contain;
   background: var(--es-sunk);
   border: 1px solid var(--es-brand-soft);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
 }
 
 .export-preview-panel figcaption {
@@ -2515,7 +2515,7 @@ body[data-dashboard-view="activity"] .activity-list {
   .export-preview-panel {
     inset: 12px;
     padding: 14px;
-    border-radius: 20px;
+    border-radius: var(--es-radius-container);
   }
 }
 
@@ -2599,7 +2599,7 @@ body[data-dashboard-view="activity"] .activity-list {
 }
 
 .panel {
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
 }
 
 .panel-head {
@@ -2626,7 +2626,7 @@ body[data-dashboard-view="activity"] .activity-list {
 }
 
 .export-review-card {
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   box-shadow: 0 12px 30px rgba(14, 16, 20, .06);
 }
 
@@ -3350,7 +3350,7 @@ body[data-dashboard-view="list"] .dashboard-control-row {
 .role-select {
   min-height: 34px;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   padding-left: 12px;
   color: var(--es-ink);
   font-family: var(--es-font-ui);
@@ -3436,7 +3436,7 @@ body[data-dashboard-view="list"] .dashboard-control-row {
 .metric-icon {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
 }
 
 .metric-icon svg {
@@ -3872,7 +3872,7 @@ body,
   gap: 16px;
   padding: 14px;
   border: 1px solid var(--dash-border);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--dash-surface-0);
   box-shadow: 0 10px 28px rgba(14, 16, 20, .035);
 }
@@ -4129,7 +4129,7 @@ body[data-dashboard-view="list"] .task-list-panel {
 }
 
 .export-review-card {
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
 }
 
 .export-review-preview {
@@ -4225,7 +4225,7 @@ body[data-dashboard-view="list"] .task-list-panel {
   height: 36px;
   padding: 0 14px;
   border: 1px solid var(--es-line);
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: #fff;
   color: var(--es-ink);
   font-family: var(--es-font-ui);
@@ -4365,7 +4365,7 @@ body[data-dashboard-view="list"] .task-list-panel {
   min-height: 132px;
   padding: 24px 30px;
   border-color: var(--dash-border);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   box-shadow: 0 14px 36px rgba(14, 16, 20, .035);
 }
 
@@ -4419,7 +4419,7 @@ body[data-dashboard-view="list"] .task-list-panel {
   gap: 16px;
   padding: 14px;
   border: 1px solid var(--dash-border);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--dash-surface-0);
   box-shadow: 0 10px 28px rgba(14, 16, 20, .035);
 }
@@ -4668,7 +4668,7 @@ body[data-dashboard-view="board"] .dashboard-welcome {
   min-height: 66px;
   padding: 12px 15px;
   border: 1px solid var(--dash-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
   box-shadow: none;
 }
@@ -4748,7 +4748,7 @@ body[data-dashboard-view="board"] .dashboard-welcome {
   gap: 16px;
   padding: 18px;
   border: 1px solid var(--dash-border);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: rgba(255, 255, 255, .78);
   box-shadow: var(--dash-shadow-focus);
 }
@@ -4988,7 +4988,7 @@ body.dashboard-page .metric-card {
   min-height: 74px;
   padding: 14px 16px;
   border: 1px solid var(--es-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 8px 20px rgba(14, 16, 20, .026);
 }
@@ -5100,7 +5100,7 @@ body.dashboard-page .export-list-preview {
   height: 42px;
   overflow: hidden;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-stage);
 }
 
@@ -5295,7 +5295,7 @@ body.dashboard-page .export-review-card {
 body.dashboard-page .dashboard-welcome {
   min-height: 116px;
   padding: 22px 26px;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
 }
 
 body.dashboard-page .dashboard-welcome h2 {
@@ -5393,7 +5393,7 @@ body.dashboard-page .feedback-summary span {
   min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
 }
 
@@ -5462,7 +5462,7 @@ body.dashboard-page .feedback-row p {
   margin: 10px 0 10px;
   padding: 12px 14px;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fcfcfd;
   color: var(--es-ink);
   font-family: var(--dash-body-type);
@@ -5511,7 +5511,7 @@ body.dashboard-page .metrics {
 body.dashboard-page .metric-card {
   min-height: 68px;
   padding: 12px 15px;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
 }
 
 body.dashboard-page .metric-value {
@@ -5554,7 +5554,7 @@ body.dashboard-page .dashboard-choice-trigger {
   gap: 10px;
   padding: 0 14px;
   border: 1px solid var(--dash-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   color: var(--es-ink);
   font-family: var(--font-display);
@@ -5600,7 +5600,7 @@ body.dashboard-page .dashboard-choice-menu {
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--dash-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 18px 38px rgba(14, 16, 20, .12);
 }
@@ -5613,7 +5613,7 @@ body.dashboard-page .dashboard-choice.is-open .dashboard-choice-menu {
 body.dashboard-page .dashboard-choice-option {
   min-height: 36px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   color: var(--es-ink);
   padding: 0 10px;
@@ -5692,7 +5692,7 @@ body.dashboard-page .role-badge {
   min-height: 28px;
   min-width: auto;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   border-width: 1px;
   background: var(--es-sunk);
   color: var(--es-ink-2);
@@ -5740,7 +5740,7 @@ body.dashboard-page .role-action-label > span {
 body.dashboard-page .role-action-label .role-select {
   width: 180px;
   min-height: 36px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   border: 1px solid var(--es-line);
   background: #fff;
   color: var(--es-ink);
@@ -5805,7 +5805,7 @@ body.dashboard-page .person-role-tools > .role-choice {
 body.dashboard-page .person-role-tools > .role-badge,
 body.dashboard-page .role-choice .dashboard-choice-trigger {
   min-height: 54px;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   padding-inline: 22px;
   font-family: var(--font-display);
   font-size: 22px !important;
@@ -6092,7 +6092,7 @@ body.dashboard-page .dashboard-role-summary {
   gap: 12px;
   padding: 0 22px;
   border: 1px solid var(--es-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
   color: var(--es-ink-2);
   font-family: var(--font-display);
@@ -6147,7 +6147,7 @@ body.dashboard-page .dashboard-role-menu {
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--dash-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 18px 38px rgba(14, 16, 20, .12);
 }
@@ -6156,7 +6156,7 @@ body.dashboard-page .dashboard-role-option {
   min-height: 40px;
   width: 100%;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   padding: 0 12px;
   background: transparent;
   color: var(--es-ink);
@@ -6318,7 +6318,7 @@ body.dashboard-page .person-role-tools > .role-badge,
 body.dashboard-page .dashboard-role-summary {
   min-height: 42px;
   padding: 0 16px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   font-family: var(--dash-body-type);
   font-size: 15px !important;
   font-weight: 700 !important;
@@ -6487,7 +6487,7 @@ body.dashboard-page .chart-tooltip {
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--dash-ink, var(--es-ink));
   color: #fff;
   font-family: var(--dash-body-type, var(--font-ui));

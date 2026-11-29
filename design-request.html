@@ -63,10 +63,10 @@
     --font-heading:  var(--es-font-display);
     --font-display:  var(--es-font-display);
     --font-post: 'Acumin Post', 'Acumin Pro Condensed', 'Roboto Condensed', sans-serif;
-    --radius-sm: 10px;
-    --radius-md: 14px;
-    --radius-lg: 14px;
-    --button-radius: 14px;
+    --radius-sm: var(--es-radius-control);
+    --radius-md: var(--es-radius-container);
+    --radius-lg: var(--es-radius-container);
+    --button-radius: var(--es-radius-control);
     --shadow-sm: 0 19px 28px rgba(0,0,0,0.01);
     --shadow-md: 0 15px 27px rgba(0,0,0,0.1);
     --shadow-lg: 0 15px 27px rgba(0,0,0,0.1);
@@ -201,7 +201,7 @@
     height: 58px;
     overflow: visible;
     border: 1px solid transparent;
-    border-radius: 20px;
+    border-radius: var(--es-radius-container);
     background: transparent;
     box-shadow: none;
     transition: background-color .16s var(--es-ease), border-color .16s var(--es-ease), box-shadow .16s var(--es-ease);
@@ -306,7 +306,7 @@
     margin: 0;
     padding: 10px;
     border: 1px solid #FFFFFF;
-    border-radius: 20px;
+    border-radius: var(--es-radius-container);
     background: var(--es-sunk);
     box-shadow: 0 18px 38px rgba(14, 16, 20, .12);
     display: flex;
@@ -330,7 +330,7 @@
     position: relative;
     width: 100%;
     min-height: 42px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     color: #000000;
     display: flex;
     align-items: center;
@@ -1593,7 +1593,7 @@
   }
   .request-success[hidden], .request-form[hidden] { display: none !important; }
   .request-note a { color: var(--es-brand-text); font-weight: 500; }
-  html[data-theme="dark"] .request-note a { color: #9DCBFD; }
+  html[data-theme="dark"] .request-note a { color: var(--es-blue-300); }
   .request-success { outline: none; }
   .request-success-kicker { display: flex; align-items: center; gap: var(--es-space-2); margin: 0 0 var(--es-space-2); color: var(--es-good); font-family: var(--es-font-ui); font-size: var(--es-type-meta-size); font-weight: 700; }
   .request-success-check { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--es-good-soft); }
@@ -1605,8 +1605,8 @@
   html[data-theme="dark"] .request-success-kicker { color: var(--es-good-on-dark); }
   html[data-theme="dark"] .request-success-check { background: var(--es-good-soft-on-dark); }
   html[data-theme="dark"] .request-success-facts dd { color: #FFFFFF; }
-  html[data-theme="dark"] .request-success-facts dt { color: #BFC8D9; }
-  html[data-theme="dark"] .request-input[readonly] { background: #2A2D34; color: #BFC8D9; }
+  html[data-theme="dark"] .request-success-facts dt { color: var(--es-slate-100); }
+  html[data-theme="dark"] .request-input[readonly] { background: var(--es-slate-700); color: var(--es-slate-100); }
   .request-note {
     padding: 18px;
     border: 1.5px solid var(--border);
@@ -1707,7 +1707,7 @@
     gap: 36px;
     padding: 24px;
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     background: #FFFFFF;
   }
   .faq-item.is-featured {
@@ -2116,7 +2116,7 @@
       min-width: 170px;
       max-width: calc(100vw - 24px);
       height: 54px;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
     }
     .profile-menu.is-open {
       height: 54px;
@@ -2440,19 +2440,19 @@
     }
   }
 </style>
-<link rel="stylesheet" href="site-mobile-chrome.css?v=20261117-ready1">
-<link rel="stylesheet" href="theme.css?v=20261117-ready1">
-  <link rel="stylesheet" href="site-chrome.css?v=20261120-rel2">
+<link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
+<link rel="stylesheet" href="theme.css?v=20261130-esselect">
+  <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
 <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
-<link rel="stylesheet" href="design-tokens.css?v=20261121-rel2">
-<link rel="stylesheet" href="es-ui.css?v=20261128-ux2">
+<link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
+<link rel="stylesheet" href="es-ui.css?v=20261130-polish2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
 <script src="theme.js?v=20261120-rel2"></script>
 <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
 <script src="site-chrome.js?v=20261120-rel2"></script>
 <script src="frameup-ai-mode.js?v=20261129-aicore1"></script>
 <script src="app-shell.js?v=20261129-aicore1"></script>
-<link rel="stylesheet" href="frameup-tour.css?v=20261128-ux2">
+<link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
 <script src="frameup-tour.js?v=20261117-tour1"></script>
 <script src="tours/updates.js?v=20261121-notes"></script>
 <script src="tours/tours.js?v=20261130-steps2"></script>

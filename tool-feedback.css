@@ -12,9 +12,9 @@
   --fb-success-soft: var(--es-good-soft);
   --fb-error: var(--es-bad);
   --fb-error-soft: var(--es-bad-soft);
-  --fb-radius-sm: 10px;
-  --fb-radius-md: 14px;
-  --fb-radius-lg: 14px;
+  --fb-radius-sm: var(--es-radius-control);
+  --fb-radius-md: var(--es-radius-container);
+  --fb-radius-lg: var(--es-radius-container);
   --fb-font-ui: var(--es-font-ui, "Roboto Condensed", "Roboto", sans-serif);
   --fb-font-body: var(--es-font-body, "Roboto", sans-serif);
   --fb-font-display: var(--es-font-display, "FrameUp Acumin", "Acumin Post", "Roboto Condensed", sans-serif);

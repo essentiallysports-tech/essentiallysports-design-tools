@@ -26,8 +26,8 @@ html[data-theme="dark"] :is(.fp-root, .fp-inline) {
   --fp-line: var(--dk-line, #2A2D34);
   --fp-line-2: var(--dk-line-2, #3A3F48);
   --fp-ink: var(--dk-ink, #FFFFFF);
-  --fp-ink-2: #BFC8D9;
-  --fp-ink-3: #98A6BF;
+  --fp-ink-2: var(--es-slate-100);
+  --fp-ink-3: var(--es-slate-200);
   --fp-good: var(--es-good-on-dark, #4ADE80);
   --fp-good-soft: var(--es-good-soft-on-dark, rgb(34 160 75 / .2));
   --fp-bad: var(--es-bad-on-dark, #F87171);
@@ -172,7 +172,8 @@ html[data-theme="dark"] :is(.fp-root, .fp-inline) {
   min-width: 0;
   overflow: hidden;
   color: var(--fp-ink-2);
-  font: 500 var(--es-type-meta-size)/var(--es-type-meta-line) ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 500 var(--es-type-meta-size)/var(--es-type-meta-line) var(--es-font-ui);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -242,4 +243,4 @@ html[data-theme="dark"] :is(.fp-root, .fp-inline) {
   white-space: nowrap;
 }
 .fp-card-badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #16A34A; }
-html[data-theme="dark"] .fp-card-badge { background: rgb(16 17 20 / .9); color: #FFFFFF; box-shadow: inset 0 0 0 1px #2A2D34; }
+html[data-theme="dark"] .fp-card-badge { background: rgb(16 17 20 / .9); color: #FFFFFF; box-shadow: inset 0 0 0 1px var(--es-slate-700); }

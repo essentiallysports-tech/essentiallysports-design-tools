@@ -38,21 +38,21 @@ html[data-theme="dark"] :is(.ri-tray, .ri-voice, .ri-drop, .ri-captions, .ri-vo-
 .ri-captions__row .es-btn { flex: 1 1 88px; }
 
 /* ── Media tray ─────────────────────────────────────────────────────────── */
-.ri-tray { display: flex; flex-direction: column; gap: var(--es-space-3, 12px); width: 100%; min-width: 0; padding: var(--es-space-3, 12px); border-radius: var(--es-radius-control, 12px); background: var(--ri-surface); box-shadow: inset 0 0 0 1px var(--ri-line); color: var(--ri-ink); font-family: var(--es-font-ui); text-align: left; }
+.ri-tray { display: flex; flex-direction: column; gap: var(--es-space-3, 12px); width: 100%; min-width: 0; padding: var(--es-space-3, 12px); border-radius: var(--es-radius-control, 8px); background: var(--ri-surface); box-shadow: inset 0 0 0 1px var(--ri-line); color: var(--ri-ink); font-family: var(--es-font-ui); text-align: left; }
 .ri-tray { box-sizing: border-box; max-width: 100%; overflow: hidden; }
 .ri-tray > * { min-width: 0; max-width: 100%; }
 .ri-tray__head { display: flex; align-items: center; justify-content: space-between; gap: var(--es-space-3, 12px); }
 .ri-tray__head > div { min-width: 0; }
 .ri-tray__head .es-btn { flex: none; }
 .ri-tray__title { margin: 0 0 2px; font: 700 14px/1.3 var(--es-font-ui); color: var(--ri-ink); }
-.ri-tray__count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 4px; padding: 0 6px; border-radius: 10px; background: var(--ri-sunk); color: var(--ri-ink-3); font-size: 12px; font-weight: 600; vertical-align: 1px; }
+.ri-tray__count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 4px; padding: 0 6px; border-radius: var(--es-radius-control); background: var(--ri-sunk); color: var(--ri-ink-3); font-size: 12px; font-weight: 600; vertical-align: 1px; }
 .ri-tray .rm-hint { margin: 0; color: var(--ri-ink-3); font-size: 13px; line-height: 1.45; }
 /* position: relative keeps the visually hidden labels inside the scroller (else they widen the page). */
 .ri-tray__list { position: relative; display: flex; gap: var(--es-space-2, 8px); margin: 0; padding: 2px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
-.ri-tray__item { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--es-space-2, 8px); flex: 0 0 248px; padding: var(--es-space-2, 8px); border-radius: var(--es-radius-control, 12px); background: var(--ri-sunk); }
+.ri-tray__item { position: relative; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--es-space-2, 8px); flex: 0 0 248px; padding: var(--es-space-2, 8px); border-radius: var(--es-radius-control, 8px); background: var(--ri-sunk); }
 .ri-tray__item[draggable="true"] { cursor: grab; }
 .ri-tray__item.is-used { box-shadow: inset 0 0 0 1px var(--ri-line); background: var(--ri-surface); }
-.ri-tray__thumb { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--ri-line); color: var(--ri-ink-3); }
+.ri-tray__thumb { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--es-radius-control); overflow: hidden; background: var(--ri-line); color: var(--ri-ink-3); }
 .ri-tray__thumb :is(img, canvas) { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ri-tray__thumb > svg { width: 20px; height: 20px; }
 .ri-tray__badge { position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: rgb(14 16 20 / .72); color: #fff; }
@@ -60,7 +60,7 @@ html[data-theme="dark"] :is(.ri-tray, .ri-voice, .ri-drop, .ri-captions, .ri-vo-
 .ri-tray__meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ri-tray__name { margin: 0; font-size: 13px; font-weight: 500; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ri-tray__select.es-select { min-height: 32px; padding: 0 32px 0 10px; font-size: 13px; background-position: right 10px center; }
-.ri-tray__missing { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--es-space-2, 8px) var(--es-space-3, 12px); padding: 10px 12px; border-radius: var(--es-radius-control, 12px); background: var(--ri-warn-soft); font-size: 13px; line-height: 1.45; }
+.ri-tray__missing { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--es-space-2, 8px) var(--es-space-3, 12px); padding: 10px 12px; border-radius: var(--es-radius-control, 8px); background: var(--ri-warn-soft); font-size: 13px; line-height: 1.45; }
 .ri-tray__missing > svg { width: 18px; height: 18px; color: var(--ri-warn); }
 .ri-tray__missing p { margin: 0; }
 /* A scene that will take the drop. */
@@ -70,13 +70,13 @@ body.ri-dragging-item :is([data-pick], [data-ri-beat]) { cursor: copy; }
 /* Drop anywhere: the overlay never takes the pointer, so a scene underneath still gets the drop. */
 .ri-drop { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; padding: var(--es-space-4, 16px); background: rgb(10 125 250 / .1); box-shadow: inset 0 0 0 3px var(--ri-brand); pointer-events: none; font-family: var(--es-font-ui); }
 .ri-drop[hidden] { display: none; }
-.ri-drop__card { display: grid; justify-items: center; gap: 6px; max-width: 360px; padding: var(--es-space-6, 24px) var(--es-space-8, 32px); border-radius: var(--es-radius-container, 16px); background: var(--ri-surface); color: var(--ri-ink); box-shadow: var(--es-shadow-float, 0 12px 32px rgb(14 16 20 / .18)); text-align: center; }
+.ri-drop__card { display: grid; justify-items: center; gap: 6px; max-width: 360px; padding: var(--es-space-6, 24px) var(--es-space-8, 32px); border-radius: var(--es-radius-container, 12px); background: var(--ri-surface); color: var(--ri-ink); box-shadow: var(--es-shadow-float, 0 12px 32px rgb(14 16 20 / .18)); text-align: center; }
 .ri-drop__card svg { width: 28px; height: 28px; color: var(--ri-brand-text); }
 .ri-drop__title { margin: 0; font: 700 16px/1.3 var(--es-font-ui); }
 .ri-drop__copy { margin: 0; color: var(--ri-ink-3); font-size: 13px; line-height: 1.45; }
 
 /* ── Your voiceover: the panel in the Voice fold ────────────────────────── */
-.ri-vo { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--es-space-3, 12px); padding: var(--es-space-3, 12px); border-radius: var(--es-radius-control, 12px); background: var(--ri-sunk); color: var(--ri-ink); font-size: 14px; line-height: 1.45; }
+.ri-vo { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--es-space-3, 12px); padding: var(--es-space-3, 12px); border-radius: var(--es-radius-control, 8px); background: var(--ri-sunk); color: var(--ri-ink); font-size: 14px; line-height: 1.45; }
 .ri-vo p { margin: 0; }
 .ri-vo .rm-hint { color: var(--ri-ink-3); font-size: 13px; }
 .ri-vo .es-badge { margin-left: 4px; vertical-align: 1px; }
@@ -102,15 +102,15 @@ body.ri-dragging-item :is([data-pick], [data-ri-beat]) { cursor: copy; }
 .ri-voice__actions .es-btn svg { width: 18px; height: 18px; }
 .ri-voice__status { min-height: 20px; margin: var(--es-space-3, 12px) 0 0; color: var(--ri-ink-3); font-size: 13px; line-height: 1.45; }
 .ri-voice__status:empty { display: none; }
-.ri-voice__error { margin: var(--es-space-3, 12px) 0 0; padding: 10px 12px; border-radius: var(--es-radius-control, 12px); background: var(--ri-bad-soft); color: var(--ri-bad); font-size: 14px; line-height: 1.45; }
+.ri-voice__error { margin: var(--es-space-3, 12px) 0 0; padding: 10px 12px; border-radius: var(--es-radius-control, 8px); background: var(--ri-bad-soft); color: var(--ri-bad); font-size: 14px; line-height: 1.45; }
 .ri-voice__error[hidden] { display: none; }
-.ri-prompter { max-height: min(40dvh, 320px); overflow: auto; padding: var(--es-space-3, 12px) var(--es-space-4, 16px); border-radius: var(--es-radius-control, 12px); background: var(--ri-sunk); color: var(--ri-ink); }
+.ri-prompter { max-height: min(40dvh, 320px); overflow: auto; padding: var(--es-space-3, 12px) var(--es-space-4, 16px); border-radius: var(--es-radius-control, 8px); background: var(--ri-sunk); color: var(--ri-ink); }
 .ri-prompter:focus-visible { outline: var(--es-focus-outline, 2px solid #0a6fde); outline-offset: var(--es-focus-offset, 2px); }
 .ri-prompter ol { display: grid; gap: var(--es-space-3, 12px); margin: 0; padding: 0 0 0 28px; }
 .ri-prompter li { font-size: 18px; line-height: 1.4; font-weight: 500; }
 .ri-prompter li::marker { color: var(--ri-ink-3); font-size: 13px; font-weight: 600; }
 .ri-prompter--empty p { margin: 0 0 4px; font-size: 15px; }
-.ri-rec { display: grid; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px) var(--es-space-4, 16px); border-radius: var(--es-radius-control, 12px); box-shadow: inset 0 0 0 1px var(--ri-line); }
+.ri-rec { display: grid; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px) var(--es-space-4, 16px); border-radius: var(--es-radius-control, 8px); box-shadow: inset 0 0 0 1px var(--ri-line); }
 .ri-rec__count { min-height: 0; font: 800 56px/1 var(--es-font-display, "Roboto Condensed", sans-serif); color: var(--ri-brand-text); text-align: center; }
 .ri-rec__count:empty { display: none; }
 .ri-rec__row { display: flex; align-items: baseline; gap: var(--es-space-2, 8px); font-variant-numeric: tabular-nums; }

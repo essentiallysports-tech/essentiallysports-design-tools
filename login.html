@@ -206,7 +206,7 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: var(--text-blue);
+    color: var(--es-brand-text);
     font: 500 13px/1.3 var(--font-ui);
     cursor: pointer;
   }
@@ -532,7 +532,7 @@
     width: 62px;
     height: 72px;
     border: 1.5px solid var(--es-brand-tint);
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     background: linear-gradient(135deg, transparent 0 19px, var(--es-brand-soft) 20px), #FFFFFF;
     box-shadow: 0 12px 30px rgba(14, 16, 20, .08);
   }
@@ -628,7 +628,7 @@
     top: 115px;
     width: 380px;
     height: 216px;
-    border-radius: 20px;
+    border-radius: var(--es-radius-container);
     background: rgba(255,255,255,.94);
     box-shadow: var(--shadow-soft);
     overflow: hidden;
@@ -647,7 +647,7 @@
     margin: 0 0 24px 34px;
     border: 1.5px solid var(--es-brand-tint);
     border-right: 0;
-    border-radius: 14px 0 0 14px;
+    border-radius: var(--es-radius-container) 0 0 var(--es-radius-container);
     display: flex;
     align-items: center;
     padding-left: 24px;
@@ -663,7 +663,7 @@
   .ghost-upload,
   .ghost-export {
     height: 40px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -858,7 +858,7 @@
     .login-feature-card,
     .login-feature-card.is-reversed {
       padding: 28px 22px;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       gap: 28px;
     }
     .feature-copy h3 {
@@ -866,7 +866,7 @@
     }
     .feature-visual {
       min-height: 300px;
-      border-radius: 20px;
+      border-radius: var(--es-radius-container);
       padding: 16px;
     }
   }
@@ -906,7 +906,7 @@
   .login-alt { justify-self: center; padding: 0; border: 0; background: transparent; color: var(--es-brand-text, #0A62C7); font: 500 14px/1.3 var(--font-ui); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .login-alt:hover { color: var(--accent-hover); }
   .login-alt:focus-visible { outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); border-radius: 4px; }
-  html[data-theme="dark"] .login-alt { color: #9DCBFD; }
+  html[data-theme="dark"] .login-alt { color: var(--es-blue-300); }
   @media (pointer: coarse) { .login-alt { min-height: var(--es-tap, 44px); } }
   .login-help { max-width: 480px; margin: var(--es-space-4, 16px) 0 0; padding: var(--es-space-3, 12px) var(--es-space-4, 16px); border-radius: var(--es-radius-control); background: var(--es-sunk); color: var(--es-ink-2); font-size: 14px; line-height: 1.5; }
   .login-help + .login-help { margin-top: var(--es-space-2, 8px); }
@@ -945,11 +945,11 @@
   /* The note under the details box spans the same width as the box. */
   .login-diagnose .login-help { max-width: none; width: 100%; }
 </style>
-<link rel="stylesheet" href="site-mobile-chrome.css?v=20261117-ready1">
-<link rel="stylesheet" href="theme.css?v=20261117-ready1">
-  <link rel="stylesheet" href="site-chrome.css?v=20261120-rel2">
+<link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
+<link rel="stylesheet" href="theme.css?v=20261130-esselect">
+  <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
 <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
-<link rel="stylesheet" href="design-tokens.css?v=20261121-rel2">
+<link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
 <script src="theme.js?v=20261120-rel2"></script>
 <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
 <script src="site-chrome.js?v=20261120-rel2"></script>
@@ -963,7 +963,7 @@
     </div>
     <form class="login-form" id="login-form" novalidate aria-labelledby="login-title">
       <div class="login-mode-tabs" role="tablist" aria-label="Log in or create an account">
-        <button class="login-mode-tab is-active" id="login-account-tab" type="button" data-auth-mode="login" role="tab" aria-selected="true" aria-controls="login-form">Login</button>
+        <button class="login-mode-tab is-active" id="login-account-tab" type="button" data-auth-mode="login" role="tab" aria-selected="true" aria-controls="login-form">Log in</button>
         <button class="login-mode-tab" id="create-account-tab" type="button" data-auth-mode="create" role="tab" aria-selected="false" aria-controls="login-form" tabindex="-1">Create account</button>
       </div>
       <div class="login-field">
@@ -980,10 +980,10 @@
         <ul class="login-rules" id="password-rules" aria-live="polite" hidden></ul>
       </div>
       <button class="login-forgot" id="forgot-password" type="button" data-login-only>Forgot password?</button>
-      <button class="login-button" type="submit">Login</button>
+      <button class="login-button" type="submit">Log in</button>
       <p class="login-error" id="login-error" role="alert"></p>
       <div class="login-error-actions" id="login-error-actions"></div>
-      <p class="login-note" id="login-note">Login with the email and password you created for FrameUp.</p>
+      <p class="login-note" id="login-note"></p>
       <button class="login-alt" id="magic-link" type="button" data-login-only>Email me a sign-in link instead</button>
     </form>
     <section class="login-confirmation" id="login-confirmation" tabindex="-1" aria-labelledby="inbox-title" hidden>
@@ -991,7 +991,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>
       </div>
       <h2 id="inbox-title">Check your inbox</h2>
-      <p id="inbox-body">We sent a secure confirmation link to <strong id="confirmation-email"></strong>. Click it once to activate your account—there is no code to enter.</p>
+      <p id="inbox-body">We sent a confirmation link to <strong id="confirmation-email"></strong>. Open it to activate your account.</p>
       <p class="login-help" id="inbox-spam"></p>
       <div class="login-confirmation-actions" id="inbox-actions">
         <button class="login-secondary-button" id="back-to-login" type="button">Back to login</button>
@@ -1004,7 +1004,7 @@
       <div class="login-confirmation-icon is-warn" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
       </div>
-      <h2 id="diagnose-title">Let’s fix your sign-in</h2>
+      <h2 id="diagnose-title">Fix your sign-in</h2>
       <p id="diagnose-summary">Checking this browser…</p>
       <ul class="login-checks" id="diagnose-checks" aria-live="polite"></ul>
       <div class="login-confirmation-actions">
@@ -1161,15 +1161,12 @@
     form.classList.add('is-switching');
     window.setTimeout(() => form.classList.remove('is-switching'), 180);
     title.textContent = isCreate ? 'Create your FrameUp account' : 'Log in to FrameUp';
-    button.textContent = isCreate ? 'Create Account' : 'Login';
+    button.textContent = isCreate ? 'Create account' : 'Log in';
     passwordInput.autocomplete = isCreate ? 'new-password' : 'current-password';
     passwordInput.placeholder = isCreate ? 'Minimum 8 characters' : 'Password';
-    noteEl.textContent = '';
-    const lead = document.createElement('strong');
-    lead.textContent = isCreate ? 'Create your account.' : 'Already signed up?';
-    noteEl.append(lead, isCreate
-      ? ' We’ll email you a secure confirmation link. No code to type.'
-      : ' Log in with your approved email and password.');
+    // One useful line on Create (what happens next); nothing on Log in.
+    noteEl.textContent = isCreate ? 'We’ll email you a link to confirm your account.' : '';
+    noteEl.hidden = !isCreate;
     loginOnlyFields.forEach(field => {
       field.hidden = isCreate;
     });
@@ -1347,7 +1344,7 @@
       showInbox('requested', email, { message: outcome.message });
       return;
     }
-    setError(outcome.message || 'Something went wrong. Please try again.', 'error', outcome.actions || []);
+    setError(outcome.message || 'Something went wrong. Try again.', 'error', outcome.actions || []);
   }
 
   async function sendResetLink(email) {
@@ -1489,7 +1486,7 @@
           redirectTo: redirect ? getRedirectTarget() : 'index.html#intro',
         });
         passwordInput.value = '';
-        setBusy(button, false, 'Create Account');
+        setBusy(button, false, 'Create account');
         if (account && account.requiresEmailConfirmation === false) {
           setMode('login');
           emailInput.value = email;
@@ -1519,7 +1516,7 @@
       button.textContent = 'Opening FrameUp…';
       goToApp();
     } catch (error) {
-      setBusy(button, false, authMode === 'create' ? 'Create Account' : 'Login');
+      setBusy(button, false, authMode === 'create' ? 'Create account' : 'Log in');
       showFailure(error);
     }
   });
@@ -1652,7 +1649,7 @@
     }
 
     if (params.get('confirmation') === 'failed') {
-      setError('That link has already been used or has expired. Try logging in first—your account may already be confirmed.', 'error', ['resend']);
+      setError('That link has already been used or has expired. Try logging in: your account may already be confirmed.', 'error', ['resend']);
     } else if (params.get('confirmation') === 'success') {
       setError('Email confirmed. Log in with your password to continue.', 'success');
     } else if (params.get('password') === 'updated') {
@@ -1666,7 +1663,7 @@
     } else if (reason === 'session-expired') {
       setError('Your session expired. Log in again and we’ll take you back where you were.', 'info');
     } else if (reason === 'no-session') {
-      setError('Please log in to continue.', 'info');
+      setError('Log in to continue.', 'info');
     }
   }
 

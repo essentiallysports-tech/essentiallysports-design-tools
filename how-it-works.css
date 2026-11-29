@@ -22,9 +22,9 @@
   --how-measure-hero: 980px;
 
   /* Three-step corner scale, replacing 28/22/20/16/14/13/12px. */
-  --how-radius-lg: 20px;
-  --how-radius-md: 14px;
-  --how-radius-sm: 14px;
+  --how-radius-lg: var(--es-radius-container);
+  --how-radius-md: var(--es-radius-container);
+  --how-radius-sm: var(--es-radius-control);
 
   /* Vertical rhythm, replacing ad-hoc 96/104/82/80/72/54px. */
   --how-space-section: clamp(76px, 7vw, 104px);

@@ -14,9 +14,9 @@ body.dashboard-page {
   --fu-blue: var(--es-brand-fill);
   --fu-blue-hover: var(--es-brand-fill-press);
   --fu-focus: rgba(22, 119, 242, .14);
-  --fu-radius-sm: 14px;
-  --fu-radius-md: 14px;
-  --fu-radius-lg: 20px;
+  --fu-radius-sm: var(--es-radius-control);
+  --fu-radius-md: var(--es-radius-container);
+  --fu-radius-lg: var(--es-radius-container);
   --fu-control-height: 42px;
   --fu-shadow-card: 0 1px 2px rgba(16, 24, 40, .025), 0 8px 24px rgba(16, 24, 40, .035);
   --fu-font-display:  var(--es-font-display);
@@ -43,7 +43,7 @@ body.dashboard-page .sidebar-workspace {
   margin-bottom: 22px;
   padding: 10px 12px;
   border: 1px solid var(--fu-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--fu-surface);
   box-shadow: none;
 }
@@ -450,14 +450,14 @@ body.dashboard-page .person-role-control .dashboard-choice-menu {
   box-sizing: border-box;
   padding: 6px;
   border: 1px solid var(--fu-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   box-shadow: 0 14px 32px rgba(16, 24, 40, .12);
 }
 
 body.dashboard-page .person-role-control .dashboard-choice-option {
   min-height: 38px;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   font-family: var(--fu-font-body);
   font-size: 15px !important;
   font-weight: 500;
@@ -808,7 +808,7 @@ body.dashboard-page .dashboard-choice-menu {
   top: calc(100% + 6px);
   padding: 6px;
   border: 1px solid var(--fu-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--fu-surface);
   box-shadow: 0 14px 32px rgba(16, 24, 40, .12);
 }
@@ -816,7 +816,7 @@ body.dashboard-page .dashboard-choice-menu {
 body.dashboard-page .dashboard-choice-option {
   min-height: 38px;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: var(--es-ink-2);
   font-family: var(--fu-font-body);
   font-size: 15px !important;
@@ -866,7 +866,7 @@ body.dashboard-page .export-list-preview {
   width: 52px;
   height: 42px;
   border: 1px solid var(--fu-border);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-stage);
 }
 
@@ -1157,7 +1157,7 @@ body.dashboard-page .kanban-board {
 body.dashboard-page .kanban-column {
   min-width: 0;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-stage);
   box-shadow: none;
   overflow: hidden;
@@ -1217,7 +1217,7 @@ body.dashboard-page .kanban-dropzone .empty.is-compact {
   display: grid;
   place-items: center;
   border: 1px dashed var(--es-line-2);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: rgba(255, 255, 255, .45);
   color: var(--es-ink-3);
   font-size: 15px !important;
@@ -1395,7 +1395,7 @@ body.dashboard-page .drawer-activity {
   display: grid;
   gap: 0;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #ffffff;
   overflow: hidden;
 }
@@ -1520,7 +1520,7 @@ body.dashboard-page .kanban-board {
 body.dashboard-page .kanban-column {
   min-width: 0;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-stage);
   overflow: hidden;
 }
@@ -1719,7 +1719,7 @@ body.dashboard-page .person-role-control .dashboard-choice-trigger {
   min-height: 42px;
   height: 42px;
   padding: 0 16px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   font-family: var(--fu-font-body);
   font-size: 15px !important;
   font-weight: 700 !important;
@@ -1784,33 +1784,33 @@ body.dashboard-page {
   --dov-ink: #0E1014;
   --dov-ink-2: #3A3F48;
   --dov-muted: #565C67;
-  --dov-brand: #0A6FDE;
-  --dov-brand-text: #085EBC;
-  --dov-brand-soft: #E8F2FF;
+  --dov-brand: var(--es-blue-600);
+  --dov-brand-text: var(--es-blue-700);
+  --dov-brand-soft: var(--es-blue-100);
   /* Status = the shared tokens (one green, one amber, one red site-wide). */
   --dov-good: var(--es-good);  --dov-good-bg: var(--es-good-soft);
   --dov-warn: var(--es-warn);  --dov-warn-bg: var(--es-warn-soft);
   --dov-bad: var(--es-bad);    --dov-bad-bg: var(--es-bad-soft);
-  --dov-info: #085EBC;  --dov-info-bg: #E8F2FF;
+  --dov-info: var(--es-blue-700);  --dov-info-bg: var(--es-blue-100);
   --dov-neutral: #3A3F48; --dov-neutral-bg: #EEF0F3;
   --dov-shadow: 0 1px 2px rgb(14 16 20 / .04), 0 8px 24px -16px rgb(14 16 20 / .12);
 }
 
 html[data-theme="dark"] body.dashboard-page {
-  --dov-surface: #1F2126;
-  --dov-soft: #2A2D34;
-  --dov-line: #2A2D34;
+  --dov-surface: var(--es-slate-800);
+  --dov-soft: var(--es-slate-700);
+  --dov-line: var(--es-slate-700);
   --dov-ink: #FFFFFF;
-  --dov-ink-2: #BFC8D9;
-  --dov-muted: #98A6BF;
-  --dov-brand: #54A4FB;
-  --dov-brand-text: #9DCBFD;
+  --dov-ink-2: var(--es-slate-100);
+  --dov-muted: var(--es-slate-200);
+  --dov-brand: var(--es-blue-400);
+  --dov-brand-text: var(--es-blue-300);
   --dov-brand-soft: rgb(10 125 250 / .2);
   --dov-good: var(--es-good-on-dark);  --dov-good-bg: var(--es-good-soft-on-dark);
   --dov-warn: var(--es-warn-on-dark);  --dov-warn-bg: var(--es-warn-soft-on-dark);
   --dov-bad: var(--es-bad-on-dark);    --dov-bad-bg: var(--es-bad-soft-on-dark);
-  --dov-info: #9DCBFD;  --dov-info-bg: rgb(10 125 250 / .2);
-  --dov-neutral: #BFC8D9; --dov-neutral-bg: #2A2D34;
+  --dov-info: var(--es-blue-300);  --dov-info-bg: rgb(10 125 250 / .2);
+  --dov-neutral: var(--es-slate-100); --dov-neutral-bg: var(--es-slate-700);
   --dov-shadow: none;
 }
 
@@ -1886,7 +1886,7 @@ body.dashboard-page .dov-segment {
   gap: var(--es-space-1);
   padding: var(--es-space-1);
   border: 1px solid var(--dov-line);
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
   background: var(--dov-surface);
 }
 body.dashboard-page .dov-segment button {
@@ -1894,7 +1894,7 @@ body.dashboard-page .dov-segment button {
   min-height: 32px;
   padding: 0 var(--es-space-3);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: transparent;
   color: var(--dov-muted);
   font: 500 15px/1 var(--es-font-ui);
@@ -1989,7 +1989,7 @@ body.dashboard-page .dov-meter.is-warn > span { background: #D97706; }
 body.dashboard-page .dov-meter.is-bad > span { background: #DC2626; }
 body.dashboard-page .dov-stack { gap: 2px; background: transparent; }
 body.dashboard-page .dov-stack > span { min-width: 6px; height: 100%; border-radius: 2px; }
-body.dashboard-page .dov-stack > .is-neutral { background: #8490A6; }
+body.dashboard-page .dov-stack > .is-neutral { background: var(--es-slate-300); }
 body.dashboard-page .dov-stack > .is-info { background: var(--dov-brand); }
 body.dashboard-page .dov-stack > .is-warn { background: #D97706; }
 body.dashboard-page .dov-stack > .is-good { background: #22A04B; }
@@ -2137,7 +2137,7 @@ body.dashboard-page .dov-thumb {
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--dov-line);
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--dov-soft);
   cursor: zoom-in;
 }
@@ -2186,7 +2186,7 @@ body.dashboard-page .dov-feed-icon {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--dov-soft);
   color: var(--dov-ink-2);
 }
@@ -2204,7 +2204,7 @@ body.dashboard-page .dov-strip-cell {
   gap: var(--es-space-2);
   padding: var(--es-space-3);
   border: 1px solid var(--dov-line);
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
 }
 body.dashboard-page .dov-strip-num,
 body.dashboard-page .dov-stat-num {
@@ -2303,7 +2303,7 @@ body.dashboard-page .dov-error {
   gap: var(--es-space-3);
   margin: var(--es-space-4) var(--es-space-6);
   padding: var(--es-space-3) var(--es-space-4);
-  border-radius: 12px;
+  border-radius: var(--es-radius-control);
   background: var(--dov-bad-bg);
   color: var(--dov-bad);
   font: 500 15px/1.4 var(--es-font-ui);
@@ -2318,7 +2318,7 @@ body.dashboard-page .dov-skel-lines .es-skeleton { display: block; height: 12px;
 body.dashboard-page .dov-skel-lines .es-skeleton:last-child { width: 60%; }
 body.dashboard-page .dov-skel.is-chart .dov-skel-row { display: block; height: 200px; }
 body.dashboard-page .dov-skel.is-chart .dov-skel-row > * { display: none; }
-body.dashboard-page .dov-skel.is-chart .dov-skel-row { background: var(--dov-soft); border-radius: 12px; }
+body.dashboard-page .dov-skel.is-chart .dov-skel-row { background: var(--dov-soft); border-radius: var(--es-radius-control); }
 
 /* Content fades in once (reduced motion: none). */
 @media (prefers-reduced-motion: no-preference) {
@@ -2565,7 +2565,7 @@ html[data-theme="dark"] body.dashboard-page .dashboard-app .person-role-card .da
 html[data-theme="dark"] body.dashboard-page .dashboard-app :is(.feedback-summary strong, .feedback-row-head strong) { color: var(--dov-ink) !important; }
 html[data-theme="dark"] body.dashboard-page .dashboard-app .kanban-column .empty {
   background: transparent !important;
-  border-color: #3B4049 !important;
+  border-color: var(--es-slate-600) !important;
   color: var(--dov-muted) !important;
 }
 /* Equal space under the panel-head divider: the first row's own padding is the gap. */

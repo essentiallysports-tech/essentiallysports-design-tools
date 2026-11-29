@@ -12,6 +12,26 @@ and what's still uncommitted.
 - Tour: Welcome and Editor "Inspector" steps are now "Steps" (target .pux-stepper, falling back to the panel). Release note 2026-11-30-editor-steps.
 - Guards: check-panel-spacing audits every step (default) and `PANEL_UX=classic`; new canvas-bar checks (every bar button whole inside the bar; one row at 1440+; fails on the old CSS at 390). test-panel-ux rewritten (mode, steps, summaries, states, quick picks, head loader, scoping).
 - Pre-existing, not from this lane: scripts/test-canvas-action-dock.mjs fails on origin/main too (its `max-width: 1023px` regex predates the 901px panel change).
+## 2026-11-30 — Hourly AI call cap 120 → 400 per person (owner decision)
+
+- `_ai-gateway.js` USER_HOURLY_CALL_LIMIT default 400 (env AI_USER_HOURLY_LIMIT still overrides). Live QA hit the 120 cap after ~3 best-model reels in an hour; the owner chose 400. Weekly caps unchanged ($50 person / $300 team).
+
+## 2026-11-30 — Suhail (Claude, POLISH lane): one design system and plain copy across FrameUp (branch feat/site-polish)
+- Status: in progress. Slice 1 committed (0c9648c), slices 2 and 3 committed, not pushed. No AI, no env vars, no migration; exports untouched (artwork, stages, pills skipped; index.html export templates not edited).
+- Slice 1 (shared tokens + auth):
+  - Radius scale is square-ish (owner): `--es-radius-chip` 6, `--es-radius-control` 8, `--es-radius-container` 12, pill 999 unchanged. Buttons use the control token. Page-local radius aliases point at the ES tokens; 469 literal UI radii mapped onto the scale across shared and page CSS.
+  - Auth pages: "Log in" (verb) on the tab and button, no redundant helper under the Log in form, shorter confirmation / reset / callback / 404 copy, "Forgot password?" is a brand-blue link in light too.
+  - UI Library radius tiles and project-docs/frameup-design-system.md updated.
+  - New `scripts/check-design-lint.mjs` + `scripts/design-lint-baseline.json` (in the suite): fails when off-token colours, non-ES fonts, off-scale radii or `!important` go up in any page CSS / inline style. Lower the baseline with `--update` after a cleanup.
+- Slice 2 (home, AI Studio, guides, shared AI surfaces):
+  - `--ais-glow` / `--ais-glow-strong` are a neutral lift (light and dark), so AI prompt boxes and AI card hovers no longer throw a blue/cyan halo anywhere (Merch prompt, Generate cards, Video Ads trend/variant hovers, Brainstorm). The moving rim still marks AI; the primary button rim is unchanged.
+  - Exact ES palette hex literals (blue 100-700, black, slate 100-800) in shared/owned CSS replaced by their `--es-*` tokens (same values): es-ui.css, dashboard-ui-system.css, ai-studio.css, generate.html, account pages and more (colour drift 3860 -> 3612).
+  - No monospace in the UI: dashboard error detail and the Posted card id use Roboto with tabular figures.
+  - Copy: workspace card lines on Home and ES AI (were "Create Eye-catching posts that stop the scroll." etc.), the Home FAQ banner and "Questions?" block, How FrameUp works lead / brand-rules lines, ES AI greeting (no "!", sentence case), Tool Feedback success ("Thanks, got it").
+- Slice 3 (editor shell copy + copy guard):
+  - Home "How FrameUp works" lead and step 1 shortened (index.html, outside the panel and bottom bar).
+  - New `scripts/check-copy-lint.mjs` (in the suite): fails on marketing filler (seamless, unlock, elevate, supercharge, powerful, magic, world-class…), "Let's…" / "Ready to…?" openers, oops/yay, emoji and "!" in user-facing strings (page text + placeholder/title/aria-label/alt, and prose string literals in client JS; comments, AI rulebooks, data tables and artwork sample copy are skipped). Two POLISH-2 strings (reels.html "unlock", video-ads-competitors.js "Best-in-class") are listed as pending and only warn: delete those PENDING entries once POLISH-2 lands.
+- Owner split (2026-11-30): POLISH-2 owns the page-specific CSS/HTML/copy of reels, reel-maker, video-ads, merch, trend-design, gallery and image-pool; this lane owns the shared files, auth, dashboard, how-frameup-works, generate, ai-page, tool-feedback, requests and the editor shell outside the panel and bottom bar.
 
 ## 2026-11-30 — Reels clip judge on Claude Opus 5.5 (owner approved in chat)
 
