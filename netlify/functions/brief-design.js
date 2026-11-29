@@ -24,7 +24,8 @@
 // Cost: one main-tier (Haiku) call per design, about $0.001-0.003; a repair
 // or a rewrite is one more. Logged as feature "brief-design" (FEATURE_NAMES).
 const { verifyEsUser } = require('./_supabase-auth.js');
-const { aiText, aiWebResearch, aiSpendGate, freeModeGate, inFreeMode, userOverHourlyLimit, gatewayConfigured, isBudgetError, withAiMode } = require('./_ai-gateway.js');
+const { aiCall } = require('./_ai-call.js');
+const { aiSpendGate, freeModeGate, inFreeMode, userOverHourlyLimit, gatewayConfigured, isBudgetError, withAiMode } = require('./_ai-gateway.js');
 const { lintSpec, applyPatch } = require('./_lint-spec.js');
 const REST = require('./_supabase-rest.js');
 const RULES = require('../../frameup-rules.js');
@@ -53,15 +54,29 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // The photo search runs beside the writer, so it may use most of its time:
 // the vision-checked search (photoMs) and a caption-only one (photoFastMs:
 // the person's full name in an ES Image Pool caption counts, no vision) race.
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 24000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, doneBy: 54000 };
-// ─── MODEL TIER (owner, 2026-11-29: "use the best models; cost is not a
-// problem; it must actually work") ──────────────────────────────────────
-// The template pick and the design writing (and its repair / rewrites):
-// 'best' = Claude Sonnet 5.5 on the Gateway (_ai-gateway.js MODELS.best).
-// 'top' (Opus 5.5) does not fit the 30 s function with a repair. The small
-// reads around it (the ask, the subject, the critic) stay on 'light'.
-// To be replaced by the AI-CORE lane's tier table / aiCall when it lands.
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, doneBy: 54000 };
+// ─── Models (AI-CORE: _ai-call.js aiCall + _ai-gateway.js FEATURE_ROUTES) ──
+// Every model call goes through aiCall with the FrameUp context pack: the
+// feature name picks the route (brief-design: reason = Opus 5.5, falling back
+// to fast = Sonnet 5.5 when the time left can't fit it). BRIEF_WRITER_TIER is
+// only the caller's own model, last in that chain. The web check is pinned to
+// the fast tier (Sonnet 5.5 + web search): Opus with search does not finish
+// inside the brief's minute (live 2026-11-29: the top-7 check timed out).
 const BRIEF_WRITER_TIER = 'best';
+const RESEARCH_ROUTE_TIER = 'fast';
+const callAi = args => aiCall({
+  feature: args.track?.feature || 'brief-design',
+  system: args.system, messages: args.messages, json: Boolean(args.json), effort: args.effort,
+  maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace,
+  fallbackTier: args.tier || BRIEF_WRITER_TIER,
+});
+const callResearch = args => aiCall({
+  feature: args.track?.feature || 'design-research', research: true, tier: RESEARCH_ROUTE_TIER,
+  system: args.system, prompt: args.prompt, maxUses: args.maxUses, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs,
+  maxCostUsd: args.maxCostUsd, track: args.track || {}, fallbackTier: 'best',
+  // The research desk needs no template catalogue.
+  context: false,
+});
 const OPTION_COUNT = 3;
 // The Social carousel holds five slides (index.html instagramSlideStates).
 const MAX_SLIDES = 5;
@@ -130,10 +145,11 @@ async function fetchTweet(url, event) {
 }
 
 const deps = {
-  aiText,
-  // The cheap reads around the fill (the ask, the critic): light tier.
-  aiLight: args => aiText(args),
-  aiWebResearch,
+  aiText: callAi,
+  // The cheap reads around the fill (the ask, the subject, the critic): their
+  // own routes (design-research-intent / -subject / -critic), no context pack.
+  aiLight: args => aiCall({ feature: args.track?.task || args.track?.feature || 'design-research', system: args.system, messages: args.messages, json: Boolean(args.json), maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, fallbackTier: args.tier || 'light', context: false }),
+  aiWebResearch: callResearch,
   fetchArticle,
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
@@ -423,7 +439,9 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   // 2. Facts: ES, X posts, the team's template stats and (when the ask needs
   //    them) one web check through the Gateway, all at once.
   const webJob = canAi && intent.needs.length
-    ? INTENT.researchGaps(intent, { aiWebResearch: deps.aiWebResearch, track: { feature: 'design-research', email, token }, timeoutMs: LIMITS.webMs, now: new Date(clock.now()) })
+    ? INTENT.researchGaps(intent, { aiWebResearch: deps.aiWebResearch, track: { feature: 'design-research', email, token }, now: new Date(clock.now()),
+      // A ranking's check runs beside the writer, so it gets most of the minute.
+      timeoutMs: workspace === 'instagram' && intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items') ? LIMITS.webSideMs : LIMITS.webMs })
     : Promise.resolve(null);
   // A ranking that needs the live check: the research, the writer and the
   // row photos run side by side. The list is built from the research when it
@@ -504,7 +522,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   if (canAi) {
     try {
       const reply = await deps.aiText({
-        tier: BRIEF_WRITER_TIER,
+        tier: BRIEF_WRITER_TIER, workspace,
         system: systemPrompt(workspace),
         cacheSystem: true,
         messages: [{ role: 'user', content: userPrompt({ brief, shortlist, facts, tweets, ownPhoto, ask: `${ask}${slideAsk}` }) }],
@@ -529,7 +547,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       // One repair call for what broke, while there is time for it.
       if (failed.length && options.length < OPTION_COUNT && clock.now() - aiStarted < LIMITS.repairBy && elapsed() < LIMITS.doneBy - LIMITS.repairMs - 2000) {
         const repair = await deps.aiText({
-          tier: BRIEF_WRITER_TIER,
+          tier: BRIEF_WRITER_TIER, workspace,
           system: systemPrompt(workspace),
           cacheSystem: true,
           messages: [{ role: 'user', content: [
@@ -823,7 +841,7 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
   const ctx = { brief, corpus: [facts.corpus, ...tweets.map(t => t.text)].join('\n'), leads: new Map(), tweets: own.needs ? [{}, {}, {}] : [], urls: new Set([...facts.urls, ...((option.fields?.items || []).map(item => item?.url)), option.fields?.url].filter(Boolean)), sport: cut(option.sport, 20), team: cut(option.team, 40) };
   try {
     const reply = await deps.aiText({
-      tier: BRIEF_WRITER_TIER,
+      tier: BRIEF_WRITER_TIER, workspace,
       system: systemPrompt(workspace),
       cacheSystem: true,
       messages: [{ role: 'user', content: [
@@ -892,4 +910,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, callAi, callResearch, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

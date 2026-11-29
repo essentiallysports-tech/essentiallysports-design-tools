@@ -586,6 +586,43 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   eq(T.clearTableHeaders({ template: 'listicle-type-1', listicle: { metric1Header: 'YDS', metric2Header: 'TD', rows: [{ entity: 'A B', metric1: '12', metric2: '3' }] } }, null), true, 'lists: clear headers stay as they are');
 }
 
+{
+  // Live 2026-11-29 after AI-CORE: the top-7 web check "did not answer in
+  // time" (routed to Opus + search). The brief's research goes through aiCall
+  // pinned to Sonnet + web search, with the time it needs (realistic latency
+  // model: _ai-gateway.js expectedMs + ~3 s a search).
+  const GW = require(path.join(fnDir, '_ai-gateway.js'));
+  const FIX = JSON.parse(require('node:fs').readFileSync(path.join(root, 'scripts/fixtures/gen-iq/web-research-top7-reply.json'), 'utf8'));
+  const seen = [];
+  gateway = async (href, options) => {
+    const body = JSON.parse(options.body || '{}');
+    seen.push({ model: body.model, tools: (body.tools || []).map(t => t.type), system: body.system });
+    return reply(200, { content: [{ type: 'web_search_tool_result', content: FIX.urls }, ...FIX.text_blocks.map(text => ({ type: 'text', text }))], stop_reason: 'end_turn', usage: { input_tokens: 30000, output_tokens: 900, server_tool_use: { web_search_requests: 3 } } });
+  };
+  I._test.RESEARCH_CACHE.clear();
+  const intent = I.readIntent(OWNER, { now: NOW });
+  const web = await I.researchGaps(intent, { aiWebResearch: T.callResearch, track: { feature: 'design-research' }, timeoutMs: T.LIMITS.webSideMs, now: NOW });
+  gateway = null;
+  eq(seen.map(x => x.model), ['anthropic/claude-sonnet-5.5'], 'research route: Sonnet 5.5 only (never Opus + search, which timed out live)');
+  ok(seen[0].tools.includes('web_search_20250305'), 'research route: with web search');
+  ok(web.useful && web.items[0].name === 'Brock Purdy', 'research route: the researched rows come back through aiCall');
+  const need = GW.expectedMs('anthropic/claude-sonnet-5.5', 2000) + 3 * 3000;
+  ok(need <= T.LIMITS.webSideMs - 10000, `latency: Sonnet + 3 searches (~${Math.round(need / 1000)} s expected) fits the ranking's ${T.LIMITS.webSideMs / 1000} s with room`);
+  ok(T.LIMITS.intentMs + T.LIMITS.webSideMs + T.LIMITS.rowPhotoMs <= T.LIMITS.doneBy, 'latency: the read, the research and the row photos fit the run budget');
+  // The writer: Opus fits its slice of the 30 s (runChain keeps time for Sonnet behind it).
+  const opus = GW.expectedMs('anthropic/claude-opus-5.5', 1800);
+  const sonnet = GW.expectedMs('anthropic/claude-sonnet-5.5', 1800);
+  ok(Math.min(22000, T.LIMITS.aiMs - Math.max(sonnet, 0.25 * T.LIMITS.aiMs)) >= opus, `latency: the writer's ${T.LIMITS.aiMs / 1000} s fits Opus (${Math.round(opus / 1000)} s) with Sonnet kept behind it`);
+  // The writer through aiCall: the FrameUp context pack leads the system prompt.
+  const sent = [];
+  gateway = async (href, options) => { const body = JSON.parse(options.body || '{}'); sent.push(body); return reply(200, { content: [{ type: 'text', text: '{"options": []}' }], stop_reason: 'end_turn', usage: { input_tokens: 9000, output_tokens: 40 } }); };
+  const out = await T.callAi({ tier: 'best', system: 'BRIEF SYSTEM', messages: [{ role: 'user', content: 'brief' }], maxTokens: 1800, timeoutMs: T.LIMITS.aiMs, track: { feature: 'brief-design' }, workspace: 'instagram' });
+  gateway = null;
+  eq(sent[0]?.model, 'anthropic/claude-opus-5.5', 'writer route: Opus 5.5 first');
+  ok(Array.isArray(sent[0].system) && sent[0].system.length >= 2 && /BRIEF SYSTEM/.test(JSON.stringify(sent[0].system.slice(-1))), 'writer route: the context pack, then the brief prompt');
+  ok(out.context?.sections?.length > 0, 'writer route: aiCall reports the context slices used');
+}
+
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────
 {
   const composer = require(path.join(fnDir, '_composer.js'));
@@ -631,7 +668,8 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   ok(first.listicle.rows.every(r => r.photo?.url), 'generate: rows carry their photos');
   ok(first.webSources?.some(s => /nfl\.com/.test(s.url)), 'generate: the web source is cited');
   ok(out.intent.format === 'listicle' && out.intent.rebuilt && out.intent.web.useful, 'generate: the reply reports the ask, the research and the rebuild');
-  ok(out.meta.costUsd > 0.02 && out.meta.costUsd < 0.06, `generate: cost includes the web check (${out.meta.costUsd})`);
+  // The writer is Opus 5.5 through aiCall (owner, 2026-11-29): more than the old Haiku run.
+  ok(out.meta.costUsd > 0.02 && out.meta.costUsd < 0.15, `generate: cost includes the web check and the Opus writer (${out.meta.costUsd})`);
   composer.setAssetService(null);
   gateway = null;
 }
