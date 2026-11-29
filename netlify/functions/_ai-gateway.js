@@ -926,6 +926,10 @@ function isBudgetError(error) {
 // 512 tokens is at least about 1,500 characters of English; under 1,024 characters it can't qualify.
 const CACHE_MIN_CHARS = 1024;
 
+// System blocks without their cache hints (the retry when the Gateway rejects them).
+function stripCache(blocks) { return blocks.map(({ cache_control: _drop, ...rest }) => rest); }
+// The text of a system prompt given as a string or as blocks (for OpenAI models).
+function systemText(system) { return Array.isArray(system) ? system.map(block => block?.text || '').filter(Boolean).join('\n\n') : system; }
 async function anthropicCall({ model, system, messages, effort, maxTokens, timeoutMs, cacheSystem, allowCutoff = false }) {
   const send = cache => fetch(`${GATEWAY}/messages`, {
     method: 'POST',
@@ -937,14 +941,18 @@ async function anthropicCall({ model, system, messages, effort, maxTokens, timeo
       // cacheSystem marks the (large, unchanging) system prompt as cacheable: cached
       // reads cost 10% of normal input and come back faster. Below the model's
       // minimum size the hint is simply ignored.
-      ...(system ? { system: cache ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system } : {}),
+      // A system given as blocks (aiCall: the FrameUp context pack first, with
+      // its own cache_control) is sent as is; without cache, the hints are dropped.
+      ...(system ? { system: Array.isArray(system) ? (cache ? system : stripCache(system)) : (cache ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system) } : {}),
       messages,
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   // A prompt far below the 512-token cache minimum (Haiku / Sonnet / Opus 5.5)
   // would never cache, so the hint is not sent.
-  const cacheable = Boolean(cacheSystem && system && String(system).length >= CACHE_MIN_CHARS);
+  const cacheable = Array.isArray(system)
+    ? system.some(block => block && block.cache_control)
+    : Boolean(cacheSystem && system && String(system).length >= CACHE_MIN_CHARS);
   let response = await send(cacheable);
   // If the Gateway rejects the cache hint, retry once as a plain request and say
   // so in the log: otherwise caching looks on while every call is billed twice.
@@ -988,7 +996,7 @@ async function openaiCall({ model, system, messages, json, maxTokens, timeoutMs 
       model,
       max_tokens: maxTokens,
       ...(json ? { response_format: { type: 'json_object' } } : {}),
-      messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map(m => (Array.isArray(m?.content) ? { ...m, content: toOpenAiContent(m.content) } : m))],
+      messages: [...(system ? [{ role: 'system', content: systemText(system) }] : []), ...messages.map(m => (Array.isArray(m?.content) ? { ...m, content: toOpenAiContent(m.content) } : m))],
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });

@@ -176,3 +176,46 @@ up to 900 s with fluid compute):
 
 Unchanged: merch 300 s, meta-ads 120 s, reel-radar 60 s (analyze route 45 s fits), clips-prefetch
 60 s (its classify pass has its own budget; a test pins 60), gen-assets 120 s.
+
+## The FrameUp context pack (`netlify/functions/_frameup-context.js`)
+
+A structured description of FrameUp for the models, generated from the code: what FrameUp is and who uses it,
+every tool (checked against `app-shell.js`), every template per workspace with its label, when to use it,
+what it is, its field limits (Generate's own `es-generate.js` shapes, `frameup-brief-core.js` for the rest),
+photo needs, layouts and an example brief, the template-choice rules (a list is never a Cover), the ES brand
+rules (`es-guidelines.js`, `frameup-rules.js`), voice and banned words, every team with a palette
+(`brand-kit.js`), photo sources and rules, Reels Studio styles and modules (`_reel-director4.js`,
+`reel-es4.js`), Video Ads and Merch rules.
+
+- `contextFor(feature, { workspace, sections })` returns the slices a feature needs (`FEATURE_SECTIONS`);
+  `fullContext()` returns all of it (about 30k characters, ~8k tokens).
+- `systemBlocks(feature, system)` puts the pack first with `cache_control` and the feature prompt after it.
+  The text is deterministic, so the same slice is byte-identical on every call and caches across people.
+- `scripts/test-frameup-context.mjs` fails when a template exists in code (brief-core, es-generate,
+  frameup-spec `SUPPORTED`, es-guidelines, the index.html editor dropdowns) but not in the pack, when the pack
+  lists one the code doesn't, or when a template has no "when to use" guidance.
+
+Slice sizes (characters): generate 19k (Social templates only), brief-design 26k (all editors; 17k for one
+workspace), reels 12k, trend 12k, clips 7k, video ads 6k, merch 5.5k, default 4k.
+
+## `aiCall` (`netlify/functions/_ai-call.js`): how a feature switches over
+
+```js
+const { aiCall } = require('./_ai-call.js');
+const { text, model, cost } = await aiCall({
+  feature: 'brief-design',          // tier, context slices and the usage row
+  system: BRIEF_SYSTEM,             // the feature's own prompt
+  messages: [{ role: 'user', content: ask }],
+  json: true, maxTokens: 1800,      // maxTokens drives the router's time estimate
+  track: { email, token, runId },
+});
+```
+
+It picks the route's tier and timeout (override with `tier` / `timeoutMs`), adds the context pack as the
+cached first system block (`context: false`, `contextSections`, `workspace`), sets effort (medium on
+reason / vision / critic / search, low on fast) and calls `aiText` (or `aiWebResearch` with
+`research: true`), so budgets, free mode, kill switches, usage rows and the fallback chain apply unchanged.
+`fallbackTier` (default `main`) is the last model in the chain.
+
+Pack cost: a slice of 4,096+ tokens caches on Opus (first call in 5 minutes ~$0.02-0.04 to write, then
+~$0.001-0.002 a call); smaller slices cost their tokens on each call (~$0.006 on Opus).
