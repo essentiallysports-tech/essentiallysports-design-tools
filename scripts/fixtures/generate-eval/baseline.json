@@ -1,62 +1,86 @@
 {
- "commit": "457c3fe",
- "date": "2026-11-29T05:06:34.389Z",
+ "commit": "f616c20",
+ "date": "2026-11-29T06:36:16.273Z",
  "note": "Mocked eval baseline (scripts/eval-generate.mjs). Refresh with --write-baseline after an intended change.",
  "summary": {
-  "cases": 107,
-  "passed": 107,
+  "cases": 123,
+  "passed": 123,
   "byCheck": {
    "gen.route": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "gen.intent": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "gen.research": {
     "run": 40,
     "passed": 40
    },
    "gen.deliver": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "gen.placeholder": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "gen.numbers": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "gen.lazy": {
     "run": 76,
     "passed": 76
    },
    "gen.fallback": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "brief.route": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "brief.rules": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "brief.deliver": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "brief.placeholder": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
    },
    "brief.numbers": {
-    "run": 107,
-    "passed": 107
+    "run": 123,
+    "passed": 123
+   },
+   "iq2.subject": {
+    "run": 16,
+    "passed": 16
+   },
+   "iq2.photo": {
+    "run": 16,
+    "passed": 16
+   },
+   "iq2.headline": {
+    "run": 15,
+    "passed": 15
+   },
+   "iq2.diverse": {
+    "run": 16,
+    "passed": 16
+   },
+   "iq2.lazy": {
+    "run": 15,
+    "passed": 15
+   },
+   "iq2.slides": {
+    "run": 5,
+    "passed": 5
    }
   }
  },
@@ -1567,6 +1591,297 @@
    "brief.deliver": true,
    "brief.placeholder": true,
    "brief.numbers": true
+  },
+  "incident-azzi-slide1": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "gdoc-azzi-two-slides": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.slides": true,
+   "iq2.lazy": true
+  },
+  "gdoc-azzi-three-slides-quote": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.slides": true,
+   "iq2.lazy": true
+  },
+  "gdoc-paige-slides-lowercase-header": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.slides": true,
+   "iq2.lazy": true
+  },
+  "bullets-kelce-dashes": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "bullets-ohtani-asterisks": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "bullets-facts-saquon": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "bullets-first-name-es-tag": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "bullets-nickname-wemby": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "gdoc-cooper-family-first-name": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "gdoc-en-dash-header-bullets": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "gdoc-six-slides-over-limit": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.slides": true,
+   "iq2.lazy": true
+  },
+  "gdoc-mixed-slides-stats": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.slides": true,
+   "iq2.lazy": true
+  },
+  "story-first-name-narrative": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.diverse": true
+  },
+  "bullets-headline-label": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
+  },
+  "gdoc-no-markers-slide": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.subject": true,
+   "iq2.photo": true,
+   "iq2.headline": true,
+   "iq2.diverse": true,
+   "iq2.lazy": true
   }
  }
 }

@@ -1608,11 +1608,27 @@ const directionOut = (concept, picked = []) => ({
 // (a current top-N, this season's numbers, an exact quote) with one cached web
 // check through the Gateway. A failed check never stops the run.
 const WEB_RESEARCH_MS = 20000;
-const intentDeps = { aiText: (...args) => aiText(...args), aiWebResearch: (...args) => aiWebResearch(...args) };
+const intentDeps = {
+  aiText: (...args) => aiText(...args),
+  aiWebResearch: (...args) => aiWebResearch(...args),
+  // ES tags for a first name or nickname ("Azzi" -> "Azzi Fudd").
+  esTags: name => require('./_imagery.js').esTagFetch(name),
+};
 async function understandBrief({ brief, formats, token, email }) {
   const canAi = gatewayConfigured() && !inFreeMode();
   const track = { feature: 'design-research', task: 'design-research-intent', email, token };
-  const { intent, cost } = await INTENT.understand(brief, { aiText: canAi ? intentDeps.aiText : null, track, now: new Date(clock.now()) });
+  const { intent, cost: readCost } = await INTENT.understand(brief, { aiText: canAi ? intentDeps.aiText : null, track, now: new Date(clock.now()) });
+  let cost = readCost;
+  // Who it is about: a first name or nickname gets its full name.
+  if (intent.subject && intent.format !== 'listicle') {
+    const who = await INTENT.resolveSubject(intent, { tags: intentDeps.esTags, aiText: canAi ? intentDeps.aiText : null, brief, track: { ...track, task: 'design-research-subject' } });
+    cost += who.cost;
+    if (who.name && who.name !== intent.subject) {
+      intent.subjects = [who.name, ...intent.subjects.filter(n => n !== intent.subject && n !== who.name)];
+      intent.subject = who.name;
+      intent.esQuery = who.name;
+    }
+  }
   const picked = (Array.isArray(formats) ? formats : []).filter(type => TEMPLATES[type]);
   const allowedTypes = INTENT.lockTypes(intent, picked, Object.keys(TEMPLATES));
   const webWork = canAi && intent.needs.length
@@ -1879,6 +1895,8 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const keepValid = (list, offset = 0, { repairRound = false } = {}) => {
     const problems = [];
     list.forEach((raw, index) => {
+      // The brief's own headline stays word for word (fit and casing only).
+      if (raw && raw.fields && typeof raw.fields === 'object' && intent?.headline) INTENT.keepHeadline(raw.postType, raw.fields, intent);
       const checked = checkSpec(raw, index + offset, allowedTypes, researchUrls);
       if (checked.error) return problems.push({ error: checked.error, raw });
       let spec = checked.spec;

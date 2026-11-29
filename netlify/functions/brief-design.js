@@ -34,6 +34,12 @@ const INTENT = require('./_brief-intent.js');
 
 let ASSETS = null;
 try { ASSETS = require('./_asset-service.js'); } catch (error) { ASSETS = null; }
+let IMAGERY = null;
+try { IMAGERY = require('./_imagery.js'); } catch (error) { IMAGERY = null; }
+let LOGOS = null;
+try { LOGOS = require('../../logo-library.js'); } catch (error) { LOGOS = null; }
+let KIT = [];
+try { KIT = require('../../brand-kit.js'); } catch (error) { KIT = []; }
 let TWEETS = null;
 try { TWEETS = require('./tweet-oembed.js'); } catch (error) { TWEETS = null; }
 
@@ -46,6 +52,8 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // the whole run stays inside the function's 30 s (doneBy).
 const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 4500, aiMs: 7000, repairBy: 4800, repairMs: 3200, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
 const OPTION_COUNT = 3;
+// The Social carousel holds five slides (index.html instagramSlideStates).
+const MAX_SLIDES = 5;
 
 const json = (statusCode, body) => ({ statusCode, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(body) });
 const timebox = (promise, ms, fallback) => {
@@ -119,6 +127,8 @@ const deps = {
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
   findPhotos: (args, ctx) => (ASSETS?.findPhotos ? ASSETS.findPhotos(args, ctx) : null),
+  // ES tags for a first name or nickname: [{ name, count }] (null unreachable).
+  esTags: name => (IMAGERY?.esTagFetch ? IMAGERY.esTagFetch(name) : null),
   usageRows: async since => REST.request(`frameup_usage_events?select=action,meta&category=eq.generate&action=in.(brief-design,brief-export)&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`, { service: true }),
 };
 
@@ -172,10 +182,18 @@ async function verifiedPhotos(subject, { sport = '', team = '', others = [], tra
     photos: raw
       .filter(p => (!checked || p.verified) && p.graphic !== true && !['object', 'graphic', 'text'].includes(String(p.kind || '')))
       .slice(0, 6)
-      .map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || subject, 120), kind: String(p.kind || ''), focus: p.focus || null })),
+      .map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || subject, 120), kind: String(p.kind || ''), focus: p.focus || null, source: String(p.source || ''), verified: p.verified === true, person: subject })),
     // Stored cut-outs of the person (YouTube player layouts); none are made here.
     cutouts: (res.cutouts || []).filter(c => c && /^https:\/\//.test(String(c.url || ''))).slice(0, 1).map(c => ({ url: String(c.url), person: cut(c.person || subject, 60) })),
   };
+}
+
+function hasTeamGraphic(team, sport = '') {
+  if (!team) return false;
+  const key = squash(team);
+  const inKit = (Array.isArray(KIT) ? KIT : []).some(entry => squash(entry.team) === key);
+  const logo = LOGOS?.findTeam ? (LOGOS.findTeam(team, sport) || LOGOS.findTeam(team)) : null;
+  return Boolean(inKit && logo);
 }
 
 // ─── The prompt ────────────────────────────────────────────────────────────
@@ -333,6 +351,18 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const understood = await INTENT.understand(words0, { aiText: canAi ? deps.aiLight : null, track: { feature: 'design-research', task: 'design-research-intent', email, token }, timeoutMs: LIMITS.intentMs, now: new Date(clock.now()) });
   const intent = workspace === 'instagram' ? understood.intent : { ...understood.intent, locked: false, needs: [] };
   cost += understood.cost;
+  // 1b. Who it is about: a first name or nickname gets its full name (the
+  //     brief's own surname, an ES tag, else one light-model read).
+  if (workspace === 'instagram' && intent.subject && intent.format !== 'listicle') {
+    const who = await INTENT.resolveSubject(intent, { tags: deps.esTags, aiText: canAi ? deps.aiLight : null, brief: words0, track: { feature: 'design-research', task: 'design-research-subject', email, token }, timeoutMs: LIMITS.intentMs });
+    cost += who.cost;
+    if (who.name && who.name !== intent.subject) {
+      intent.subjects = [who.name, ...intent.subjects.filter(n => n !== intent.subject && n !== who.name)];
+      intent.subject = who.name;
+      intent.esQuery = who.name;
+    }
+    intent.subjectSource = who.source;
+  }
   // 2. Facts: ES, X posts, the team's template stats and (when the ask needs
   //    them) one web check through the Gateway, all at once.
   const webJob = canAi && intent.needs.length
@@ -383,23 +413,30 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   let subject = subjectGuess;
   const ask = workspace === 'instagram' ? INTENT.promptBlock(intent, web) : '';
   const aiStarted = clock.now();
+  // A carousel brief: slide 1 gets the three options; each later slide (up to
+  // the carousel's 5) gets one design by its own shape, in the same call.
+  const sections = workspace === 'instagram' ? (intent.sections || []).slice(1, MAX_SLIDES) : [];
+  const slideAsk = sections.length ? `\n- The brief is a carousel. "options" are for slide 1 only. Also return "slides": [{"n": <slide number>, "template": "<id>", "fields": {...}}] with one design for each later slide (${sections.map(sec => `slide ${sec.n}: "${sec.title}"`).join('; ')}), each picked by that slide's own shape (a headline with bullets: asap-template-1; a quote: quote; a stat line: player-stat-line), its title used word for word.` : '';
+  let aiSlides = [];
   if (canAi) {
     try {
       const reply = await deps.aiText({
         tier: 'main',
         system: systemPrompt(workspace),
         cacheSystem: true,
-        messages: [{ role: 'user', content: userPrompt({ brief, shortlist, facts, tweets, ownPhoto, ask }) }],
-        effort: 'low', maxTokens: 1800, timeoutMs: LIMITS.aiMs, track,
+        messages: [{ role: 'user', content: userPrompt({ brief, shortlist, facts, tweets, ownPhoto, ask: `${ask}${slideAsk}` }) }],
+        effort: 'low', maxTokens: slideAsk ? 2600 : 1800, timeoutMs: LIMITS.aiMs, track,
       });
       cost += Number(reply.cost) || 0;
       const parsed = GEN.extractJson(reply.text) || {};
       ctx.sport = cut(parsed.sport, 20) || ctx.sport;
       ctx.team = cut(parsed.team, 40) || ctx.team;
       subject = intent.format === 'listicle' ? '' : (cut(parsed.subject, 60) || subject);
+      aiSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, MAX_SLIDES) : [];
       const raw = (Array.isArray(parsed.options) ? parsed.options : []).slice(0, OPTION_COUNT + 1);
       const failed = [];
       raw.forEach((item, index) => {
+        if (workspace === 'instagram' && item?.fields) INTENT.keepHeadline(item.template, item.fields, intent);
         const result = checkOption(workspace, item, ctx, index);
         if (result.option) options.push({ ...result.option, source: 'ai' });
         else failed.push({ item, errors: result.errors });
@@ -421,6 +458,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
           cost += Number(repair.cost) || 0;
           const fixed = GEN.extractJson(repair.text);
           (Array.isArray(fixed?.options) ? fixed.options : []).slice(0, failed.length).forEach((item, index) => {
+            if (workspace === 'instagram' && item?.fields) INTENT.keepHeadline(item.template, item.fields, intent);
             const result = checkOption(workspace, item, ctx, raw.length + index);
             if (result.option) options.push({ ...result.option, source: 'ai', repaired: true });
           });
@@ -467,6 +505,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const fromBrief = builtAll.map(spec => ({ template: spec.postType, why: spec.why, fields: spec.fields }));
     [...fromBrief, ...rulesOptions(workspace, brief, shortlist, ctx)].forEach((item, index) => {
       if (options.length >= OPTION_COUNT || !familyOk(item.template)) return;
+      if (workspace === 'instagram' && item.fields) INTENT.keepHeadline(item.template, item.fields = { ...item.fields }, intent);
       const result = checkOption(workspace, item, ctx, options.length + index);
       if (!result.option) return;
       const key = optionKey(result.option);
@@ -474,6 +513,28 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       have.add(key);
       options.push({ ...result.option, why: item.why || result.option.why, source: 'rules' });
     });
+  }
+  // The ask's own family leads after the fill too (a bullet card the rules
+  // added comes before the AI's Cover).
+  if (workspace === 'instagram') options = INTENT.orderByIntent(options, intent);
+  // Different templates when more than one fits: a repeat of a template
+  // gives way to a design from the brief's own facts in another one.
+  if (workspace === 'instagram' && builtAll.length) {
+    const have = new Set(options.map(o => o.template));
+    const extra = [];
+    builtAll.filter(spec => familyOk(spec.postType) && !have.has(spec.postType)).forEach((spec, index) => {
+      const result = checkOption(workspace, { template: spec.postType, why: spec.why, fields: spec.fields }, ctx, options.length + index);
+      if (result.option && !have.has(result.option.template)) { have.add(result.option.template); extra.push({ ...result.option, why: spec.why || result.option.why, source: 'rules', built: spec.built }); }
+    });
+    if (extra.length) {
+      const seen = new Set();
+      const firsts = [];
+      const repeats = [];
+      options.forEach(o => { (seen.has(o.template) ? repeats : firsts).push(o); seen.add(o.template); });
+      options = [...firsts, ...extra, ...repeats].slice(0, OPTION_COUNT);
+      // The ask's own family still leads (a bullet card before a Cover).
+      options = INTENT.orderByIntent(options, intent);
+    }
   }
   // The cheap critic's second look at the option that leads (light tier),
   // beside the row photos, inside the time left.
@@ -516,11 +577,20 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   }
   // A list, quote or stats ask that needed facts and got none: no half answer.
   if (intent.locked && intent.needs.length && !options.some(o => o.template !== 'cover' && INTENT.family(intent).allowed.includes(o.template))) options = [];
-  const teamGraphic = Boolean(ctx.team);
-  if (!ownPhoto && !photos.length && !teamGraphic && options.some(o => !needsPhoto(o))) {
+  // The team graphic stands in only for a team the editor can draw (its brand
+  // kit and logo library both know it); the AI naming a team is not enough.
+  const teamGraphic = hasTeamGraphic(ctx.team || intent.team, ctx.sport);
+  if (!ownPhoto && !photos.length && !teamGraphic && options.some(needsPhoto)) {
     const before = options.length;
-    options = options.filter(o => !needsPhoto(o));
+    const noSlot = options.filter(o => !needsPhoto(o));
+    // Every option needs a photo: the bullet card still reads (its card holds
+    // the story); a Cover with nothing behind it never ships.
+    options = noSlot.length ? noSlot : options.filter(o => o.template === 'asap-template-1').slice(0, 1);
     if (options.length < before) iq.dropped.push('photo-slot');
+    if (!noSlot.length && options.length) notes.push(`No ES photo${subject ? ` of ${subject}` : ''} was found: add one with the Photo button.`);
+    if (!options.length && before) {
+      return { status: 422, body: { error: `No ES photo${subject ? ` of ${subject}` : ''} was found for this design. Add your own photo (Photo button) and design again.`, reason: 'no-photo', shortlist, notes: notes.filter(Boolean) } };
+    }
   }
   const cutouts = [...(photo?.cutouts || []), ...(second?.cutouts || [])].slice(0, 2);
   // YouTube player layouts need their cut-outs: without them an option
@@ -543,6 +613,40 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     }
     return { status: 422, body: { error: 'Nothing in that brief could fill a template. Add a name, a headline or a link and try again.', reason: 'empty', shortlist, notes: notes.filter(Boolean) } };
   }
+  // Carousel slides 2..5: the AI's design for each when it holds the rules,
+  // else one built from that slide's own words (bullets: the bullet card; a
+  // quote, a stat line, a score: their card; else its title on a Cover).
+  const slides = [];
+  sections.forEach(sec => {
+    const text = [sec.title, ...sec.bullets.map(row => `• ${row}`)].join('\n');
+    const own = INTENT.readIntent(text, { now: new Date(clock.now()) });
+    if (!own.subject || own.subject.split(' ').length < 2) own.subject = intent.subject || own.subject;
+    const slideCtx = { ...ctx, brief: `${brief}`, leads: new Map() };
+    const tryOne = item => {
+      if (!item?.template || !item.fields || typeof item.fields !== 'object') return null;
+      INTENT.keepHeadline(item.template, item.fields, own);
+      const result = checkOption(workspace, item, slideCtx, 0);
+      return result.option || null;
+    };
+    let option = tryOne(aiSlides.find(item => Number(item?.n) === sec.n));
+    let source = 'ai';
+    if (!option) {
+      source = 'rules';
+      for (const spec of INTENT.buildFromBrief(own)) {
+        option = tryOne({ template: spec.postType, why: spec.why, fields: spec.fields });
+        if (option) break;
+      }
+    }
+    if (!option) {
+      const pills = CORE.chunkWords(CORE.recase(sec.title), 20, 4);
+      option = pills.length ? tryOne({ template: 'cover', why: 'The slide title over a photo', fields: { pills } }) : null;
+    }
+    // No photo and no team graphic: a Cover slide would print black.
+    if (option && !ownPhoto && !photos.length && !teamGraphic && needsPhoto(option) && option.template !== 'asap-template-1') option = null;
+    if (option) slides.push({ n: sec.n, title: sec.title, option: { ...option, source, id: `brief-${clock.now().toString(36)}-s${sec.n}`, rank: 0 } });
+  });
+  const totalSlides = (intent.sections || []).length;
+  if (totalSlides > MAX_SLIDES) notes.push(`This brief has ${totalSlides} slides and the carousel holds ${MAX_SLIDES}, so slides ${MAX_SLIDES + 1}-${totalSlides} were left out.`);
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
   if (intent.format === 'listicle' && !intent.pasted && !web?.useful && options.some(o => o.listicle)) notes.push('These names come from the AI without a live check: confirm them before posting.');
@@ -561,6 +665,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     status: 200,
     body: {
       options: finish(options),
+      ...(totalSlides ? { slides, slideCount: totalSlides } : {}),
       shortlist,
       subject,
       photos,
@@ -571,7 +676,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       notes: finalNotes,
       engine: mode,
       intent: {
-        format: intent.format, locked: intent.locked, n: intent.n, sport: intent.sport, timeframe: intent.timeframe, season: intent.season, source: intent.source,
+        format: intent.format, locked: intent.locked, subject: intent.subject || '', subjectSource: intent.subjectSource || '', headline: intent.headline || '', n: intent.n, sport: intent.sport, timeframe: intent.timeframe, season: intent.season, source: intent.source,
         web: web ? { cached: Boolean(web.cached), failed: Boolean(web.failed), useful: Boolean(web.useful), confidence: web.confidence || 'low', asOf: web.asOf || '', sources: (web.sources || []).slice(0, 3), costUsd: Number((web.cost || 0).toFixed(5)) } : null,
         rebuilt: iq.rebuilt, dropped: iq.dropped, critic: iq.critic,
       },

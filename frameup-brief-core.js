@@ -75,8 +75,8 @@
         label: 'Timeline',
         photo: true,
         layouts: ['default'],
-        use: 'Moments in time order: a headline plus 2-6 dated rows (a date or year, a dash, what happened). Only when the brief or the facts give the dates.',
-        shape: '{"title": "10-90 chars, the headline", "rows": ["6-64 chars each: a date or year, a dash, what happened", 2 to 6 rows, oldest first]}',
+        use: 'Headline + bullet points card over a photo of the subject (like "Aaron Donald has already completed 2 workouts with Rams"): a headline plus 2-6 short rows. Use it for a headline with bullet facts (a Google Doc slide, a list of facts about one story) and for dated moments in time order. Rows only from the brief or the facts.',
+        shape: '{"title": "10-90 chars, the headline (the brief\'s own headline word for word when it gives one)", "rows": ["6-64 chars each: one bullet fact, or a date, a dash, what happened; tighten long bullets, keep names and numbers", 2 to 6 rows, in the brief\'s order]}',
       },
       'twitter-quote': {
         label: 'Tweet / X Post',
@@ -400,12 +400,14 @@
     if (!ask.quotes.length && ask.format !== 'quote' && ask.format !== 'two-quote') { scores.delete('quote'); scores.delete('long-quote'); scores.delete('double-entity-quote'); }
     if (!ask.record && ask.format !== 'result') scores.delete('team-record');
     if (!ask.h2h && ask.format !== 'comparison') scores.delete('stats-double-ent');
-    const WHY = { listicle: ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', tweet: 'It links an X post' };
+    const WHY = { listicle: ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', bullets: 'A headline with its bullet facts', story: 'A story told in a few lines', tweet: 'It links an X post' };
     askTemplates(ask).forEach((value, index) => {
       if (/^twitter/.test(value) && !tweets) return;
       add(value, 6 - index * 0.5, WHY[ask.format] || 'What the brief asks for');
     });
     if (!scores.has('cover')) add('cover', 1, 'A headline over a photo');
+    // A headline with bullet facts: the bullet card leads, the Cover follows.
+    if (ask.format === 'bullets' && scores.get('cover')?.score >= scores.get('asap-template-1')?.score) add('asap-template-1', scores.get('cover').score - scores.get('asap-template-1').score + 0.5, 'A headline with its bullet facts');
     return [...scores.values()];
   }
 
@@ -476,6 +478,14 @@
     const text = withoutLinks(brief);
     if (workspace === 'instagram') {
       if (template === 'asap-template-1') {
+        // A headline with bullets (a Google Doc slide): its title, word for
+        // word, and one fitted row per bullet.
+        const ask = readAsk(brief);
+        if (ask.headline && ask.bullets.length >= 2) {
+          const title = recase(ask.headline);
+          const rows = ask.bullets.map(row => fitRow(row, 64)).filter(row => row.length >= 6).slice(0, 6);
+          if (title.length >= 10 && title.length <= 90 && rows.length >= 2) return { title, rows };
+        }
         // "2000 drafted, 2002 first Super Bowl" on one line counts too.
         const rows = readTimeline(brief) || String(brief || '').split(/\n|;|•/).map(clean)
           .filter(line => /\b(?:19|20)\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(line))
@@ -813,6 +823,90 @@
     return out.slice(0, 4).join(' ');
   }
 
+  // ─── Google Doc pastes: slides, a headline and its bullet facts ──────────
+  // "SLIDE 1 - HEADLINE" / "Slide 2:" lines start a carousel slide; the rest of
+  // the slide is its bullets (with or without a bullet mark). Outside slides, a
+  // first line followed by 2+ marked lines is a headline with bullets.
+  const SLIDE_RE = /^\s*slide\s*#?\s*(\d{1,2})\b\s*[-–—:.)|]*\s*(.*)$/i;
+  const BULLET_RE = /^\s*(?:[•●◦○▪▫■□‣⁃∙·*–—-]|\(?[a-z]\))\s*/;
+  const stripBullet = line => clean(String(line || '').replace(BULLET_RE, ''));
+  function readSections(brief) {
+    const lines = String(brief || '').replace(/\r/g, '').split('\n');
+    const sections = [];
+    let cur = null;
+    lines.forEach(line => {
+      const m = line.match(SLIDE_RE);
+      if (m) { cur = { n: Number(m[1]), title: clean(m[2]).replace(/^[-–—:]\s*/, ''), lines: [] }; sections.push(cur); return; }
+      if (cur && clean(line)) cur.lines.push(line);
+    });
+    return sections.map(section => {
+      const rows = section.lines.map(stripBullet).filter(Boolean);
+      const title = section.title || rows.shift() || '';
+      return { n: section.n, title, bullets: rows.slice(0, 12), text: [title, ...rows].join('\n') };
+    }).filter(section => section.title);
+  }
+  // -> { headline, bullets } for a headline + bullet facts brief, else null.
+  function readBullets(brief) {
+    const lines = String(brief || '').replace(/\r/g, '').split('\n').map(line => line.trimEnd()).filter(line => clean(line));
+    if (lines.length < 3) return null;
+    const marked = lines.slice(1).filter(line => BULLET_RE.test(line) && !/^\s*-\s*\d/.test(line));
+    if (marked.length < 2 || BULLET_RE.test(lines[0])) return null;
+    const headline = clean(lines[0].replace(/^\s*headline\s*:\s*/i, '')).replace(/[:\-–]\s*$/, '');
+    return headline.length >= 6 ? { headline, bullets: lines.slice(1).map(stripBullet).filter(Boolean).slice(0, 12) } : null;
+  }
+  // An ALL-CAPS headline in Title Case (acronyms kept); others as typed.
+  const KEEP_CAPS = /^(?:NFL|NBA|WNBA|MLB|NHL|NCAA|CFB|UFC|PGA|LIV|F1|MVP|GOAT|USA|US|UK|II|III|IV|QB|WR|RB|TE|ESPN|AP|OT|TD)$/;
+  function recase(text) {
+    const value = clean(text);
+    if (!value || value !== value.toUpperCase() || !/[A-Z]{3}/.test(value)) return value;
+    return value.split(' ').map((word, i) => {
+      if (KEEP_CAPS.test(word.replace(/[^A-Z0-9]/g, ''))) return word;
+      const lower = word.toLowerCase();
+      if (i > 0 && /^(?:of|the|and|vs|in|on|at|to|a|an|for|or)$/.test(lower)) return lower;
+      return lower.replace(/^([^a-z]*)([a-z])/, (m, a, b) => a + b.toUpperCase()).replace(/([-'’])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+    }).join(' ');
+  }
+  // One bullet fitted to a row: the whole line, else without its trailing
+  // "who/which" clause, else without a leading "When/Before ..." clause, else
+  // cut at a clause or word boundary (no ellipsis).
+  const ROW_STOP = /^(?:a|an|the|of|in|on|at|to|for|with|from|by|and|or|but|who|which|that|then|as|into|her|his|their)$/i;
+  function fitRow(text, max = 64) {
+    let value = clean(text).replace(/[.;]+$/, '');
+    if (value.length <= max) return value;
+    const tries = [
+      value.replace(/,\s+(?:who|which|where|whose)\b.*$/i, ''),
+      value.replace(/^(?:when|before|after|while|although|though|since|as|once|until)\b[^,]{3,80},\s*/i, ''),
+      value.replace(/,\s+(?:then|now|aged|age|who)\b[^,]*,/i, ''),
+    ].map(v => v.replace(/^([a-z])/, c => c.toUpperCase()));
+    const fit = tries.find(v => v.length <= max && v.length >= 12 && v !== value);
+    if (fit) return fit;
+    const short = tries.reduce((a, b) => (b.length < a.length && b.length >= 12 ? b : a), value);
+    value = short;
+    const cutAt = value.lastIndexOf(', ', max);
+    let out = cutAt >= max * 0.6 ? value.slice(0, cutAt) : value.slice(0, max + 1).replace(/\s+\S*$/, '');
+    const words = out.split(' ');
+    while (words.length > 2 && ROW_STOP.test(words[words.length - 1].replace(/[,;:]$/, ''))) words.pop();
+    out = words.join(' ').replace(/[,;:\-–]+$/, '');
+    return out.length >= 6 ? out : value.slice(0, max);
+  }
+  // Names, one line and one sentence at a time (never across a break or out
+  // of an ALL-CAPS line), without sentence starters ("When Azzi" -> "Azzi").
+  const NAME_LEAD = /^(?:when|before|after|while|then|since|as|in|on|at|her|his|she|he|they|their|it|its|but|and|so|if|once|until|during|with|by|for|from|the|a|an|this|that|these|those|eventually|today|tonight|now|also|meanwhile|however|slide|facts?|things|why|how|what|inside|meet|headline)$/i;
+  function namesIn(raw) {
+    const out = [];
+    String(raw || '').replace(URL_RE, ' ').split(/\n|(?<=[.!?;:])\s+|\s+[-–—•]\s+/).forEach(part => {
+      const line = clean(part);
+      if (!line || (line === line.toUpperCase() && /[A-Z]{3}/.test(line))) return;
+      for (const m of line.matchAll(/\b[A-Z][a-zA-Z'’.-]+(?:\s+[A-Z][a-zA-Z'’.-]+)*/g)) {
+        const words = m[0].split(/\s+/).map(w => w.replace(/['’]s$/i, '').replace(/[.]+$/, ''));
+        while (words.length && NAME_LEAD.test(words[0])) words.shift();
+        const name = words.join(' ');
+        if (name.length >= 3 && name !== name.toUpperCase()) out.push(name);
+      }
+    });
+    return out;
+  }
+
   // The Social templates that answer an ask, best first ([] = no lock).
   function askTemplates(ask) {
     if (!ask) return [];
@@ -825,12 +919,51 @@
       case 'stats': return ask.stats.length >= 4 || ask.stats.some(stat => stat.value.length >= 5) || ask.needsResearch ? ['player-stat-line', 'stats-single-ent'] : ['stats-single-ent', 'player-stat-line'];
       case 'result': return ['team-record'];
       case 'timeline': return ['asap-template-1'];
+      case 'bullets': return ['asap-template-1', 'cover'];
+      case 'story': return ['cover', 'asap-template-1'];
       case 'tweet': return ask.tweets >= 2 ? ['twitter-multi', 'twitter-quote'] : ['twitter-quote'];
       default: return [];
     }
   }
 
+  // The person the brief is about: the name its headline holds (the headline
+  // may be ALL CAPS), else the most named one, first seen first.
+  // An ALL-CAPS headline's lead name: its first words up to a possessive or
+  // a verb ("CAITLIN CLARK'S ROOKIE YEAR" -> "Caitlin Clark").
+  const HEAD_STOP = /^(?:is|are|was|were|went|goes|has|had|have|signs?|signed|wins?|won|gets?|got|makes?|made|named|returns?|joins?|learned|learns|becomes?|became|in|on|at|to|for|with|from|and|the|a|an|of|big|new|back|out|after|before|moment|career|rookie|season|year|night|day|game|story|life|journey)$/i;
+  function headLead(headline) {
+    const value = clean(headline);
+    if (!value || value !== value.toUpperCase()) return '';
+    const out = [];
+    for (const word of value.split(' ')) {
+      const bare = word.replace(/['’]S$/i, '').replace(/[^A-Za-z'’.-]/g, '');
+      if (!bare || HEAD_STOP.test(bare) || /\d/.test(word) || out.length >= 3) break;
+      out.push(bare.charAt(0) + bare.slice(1).toLowerCase());
+      if (/['’]S$/i.test(word)) break;
+    }
+    return out.length >= 2 ? out.join(' ') : '';
+  }
+  function mainName(names, headline) {
+    const lead = headLead(headline);
+    if (lead && !names.some(name => name.toLowerCase().includes(lead.toLowerCase()) && name.length > lead.length)) return lead;
+    if (!names.length) return '';
+    const head = ` ${clean(headline).toLowerCase().replace(/[^a-z0-9' -]+/g, ' ')} `;
+    const count = name => names.filter(n => n === name || n.split(' ').includes(name) || name.split(' ').includes(n)).length;
+    const inHead = head.trim() ? names.filter(name => head.includes(` ${name.toLowerCase()} `)) : [];
+    const pool = inHead.length ? inHead : names;
+    return [...pool].sort((a, b) => count(b) - count(a) || names.indexOf(a) - names.indexOf(b))[0];
+  }
+  // A carousel brief ("SLIDE 1 - …", "SLIDE 2 - …") is read by its first
+  // slide; every slide keeps its own title and bullets (ask.sections).
   function readAsk(brief) {
+    const full = String(brief || '');
+    const sections = readSections(full);
+    const own = sections.length ? null : readBullets(full);
+    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets } : own);
+    ask.sections = sections;
+    return ask;
+  }
+  function readOneAsk(brief, shape = null) {
     const raw = String(brief || '');
     const text = clean(raw.replace(URL_RE, ' '));
     const labelled = raw.match(/^\s*headline\s*:\s*(.+)$/im);
@@ -851,7 +984,7 @@
     const quoteWord = /\bquotes?\b/.test(ask);
     const compareWord = /\bcompare\b|\bcompared\b|\bvs\.?\b|\bversus\b|\bhead to head\b|\bh2h\b|\bwho'?s better\b|\bby the numbers\b/.test(ask);
     const NAME_SKIP = /^(?:breaking|headline|is|game|the|fans|rank|top|make|nfl|nba|wnba|mlb|nhl|cfb|ap|pl|f1|atp|wta|use|need|give|story|sport)$/i;
-    const names = (text.match(/\b[A-Z][a-zA-Z'.-]+(?:\s+[A-Z][a-zA-Z'.-]+)*/g) || [])
+    const names = namesIn(raw)
       .map(name => name.split(/\s+/).filter(word => !NAME_SKIP.test(word)).join(' '))
       .filter(name => name.length >= 3 && name !== name.toUpperCase());
     let format = 'open';
@@ -870,6 +1003,12 @@
     else if (/\bfinal score\b|\bscore today\b/.test(ask)) format = 'result';
     else if (timeline || /\btimeline\b|\bthrough the years\b/.test(ask)) format = 'timeline';
     else if (tweets) format = 'tweet';
+    // A headline with bullet facts (a Google Doc slide): the bullet card, or a
+    // Cover with the headline. A long story with no other shape: a Cover, then
+    // the card with its key facts.
+    const bullets = shape?.bullets || [];
+    if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= 2) format = 'bullets';
+    else if (format === 'open' && !tweets && text.length >= 200 && (text.match(/[.!?](?:\s|$)/g) || []).length >= 3) format = 'story';
     if (n !== null) n = Math.max(3, Math.min(10, n));
     const needsResearch = format === 'listicle' ? !table
       : format === 'two-quote' ? quotes.length < 2
@@ -877,6 +1016,7 @@
           : format === 'comparison' ? !h2h
             : format === 'stats' ? stats.length < 3
               : format === 'result' ? !record
+                : format === 'bullets' || format === 'story' ? false
                 : format === 'open' ? /^(?:make|need|give|create|can you|could you|something|please)\b|\b(?:something|post|recap|slate|pls|please)\b/.test(ask)
                   : false;
     const speaker = quotes.find(q => q.name)?.name || '';
@@ -884,10 +1024,11 @@
       : format === 'comparison' && h2h ? h2h.a.name
         : (format === 'quote' || format === 'two-quote') && speaker ? speaker
           : format === 'stats' || format === 'comparison' ? (names[0] && text.indexOf(names[0]) < text.search(/\d/) ? names[0] : statSubject || names[0] || '')
-            : names[0] || '';
+            : mainName(names, shape?.headline || '') || names[0] || '';
     return {
       format, n: format === 'listicle' ? n : null, locked: !['open', 'timeline', 'tweet'].includes(format), needsResearch,
-      table, quotes, stats, h2h, record, timeline, tweets, raw, subject: clean(subject), subjects: [...new Set(names)].slice(0, 4), topic: topicOf(text),
+      table, quotes, stats, h2h, record, timeline, tweets, raw, subject: clean(subject), subjects: [...new Set(names)].slice(0, 4), topic: topicOf(shape?.headline ? `${clean(subject)} ${shape.headline}` : text),
+      headline: shape?.headline ? clean(shape.headline) : (labelled ? clean(labelled[1]) : ''), bullets,
     };
   }
 
@@ -909,6 +1050,6 @@
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readSections, readBullets, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
   };
 }));

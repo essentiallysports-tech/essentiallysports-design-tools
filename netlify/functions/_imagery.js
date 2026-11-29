@@ -988,7 +988,7 @@ function decodeProxy(url) {
 }
 
 module.exports = {
-  prepareImagery, findSubjectPhotos, inputImagery, subjectsFor, gatherPhotos, probeSizes, rankFor, scorePhoto, heuristics, logosFor, cutoutPath, contractPhoto, diversify,
+  prepareImagery, findSubjectPhotos, inputImagery, resolveName, esTagFetch, subjectsFor, gatherPhotos, probeSizes, rankFor, scorePhoto, heuristics, logosFor, cutoutPath, contractPhoto, diversify,
   LIMITS, PHOTO_RIGHTS,
   _test: { fullRes, cleanName, classifyName, resolveName, photoStem, fileWords, sizeFromUrl, originalOf, headerSize, kindHint, groupHint, mentions, dedupe, decodeProxy, visionPrompt, defaultVision, TAG_CACHE, SIZE_CACHE, VISION_CACHE, clock },
 };
