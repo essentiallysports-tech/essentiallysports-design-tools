@@ -126,7 +126,7 @@
   ],
   "functions": {
     "api/es-generate.js": {
-      "maxDuration": 180
+      "maxDuration": 300
     },
     "api/brief-design.js": {
       "maxDuration": 60
@@ -135,13 +135,13 @@
       "maxDuration": 60
     },
     "api/trend-design.js": {
-      "maxDuration": 30
+      "maxDuration": 60
     },
     "api/video-ads.js": {
-      "maxDuration": 60
+      "maxDuration": 180
     },
     "api/ad-rating.js": {
-      "maxDuration": 60
+      "maxDuration": 120
     },
     "api/ad-learning.js": {
       "maxDuration": 15
@@ -177,7 +177,7 @@
       "maxDuration": 120
     },
     "api/reel-maker.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/clips-prefetch.js": {
       "maxDuration": 60

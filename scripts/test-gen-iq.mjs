@@ -356,7 +356,7 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
 {
   // A pasted ranking, even in free mode: the list exactly as pasted.
   reset();
-  mySpend = 25;
+  mySpend = 55;
   const brief = 'Top rushers so far\n1. Saquon Barkley - 1,210 YDS\n2. Derrick Henry - 1,100 YDS\n3. Jahmyr Gibbs - 1,050 YDS\n4. Bijan Robinson - 990 YDS';
   const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief });
   eq(status, 200, 'pasted: 200 in free mode');

@@ -92,7 +92,7 @@ await test('config: the Gateway key alone turns the house voice on; music bed of
 });
 
 await test('plan: over the weekly cap -> free mode: code draft, no model call, reason user-limit', async () => {
-  spend = 25;
+  spend = 55;
   aiCalls = 0;
   const { status, body } = await call({ mode: 'plan', brief: BRIEF, format: 'stat' });
   assert.equal(status, 200);
@@ -141,7 +141,7 @@ await test('voice: captions-only env -> 503 reason off; over the weekly cap -> f
   let res = await call({ mode: 'voice', text: 'Josh Allen did it again.', beat: 'b1' });
   assert.equal(res.status, 503);
   assert.equal(res.body.reason, 'off');
-  spend = 30;
+  spend = 60;
   res = await call({ mode: 'voice', text: 'Josh Allen did it again.', beat: 'b1' });
   spend = 0;
   assert.equal(res.status, 200);
@@ -311,7 +311,7 @@ await test('voice-align: only this mode may send a large body; the hard cap stil
 
 await test('voice-align: inside the AI gates: free mode -> skipped (the page uses its own fallback), no transcription', async () => {
   transcribeCalls = 0;
-  spend = 30;
+  spend = 60;
   const res = await call({ mode: 'voice-align', audio: takeWav(8), beats: TAKE_BEATS });
   spend = 0;
   assert.equal(res.status, 200);
@@ -356,7 +356,7 @@ await test('ideas (Reels 2.0): sign-in required; over the weekly cap it answers 
   assert.equal((await call({ mode: 'ideas', topic: 'Josh Allen and the Bills' }, 'bad')).status, 401);
   assert.equal((await call({ mode: 'ideas', topic: '' })).status, 400);
   const before = aiCalls;
-  spend = 30;
+  spend = 60;
   const { status, body } = await call({ mode: 'ideas', topic: BRIEF, sport: 'nfl' });
   spend = 0;
   assert.equal(status, 200);

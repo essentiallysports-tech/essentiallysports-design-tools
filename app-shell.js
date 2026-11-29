@@ -275,11 +275,11 @@
   // ─── Personal AI usage (sidebar footer) ────────────────────────────────
   // The signed-in person's AI spend this week (Monday 00:00 UTC onward), read
   // with the frameup_my_ai_spend() database function. The server enforces the
-  // same cap (netlify/functions/_ai-gateway.js POLICY: $20 a person, $45 the
+  // same cap (netlify/functions/_ai-gateway.js POLICY: $50 a person, $300 the
   // team). The limit, free mode and the team's week (aggregate) come from
   // /api/ai-status through window.FrameUpAI (frameup-ai-mode.js) when the page
-  // loads it; $20 is the fallback. Until the spend can be read the card stays hidden.
-  const AI_WEEKLY_USER_LIMIT_USD = 20;
+  // loads it; $50 is the fallback. Until the spend can be read the card stays hidden.
+  const AI_WEEKLY_USER_LIMIT_USD = 50;
   const USAGE_CACHE_KEY = 'frameup.aiUsage.v1';
   const USAGE_CACHE_MS = 60 * 1000;
   const USAGE_REFRESH_MS = 5 * 60 * 1000;
