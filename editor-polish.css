@@ -737,6 +737,11 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-ar
   cursor: default;
   background: transparent !important;
 }
+/* Narrow laptops (901-1023, a ~260px canvas column): 24px tiles so the pager,
+   Clear and ⋯ fit one row (Duplicate is in ⋯ there, frameup-editor-ui.css). */
+@media (min-width: 901px) and (max-width: 1023px) {
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher .carousel-slide-button { width: 24px !important; }
+}
 /* Search open: on narrower columns the field takes its own row. */
 @media (min-width: 901px) and (max-width: 1279px) {
   html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions.is-ai-search-expanded > .canvas-primary-actions { flex-basis: 100%; justify-content: center !important; }

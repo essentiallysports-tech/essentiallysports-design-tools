@@ -458,6 +458,9 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions :is(.fu-slide-clea
 html[data-theme="dark"] .fu-slide-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--es-bad-on-dark) 12%, transparent); color: var(--es-bad-on-dark); }
 :is(.fu-slide-clear, .fu-slide-dup):focus-visible { outline: var(--es-focus-outline); outline-offset: 1px; }
 :is(.fu-slide-clear, .fu-slide-dup):disabled { opacity: .4; cursor: not-allowed; }
+@media (min-width: 901px) and (max-width: 1023px) {
+  .fu-slide-dup, html[data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-dup { display: none; } /* in ⋯ on narrow laptops */
+}
 @media (max-width: 900px) {
   html[data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-clear { width: 40px; height: 40px; }
   .fu-slide-dup, html[data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-dup { display: none; } /* in ⋯ on phones */
