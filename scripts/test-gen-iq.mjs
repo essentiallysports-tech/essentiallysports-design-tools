@@ -105,8 +105,8 @@ const I = require(path.join(fnDir, '_brief-intent.js'));
   const aiWebResearch = async args => { calls.push(args); return { text: `Here you go:\n${JSON.stringify(RESEARCH_LIST(7))}`, urls: [{ url: 'https://www.espn.com/nfl/rankings', title: 'ESPN' }], searches: 2, model: 'anthropic/claude-haiku-5.5', cost: 0.023 }; };
   const web = await I.researchGaps(intent, { aiWebResearch, track: { feature: 'design-research' }, now: NOW });
   eq(calls.length, 1, 'research: one web call');
-  eq(calls[0].tier, 'search', 'research: the cheapest Claude tier with web search');
-  ok(calls[0].maxCostUsd <= 0.05 && calls[0].maxUses <= 3, 'research: capped per call');
+  eq(calls[0].tier, 'best', 'research: the best Claude tier with web search (owner directive 2026-11-29)');
+  ok(calls[0].maxCostUsd <= 0.25 && calls[0].maxUses <= 3, 'research: capped per call');
   ok(/top 7 NFL players/i.test(calls[0].prompt) && /2026 season/.test(calls[0].prompt), 'research: asks for the current top 7');
   eq(web.items.map(i => i.name), NFL7.map(r => r[0]), 'research: seven real names, in order');
   ok(web.sources.some(s => /nfl\.com/.test(s.url)) && web.useful && web.cost === 0.023, 'research: sources, useful, cost');
@@ -373,6 +373,199 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'what a night it was "We were ready" "They earned it"' });
   T.deps.findPhotos = realFind;
   ok(!body.options.some(o => o.template === 'cover'), 'empty slot: the photo-less Cover is dropped while another option exists');
+}
+
+// ─── 4b. Google Doc slides, a headline with bullets (gen-iq2) ─────────────
+// Owner, 2026-11-29: the Azzi Fudd brief came back as three Covers with a
+// rewritten headline and an empty black photo.
+const AZZI = [
+  'SLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS',
+  '• When Azzi was a toddler, she was adopted by Tim Fudd, who was married to Katie Smrcka-Duffy.',
+  "• Tim's mother, Georgia Hecker, regularly fostered children at her home outside Atlanta.",
+  '• Before passing away from lung cancer in 2011, she was fostering two boys, Jon and Jose.',
+  '• Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.',
+].join('\n');
+const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
+{
+  const CORE = require(path.join(root, 'frameup-brief-core.js'));
+  const ask = CORE.readAsk(AZZI);
+  eq([ask.format, ask.locked, ask.needsResearch], ['bullets', true, false], 'azzi: a headline with bullets, locked, nothing to research');
+  eq(ask.headline, 'AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS', 'azzi: the slide title (without "SLIDE 1 -") is the headline');
+  eq(ask.bullets.length, 4, 'azzi: four bullets');
+  eq(ask.sections.length, 1, 'azzi: one slide section');
+  eq(CORE.askTemplates(ask), ['asap-template-1', 'cover'], 'azzi: the bullet card, then a Cover');
+  ok(!ask.subjects.some(n => /\.|AZZI WENT/.test(n)), 'azzi: names never cross a sentence or an ALL-CAPS line');
+  eq(CORE.shortlist(AZZI)[0].value, 'asap-template-1', 'azzi: the shortlist leads with the bullet card');
+  ok(CORE.fitRow(ask.bullets[3]).length <= 64 && CORE.fitRow(ask.bullets[2]) === 'She was fostering two boys, Jon and Jose', 'azzi: bullets fit a row (clauses dropped, no ellipsis)');
+  const intent = I.readIntent(AZZI, { now: NOW });
+  eq(intent.subject, 'Azzi Fudd', 'azzi: "Azzi" + "adopted by Tim Fudd" -> Azzi Fudd');
+  eq(intent.esQuery, 'Azzi Fudd', 'azzi: ES research looks for her');
+  ok(/^Azzi Fudd /.test(intent.topic) && /adopted|brothers/.test(intent.topic), `azzi: topic from the resolved name (${intent.topic})`);
+  const lebron = I.readIntent('LeBron passes Kareem Abdul-Jabbar for the scoring record', { now: NOW });
+  ok(lebron.subject !== 'LeBron Abdul-Jabbar', 'a second person\'s surname is never borrowed without a family cue');
+  eq(I._test.pickTag('Wemby', [{ name: 'San Antonio Spurs', count: 900 }, { name: 'Victor Wembanyama', count: 400 }]), 'Victor Wembanyama', 'nickname -> ES tag');
+  eq(I._test.pickTag('Azzi', [{ name: 'Azzi Fudd', count: 60 }]), 'Azzi Fudd', 'first name -> ES tag');
+  const fields = { pills: ['From Only Child', 'To Two Brothers'] };
+  ok(I.keepHeadline('cover', fields, intent) && fields.pills.join(' ') === AZZI_HEAD, 'a rewritten Cover headline is put back word for word');
+  const card = { title: 'Azzi gained two brothers', rows: ['a b c d e f'] };
+  ok(I.keepHeadline('asap-template-1', card, intent) && card.title === AZZI_HEAD, 'the bullet card title is the brief\'s headline');
+  const multi = CORE.readAsk(`${AZZI}\nSLIDE 2 - IN HER OWN WORDS\n"They are the reason I play this game," Azzi Fudd said.`);
+  eq([multi.format, multi.sections.length, multi.quotes.length], ['bullets', 2, 0], 'carousel: slide 1 decides the format; slide 2\'s quote is its own');
+  eq(CORE.readAsk('Caitlin Clark is changing the WNBA forever').format, 'open', 'a one-line headline is not a bullets brief');
+}
+{
+  // End to end: the live reply (three Covers, its own headline).
+  reset();
+  T.deps.esTags = async () => [];
+  const covers = [['From Only Child', 'To Two Brothers'], ['Azzi Fudd', 'Gained Two', 'Brothers'], ['The Fudd Family', 'Added Two Boys']];
+  aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: 'UConn Huskies', options: covers.map(pills => ({ template: 'cover', why: 'Headline', fields: { pills } })) });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  eq(status, 200, 'azzi e2e: 200');
+  eq(body.options[0].template, 'asap-template-1', 'azzi e2e: the bullet card leads');
+  ok(new Set(body.options.map(o => o.template)).size >= 2, 'azzi e2e: options use different templates');
+  eq(body.options[0].fields.title, AZZI_HEAD, 'azzi e2e: the card keeps the headline');
+  ok(body.options[0].fields.rows.length === 4 && body.options[0].fields.rows.every(r => r.length <= 64), 'azzi e2e: four fitted rows');
+  ok(body.options.filter(o => o.template === 'cover').every(o => o.fields.pills.join(' ') === AZZI_HEAD), 'azzi e2e: every Cover says the headline word for word');
+  eq(photoCalls[0]?.args.person, 'Azzi Fudd', 'azzi e2e: the ES Image Pool is searched for Azzi Fudd');
+  ok(body.photos[0]?.verified && body.photos[0]?.person === 'Azzi Fudd', 'azzi e2e: a verified pool photo of her');
+  eq([body.subject, body.intent.subject, body.intent.format], ['Azzi Fudd', 'Azzi Fudd', 'bullets'], 'azzi e2e: the reply reports who and what');
+  ok(/headline/.test(aiCalls[0].messages[0].content) && /AZZI WENT FROM BEING/.test(aiCalls[0].messages[0].content), 'azzi e2e: the writer is told to keep the headline');
+}
+{
+  // No photo anywhere, the AI names a team the editor has no graphic for:
+  // the Covers never ship black; the bullet card stays with a note.
+  reset();
+  const realFind = T.deps.findPhotos;
+  T.deps.findPhotos = async args => { photoCalls.push({ args }); return { ok: true, photos: [] }; };
+  aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: 'UConn Huskies', options: [0, 1, 2].map(i => ({ template: 'cover', why: 'Headline', fields: { pills: ['Azzi Fudd', `Take ${i + 1}`] } })) });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  T.deps.findPhotos = realFind;
+  eq(status, 200, 'no photo: still a design');
+  ok(!body.options.some(o => o.template === 'cover'), 'no photo: no Cover with an empty slot (an AI-named team is not a graphic)');
+  eq(body.options.map(o => o.template), ['asap-template-1'], 'no photo: the bullet card stays');
+  ok(body.notes.some(n => /No ES photo of Azzi Fudd/.test(n)), 'no photo: the note says so');
+}
+{
+  // A plain news Cover with no photo at all: an honest 422, never a black slot.
+  reset();
+  const realFind = T.deps.findPhotos;
+  T.deps.findPhotos = async () => ({ ok: true, photos: [] });
+  aiQueue.push({ subject: 'Someone New', sport: '', team: '', options: [{ template: 'cover', why: 'Headline', fields: { pills: ['Someone New', 'Signs Today'] } }] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: 'Someone New signs today' });
+  T.deps.findPhotos = realFind;
+  eq([status, body.reason], [422, 'no-photo'], 'no photo, Covers only: 422 asking for a photo');
+}
+{
+  // Carousel: slide 2 (bullets) and slide 3 (a quote) each get their own design.
+  reset();
+  const brief = `${AZZI}\nSLIDE 2 - THE BROTHERS ARE HER BIGGEST FANS\n• Jon and Jose travel to most of her UConn games.\n• They sat courtside when UConn won the national title.\nSLIDE 3 - IN HER OWN WORDS\n"They are the reason I play this game," Azzi Fudd said.`;
+  aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Two foster brothers, Jon and Jose'] } }],
+    slides: [{ n: 2, template: 'asap-template-1', fields: { title: 'Her biggest fans', rows: ['Jon and Jose travel to her UConn games', 'Courtside for the national title'] } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief });
+  eq(body.slideCount, 3, 'carousel: three sections');
+  eq(body.slides.map(s => [s.n, s.option.template]), [[2, 'asap-template-1'], [3, 'quote']], 'carousel: slide 2 the bullet card, slide 3 the quote');
+  eq(body.slides[0].option.fields.title, 'The Brothers Are Her Biggest Fans', 'carousel: the AI\'s slide keeps the slide title word for word');
+  ok(/"slides"/.test(aiCalls[0].messages[0].content), 'carousel: the writer is asked for the later slides in the same call');
+  reset();
+  const six = Array.from({ length: 6 }, (_, i) => `SLIDE ${i + 1} - SIMONE BILES MOMENT NUMBER ${i + 1}\n• Simone Biles won gold in event ${i + 1}.\n• It was her medal number ${i + 1} at the Games.`).join('\n');
+  mySpend = 25;
+  const over = await call({ mode: 'design', workspace: 'instagram', brief: six });
+  eq(over.body.slides.length, 4, 'carousel: slides 2-5 only (5 in all)');
+  ok(over.body.notes.some(n => /6 slides and the carousel holds 5/.test(n)), 'carousel: says the rest were left out');
+}
+
+{
+  // The ES Image Pool as it answered live (2026-11-29): "Azzi Fudd" gives
+  // generic event shots first and her own captioned photo further down;
+  // "Azzi Fudd UConn" has it near the top. The real findPhotos runs (caption
+  // evidence, ranking); only the pool search and the vision check are stubbed.
+  const A = require(path.join(fnDir, '_asset-service.js'));
+  const GENERIC = ['Social Impact Summit RED CARPET', 'Dallas Wings V Connecticut Sun', 'WNBA: Dallas Wings at Golden State Valkyries', 'NCAA Womens Basketball: Final Four', 'Big East Tournament', 'Media Day', 'Fans at Gampel Pavilion', 'WNBA Draft 2026', 'Basketball practice', 'Team huddle', 'Arena view', 'Press conference', 'Sideline'];
+  const item = (id, title, caption) => ({ id, sourceUrl: `https://image-cdn.essentiallysports.com/wp-content/uploads/2025/11/${id}.jpg`, title, caption, width: 2000, height: 1400 });
+  const HER = item('azzi-fudd-uconn', 'NCAA Womens Basketball: Butler at UConn', 'STORRS, CT - NOVEMBER 14: UConn Huskies guard Azzi Fudd (35) in action during the game against Butler.');
+  const generic = GENERIC.map((t, i) => item(`generic-${i}`, t, `${t}. Photo by agency.`));
+  const realFind = T.deps.findPhotos;
+  const LIM = { ...T.LIMITS };
+  const poolWith = pickFor => {
+    const queries = [];
+    T.deps.findPhotos = (args, ctx) => {
+      photoCalls.push({ args, ctx });
+      return A.findPhotos(args, { ...ctx, deps: {
+        agency: async (q, n) => { queries.push([q, n]); return pickFor(q).slice(0, n); },
+        media: async () => [], articles: async () => [], allowed: () => true, gate: null, storageHas: null, tags: async () => [],
+        // Vision is slower than the photo step allows (the live failure).
+        verify: ctx?.deps?.verify === null ? null : () => new Promise(resolve => { const t = setTimeout(() => resolve({ verdicts: new Map(), cost: 0.02, called: true }), 1500); t.unref?.(); }),
+        vision: null,
+      } });
+    };
+    return queries;
+  };
+  const run = async aiTeam => {
+    reset();
+    A._test.PHOTO_CACHE.clear();
+    aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: aiTeam, options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Two foster brothers, Jon and Jose'] } }, { template: 'cover', why: 'Headline', fields: { pills: ['From Only Child', 'To Two Brothers'] } }] });
+    return call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  };
+  T.LIMITS.photoMs = 400;
+  // Her photo is 14th for "Azzi Fudd": the whole first page is read, by caption.
+  let queries = poolWith(() => [...generic, HER, ...generic.slice(0, 5)]);
+  let { body } = await run('');
+  ok(queries.some(([q, n]) => q === 'Azzi Fudd' && n >= 25), `pool: a person search reads the whole first page (${JSON.stringify(queries[0])})`);
+  ok(String(body.photos[0]?.sourceUrl).startsWith(HER.sourceUrl), 'pool: her captioned photo is found below the generic ones, with vision too slow');
+  ok(body.photos[0]?.verified && !body.photos.some(p => /Red Carpet|Wings/i.test(p.title)), 'pool: verified by its caption; the generic shots are not used');
+  ok(body.options.some(o => o.template === 'cover') && !body.notes.some(n => /No ES photo/.test(n)), 'pool: the Cover comes back (she has a photo)');
+  // Not under "Azzi Fudd" at all, only "Azzi Fudd UConn": the writer's team is tried.
+  queries = poolWith(q => (/uconn/i.test(q) ? [generic[0], HER] : generic));
+  ({ body } = await run('UConn Huskies'));
+  ok(queries.some(([q]) => /Azzi Fudd UConn/.test(q)), `pool: the team variant is searched (${queries.map(x => x[0]).join(' | ')})`);
+  ok(String(body.photos[0]?.sourceUrl).startsWith(HER.sourceUrl), 'pool: found with the team in the query');
+  // Nowhere in the pool: a team photo, labelled as not her.
+  queries = poolWith(q => (/^UConn Huskies$/i.test(q) ? [item('uconn-team', 'UConn Huskies celebrate', 'The UConn Huskies celebrate the national title.')] : generic));
+  ({ body } = await run('UConn Huskies'));
+  ok(body.photos.length && body.photos.every(p => p.topic && /not Azzi Fudd/.test(p.title)), `pool: a team photo is labelled "not Azzi Fudd" (${body.photos.map(p => p.title).join(' | ')})`);
+  ok(body.notes.some(n => /not Azzi Fudd/.test(n)), 'pool: the note says the photo is not her');
+  T.deps.findPhotos = realFind;
+  Object.assign(T.LIMITS, LIM);
+}
+
+{
+  // The live web reply shape (prose, cited blocks joined with line breaks, a
+  // break inside a name): before, it parsed to nothing and the list came from
+  // memory with "found nothing it could confirm".
+  const FIX = JSON.parse(require('node:fs').readFileSync(path.join(root, 'scripts/fixtures/gen-iq/web-research-top7-reply.json'), 'utf8'));
+  const text = FIX.text_blocks.join('\n');
+  const parsed = I._test.extractJson(text);
+  eq(parsed?.items?.length, 7, 'web reply: the JSON is read through prose and line breaks');
+  eq(parsed.items[0].name, 'Brock Purdy', 'web reply: a name split across blocks is whole');
+  const cut = text.slice(0, text.indexOf('{"rank": 6'));
+  ok(!I._test.extractJson(cut)?.items && I._test.salvageItems(cut).length === 5, 'web reply cut off: the whole rows are salvaged');
+  I._test.RESEARCH_CACHE.clear();
+  const intent = I.readIntent(OWNER, { now: NOW });
+  const calls = [];
+  const web = await I.researchGaps(intent, { aiWebResearch: async args => { calls.push(args); return { text, urls: FIX.urls, searches: 3, model: 'anthropic/claude-sonnet-5.5', cost: 0.11 }; }, now: NOW });
+  ok(web.useful && web.items.length === 7 && web.items[0].name === 'Brock Purdy', 'web research: the researched top 7 is used');
+  eq(calls[0].tier, I.RESEARCH_TIER, 'web research: the research tier constant');
+  eq(I.RESEARCH_TIER, 'best', 'web research: the best tier (owner directive)');
+  ok(/nfl\.com/.test(I.researchNote(intent, web)), 'web research: the note cites nfl.com');
+  // Design from a brief end to end: the writer's list from memory gives way.
+  reset();
+  I._test.RESEARCH_CACHE.clear();
+  const realWeb = T.deps.aiWebResearch;
+  T.deps.aiWebResearch = async args => { webCalls.push(args); return { text, urls: FIX.urls, searches: 3, model: 'anthropic/claude-sonnet-5.5', cost: 0.11 }; };
+  const MEMORY = [['Patrick Mahomes', 'Kansas City Chiefs'], ['Josh Allen', 'Buffalo Bills'], ['Lamar Jackson', 'Baltimore Ravens'], ['Joe Burrow', 'Cincinnati Bengals'], ['Saquon Barkley', 'Philadelphia Eagles'], ["Ja'Marr Chase", 'Cincinnati Bengals'], ['Justin Jefferson', 'Minnesota Vikings']];
+  aiQueue.push({ subject: '', sport: 'NFL', team: '', options: [{ template: 'listicle-type-2', why: 'The top 7', fields: { title: 'Top 7 NFL Players\nRight Now', rows: MEMORY.map(([name, team], i) => ({ rank: String(i + 1), entity: name, subtitle: team, team })) } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  T.deps.aiWebResearch = realWeb;
+  const list = (body.options || []).find(o => o.listicle);
+  eq(list?.listicle.rows[0].entity, 'Brock Purdy', 'brief: the list is the researched ranking (Purdy first), not the writer\'s memory');
+  ok(body.notes.some(n => /nfl\.com/.test(n)) && !body.notes.some(n => /without a live check|found nothing/.test(n)), `brief: the note cites the source (${body.notes.join(' | ')})`);
+  ok(body.intent.web.useful && body.intent.dropped.some(d => /not-researched/.test(d)), `brief: the memory list is reported as dropped (${JSON.stringify(body.intent.dropped)}, rebuilt ${body.intent.rebuilt})`);
+  ok(list.listicle.rows.every(r => r.photo?.url), 'brief: every row gets a photo');
+  // The bullet card keeps every bullet when the writer drops one.
+  reset();
+  aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Grandmother Georgia Hecker fostered children', 'Tim and Katie adopted Jon and Jose'] } }] });
+  const bullets = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  eq(bullets.body.options[0].fields.rows.length, 4, 'bullets: all four bullets are on the card (the writer gave three)');
 }
 
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────

@@ -215,7 +215,7 @@ const reset = () => { aiQueue = []; aiCalls = []; photoCalls = []; fetched.lengt
   const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: BRIEF });
   eq(status, 200, 'design: 200');
   eq(aiCalls.length, 1, 'design: ONE AI call');
-  eq(aiCalls[0].tier, 'main', 'design: the main (Haiku) tier');
+  eq(aiCalls[0].tier, 'best', 'design: the best tier (Claude Sonnet 5.5; owner 2026-11-29: best models for brief intelligence)');
   eq(aiCalls[0].track.feature, 'brief-design', 'design: logged as brief-design');
   ok(aiCalls[0].cacheSystem === true && /player-stat-line/.test(aiCalls[0].system), 'design: the template list is in the cached system prompt');
   ok(/Shortlist from the rules[^\n]*player-stat-line/.test(aiCalls[0].messages[0].content), 'design: the rules shortlist leads the prompt');

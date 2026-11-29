@@ -253,7 +253,7 @@ async function runMocked() {
   require.cache[authPath] = { id: authPath, filename: authPath, loaded: true, exports: { verifyEsUser: async () => ({ ok: true, user: { email: 'eval@essentiallysports.com' } }) } };
   require.cache[mcpPath] = { id: mcpPath, filename: mcpPath, loaded: true, exports: { isMcpConfigured: () => false, createSession: () => null } };
 
-  const state = { kase: null, scenario: 'oracle', writer: () => [], calls: 0, prompts: [], wpQueries: [], served: false, blocked: [] };
+  const state = { kase: null, scenario: 'oracle', writer: () => [], calls: 0, prompts: [], wpQueries: [], photoQueries: [], served: false, blocked: [] };
   const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
   // Research finds the case's facts only when its query names the topic.
   const researchMatch = query => {
@@ -276,7 +276,8 @@ async function runMocked() {
       const q = new URL(href).searchParams.get('search') || '';
       state.wpQueries.push(`tag:${q}`);
       const want = normName(q);
-      const entity = k?.expect.research && want ? entityNames(k).find(name => normName(name) === want || normName(name).endsWith(` ${want}`)) : '';
+      const entity = (k?.expect.research && want ? entityNames(k).find(name => normName(name) === want || normName(name).endsWith(` ${want}`)) : '')
+        || (want && k?.facts?.tags?.[want]) || (want ? (k?.facts?.pool || []).find(name => normName(name) === want) : '') || '';
       return reply(200, entity ? [{ id: 9001, name: entity, count: 50 }] : []);
     }
     if (href.startsWith('https://www.essentiallysports.com/wp-json/wp/v2/posts')) {
@@ -302,6 +303,12 @@ async function runMocked() {
   composer.setAssetService({
     findPhotos: async args => {
       const subject = args.person || args.team || args.query || '';
+      state.photoQueries.push(subject);
+      // gen-iq2 cases: the ES Image Pool has photos of facts.pool only (by full name).
+      if (state.kase?.facts?.pool) {
+        const pooled = state.kase.facts.pool.some(name => normName(name) === normName(subject));
+        return { ok: true, subject, cost: 0, photos: pooled ? [{ url: EVAL_PHOTO, sourceUrl: EVAL_PHOTO, verified: true, title: subject, source: 'es-agency' }] : [] };
+      }
       // A photo exists for any real name in the facts or the brief (not for "listicle top").
       const k = state.kase;
       const named = String(k?.brief || '').match(/\b[A-Z][a-z][A-Za-z'.-]+/g) || [];
@@ -320,7 +327,14 @@ async function runMocked() {
   // Brief intelligence (gen-iq): the web fact check and the light-tier reads
   // (the ask, the critic) are their own deps; mocked mode never reaches the web.
   B.deps.aiWebResearch = async () => { throw new Error('eval: no web research in mocked mode'); };
-  B.deps.aiLight = async () => ({ text: '{"ok": true, "problem": ""}', cost: 0 });
+  // The light model knows a nickname only when the case says so (facts.tags).
+  B.deps.aiLight = async args => {
+    if (/main athlete/.test(String(args?.system || ''))) {
+      const asked = normName((String(args.messages?.[0]?.content || '').match(/calls them "([^"]+)"/) || [])[1]);
+      return { text: JSON.stringify({ name: state.kase?.facts?.tags?.[asked] || '' }), cost: 0 };
+    }
+    return { text: '{"ok": true, "problem": ""}', cost: 0 };
+  };
   B.deps.fetchTweet = async url => ({ url, authorName: 'X User', handle: 'xuser', text: state.kase?.facts?.tweet || 'A post.', dateLabel: '', metrics: '', avatarDataUrl: '', avatarUrl: '', verified: false, truncated: false });
 
   const clearCaches = () => {
@@ -342,9 +356,9 @@ async function runMocked() {
     const subject = kase.facts?.subject || '';
     const run = async (scenario, writer) => {
       clearCaches();
-      Object.assign(state, { kase, scenario, writer, calls: 0, prompts: [], wpQueries: [], served: false });
+      Object.assign(state, { kase, scenario, writer, calls: 0, prompts: [], wpQueries: [], photoQueries: [], served: false });
       const res = await post({ brief: kase.brief, formats: [] });
-      return { ...res, calls: state.calls, prompts: state.prompts, wpQueries: [...state.wpQueries], served: state.served };
+      return { ...res, calls: state.calls, prompts: state.prompts, wpQueries: [...state.wpQueries], photoQueries: [...state.photoQueries], served: state.served };
     };
 
     // 1. A good model: research reaches it and its design survives intact; junk beside it is stopped.
@@ -420,20 +434,20 @@ async function runMocked() {
       ? { ok: true } : { ok: false, why: `shortlist led with ${shortlist[0]?.value || 'nothing'} (${detail.shortlist.join(' ')})` };
     const briefRun = async aiReply => {
       clearCaches();
-      Object.assign(state, { kase, scenario: 'brief', writer: () => [], calls: 0, prompts: [], wpQueries: [], served: false });
+      Object.assign(state, { kase, scenario: 'brief', writer: () => [], calls: 0, prompts: [], wpQueries: [], photoQueries: [], served: false });
       B.deps.aiText = async () => ({ text: JSON.stringify(aiReply), cost: 0 });
       // A fake key only flips gatewayConfigured(); aiText is the stub above and fetch is blocked.
       if (aiReply) process.env.AI_GATEWAY_API_KEY = 'eval-stub-not-a-key';
       try {
         const res = await B.design({ workspace: 'instagram', brief: kase.brief, ownPhoto: false, event: { headers: {} }, token: '', email: 'eval@essentiallysports.com' });
-        return { ...res, served: state.served };
+        return { ...res, served: state.served, photoQueries: [...state.photoQueries] };
       } finally {
         delete process.env.AI_GATEWAY_API_KEY;
       }
     };
     const rules = await briefRun(null);
     const rulesDesigns = briefDesigns(rules.body || {});
-    detail.briefRules = { status: rules.status, options: rulesDesigns.map(d => d.template) };
+    detail.briefRules = { status: rules.status, options: rulesDesigns.map(d => d.template), fields: ARGS.verbose ? (rules.body?.options || []).map(o => o.fields) : undefined };
     const rulesGraded = gradeDelivery(kase, rulesDesigns, { scope: 'brief', known: knownFor(kase, corpusFor(kase, rules.served)) });
     const rulesHonest = rules.status === 422 && kase.expect.research;
     const rulesWhy = rulesHonest ? [] : [...(rules.status === 422 ? ['422 nothing to fill'] : rulesGraded.deliver), ...rulesGraded.gates];
@@ -461,6 +475,68 @@ async function runMocked() {
     checks['brief.placeholder'] = aiPlaceholders.length ? { ok: false, why: aiPlaceholders.join('; ') } : { ok: true };
     checks['brief.numbers'] = aiInvented.length ? { ok: false, why: aiInvented.join('; ') } : { ok: true };
 
+    // 6. gen-iq2: the subject, the pool photo, the headline, diverse options, carousel slides.
+    const ex = kase.expect;
+    if (ex.subject || ex.headline || ex.slides || ex.diverse) {
+      const want = normName(ex.subject);
+      const asked = queries => (queries || []).some(q => normName(q) === want);
+      if (ex.subject) {
+        const why = [];
+        [['ai', ai], ['rules', rules]].forEach(([name, res]) => {
+          if (normName(res.body?.subject) !== want) why.push(`${name} subject "${res.body?.subject || ''}"`);
+          if (!asked(res.photoQueries)) why.push(`${name} never searched the pool for ${ex.subject} (${(res.photoQueries || []).slice(0, 3).join(' | ') || 'no search'})`);
+        });
+        if (!asked(down.photoQueries) && !asked(oracle.photoQueries)) why.push(`Generate never searched the pool for ${ex.subject} (${[...(oracle.photoQueries || []), ...(down.photoQueries || [])].slice(0, 3).join(' | ')})`);
+        checks['iq2.subject'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
+      if (ex.photo) {
+        const why = [];
+        [['ai', ai], ['rules', rules]].forEach(([name, res]) => {
+          const photo = (res.body?.photos || [])[0];
+          const photoOptions = (res.body?.options || []).filter(o => CORE.templateOf('instagram', o.template)?.photo);
+          if (photoOptions.length && !(photo && photo.source === 'es-agency' && !photo.topic)) why.push(`${name}: photo design without a pool photo of ${ex.subject}`);
+        });
+        [['gen', oracle], ['gen-down', down]].forEach(([name, res]) => (res.body?.designs || []).forEach(d => { if (TEMPLATES[d.postType]?.photo && !d.photo) why.push(`${name}: ${d.postType} without a photo`); }));
+        checks['iq2.photo'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
+      const headlineWhy = (name, options) => {
+        if (!ex.headline) return [];
+        const head = normName(ex.headline);
+        return (options || []).flatMap(o => {
+          const text = o.template === 'cover' ? (o.fields?.pills || []).join(' ') : o.template === 'asap-template-1' ? o.fields?.title : null;
+          return text != null && normName(text) !== head ? [`${name} ${o.template} says "${text}"`] : [];
+        });
+      };
+      if (ex.headline) {
+        const why = [...headlineWhy('ai', ai.body?.options), ...headlineWhy('rules', rules.body?.options), ...headlineWhy('gen', (oracle.body?.designs || []).map(d => ({ template: d.postType, fields: d.fields })))];
+        checks['iq2.headline'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
+      if (ex.diverse) {
+        const kinds = new Set((ai.body?.options || []).map(o => o.template));
+        checks['iq2.diverse'] = kinds.size >= 2 ? { ok: true } : { ok: false, why: `options all ${[...kinds].join(',') || 'missing'}` };
+      }
+      if (ex.slides) {
+        const why = [];
+        [['ai', ai], ['rules', rules]].forEach(([name, res]) => {
+          const got = (res.body?.slides || []).map(sl => sl.option?.template);
+          if (got.length !== ex.slides.length) why.push(`${name}: ${got.length} later slides, wanted ${ex.slides.length}`);
+          ex.slides.forEach((allowed, i) => { if (got[i] && !allowed.includes(got[i])) why.push(`${name} slide ${i + 2} is ${got[i]}, wanted ${allowed.join('/')}`); });
+          why.push(...headlineWhy(`${name} slides`, []));
+        });
+        checks['iq2.slides'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
+      // The live incident: the AI answers with three Covers and its own headline.
+      if (ex.lazyCovers) {
+        const rewritten = ['From Only Child', 'To Two Brothers'];
+        const lazy = await briefRun({ sport: kase.sport, team: '', subject: ex.subject, options: [0, 1, 2].map(i => ({ template: 'cover', fields: { pills: i ? [`Take ${i + 1} On`, 'The Big Story'] : rewritten }, why: 'eval lazy covers' })) });
+        const opts = lazy.body?.options || [];
+        const why = [];
+        if (!opts[0] || !briefAllowed.includes(opts[0].template)) why.push(`led with ${opts[0]?.template || 'nothing'}`);
+        if (new Set(opts.map(o => o.template)).size < 2) why.push(`options all ${opts[0]?.template || 'missing'}`);
+        why.push(...headlineWhy('lazy', opts));
+        checks['iq2.lazy'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+      }
+    }
     const pass = Object.values(checks).every(c => c.ok);
     results.push({ id: kase.id, family: kase.family, sport: kase.sport, tags: kase.tags, pass, checks, ...(ARGS.verbose ? { detail } : {}) });
     if (ARGS.verbose) console.log(JSON.stringify({ id: kase.id, pass, checks, detail }, null, 1));
@@ -473,7 +549,7 @@ async function runMocked() {
 //   _test.briefIntent(brief, found = {}) -> { template, templates?, count: number|null, needsResearch: boolean, subject? }
 // (template / templates: TEMPLATES keys, best first), the eval adds a gen.intent
 // check per case: family, row count and needs-research against the suite.
-const CHECK_ORDER = ['gen.route', 'gen.intent', 'gen.research', 'gen.deliver', 'gen.placeholder', 'gen.numbers', 'gen.lazy', 'gen.fallback', 'brief.route', 'brief.rules', 'brief.deliver', 'brief.placeholder', 'brief.numbers'];
+const CHECK_ORDER = ['gen.route', 'gen.intent', 'gen.research', 'gen.deliver', 'gen.placeholder', 'gen.numbers', 'gen.lazy', 'gen.fallback', 'brief.route', 'brief.rules', 'brief.deliver', 'brief.placeholder', 'brief.numbers', 'iq2.subject', 'iq2.photo', 'iq2.headline', 'iq2.diverse', 'iq2.slides', 'iq2.lazy'];
 const CHECK_TEXT = {
   'gen.route': 'Generate: the code read of the brief points at the right template family',
   'gen.intent': 'Generate: _test.briefIntent gets the family, row count and needs-research right',
@@ -488,6 +564,12 @@ const CHECK_TEXT = {
   'brief.deliver': 'Design from a brief: a correct AI option leads with its rows; no option has an empty photo slot',
   'brief.placeholder': 'Design from a brief: an AI option with placeholder text is stopped',
   'brief.numbers': 'Design from a brief: an AI option with invented numbers is stopped',
+  'iq2.subject': 'First names / nicknames resolve to the full name, and the ES Image Pool is searched for it (brief + Generate)',
+  'iq2.photo': 'Photo designs carry a pool photo of the subject when the pool has one (never empty, never a topic stand-in)',
+  'iq2.headline': "The brief's own headline is kept word for word (Cover pills, bullet card title)",
+  'iq2.diverse': 'The three options use more than one template when more than one fits',
+  'iq2.slides': 'SLIDE 2..N sections each get a design by their own shape (carousel, max 5 slides)',
+  'iq2.lazy': 'An AI reply of three rewritten Covers is fixed: bullet card leads, headline restored, options diverse',
 };
 const pct = (n, d) => (d ? `${Math.round((n / d) * 100)}%` : '-');
 const pad = (text, n) => String(text).slice(0, n).padEnd(n);
