@@ -325,4 +325,73 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   });
 }
 
+// ─── Bring it on-brand (_onbrand.js) ───────────────────────────────────────
+{
+  [p('_onbrand.js'), p('_ai-gateway.js')].forEach(f => delete require.cache[f]);
+  const OB = require(p('_onbrand.js'));
+  const images = [{ mediaType: 'image/jpeg', data: '/9j/AAAA' }];
+  const RAW = { read: { subject: 'Caitlin Clark', team: 'Indiana Fever', sport: 'WNBA', story: 'Record audience' }, headline: 'Clark Effect', slides: [{ role: 'stats', text: ['CLARK EFFECT', '2.6M', 'AVERAGE VIEWERS'], numbers: [{ value: '2.6M', label: 'AVERAGE VIEWERS' }], quote: '', entities: [] }], issues: [{ rule: 'font-family', slide: 1, what: 'Wide grotesque headline', why: 'ES uses Acumin only' }], keep: ['The 2.6M number'] };
+  await test('on-brand: Opus vision with the FrameUp context + templates; an unusable read gets one repair turn', async () => {
+    fresh();
+    assert.deepEqual({ ...OB.ONBRAND_TIERS }, { read: 'top', fallback: 'best' });
+    messagesHandler = sequence(['Looks nice!', RAW]);
+    const r = await OB.critique({ images, note: 'Fever vs Dream' });
+    assert.equal(aiCalls.length, 2);
+    assert.match(aiCalls[0].model, /opus/);
+    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT[\s\S]*ES TEMPLATES[\s\S]*creative director of EssentiallySports[\s\S]*Example of an exact read/);
+    assert.match(lastUser(aiCalls[1]), /nothing usable came back/);
+    assert.equal(aiCalls[1].messages[0].content.filter(b => b.type === 'image').length, 1, 'the repair turn still has the slide');
+    assert.equal(r.critique.slides[0].numbers[0].value, '2.6M'); assert.equal(r.repaired, true);
+  });
+  await test('on-brand: Opus down (not the budget) -> Sonnet reads once; a budget error is not retried', async () => {
+    fresh();
+    messagesHandler = b => (/opus/.test(b.model) ? reply(529, { error: { message: 'overloaded' } }) : textReply(JSON.stringify(RAW)));
+    const r = await OB.critique({ images });
+    assert.deepEqual(aiCalls.map(c => c.model.split('-')[1]), ['opus', 'sonnet']);
+    assert.ok(r.critique && /sonnet/.test(r.model));
+    fresh();
+    messagesHandler = () => reply(402, { error: { message: 'Spend limit reached' } });
+    const b = await OB.critique({ images });
+    assert.equal(b.error, 'budget'); assert.equal(aiCalls.length, 1);
+  });
+}
+
+// ─── Trends (trend-design.js) ──────────────────────────────────────────────
+{
+  [p('trend-design.js'), p('_ai-gateway.js')].forEach(f => delete require.cache[f]);
+  const { _test: T } = require(p('trend-design.js'));
+  const stories = [{ id: 't1', title: 'Harbor City Gulls rally from 17 down to beat the Rivals 24-20', related: [], sport: 'NFL' }, { id: 't2', title: 'Rivals coach on the collapse', related: [], sport: 'NFL' }];
+  const entry = id => ({ id, why: 'A comeback that matters to fans', titles: ['Gulls rally past Rivals 24-20', 'Gulls erase 17-point hole', 'Rivals let one slip'], hook: 'Down 17, the Gulls refused to fold.' });
+  await test('trends: Sonnet first with the FrameUp context + example; one repair when under half the stories come back', async () => {
+    fresh(); T.reset();
+    assert.deepEqual({ ...T.TRENDS_TIERS }, { primary: 'best', fallback: 'light', backup: 'backup' });
+    messagesHandler = sequence(['nope', { items: [entry('t1'), entry('t2')] }]);
+    const r = await T.enrich(stories, { feature: 'trend-enrich' });
+    assert.equal(aiCalls.length, 2);
+    assert.match(aiCalls[0].model, /sonnet/);
+    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT[\s\S]*This tool: Trends[\s\S]*Example \(made-up story/);
+    assert.match(lastUser(aiCalls[1]), /needs \{"items"/);
+    assert.deepEqual(Object.keys(r.items).sort(), ['t1', 't2']);
+  });
+  await test('trends: Sonnet down -> the light tier answers (the old chain still works)', async () => {
+    fresh(); T.reset();
+    messagesHandler = () => reply(500, { error: { message: 'overloaded' } });
+    chatHandler = () => reply(200, { choices: [{ message: { content: JSON.stringify({ items: [entry('t1'), entry('t2')] }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 100 } });
+    const r = await T.enrich(stories, { feature: 'trend-enrich' });
+    assert.deepEqual(aiCalls.map(c => c.model), ['anthropic/claude-sonnet-5.5', 'openai/gpt-oss-20b']);
+    assert.equal(Object.keys(r.items).length, 2);
+    chatHandler = () => { throw new Error('unexpected chat call'); };
+  });
+}
+
+// ─── Scene images (es-generate-image.js) ───────────────────────────────────
+{
+  const { _test: IMG } = require(p('es-generate-image.js'));
+  await test('scene image: Gemini 3.1 Flash Image first, FLUX Klein fallback; the prompt knows the ES template', () => {
+    assert.deepEqual({ ...IMG.SCENE_IMAGE_MODELS }, { primary: 'google/gemini-3.1-flash-image', fallback: 'bfl/flux-3-image-klein' });
+    const prompt = IMG.scenePrompt('empty stadium at night');
+    for (const re of [/EssentiallySports Instagram post \(portrait, 4:5\)/, /lower third stays simple/, /top-right corner stays plain/, /no people in focus/, /no logos/, /no text/]) assert.match(prompt, re);
+  });
+}
+
 process.stdout.write(`test-ai-tools: ${passed} passed\n`);
