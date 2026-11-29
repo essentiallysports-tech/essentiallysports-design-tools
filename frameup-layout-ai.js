@@ -1,0 +1,650 @@
+// FrameUp Layout AI, the page half (the Social Media editor, index.html).
+//
+//   The "AI Layout" post type ('ai-layout'): a new layout designed for the
+//   brief's data, drawn by frameup-compose.js into the editor canvas. Its
+//   controls are one plain panel section (#ai-layout-fields, the same
+//   .listicle-fields pattern as the other templates, so any panel layout can
+//   host it): every text layer editable (text edits re-render), photos
+//   replaceable, the colour mood, and "Save as template". The editor draws its
+//   own ES mark (brand logo picker) and swipe button over it, so the swipe and
+//   carousel rules hold; export (PNG / JPG, Export all) draws from a cached
+//   render of the scene.
+//
+//   Design from a brief (Social): with the flag on, two new layouts are asked
+//   for next to the template matches (/api/brief-design mode 'layout'), drawn
+//   here, judged by the vision critic (mode 'layout-critic'), improved once and
+//   added as options with a "New layout" badge, ranked by the critic's score.
+//
+//   Team layouts: "Save as template" keeps the scene's structure with every
+//   word replaced by its slot (frameup-layout-ai-core.js slotify). Stored in
+//   this browser (localStorage) until the frameup_team_layouts table exists
+//   (supabase/migrations/20261130150000_frameup_team_layouts.sql, not run yet),
+//   then in Supabase with RLS. Listed in the post-type picker under "Team layouts".
+//
+// Flag: OFF by default. ?layouts=on|off or localStorage 'frameup.layouts.v1' =
+// 'on'|'off'. Off: nothing is added to the brief flow or the picker; a design
+// saved as an AI layout still draws (so nobody's saved work breaks).
+// frameup-compose.js and frameup-layout-ai-core.js load on first use.
+//
+// For other lanes: window.FrameUpLayoutAI.applyEditPatch(patch) edits the
+// AI layout on the canvas (text slots, tone, photo swap, add / remove a block,
+// move / resize; see frameup-layout-ai-core.js applyEditPatch) and returns
+// { applied, skipped }; .current() returns { scene, editable } or null.
+(() => {
+  'use strict';
+
+  const SCRIPT = document.currentScript;
+  const SRC = SCRIPT?.src || '';
+  const VERSION = (SRC.match(/[?&]v=([^&#]+)/) || [])[1] || 'dev';
+  const BASE = SRC ? SRC.replace(/frameup-layout-ai\.js(?:[?#].*)?$/, '') : '';
+  const IN_FRAME = window.top !== window;
+  const TYPE = 'ai-layout';
+  const TEAM_PREFIX = 'team-layout:';
+  const API = '/api/brief-design';
+  const FLAG_KEY = 'frameup.layouts.v1';
+  const STORE_KEY = 'frameup.teamLayouts.v1';
+  // Flip to true once supabase/migrations/20261130150000_frameup_team_layouts.sql has run.
+  const CLOUD_TEAM_LAYOUTS = false;
+  const RENDER_SCALE = 2; // cached render: 2160 x 2700 (covers retina preview and 2x export)
+  const THUMB_W = 360;
+  const CRITIC_W = 540;
+
+  function enabled() {
+    try {
+      const param = new URLSearchParams(location.search).get('layouts');
+      if (param === 'on' || param === 'off') return param === 'on';
+      const saved = localStorage.getItem(FLAG_KEY);
+      if (saved === 'on' || saved === 'off') return saved === 'on';
+    } catch (error) { /* storage blocked */ }
+    return false;
+  }
+
+  // ─── Libraries (on first use) ─────────────────────────────────────────────
+  let libsPromise = null;
+  function loadScript(name, key) {
+    return new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = `${BASE}${name}?v=${key}`;
+      tag.async = false;
+      tag.onload = () => resolve();
+      tag.onerror = () => reject(new Error(`${name} did not load`));
+      document.head.appendChild(tag);
+    });
+  }
+  function libs() {
+    if (window.FrameUpCompose && window.FrameUpLayoutCore) return Promise.resolve();
+    if (!libsPromise) {
+      libsPromise = (async () => {
+        if (!window.FrameUpCompose) await loadScript('frameup-compose.js', `${VERSION}-c`);
+        if (!window.FrameUpLayoutCore) await loadScript('frameup-layout-ai-core.js', VERSION);
+      })();
+      libsPromise.catch(() => { libsPromise = null; });
+    }
+    return libsPromise;
+  }
+  const Core = () => window.FrameUpLayoutCore;
+  const Compose = () => window.FrameUpCompose;
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const call = (name, ...args) => { try { if (typeof window[name] === 'function') return window[name](...args); } catch (error) { /* optional editor helper */ } return undefined; };
+  const toast = (text, tone = 'neutral') => call('showToast', text, tone);
+
+  // ─── The render cache ─────────────────────────────────────────────────────
+  // Compose draws asynchronously (fonts, photos); the editor draws
+  // synchronously. Each scene is rendered once at 2x into a canvas the editor
+  // copies from (preview, export, Export all).
+  const cache = new Map(); // key -> { canvas, report }
+  const inflight = new Map();
+  function hash(text) {
+    let h = 5381;
+    for (let i = 0; i < text.length; i += 1) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  }
+  const keyOf = (scene, scale = RENDER_SCALE) => `${hash(JSON.stringify(scene))}@${scale}`;
+  async function renderScene(scene, scale = RENDER_SCALE) {
+    const key = keyOf(scene, scale);
+    if (cache.has(key)) return cache.get(key);
+    if (inflight.has(key)) return inflight.get(key);
+    const job = (async () => {
+      await libs();
+      const canvas = document.createElement('canvas');
+      const report = await Compose().render(JSON.parse(JSON.stringify(scene)), canvas, { scale, logo: false });
+      const entry = { canvas, report };
+      cache.set(key, entry);
+      if (cache.size > 24) cache.delete(cache.keys().next().value);
+      return entry;
+    })();
+    inflight.set(key, job);
+    try { return await job; } finally { inflight.delete(key); }
+  }
+  // A JPEG of a scene with the ES mark (the critic and the option cards see what ships).
+  async function snapshot(scene, width) {
+    await libs();
+    const canvas = document.createElement('canvas');
+    const report = await Compose().render(JSON.parse(JSON.stringify(scene)), canvas, { scale: width / (scene.size?.w || 1080) });
+    return { dataUrl: canvas.toDataURL('image/jpeg', 0.82), report };
+  }
+
+  // ─── The post type ────────────────────────────────────────────────────────
+  const sceneOf = target => target?.aiLayout?.scene || null;
+  function bgColor(scene) {
+    const bg = scene?.layers?.find(l => l.type === 'background');
+    return bg?.fill?.colors?.[0] || '#033162';
+  }
+  function drawAiLayoutPost(ctx, W, H, scale) {
+    const scene = sceneOf(state);
+    ctx.clearRect(0, 0, W, H);
+    if (!scene) {
+      ctx.fillStyle = '#033162';
+      ctx.fillRect(0, 0, W, H);
+      call('drawLogo', ctx, W, H, scale);
+      call('drawSwipeButton', ctx, W, H, scale);
+      return;
+    }
+    const hit = cache.get(keyOf(scene));
+    if (hit) ctx.drawImage(hit.canvas, 0, 0, W, H);
+    else {
+      ctx.fillStyle = bgColor(scene);
+      ctx.fillRect(0, 0, W, H);
+      renderScene(scene).then(() => { if (sceneOf(state) === scene) call('render'); }).catch(() => {});
+    }
+    call('drawLogo', ctx, W, H, scale);
+    call('drawSwipeButton', ctx, W, H, scale);
+  }
+  function payload() {
+    const scene = sceneOf(state);
+    return scene ? { type: TYPE, layout: scene.layout, layers: scene.layers.length } : null;
+  }
+  // Every slide that holds an AI layout gets its render ready (Export all draws them synchronously).
+  function warmAll() {
+    try { (window.FrameUpEditorBridge?.instagramSlideStates || []).forEach(slide => { const s = sceneOf(slide); if (s) renderScene(s).catch(() => {}); }); } catch (error) { /* bridge missing */ }
+    const own = sceneOf(state);
+    if (own) renderScene(own).catch(() => {});
+  }
+  function register() {
+    if (typeof INSTAGRAM_POST_TYPES === 'undefined' || INSTAGRAM_POST_TYPES[TYPE]) return Boolean(typeof INSTAGRAM_POST_TYPES !== 'undefined');
+    INSTAGRAM_POST_TYPES[TYPE] = { label: 'AI Layout', placeholder: '', supportsSwipe: true, maxLines: 0, render: drawAiLayoutPost, getPayload: payload };
+    return true;
+  }
+
+  // ─── The picker: "AI Layout" and "Team layouts" ──────────────────────────
+  function syncPicker() {
+    const select = document.getElementById('instagram-post-type-select');
+    if (!select) return;
+    const hasLayout = Boolean(sceneOf(state));
+    const want = enabled() || hasLayout;
+    let opt = select.querySelector(`option[value="${TYPE}"]`);
+    if (want && !opt) {
+      opt = document.createElement('option');
+      opt.value = TYPE;
+      opt.textContent = 'AI Layout';
+      select.appendChild(opt);
+    } else if (!want && opt && select.value !== TYPE) opt.remove();
+    let group = select.querySelector('optgroup[data-team-layouts]');
+    const list = enabled() ? TeamLayouts.cachedList() : [];
+    if (!list.length) group?.remove();
+    else {
+      if (!group) {
+        group = document.createElement('optgroup');
+        group.label = 'Team layouts';
+        group.dataset.teamLayouts = '';
+        select.appendChild(group);
+      }
+      const html = list.map(t => `<option value="${TEAM_PREFIX}${esc(t.id)}">${esc(t.name)}</option>`).join('');
+      if (group.innerHTML !== html) group.innerHTML = html;
+    }
+    if (select.value !== (state.postType || 'cover')) select.value = state.postType || 'cover';
+    call('syncCustomSelect', select, true);
+  }
+  function wirePicker() {
+    const select = document.getElementById('instagram-post-type-select');
+    if (!select || select.dataset.layoutAiWired) return;
+    select.dataset.layoutAiWired = '1';
+    // A team layout is not a post type: open it as an AI layout instead.
+    select.addEventListener('change', event => {
+      const value = String(select.value || '');
+      if (!value.startsWith(TEAM_PREFIX)) return;
+      event.stopImmediatePropagation();
+      openTeamLayout(value.slice(TEAM_PREFIX.length)).catch(error => toast(error.message || 'That layout could not be opened.', 'error'));
+    }, true);
+  }
+
+  // ─── The panel section ────────────────────────────────────────────────────
+  let section = null;
+  let lastPanelKey = '';
+  function ensureSection() {
+    if (section && document.body.contains(section)) return section;
+    const anchor = document.getElementById('asap-template1-fields');
+    if (!anchor) return null;
+    section = document.createElement('div');
+    section.className = 'listicle-fields fu-layout-fields';
+    section.id = 'ai-layout-fields';
+    section.setAttribute('aria-label', 'AI layout');
+    anchor.insertAdjacentElement('afterend', section);
+    section.addEventListener('input', onPanelInput);
+    section.addEventListener('change', onPanelChange);
+    section.addEventListener('click', onPanelClick);
+    return section;
+  }
+  const TONE_LABELS = { dark: 'Dark', light: 'Light', paper: 'Paper', vivid: 'Team colour', esblue: 'ES blue', editorial: 'Editorial' };
+  function paintPanel(force = false) {
+    const el = ensureSection();
+    if (!el) return;
+    const scene = sceneOf(state);
+    const C = Core();
+    if (!scene || !C) { el.innerHTML = scene ? '<p class="listicle-note">Loading the layout…</p>' : '<p class="listicle-note">No AI layout on this slide yet. Use Design from a brief, or pick one of the Team layouts.</p>'; lastPanelKey = ''; return; }
+    const items = C.editable(scene);
+    const key = `${scene.layout?.name}|${scene.tone}|${items.map(i => `${i.id}:${i.kind}`).join(',')}`;
+    if (!force && key === lastPanelKey && el.contains(document.activeElement)) { syncValues(items); return; }
+    lastPanelKey = key;
+    const photos = state.aiLayout?.photos || [];
+    const rows = items.map(item => {
+      const label = C.labelFor(item);
+      const id = `fu-layout-${item.id}`;
+      if (item.kind === 'photo') {
+        return `<div class="listicle-field-label fu-layout-photo"><span>${esc(label)}</span><span class="fu-layout-photo__actions">
+          <button type="button" class="es-btn es-btn--sm es-btn--tertiary" data-layout-photo-next="${esc(item.id)}"${photos.length > 1 ? '' : ' disabled'}>Next ES photo</button>
+          <label class="es-btn es-btn--sm es-btn--tertiary fu-layout-upload">Upload<input type="file" accept="image/*" data-layout-photo-file="${esc(item.id)}" hidden></label></span></div>`;
+      }
+      const field = item.multiline || String(item.text || '').length > 40
+        ? `<textarea id="${id}" class="pill-entry" rows="${Math.min(4, Math.max(2, Math.ceil(String(item.text || '').length / 38)))}" data-layout-text="${esc(item.id)}" spellcheck="true">${esc(item.text)}</textarea>`
+        : `<input id="${id}" class="pill-entry" type="text" value="${esc(item.text)}" data-layout-text="${esc(item.id)}" spellcheck="${item.kind === 'number' ? 'false' : 'true'}"${item.kind === 'number' ? ' inputmode="decimal"' : ''}>`;
+      return `<label class="listicle-field-label" for="${id}">${esc(label)}${item.kind === 'number' && item.label ? ` <span class="fu-layout-sub">(${esc(item.label)})</span>` : ''}${field}</label>`;
+    }).join('');
+    const tone = scene.tone || 'dark';
+    el.innerHTML = `
+      <p class="listicle-note fu-layout-head"><strong>${esc(scene.layout?.name || 'AI layout')}</strong>${scene.layout?.template ? ' · team layout' : ''}. Edit the words; the design follows.</p>
+      ${rows}
+      <label class="listicle-field-label" for="fu-layout-tone">Colours
+        <select id="fu-layout-tone" data-layout-tone aria-label="Layout colours">${C.TONES.map(t => `<option value="${t}"${t === tone ? ' selected' : ''}>${TONE_LABELS[t] || t}</option>`).join('')}</select>
+      </label>
+      <div class="fu-layout-save">
+        <label class="listicle-field-label" for="fu-layout-name">Template name
+          <input id="fu-layout-name" class="pill-entry" type="text" maxlength="60" value="${esc(scene.layout?.name || '')}" data-layout-name>
+        </label>
+        <button type="button" class="es-btn es-btn--sm" data-layout-save>Save as template</button>
+        <p class="listicle-note" data-layout-save-note>${esc(TeamLayouts.note())}</p>
+      </div>`;
+  }
+  function syncValues(items) {
+    items.forEach(item => {
+      const field = section?.querySelector(`[data-layout-text="${CSS.escape(item.id)}"]`);
+      if (field && field !== document.activeElement && field.value !== item.text) field.value = item.text;
+    });
+  }
+  let inputTimer = null;
+  function onPanelInput(event) {
+    const id = event.target?.dataset?.layoutText;
+    if (!id) return;
+    clearTimeout(inputTimer);
+    const value = event.target.value;
+    inputTimer = setTimeout(() => {
+      edit({ op: 'text', id, text: value });
+    }, 120);
+  }
+  function onPanelChange(event) {
+    const t = event.target;
+    if (t?.dataset?.layoutTone !== undefined && t.matches('[data-layout-tone]')) { edit({ op: 'tone', tone: t.value }); return; }
+    const fileFor = t?.dataset?.layoutPhotoFile;
+    if (fileFor && t.files?.[0]) {
+      const reader = new FileReader();
+      reader.onload = () => edit({ op: 'photo', id: fileFor, url: String(reader.result || '') });
+      reader.readAsDataURL(t.files[0]);
+      t.value = '';
+    }
+  }
+  function onPanelClick(event) {
+    const next = event.target.closest?.('[data-layout-photo-next]');
+    if (next) {
+      const photos = state.aiLayout?.photos || [];
+      const layer = sceneOf(state)?.layers.find(l => l.id === next.dataset.layoutPhotoNext);
+      if (!layer || photos.length < 2) return;
+      const at = photos.findIndex(p => p.url === layer.src);
+      const photo = photos[(at + 1) % photos.length];
+      edit({ op: 'photo', id: layer.id, url: photo.url, focus: photo.focus || null });
+      return;
+    }
+    if (event.target.closest?.('[data-layout-save]')) saveCurrent();
+  }
+  // One edit: the scene changes, the canvas re-renders (history and autosave follow render()).
+  function edit(patch) {
+    const scene = sceneOf(state);
+    const C = Core();
+    if (!scene || !C) return { applied: [], skipped: [{ patch, why: 'no AI layout on this slide' }] };
+    const result = C.applyEditPatch(scene, patch, { data: state.aiLayout?.data || {} });
+    if (result.applied.length) {
+      state.aiLayout = { ...state.aiLayout, scene: result.scene };
+      renderScene(result.scene).then(() => call('render')).catch(() => call('render'));
+      if (patch.op === 'tone' || patch.op === 'remove' || patch.op === 'add' || patch.ops) paintPanel(true);
+    }
+    return result;
+  }
+  function syncControls(active) {
+    const el = active ? ensureSection() : section;
+    if (el) el.classList.toggle('is-visible', Boolean(active));
+    document.body.classList.toggle('is-ai-layout', Boolean(active));
+    if (active) {
+      if (!Core()) libs().then(() => paintPanel(true)).catch(() => {});
+      paintPanel();
+    }
+    syncPicker();
+  }
+
+  // ─── Opening a layout on the canvas ──────────────────────────────────────
+  // put({ scene, data, photos }) on the active Social slide as an AI layout.
+  async function put({ scene, data = null, photos = [] }) {
+    await libs();
+    if (typeof activateWorkspace === 'function' && activeWorkspace !== 'instagram') activateWorkspace('instagram');
+    if (!register()) throw new Error('The editor is still loading. Try again in a moment.');
+    syncPicker();
+    await renderScene(scene);
+    if ((state.postType || 'cover') !== TYPE) {
+      const select = document.getElementById('instagram-post-type-select');
+      if (select) select.value = TYPE;
+      call('switchInstagramPostType', TYPE);
+    }
+    state.aiLayout = { scene, data: data ? slimData(data) : null, photos: (photos || []).slice(0, 6).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })) };
+    call('saveTextContext');
+    paintPanel(true);
+    call('render');
+    call('flushPendingRender');
+  }
+  // The data the edit checks need, without the long brief.
+  const slimData = d => ({ ...d, brief: String(d.brief || '').slice(0, 2000), photos: (d.photos || []).slice(0, 4) });
+
+  // ─── Team layouts (storage) ──────────────────────────────────────────────
+  const TeamLayouts = (() => {
+    let mem = null;
+    let cloudNote = '';
+    const read = () => {
+      if (mem) return mem;
+      try { mem = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (error) { mem = []; }
+      if (!Array.isArray(mem)) mem = [];
+      return mem;
+    };
+    const write = list => { mem = list; try { localStorage.setItem(STORE_KEY, JSON.stringify(list.slice(0, 60))); return true; } catch (error) { return false; } };
+    async function client() {
+      const auth = window.ESAuth;
+      try {
+        if (!CLOUD_TEAM_LAYOUTS || !auth?.ensureSupabaseReady || !(await auth.ensureSupabaseReady())) return null;
+        return auth.getSupabaseClient?.() || null;
+      } catch (error) { return null; }
+    }
+    async function refresh() {
+      const c = await client();
+      if (!c) return read();
+      try {
+        const { data, error } = await c.from('frameup_team_layouts').select('id,name,structure,template,created_by_email,created_at').order('created_at', { ascending: false }).limit(60);
+        if (error) throw error;
+        const cloud = (data || []).map(row => ({ ...row.template, id: row.id, name: row.name, by: row.created_by_email, cloud: true }));
+        mem = [...cloud, ...read().filter(t => !t.cloud)];
+        cloudNote = '';
+      } catch (error) { cloudNote = 'Team layouts are saved in this browser until team storage is set up.'; }
+      return mem;
+    }
+    async function save(template) {
+      const c = await client();
+      if (c) {
+        try {
+          const { data, error } = await c.from('frameup_team_layouts').insert({ name: template.name, structure: template.structure, template }).select('id').single();
+          if (error) throw error;
+          write([{ ...template, id: data.id, cloud: true }, ...read()]);
+          return { where: 'team' };
+        } catch (error) { /* falls back to this browser */ }
+      }
+      const id = `local-${Date.now().toString(36)}`;
+      if (!write([{ ...template, id }, ...read()])) throw new Error('This browser could not save the layout (storage is full or blocked).');
+      return { where: 'browser' };
+    }
+    function remove(id) { write(read().filter(t => t.id !== id)); }
+    return {
+      cachedList: () => read(), refresh, save, remove, get: id => read().find(t => t.id === id) || null,
+      note: () => cloudNote || (CLOUD_TEAM_LAYOUTS ? '' : 'Saved in this browser for now; team sharing comes with the team storage update.'),
+    };
+  })();
+  async function saveCurrent() {
+    const scene = sceneOf(state);
+    const C = Core();
+    if (!scene || !C) return;
+    const name = section?.querySelector('[data-layout-name]')?.value || scene.layout?.name || 'Team layout';
+    let by = '';
+    try { by = window.ESAuth?.getCachedUser?.()?.email || ''; } catch (error) { by = ''; }
+    const template = C.slotify(scene, { name, by });
+    try {
+      const where = await TeamLayouts.save(template);
+      syncPicker();
+      toast(where.where === 'team' ? `Saved "${template.name}" to Team layouts.` : `Saved "${template.name}" to Team layouts in this browser.`, 'success');
+    } catch (error) { toast(error.message || 'The layout could not be saved.', 'error'); }
+  }
+  async function openTeamLayout(id) {
+    await libs();
+    const template = TeamLayouts.get(id);
+    if (!template) throw new Error('That team layout is no longer saved here.');
+    const C = Core();
+    const lines = (state.lines || []).map(l => String(l || '').trim()).filter(Boolean);
+    const data = C.dataFrom({ brief: lines.join('\n'), ask: { headline: lines.join(' ') } });
+    const { scene } = C.fillTemplate(template, data, { samples: true });
+    await put({ scene, data });
+    toast(`Opened "${template.name}". Edit the words in the panel.`, 'neutral');
+  }
+
+  // ─── Server calls ─────────────────────────────────────────────────────────
+  async function post(body, signal) {
+    const doFetch = window.ESAuth?.fetchWithAuth || fetch;
+    const response = await doFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(data.error || 'New layouts are unavailable right now.'), { status: response.status });
+    return data;
+  }
+
+  // ─── The visual critic loop (one improvement round) ──────────────────────
+  // layouts: [{ id, scene, name }] -> the same, improved, with score (0-10),
+  // verdict and thumb. critique(body) defaults to the server; tests pass a stub.
+  async function improve(layouts, { brief, data, signal, onStep = () => {}, critique = null } = {}) {
+    await libs();
+    const C = Core();
+    onStep('draw');
+    const drawn = [];
+    for (const l of layouts) {
+      const shot = await snapshot(l.scene, CRITIC_W);
+      const measured = (shot.report.items || []).filter(i => i.overflow).map(i => `${i.role || i.type} text is cut off at ${Math.round(i.size)}px`)
+        .concat((shot.report.missing || []).map(() => 'a photo did not load'));
+      drawn.push({ ...l, image: shot.dataUrl, report: shot.report, measured, heuristic: shot.report.heuristic });
+    }
+    onStep('critic');
+    let verdicts = [];
+    let critic = { source: 'heuristic', costUsd: 0 };
+    try {
+      const ask = critique || (body => post(body, signal));
+      const reply = await ask({ mode: 'layout-critic', workspace: 'instagram', brief, layouts: drawn.map(d => ({ id: d.id, name: d.name, image: d.image, scene: { layers: d.scene.layers }, measured: d.measured })) });
+      verdicts = reply?.verdicts || [];
+      critic = { source: reply?.source || 'heuristic', costUsd: reply?.costUsd || 0, ms: reply?.ms || 0 };
+    } catch (error) { if (error?.name === 'AbortError') throw error; }
+    onStep('improve');
+    const out = [];
+    for (const d of drawn) {
+      const v = verdicts.find(x => x.id === d.id) || null;
+      let scene = d.scene;
+      let applied = [];
+      // Measured cut-offs first (code), then the critic's ops; each re-validated.
+      const autoOps = (d.report.items || []).filter(i => i.overflow && Number.isInteger(i.layer)).map(i => scene.layers[i.layer]).filter(Boolean)
+        .map(l => ({ op: 'size', id: l.id, minSize: C.MIN_TYPE, maxLines: Math.min(10, (l.maxLines || 2) + 1) }));
+      const ops = [...autoOps, ...(v?.ops || [])];
+      if (ops.length) {
+        const r = C.applyOps(scene, ops, { data, gate: true });
+        scene = r.scene;
+        applied = r.applied;
+      }
+      const thumb = await snapshot(scene, THUMB_W);
+      const heuristic = thumb.report.heuristic?.score || d.heuristic?.score || 3;
+      const score = v ? Number(v.score) : Number((heuristic * 2).toFixed(1));
+      out.push({ ...d, scene, score, verdict: v, applied, thumb: thumb.dataUrl, heuristic, image: undefined, report: undefined });
+    }
+    return { layouts: out, critic };
+  }
+
+  // ─── Design from a brief: new layouts beside the template matches ────────
+  const STEP_TEXT = {
+    wait: 'New layouts: waiting for the checked facts…',
+    design: 'New layouts: designing two for your data…',
+    draw: 'New layouts: drawing and checking them…',
+    critic: 'New layouts: art-director pass…',
+    improve: 'New layouts: one improvement round…',
+  };
+  let briefContext = { data: null, photos: [] };
+  function rowsFrom(reply) {
+    const web = reply?.intent?.web;
+    const list = (reply?.options || []).find(o => o.listicle?.rows?.length || (o.template || '').startsWith('listicle'));
+    const lrows = list?.listicle?.rows || list?.fields?.rows || [];
+    const photoOf = name => (lrows.find(r => String(r.entity || r.name || '').toLowerCase() === String(name || '').toLowerCase()) || {}).photo || '';
+    if (web?.items?.length >= 3) return web.items.map((it, i) => ({ rank: String(it.rank || i + 1), name: it.name, team: it.team || '', value: it.value || it.metric1 || '', note: it.metric2 || '', photo: /^(?:https:|\/api\/|data:image\/)/.test(photoOf(it.name)) ? photoOf(it.name) : '' }));
+    return null;
+  }
+  // start({ ws, brief, signal }) when the brief is sent; .reply(data) with the
+  // brief server's reply; .attach(hooks) once the options are on screen.
+  function startBrief({ ws, brief, signal } = {}) {
+    if (IN_FRAME || !enabled() || ws !== 'instagram') return null;
+    let ask = null;
+    try { ask = window.FrameUpBriefCore?.readAsk?.(brief) || null; } catch (error) { ask = null; }
+    const waitForFacts = Boolean(ask?.needsResearch);
+    let giveReply;
+    const replied = new Promise(resolve => { giveReply = resolve; });
+    let hooks = null;
+    let step = waitForFacts ? 'wait' : 'design';
+    let result = null;
+    let failed = '';
+    const setStep = s => { step = s; paintStatus(); };
+    function paintStatus() {
+      const host = hooks?.host?.();
+      if (!host) return;
+      let el = host.querySelector('.fu-layout-status');
+      if (!el) {
+        el = document.createElement('p');
+        el.className = 'fu-layout-status';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        host.appendChild(el);
+      }
+      const text = failed || (result ? '' : STEP_TEXT[step] || '');
+      el.textContent = text;
+      el.hidden = !text;
+      el.dataset.state = failed ? 'error' : result ? 'done' : 'busy';
+    }
+    const run = (async () => {
+      await libs();
+      const body = { mode: 'layout', workspace: 'instagram', brief };
+      if (waitForFacts) {
+        const reply = await replied;
+        if (!reply) return null;
+        const web = reply.intent?.web;
+        if (web?.items?.length || web?.facts?.length) body.research = { items: web.items || [], sources: web.sources || [], facts: web.facts || [], quote: web.quote || null };
+        const rows = rowsFrom(reply);
+        if (rows) body.rows = rows;
+        if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null }));
+        if (reply.subject) body.subject = reply.subject;
+      }
+      setStep('design');
+      const started = performance.now();
+      const designed = await post(body, signal);
+      if (!designed.layouts?.length) return { layouts: [], notes: designed.notes || [], designed };
+      const C = Core();
+      const data = designed.dataModel || C.dataFrom({ brief, ask, rows: body.rows || null, research: body.research || null, subject: designed.data?.subject || '', photos: designed.photos || [] });
+      const improved = await improve(designed.layouts.map(l => ({ id: l.id, scene: l.scene, name: l.name, why: l.why, structure: l.structure, source: l.source })), { brief, data, signal, onStep: setStep });
+      return { ...improved, data, photos: designed.photos || [], designed, ms: Math.round(performance.now() - started) };
+    })();
+    run.then(r => { result = r || { layouts: [] }; if (hooks) deliver(); else paintStatus(); })
+      .catch(error => { if (error?.name === 'AbortError') return; failed = 'New layouts are unavailable right now; the template matches are ready.'; paintStatus(); });
+    function deliver() {
+      paintStatus();
+      const session = hooks.getSession?.();
+      if (!session || !result?.layouts?.length) return;
+      const C = Core();
+      const currentOption = session.options[session.current];
+      const templateOptions = session.options.filter(o => !o.isNewLayout);
+      const thumbsByOption = new Map(session.options.map((o, i) => [o, session.thumbs[i]]));
+      const layoutOptions = result.layouts.map(l => ({
+        id: l.id, template: TYPE, label: `New layout · ${l.name}`, why: l.verdict?.issues?.length && l.score < 7 ? `${l.why || 'Designed for this data.'}` : (l.why || 'Designed for this brief\'s data.'),
+        isNewLayout: true, confidence: 'high', score: l.score, structure: l.structure, scene: l.scene, layoutSource: l.source, critic: result.critic?.source || 'heuristic',
+      }));
+      layoutOptions.forEach((o, i) => thumbsByOption.set(o, result.layouts[i].thumb));
+      // Team layouts that hold this data, filled with it (checked like any layout).
+      const team = [];
+      TeamLayouts.cachedList().slice(0, 12).forEach(t => {
+        try {
+          const { scene, issues } = C.fillTemplate(t, result.data);
+          const v = C.validate(JSON.parse(JSON.stringify(scene)), result.data);
+          if (!issues.length && v.ok) team.push({ id: `team-${t.id}`, template: TYPE, label: `Team layout · ${t.name}`, why: 'Your team\'s saved layout, filled with this brief.', isNewLayout: true, isTeamLayout: true, confidence: 'high', score: 0, scene: v.scene });
+        } catch (error) { /* a template that doesn't hold this data */ }
+      });
+      const order = C.rankOptions(layoutOptions, templateOptions, result.data);
+      const next = order.map(x => x.item);
+      team.slice(0, 2).forEach(o => next.push(o));
+      session.options.length = 0;
+      session.options.push(...next);
+      session.thumbs = session.options.map(o => thumbsByOption.get(o) || '');
+      session.current = Math.max(0, session.options.indexOf(currentOption));
+      briefContext = { data: result.data, photos: result.photos || [] };
+      session.layoutCostUsd = (result.designed?.costUsd || 0) + (result.critic?.costUsd || 0);
+      hooks.refresh?.();
+      // Thumbnails for team layouts.
+      team.forEach(o => snapshot(o.scene, THUMB_W).then(s => { const i = session.options.indexOf(o); if (i >= 0) { session.thumbs[i] = s.dataUrl; hooks.refresh?.(); } }).catch(() => {}));
+      const lead = session.options[0];
+      hooks.announce?.(lead?.isNewLayout ? `A new layout fits this brief best: ${lead.label}. It is first in the options.` : `${layoutOptions.length} new layouts were added to the options.`);
+    }
+    return {
+      reply(data) { giveReply(data || null); },
+      attach(h) { hooks = h; paintStatus(); if (result) deliver(); },
+      done: run,
+    };
+  }
+  // The brief's applier: an 'ai-layout' option opens through put(); others go on as before.
+  function hookBriefApply() {
+    const A = window.FrameUpBriefApply;
+    if (!A || A.APPLIERS.instagram?.layoutAi) return Boolean(A);
+    const original = A.APPLIERS.instagram;
+    const wrapped = async (option, ctx) => {
+      if (option?.template !== TYPE) return original(option, ctx);
+      await put({ scene: option.scene, data: briefContext.data, photos: briefContext.photos });
+    };
+    wrapped.layoutAi = true;
+    A.APPLIERS.instagram = wrapped;
+    return true;
+  }
+
+  // ─── Boot ─────────────────────────────────────────────────────────────────
+  function boot() {
+    if (!register()) return false;
+    wirePicker();
+    syncPicker();
+    if (enabled()) TeamLayouts.refresh().then(syncPicker).catch(() => {});
+    warmAll();
+    return true;
+  }
+  let tries = 0;
+  (function wait() {
+    if (boot()) return;
+    if ((tries += 1) < 100) setTimeout(wait, 100);
+  })();
+  (function waitApply() {
+    if (hookBriefApply()) return;
+    setTimeout(waitApply, 200);
+  })();
+  // The canvas dock's Upload Image / ES Image Pool set state.photo: on an AI
+  // layout that photo replaces the layout's main photo slot.
+  let lastPhoto = null;
+  window.addEventListener('frameup:rendered', () => {
+    if ((state?.postType || 'cover') !== TYPE) { lastPhoto = state?.photo || null; return; }
+    if (state.photo && state.photo !== lastPhoto && state.photo.src) {
+      lastPhoto = state.photo;
+      const layer = sceneOf(state)?.layers.find(l => l.type === 'photo' && /^subject/.test(l.photoSlot || 'subject'));
+      if (layer && layer.src !== state.photo.src) edit({ op: 'photo', id: layer.id, url: state.photo.src });
+    }
+    if (section?.classList.contains('is-visible')) paintPanel();
+  });
+
+  window.FrameUpLayoutAI = Object.freeze({
+    VERSION, TYPE, enabled, libs, renderScene, snapshot, improve, startBrief, put, edit, warmAll, syncControls, syncPicker, TeamLayouts, openTeamLayout, saveCurrent,
+    // For the "Edit with AI" box (AI-EDIT lane): structured patches on the AI layout on the canvas.
+    applyEditPatch: patch => edit(patch),
+    current: () => { const s = sceneOf(state); return s && Core() ? { scene: s, editable: Core().editable(s) } : null; },
+  });
+})();

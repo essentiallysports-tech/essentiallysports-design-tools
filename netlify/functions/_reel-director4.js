@@ -782,7 +782,77 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
       if (extra) b.module = extra; else b.captionLed = true;
     });
   });
+  styleShape(plan, { styleId, text, set, reelSubject, teamName });
   ensureMotion(plan, []);
+  return plan;
+}
+
+// ─── Style looks in the code path (2026-11-30 live QA: a Hot Seat reel laid
+// out by code had no press windows, no timeline and an AGREE / DISAGREE vote)
+// From the script's own words only (no new facts):
+//   every style  the close's two options are the script's closing question
+//                ("fire McCarthy now, or let him finish the year?")
+//   hotseat      the person under pressure opens in a press-conference window;
+//                a beat that quotes someone is a presser with the quote on
+//                screen (word for word); two or more years named -> a timeline
+//                that fills in across its chapter's beats.
+const SAY_WORDS = /\b(?:said|says|told|asked|answered|admitted|insisted|added|explained|press conference|presser|podium|interview)\b/i;
+function closingChoice(question) {
+  const t = plain(question).replace(/^.*?:\s*/, '').replace(/[“”"]/g, '').trim();
+  const m = t.match(/^(.+?),?\s+or\s+(.+?)\?\s*$/i);
+  if (!m) return null;
+  const opt = raw => { const w = words(String(raw).replace(/^(?:should (?:they|he|she|we)|do (?:they|you)|is it|was it)\s+/i, '')); const list = fitPhrase(w, 22); return list.length >= 1 && list.length <= 5 ? up(list.join(' '), 22) : ''; };
+  const a = opt(m[1]); const b = opt(m[2]);
+  return a && b && a !== b ? [a, b] : null;
+}
+// onlyMissing (the AI's plan): only what it left out is added: the close when
+// it fell back to AGREE / DISAGREE, press windows when no beat is a presser,
+// the timeline when there is none. The AI's own choices are kept.
+function styleShape(plan, { styleId, text, set, reelSubject = '', teamName = '', onlyMissing = false }) {
+  const all = () => plan.chapters.flatMap(c => c.beats);
+  const last = all().slice(-2).map(b => b.vo).join(' ');
+  const q = (last.match(/[^.!]*\?\s*["”’]*$/) || [''])[0];
+  const choice = q ? closingChoice(q) : null;
+  const generic = plan.close && Array.isArray(plan.close.options) && plan.close.options.every(o => ['AGREE', 'DISAGREE', 'NOT BUYING IT'].includes(o.text) || o.text === claimOption(all()[0] ? all()[0].vo : ''));
+  if (choice && !unsourced(choice, set).length && plan.close && plan.close.kind === 'yourCall' && (!onlyMissing || generic)) plan.close.options = [{ text: choice[0], tone: 'red' }, { text: choice[1], tone: 'blue' }];
+  if (styleId !== 'hotseat') return plan;
+  const person = reelSubject && !isTeamName(reelSubject) && reelSubject !== teamName ? reelSubject : '';
+  const presser = (b, name) => { b.media = shapeMedia({ kind: 'presser', subject: { type: 'player', name, team: teamName } }, { read: { corpus: text }, team: teamName, vo: b.vo }); b.media.label = up(name, 22); };
+  const beats = all();
+  const hasPresser = beats.some(b => b.media && b.media.kind === 'presser');
+  const hasTimeline = beats.some(b => b.module && b.module.type === 'timeline');
+  if (!(onlyMissing && hasPresser)) {
+  // The person under pressure opens in a press window.
+  if (person && beats[0]) presser(beats[0], person);
+  // Quotes: the speaker at the podium, the words on screen.
+  beats.forEach(b => {
+    const qm = plain(b.vo).match(/[“"]([^”"]{12,140})[”"]/);
+    if (!qm && !SAY_WORDS.test(b.vo)) return;
+    const speaker = properName(b.vo) && !isTeamName(properName(b.vo)) ? properName(b.vo) : person;
+    if (!speaker) return;
+    presser(b, speaker);
+    if (qm && (!b.module || b.module.type === 'statTiles')) {
+      const m = shapeModule({ type: 'quote', text: qm[1], who: speaker });
+      if (m && !unsourced(moduleClaims(m), set).length) { b.module = m; delete b.captionLed; }
+    }
+  });
+  }
+  // Years named -> the timeline that fills in (only the years the script says).
+  const years = [...new Set((plain(text).match(/\b(?:19|20)\d\d\b/g) || []))].sort().slice(0, 8);
+  if (years.length >= 2 && !(onlyMissing && hasTimeline)) {
+    const ch = plan.chapters.find(c => c.beats.some(b => /\b(?:19|20)\d\d\b/.test(b.vo))) || null;
+    if (ch) {
+      const seen = new Set();
+      let started = false;
+      ch.beats.forEach(b => {
+        (plain(b.vo).match(/\b(?:19|20)\d\d\b/g) || []).forEach(y => seen.add(y));
+        if (!seen.size) return;
+        started = true;
+        if (b.module && b.module.type !== 'timeline') return;
+        if (started) { b.module = { type: 'timeline', slots: years.map(y => ({ label: y, filled: seen.has(y) })) }; delete b.captionLed; }
+      });
+    }
+  }
   return plan;
 }
 
@@ -1028,6 +1098,16 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
     pacing: pacingOf(text, L.id),
   };
   if (unsourced([plan.title], set).length) plan.title = plain(chapters[0] ? chapters[0].headline : '');
+  // Hot Seat's look (press windows, a timeline when years are named): told to
+  // the model in the repair turn, and filled in by code if it still is not there.
+  if (styleId === 'hotseat') {
+    const person = properName(text);
+    const allBeats = plan.chapters.flatMap(c => c.beats);
+    if (person && !isTeamName(person) && !allBeats.some(b => b.media && b.media.kind === 'presser')) problems.push(`Hot Seat: no beat is a press conference. Put ${person} (the person under pressure) in a presser window on the hook and on every beat about what someone said.`);
+    const yrs = [...new Set(plain(text).match(/\b(?:19|20)\d\d\b/g) || [])];
+    if (yrs.length >= 2 && !allBeats.some(b => b.module && b.module.type === 'timeline')) problems.push(`Hot Seat: the script names ${yrs.join(', ')}; show them as a timeline module that fills in across the chapter.`);
+    styleShape(plan, { styleId, text, set, reelSubject: person, teamName: team ? team.name : '', onlyMissing: true });
+  } else styleShape(plan, { styleId, text, set, onlyMissing: true });
   ensureMotion(plan, issues);
   const scriptNotes = list(p.scriptNotes, 4).map(n => str(n, 200)).filter(Boolean);
   // Weak: the model's structure did not hold, so Sonnet is asked (tier allowing).

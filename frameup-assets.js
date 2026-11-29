@@ -55,6 +55,7 @@
     }
   }
 
+  let cutoutOff = false;
   async function post(body, token) {
     try {
       const response = await fetch(ENDPOINT, {
@@ -165,7 +166,11 @@
     const sent = padded.canvas.toDataURL('image/jpeg', 0.9);
     if (sent.length > lib.MAX_SEND_BASE64) return { ok: false, reason: 'too-large', error: 'That photo is too large to send.', cost: 0 };
 
+    // The AI mask is switched off on this deployment (no key set): the free
+    // plain-backdrop cut-out, quietly, and no more calls to it this session.
+    if (cutoutOff) return plain('off');
     const answer = await post({ op: 'cutout', image: sent, size: plan.size, source });
+    if (!answer.ok && answer.reason === 'off') cutoutOff = true;
     if (!answer.ok) return answer.reason === 'off' ? plain('off') : answer;
     let mask;
     try {

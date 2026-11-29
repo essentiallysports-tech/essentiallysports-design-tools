@@ -796,6 +796,12 @@
       const head = flat.slice(0, inline[0].index).replace(/[:\s]+$/, '');
       return { title: instructionTitle(head), headers: [], rows: inline.slice(0, 10).map(m => ({ rank: m[1], cells: [clean(m[2])] })) };
     }
+    // One line numbered without commas: "Top 5 MVP candidates: 1. Jokic 2. SGA 3. Giannis".
+    const marks = [...flat.matchAll(/(?:^|\s)(\d{1,2})[.)]\s+(?=[A-Za-z])/g)];
+    if (marks.length >= 3 && marks.every((m, i) => Number(m[1]) === i + 1)) {
+      const rows = marks.map((m, i) => ({ rank: m[1], cells: [clean(flat.slice(m.index + m[0].length, marks[i + 1] ? marks[i + 1].index : flat.length)).replace(/[,;.]+$/, '')] })).filter(r => r.cells[0]);
+      if (rows.length >= 3) return { title: instructionTitle(clean(flat.slice(0, marks[0].index)).replace(/[:\s]+$/, '')), headers: [], rows: rows.slice(0, 10) };
+    }
     // "name value" pairs with a ranking cue: "hr leaders - cal raleigh 60, schwarber 56 ... rank em".
     const cue = /\b(?:leaders|table|standings|rank em|rank them|ranked|ranking|top \d+)\b/i.test(flat);
     const body = flat.replace(/\.{2,}.*$|….*$/, '').split(/:\s+|\s+-\s+/).slice(1).join(' ') || '';

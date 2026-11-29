@@ -591,7 +591,7 @@ const CHECKS = [
       if (r.overlap) return 'ruler labels overlap: ' + r.texts.join(' ');
       if (!r.clear) return 'the playhead handle covers the first ruler label';
       if (!/Auto-caption/.test(r.hint)) return 'the left rail is empty after the upload';
-      if (r.button !== 'Change Clip') return 'the rail still offers "' + r.button + '" with a clip loaded';
+      if (r.button !== 'Change clip') return 'the rail still offers "' + r.button + '" with a clip loaded';
       return '';
     },
   },

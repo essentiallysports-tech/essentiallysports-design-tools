@@ -63,8 +63,14 @@ function scrub(value, depth = 0) {
 }
 
 // Validates and normalises an event; returns { row } or { error }.
+// Older pages sent names the events table doesn't take (its type list is a
+// fixed check): they are filed under the nearest type, the name kept in the payload.
+const TYPE_ALIASES = { generate_run: 'directions_shown', direction_more: 'more_like_this' };
 function normalizeEvent(event) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return { error: 'Invalid event.' };
+  if (TYPE_ALIASES[event.type]) event = { ...event, type: TYPE_ALIASES[event.type], payload: { ...(event.payload && typeof event.payload === 'object' ? event.payload : {}), event: event.type } };
+  // A creative look ("creative:stat-stack") is not a template: it goes in the payload.
+  if (typeof event.postType === 'string' && /^creative:/.test(event.postType)) event = { ...event, postType: null, payload: { ...(event.payload && typeof event.payload === 'object' ? event.payload : {}), archetype: event.postType.slice(9, 40) } };
   const type = String(event.type || '');
   if (!EVENT_TYPES.includes(type)) return { error: 'Unknown event type.' };
   const payloadRaw = event.payload == null ? {} : event.payload;

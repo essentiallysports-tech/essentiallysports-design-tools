@@ -475,6 +475,9 @@
       renderMoments();
     }
     const sportOf = m => String(m?.sportLabel || m?.sport || m?.trend?.sport || m?.trend?.category || '').trim().toUpperCase();
+    // Display: league abbreviations stay in capitals, words read in title case (Soccer, Tennis).
+    const SPORT_ABBR = new Set(['NBA', 'NFL', 'MLB', 'NHL', 'WNBA', 'CFB', 'MLS', 'UFC', 'NCAA', 'PGA', 'LPGA', 'LIV', 'WWE', 'NASCAR', 'F1', 'EPL', 'ATP', 'WTA']);
+    const sportName = s => (SPORT_ABBR.has(s) || s.length <= 3 ? s : s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()));
     const teamName = t => (t && typeof t === 'object' ? t.short || t.name || '' : String(t || ''));
     const TIMING_LABEL = { now: 'Sell now', week: 'This week', season: 'All season', evergreen: 'Evergreen' };
     const ANGLE_LABEL = { quote: 'Quote', nickname: 'Nickname', chant: 'Chant', callback: 'Callback', pun: 'Wordplay', stat: 'Stat', rivalry: 'Rivalry', era: 'Era', city: 'City pride', player: 'Player', troll: 'Troll' };
@@ -482,7 +485,7 @@
     function momentCard(m) {
       const on_ = state.trend && String(state.trend.momentId || state.trend.id) === String(m.id);
       const score = Math.max(0, Math.min(100, Math.round(Number(m.score) || 0)));
-      const where = [sportOf(m), teamName(m.team)].filter(Boolean).join(' · ');
+      const where = [sportName(sportOf(m)), teamName(m.team)].filter(Boolean).join(' · ');
       const kind = KIND_LABEL[m.kind] ? m.kind : 'moment';
       return `<article class="es-tile mx-moment${on_ ? ' is-on' : ''}" data-mid="${esc(m.id)}">
         <div class="mx-moment__top">
@@ -518,7 +521,7 @@
       if (refresh) { refresh.disabled = state.momentsBusy; window.FrameUpMotion?.busy?.(refresh, state.momentsBusy); }
       const sports = [...new Set((list || []).map(sportOf).filter(Boolean))];
       show('mx-moments-sports', sports.length >= 2);
-      setHtml('mx-moments-sports', ['', ...sports].map(s => `<button class="es-chip" type="button" aria-pressed="${state.sport === s}" data-sport="${esc(s)}">${s ? esc(s) : 'All'}</button>`).join(''));
+      setHtml('mx-moments-sports', ['', ...sports].map(s => `<button class="es-chip" type="button" aria-pressed="${state.sport === s}" data-sport="${esc(s)}">${s ? esc(sportName(s)) : 'All'}</button>`).join(''));
       if (state.momentsBusy && !list) {
         box.innerHTML = '<span class="es-sr-only">Loading moments…</span>' + '<div class="es-tile mx-moment mx-moment--skel" aria-hidden="true"><span class="es-skeleton mx-skel mx-skel--tag"></span><span class="es-skeleton mx-skel mx-skel--title"></span><span class="es-skeleton mx-skel mx-skel--line"></span><span class="es-skeleton mx-skel mx-skel--short"></span></div>'.repeat(6);
         return;

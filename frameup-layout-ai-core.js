@@ -1,0 +1,1338 @@
+/*
+ * FrameUp Layout AI, the shared core (browser + server).
+ *
+ * A NEW Social layout, designed for the brief's own data (a 3-stat
+ * comparison, a 6-step timeline, a quote plus a stat, a ranked list with
+ * values and photos, a schedule, a before/after...), drawn by frameup-compose.js
+ * and held to the ES rules. This file owns everything both halves need:
+ *
+ *   dataFrom({ brief, ask, research, photos })  the brief's data, with slots
+ *   shapeOf(data) / structuresFor(data)         the data shape -> 2 different structures
+ *   STRUCTURES                                  the modern layout library (what each one is)
+ *   compile(spec, data, opts)                   the designer's spec -> a compose scene
+ *                                               (slots filled word for word, colour tokens,
+ *                                               repeat / bars macros, photo slots)
+ *   validate(scene, data, opts)                 schema, bounds, ES fonts and colours, the logo
+ *                                               and swipe zones, safe area, overlaps, user text
+ *                                               word for word, numbers from the sources, no
+ *                                               empty slots or placeholders, then checkScene
+ *   fallbackSpec(structure, data)               a code-built spec per structure (free mode, tests)
+ *   applyOps(scene, ops, ctx)                   the critic's improvement round (whitelisted)
+ *   applyEditPatch(scene, patch, ctx)           edits from the panel or the "Edit with AI" box
+ *   slotify(scene) / fillTemplate(tpl, data)    "Save as template" and reuse
+ *   rankOptions(layouts, options, data)         where a new layout goes among the template matches
+ *
+ * The designer (netlify/functions/_layout-ai.js) writes specs in compose's own
+ * format (canvas + ordered layers) with three additions: `bind` (a data slot,
+ * filled here word for word), `photo` (a photo slot, filled from the ES Image
+ * Pool) and colour tokens ("$accent"). User text is never typed by the model:
+ * it is bound, so it reaches the design exactly as written (only casing and
+ * line breaks change). UMD: window.FrameUpLayoutCore / module.exports.
+ */
+(function (root, factory) {
+  const api = factory(root);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.FrameUpLayoutCore = api;
+}(typeof self !== 'undefined' ? self : this, function (root) {
+  'use strict';
+
+  const VERSION = '2026-11-30-layout1';
+  const COMPOSE = (() => {
+    try { if (typeof module === 'object' && module.exports && typeof require === 'function') return require('./frameup-compose.js'); } catch (error) { /* browser */ }
+    return root && root.FrameUpCompose ? root.FrameUpCompose : null;
+  })();
+  const compose = () => COMPOSE || (root && root.FrameUpCompose) || null;
+
+  // ─── Canvas and zones ────────────────────────────────────────────────────
+  const W = 1080;
+  const H = 1350;
+  const SAFE = 50;
+  const LOGO = { w: 122, h: 104 };
+  // Both top corners stay clear of words: the ES mark sits top-right, and
+  // top-left when the swipe button is on (a carousel turns it on by itself).
+  const ZONES = Object.freeze({
+    logoRight: { x: W - SAFE - LOGO.w - SAFE, y: 0, w: SAFE + LOGO.w + SAFE, h: SAFE + LOGO.h + SAFE },
+    logoLeft: { x: 0, y: 0, w: SAFE + LOGO.w + SAFE, h: SAFE + LOGO.h + SAFE },
+    // The editor's swipe button: 200x56, 50px in, bottom-right (+16px air).
+    swipe: { x: W - SAFE - 200 - 16, y: H - SAFE - 56 - 16, w: 200 + 16 + SAFE, h: 56 + 16 + SAFE },
+  });
+  const CONTENT_TOP = ZONES.logoRight.h + 10; // 214: where full-width words may start
+  const FONTS = ['display', 'condensed', 'body', 'pill'];
+  const TYPES = ['background', 'shape', 'photo', 'text', 'number', 'pill', 'chart'];
+  const MACROS = ['repeat', 'bars'];
+  const SHAPES = ['rect', 'circle', 'ring', 'gradient', 'frame', 'vignette', 'grain', 'texture'];
+  const ROLES = ['kicker', 'headline', 'highlight', 'body', 'number', 'label', 'quote', 'name'];
+  const TONES = ['dark', 'light', 'paper', 'vivid', 'esblue', 'editorial'];
+  const TOKENS = ['bg', 'bg2', 'ink', 'inkSmall', 'inkSoft', 'accent', 'accent2', 'paper', 'paperInk', 'box', 'boxInk', 'boxHi', 'tag', 'tagInk', 'rule', 'deep', 'onAccent', 'mist', 'white', 'black', 'es-blue', 'es-navy'];
+  const COLOR_KEYS = ['color', 'bg', 'unitColor', 'labelColor', 'track', 'textureColor'];
+  // Lists need more layers than compose's own archetypes (34): 7 rows x 5 + chrome.
+  const MAX_LAYERS = 48;
+  const MIN_TYPE = 22;
+  // Readable on a 390px-wide phone: sentences >= 34px (12px on the phone), never fitted below 28px.
+  const MIN_BODY = 34;
+  const MIN_BODY_FIT = 28;
+  // Balance: the lower third of the canvas must carry content (ink, panels or a photo).
+  const MIN_LOWER_FILL = 0.14;
+
+  // ─── Text helpers ────────────────────────────────────────────────────────
+  const clean = value => String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[‐-―−]/g, '-').replace(/\s+/g, ' ').trim();
+  // Word-for-word comparison: casing, line breaks, curly quotes and dashes never count.
+  const norm = value => clean(value).toLowerCase().replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s*([,.;:!?])\s*$/g, '').trim();
+  const words = value => norm(value).replace(/[^a-z0-9' ]+/g, ' ').split(' ').filter(Boolean);
+  const digitsIn = text => (String(text || '').replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+(?:\.\d+)?/g) || []);
+  const PLACEHOLDER_RE = /\b(?:lorem|ipsum|tbd|tba|placeholder|your (?:headline|text|name)|name here|insert|xx+|\?\?+|swap in|coming soon|n\/a)\b|\[[^\]]*\]|\{\{|\}\}/i;
+  const STOP = new Set('a an the and or but of in on at to for with from by as is are was were be been it its his her their this that into over after before about than then them they he she we you our your up out off all just so very also had has have who when'.split(' '));
+  const keyWords = text => words(text).filter(w => w.length > 2 && !STOP.has(w));
+  const upper = value => clean(value).toUpperCase();
+  const titleCase = value => clean(value).toLowerCase().replace(/(^|[\s(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  const num = value => {
+    const m = String(value ?? '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+    return m ? Number(m[0]) : NaN;
+  };
+
+  // ─── 1. The brief's data, with slots ─────────────────────────────────────
+  // Collections and their item fields (the designer binds "rows.2.name",
+  // "item.text" inside a repeat, ...):
+  //   bullets  { text }                    the brief's bullet lines, as written
+  //   timeline { date, text }              dated steps ("2002 - first Super Bowl")
+  //   rows     { rank, name, team, value, note, photo }   a ranking (pasted or researched)
+  //   stats    { value, label, who }       numbers from the brief (or the research)
+  //   quotes   { text, by }                exact quotes
+  //   compare  { a: { name }, b: { name }, metrics: [{ label, a, b }] }
+  //   schedule { when, what, where }
+  //   sides    { label, text }             a before / after ("from X to Y")
+  // Scalars: headline, subject, record, kicker (never invented: empty when the brief has none).
+  const SPLIT_DATE = /^\s*((?:19|20)\d\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+\d{4})?|week\s+\d{1,2}|game\s+\d{1,2})\s*[-–—:|]\s*(.+)$/i;
+  function readTimelineItems(list) {
+    return (list || []).map(line => {
+      const m = String(line || '').match(SPLIT_DATE);
+      return m ? { date: clean(m[1]), text: clean(m[2]) } : null;
+    }).filter(Boolean);
+  }
+  // "A vs B: A 3,928 yards, 26 TD; B 3,731 yards, 28 TD" -> two names, shared metrics.
+  function readCompare(brief, ask = {}) {
+    if (ask.h2h?.a?.name && ask.h2h?.b?.name) {
+      const a = ask.h2h.a; const b = ask.h2h.b;
+      const metrics = (a.stats || []).map((s, i) => ({ label: clean(s.label), a: clean(s.value), b: clean(b.stats?.[i]?.value || '') })).filter(m => m.label && m.a && m.b);
+      if (metrics.length >= 2) return { a: { name: clean(a.name) }, b: { name: clean(b.name) }, metrics };
+    }
+    const text = String(brief || '');
+    const vs = text.match(/\b([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)?)\s+(?:vs\.?|v\.?|versus)\s+([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)?)/);
+    if (!vs) return null;
+    const names = [clean(vs[1]), clean(vs[2])];
+    const statRe = /(\d[\d,]*(?:\.\d+)?%?)\s+([A-Za-z][A-Za-z.]*(?:\s+[A-Za-z][A-Za-z.]*)?)/g;
+    const runFor = name => {
+      const last = name.split(' ').pop();
+      const at = text.search(new RegExp(`\\b${last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[^;\\n]*?\\d`, 'g'));
+      const idx = text.indexOf(last, (vs.index || 0) + vs[0].length);
+      const from = idx >= 0 ? idx : at;
+      if (from < 0) return [];
+      const seg = text.slice(from).split(/[;\n]|\.\s/)[0];
+      return [...seg.matchAll(statRe)].map(m => ({ value: clean(m[1]), label: clean(m[2]).split(' ')[0].toUpperCase() }));
+    };
+    const ra = runFor(names[0]);
+    const rb = runFor(names[1]);
+    const metrics = ra.map(s => ({ label: s.label, a: s.value, b: (rb.find(x => x.label === s.label) || {}).value || '' })).filter(m => m.a && m.b);
+    return metrics.length >= 2 ? { a: { name: names[0] }, b: { name: names[1] }, metrics } : null;
+  }
+  // Schedule lines: "Sat 7:30 PM - Chiefs at Bills (Highmark Stadium)".
+  const WHEN_RE = /^\s*((?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?(?:,?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2})?(?:,?\s+\d{1,2}(?::\d\d)?\s*(?:am|pm|a\.m\.|p\.m\.)?(?:\s*(?:et|pt|ct|mt))?)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?(?:\s*(?:et|pt|ct|mt))?)?)\s*[-–—:|]\s*(.+)$/i;
+  function readSchedule(brief) {
+    const lines = String(brief || '').split(/\n+/).map(l => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '')).filter(Boolean);
+    const items = lines.map(line => {
+      const m = line.match(WHEN_RE);
+      // A schedule line names a weekday or a kick-off time ("May 14 - debut" is a dated step).
+      if (!m || !/\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d(?::\d\d)?\s*(?:am|pm|a\.m\.|p\.m\.)|\d:\d\d/i.test(m[1])) return null;
+      const rest = clean(m[2]);
+      const where = (rest.match(/\(([^)]+)\)\s*$/) || [])[1] || '';
+      return { when: clean(m[1]), what: clean(where ? rest.replace(/\([^)]+\)\s*$/, '') : rest), where: clean(where) };
+    }).filter(Boolean);
+    return items.length >= 2 ? items : [];
+  }
+  // "went from being an only child to having two brothers" -> before / after (the brief's own words).
+  function readSides(text) {
+    const m = String(text || '').match(/\bfrom\s+(?:being\s+)?(.{3,60}?)\s+to\s+(?:having\s+|being\s+)?(.{3,60}?)(?:[.!?\n]|$)/i);
+    if (!m) return [];
+    const a = clean(m[1]);
+    const b = clean(m[2]);
+    if (!a || !b || digitsIn(a).length > 2) return [];
+    return [{ label: 'Before', text: a }, { label: 'After', text: b }];
+  }
+  // A pasted table row "Josh Allen 41 TD" -> name + value.
+  function splitRow(cell) {
+    const m = clean(cell).match(/^(.+?)\s+(\d[\d,.]*%?(?:\s+[A-Za-z]{1,6})?)$/);
+    return m ? { name: clean(m[1]), value: clean(m[2]) } : { name: clean(cell), value: '' };
+  }
+
+  function dataFrom({ brief = '', ask = null, research = null, photos = [], rows = null, subject = '', team = '' } = {}) {
+    const a = ask || {};
+    const text = String(brief || '');
+    const data = {
+      brief: text,
+      headline: clean(a.headline || ''),
+      subject: clean(subject || a.subject || ''),
+      team: clean(team || ''),
+      record: clean(a.record || ''),
+      body: '',
+      bullets: (a.bullets || []).map(t => ({ text: clean(t) })).filter(b => b.text),
+      timeline: [],
+      rows: [],
+      stats: (a.stats || []).map(s => ({ value: clean(s.value), label: clean(s.label), who: clean(s.who || '') })).filter(s => s.value),
+      quotes: (a.quotes || []).map(q => ({ text: clean(q.text), by: clean(q.name || q.by || '') })).filter(q => q.text),
+      compare: null,
+      schedule: readSchedule(text),
+      sides: [],
+      photos: (photos || []).filter(p => p && (p.url || p.src)).map(p => ({ url: String(p.url || p.src), title: clean(p.title || ''), focus: p.focus || null, verified: p.verified !== false, person: clean(p.person || '') })),
+      facts: [],
+      sources: [],
+    };
+    // Stat pairs the brief reader doesn't know ("20 SB, 146 R"): number + a short caps label.
+    if (!data.bullets.length && !data.quotes.length && !(a.table?.rows?.length) && !(rows && rows.length) && !(research?.items?.length)) {
+      const seen = new Set(data.stats.map(st => `${st.value}|${st.label}`));
+      [...text.matchAll(/(?:^|[\s,:;(])(\d[\d,]*(?:\.\d+)?%?)\s+([A-Z]{1,4})\b(?![a-z])/g)].forEach(m => {
+        if (/^(?:AM|PM|ET|PT|CT|MT|OT|VS|NFL|NBA|MLB|NHL|WNBA|MLS|UFC|PGA|NCAA)$/.test(m[2])) return;
+        const key = `${m[1]}|${m[2]}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        data.stats.push({ value: m[1], label: m[2], who: '' });
+      });
+      data.stats = data.stats.slice(0, 6);
+    }
+    // Dated steps: the brief's timeline, or bullets that each start with a date.
+    data.timeline = readTimelineItems(a.timeline || []);
+    if (!data.timeline.length && data.bullets.length >= 3) {
+      const dated = readTimelineItems(data.bullets.map(b => b.text));
+      if (dated.length === data.bullets.length) data.timeline = dated;
+    }
+    // Rankings: rows handed in (the brief server's researched list), a pasted table, else the research.
+    if (Array.isArray(rows) && rows.length) {
+      data.rows = rows.map((r, i) => ({ rank: String(r.rank || i + 1), name: clean(r.name || r.entity), team: clean(r.team || r.subtitle || ''), value: clean(r.value || r.stat || ''), note: clean(r.note || ''), photo: String(r.photo || '') })).filter(r => r.name);
+    } else if (a.table?.rows?.length) {
+      data.rows = a.table.rows.map((r, i) => {
+        const cells = (r.cells || []).map(clean).filter(Boolean);
+        const first = cells.length === 1 ? splitRow(cells[0]) : { name: cells[0] || '', value: cells[1] || '' };
+        return { rank: String(r.rank || i + 1), name: first.name, team: cells.length > 2 ? cells[2] : '', value: first.value, note: '', photo: '' };
+      }).filter(r => r.name);
+    } else if (research?.items?.length) {
+      data.rows = research.items.map((it, i) => ({ rank: String(it.rank || i + 1), name: clean(it.name), team: clean(it.team || ''), value: clean(it.value || it.metric1 || ''), note: clean(it.metric2 || ''), photo: String(it.photo || '') })).filter(r => r.name);
+    }
+    data.rows = data.rows.slice(0, 10);
+    data.compare = readCompare(text, a);
+    if (!data.timeline.length && !data.rows.length) data.sides = readSides(data.headline || text.split('\n')[0]);
+    if (research?.quote?.text && !data.quotes.length) data.quotes = [{ text: clean(research.quote.text), by: clean(research.quote.by || research.quote.speaker || '') }];
+    // A one-line brief that is a statement (not an instruction) is its own headline, word for word.
+    const oneLine = clean(text.replace(/https?:\/\/\S+/g, ' '));
+    if (!data.headline && !/\n/.test(text.trim()) && oneLine.length >= 12 && oneLine.length <= 140
+      && !/^(?:make|create|design|do|give|build|need|want|show|rank|list|top\s+\d|can you|could you|please|i need|i want)\b/i.test(oneLine)
+      && data.stats.length < 2 && !data.quotes.length && !data.rows.length && !data.compare && !data.schedule.length && !data.timeline.length) data.headline = oneLine;
+    // A story's own sentences (after a labelled headline), kept word for word.
+    if (data.headline && !data.bullets.length && !data.timeline.length && !data.rows.length) {
+      const rest = clean(text.replace(/^\s*headline\s*:.*$/im, '').replace(/^\s*slide\s*\d+\s*[-:–].*$/im, ''));
+      if (rest && norm(rest) !== norm(data.headline) && rest.length >= 30 && rest.length <= 400) data.body = rest;
+    }
+    // Where the numbers may come from: the brief, the research, the researched rows.
+    data.facts = [
+      { id: 'brief', text, source: 'brief' },
+      ...(research?.items || []).map((it, i) => ({ id: `r${i}`, text: `${it.name} ${it.team || ''} ${it.value || ''} ${it.metric1 || ''} ${it.metric2 || ''}`, source: 'research' })),
+      ...(research?.facts || []).map((f, i) => ({ id: `rf${i}`, text: clean(typeof f === 'string' ? f : f?.text), source: 'research' })),
+      ...data.rows.map((r, i) => ({ id: `row${i}`, text: `${r.name} ${r.team} ${r.value} ${r.note}`, source: rows ? 'research' : 'brief' })),
+    ].filter(f => f.text);
+    data.sources = (research?.sources || []).slice(0, 3);
+    return data;
+  }
+
+  // ─── 2. Data shape -> structures ─────────────────────────────────────────
+  function shapeOf(data = {}) {
+    if (data.rows?.length >= 3) return 'ranked';
+    if (data.compare?.metrics?.length >= 2) return 'comparison';
+    if (data.schedule?.length >= 2) return 'schedule';
+    if (data.timeline?.length >= 3) return 'timeline';
+    if (data.quotes?.length) return data.stats?.length ? 'quote-stat' : 'quote';
+    if (data.stats?.length >= 3) return 'stats';
+    if (data.record) return 'result';
+    if (data.bullets?.length >= 2) return 'bullets';
+    if (data.stats?.length) return 'hero-stat';
+    if (data.sides?.length === 2) return 'before-after';
+    return 'story';
+  }
+
+  // The modern layout library. `guide` is what the designer is told; `fits`
+  // says when a structure can hold the data; `build` (fallbackSpec) is the
+  // code's own version of it (free mode, tests, the stubbed contact sheet).
+  const STRUCTURES = [
+    { id: 'vertical-timeline', name: 'Vertical timeline', shapes: ['timeline', 'bullets'], about: 'Steps down a vertical rule: a dot and (when dated) a date pill per step, the text beside it. Headline on top.', guide: 'Headline block from y=214. A 6px rule at x~120 from under the headline to ~y=1180; one node per item, evenly spaced; item text starts at x~170, full remaining width. Give every step the same rhythm; the first or last node may be the accent.', fits: d => (d.timeline?.length || d.bullets?.length || 0) >= 2 },
+    { id: 'numbered-cards', name: 'Numbered cards', shapes: ['bullets', 'timeline', 'stats', 'schedule', 'story'], about: 'A grid of 2-6 cards, each with a big ordinal (1, 2, 3...) and its line.', guide: '2 columns (or 1 column for long lines), 24px gutters, cards with a subtle panel colour, the ordinal large in the accent, text body/condensed. Headline above the grid.', fits: d => (d.bullets?.length || d.timeline?.length || d.schedule?.length || 0) >= 2 },
+    { id: 'photo-split', name: 'Photo split', shapes: ['bullets', 'story', 'quote', 'timeline'], about: 'The subject photo fills one side (or the top half); the headline and the bullets sit on a clean colour panel on the other.', guide: 'Photo 0..540 wide full height (or full width, top 0..600). Panel colour on the other side; headline in pill boxes or display type; bullets as a list with accent markers. Never place words on the busy photo without a mist.', fits: d => d.photos?.length >= 1 && ((d.bullets?.length || 0) >= 1 || d.headline || d.quotes?.length) },
+    { id: 'ranked-photo-list', name: 'Ranked list with photos', shapes: ['ranked'], about: 'Numbered rows: rank square, round photo, name, team, value right-aligned.', guide: 'Headline from y=214. Rows share the space down to ~y=1210 (min 100px each); rank square in a team/accent colour, photo circle, name in display caps, team in condensed, value right-aligned in the accent. Hairline between rows.', fits: d => d.rows?.length >= 3 },
+    { id: 'podium', name: 'Top 3 podium + list', shapes: ['ranked'], about: 'The top three as big photo cards in a row, the rest as a compact numbered list below.', guide: 'Three cards (photo, rank, name) side by side, the #1 card taller or highlighted. The remaining rows as a 1-2 column list under them.', fits: d => d.rows?.length >= 4 },
+    { id: 'hero-stat', name: 'Hero stat + supporting stats', shapes: ['stats', 'hero-stat', 'result', 'quote-stat'], about: 'One giant number as the focal point with its label, two or three supporting stats in a row beneath.', guide: 'The hero number 300-420px tall in the accent, its label under it; supporting stats in equal cells with dividers. One focal point: everything else smaller.', fits: d => ((d.stats?.length || 0) >= 1 || Boolean(d.record)) && !d.quotes?.length && !d.bullets?.length },
+    { id: 'stat-bars', name: 'Mini bar chart', shapes: ['stats', 'ranked', 'comparison'], about: 'Horizontal bars sized from the real numbers (the bars macro computes the lengths).', guide: 'Use the "bars" macro over stats or rows. Labels left, bars in the accent, values at the bar end. Headline above.', fits: d => (d.stats || []).filter(s => !Number.isNaN(num(s.value))).length >= 3 || (d.rows || []).filter(r => !Number.isNaN(num(r.value))).length >= 3 },
+    { id: 'comparison-grid', name: 'Comparison grid', shapes: ['comparison', 'before-after'], about: 'Two named columns, a row per metric, values side by side, the better value highlighted.', guide: 'Names as headers (pill or display), metric labels in a centre column, values large; alternate row panels; the winner of each row in the accent.', fits: d => (d.compare?.metrics?.length || 0) >= 2 },
+    { id: 'split-versus', name: 'Split versus', shapes: ['comparison'], about: 'The canvas split in two colour fields, one side per subject, metrics stacked on each side.', guide: 'Left field one colour, right field another (team colours), a centre divider with a "VS" mark. Each side: name, then its values stacked.', fits: d => (d.compare?.metrics?.length || 0) >= 2 },
+    { id: 'quote-stat', name: 'Quote + stat', shapes: ['quote-stat', 'quote'], about: 'The exact quote large with oversized quote marks, the speaker, and a stat box that backs it up.', guide: 'Quote in display type (or pill boxes), oversized quote marks in the accent; speaker name pill; a stat box at the foot with the number and its label.', fits: d => (d.quotes?.length || 0) >= 1 },
+    { id: 'quote-card', name: 'Quote card', shapes: ['quote-stat', 'quote'], about: 'The quote centred on a clean card with an accent edge; the stat as a ribbon under it.', guide: 'One large card, the quote centred in display type, the speaker in condensed caps under it, a coloured ribbon with the stat number at the foot.', fits: d => (d.quotes?.length || 0) >= 1 },
+    { id: 'schedule-list', name: 'Schedule', shapes: ['schedule'], about: 'One row per game or event: a when-pill, the matchup, the venue.', guide: 'Rows of equal height; the date/time in a pill or a tinted column on the left; the matchup in display caps; the venue in condensed.', fits: d => (d.schedule?.length || 0) >= 2 },
+    { id: 'before-after', name: 'Before / after', shapes: ['before-after', 'bullets'], about: 'Two stacked panels, BEFORE and AFTER, each with the brief\'s own words, an arrow between.', guide: 'Top panel muted, bottom panel in the accent; labels as small pills; the two phrases large. Supporting bullets small under them if room.', fits: d => d.sides?.length === 2 },
+    { id: 'score-hero', name: 'Score hero', shapes: ['result'], about: 'The score as the hero, the teams as labels, the headline under it.', guide: 'Score digits huge across the middle, team names above, headline below.', fits: d => Boolean(d.record) },
+    { id: 'editorial-cover', name: 'Editorial cover', shapes: ['story', 'bullets', 'quote'], about: 'Full-bleed photo with a 90% mist and the headline in ES pill boxes, one supporting line.', guide: 'Photo full canvas, team-colour mist rising from the bottom (90%), headline in pill boxes low, inside the safe area.', fits: d => d.photos?.length >= 1 && Boolean(d.headline || d.quotes?.length) && !(d.bullets?.length || d.timeline?.length || d.rows?.length) },
+  ];
+  const STRUCTURE_BY_ID = Object.fromEntries(STRUCTURES.map(s => [s.id, s]));
+  const PREFERRED = {
+    ranked: ['ranked-photo-list', 'podium', 'stat-bars'],
+    comparison: ['comparison-grid', 'split-versus', 'stat-bars'],
+    schedule: ['schedule-list', 'numbered-cards'],
+    timeline: ['vertical-timeline', 'numbered-cards', 'photo-split'],
+    'quote-stat': ['quote-stat', 'photo-split', 'quote-card'],
+    quote: ['quote-stat', 'photo-split', 'quote-card', 'editorial-cover'],
+    stats: ['hero-stat', 'stat-bars', 'numbered-cards'],
+    result: ['score-hero', 'hero-stat'],
+    bullets: ['vertical-timeline', 'photo-split', 'numbered-cards', 'before-after'],
+    'hero-stat': ['hero-stat', 'photo-split'],
+    'before-after': ['before-after', 'photo-split', 'editorial-cover'],
+    story: ['photo-split', 'editorial-cover', 'numbered-cards'],
+  };
+  function structuresFor(data, count = 2) {
+    const shape = shapeOf(data);
+    const list = (PREFERRED[shape] || PREFERRED.story).filter(id => STRUCTURE_BY_ID[id].fits(data));
+    const extra = STRUCTURES.filter(s => !list.includes(s.id) && s.shapes.includes(shape) && s.fits(data)).map(s => s.id);
+    return [...new Set([...list, ...extra])].slice(0, count);
+  }
+
+  // ─── 3. Palette and colour tokens ────────────────────────────────────────
+  function paletteFor({ colors = [], pair = null, pairs = [], name = '' } = {}, tone = 'dark') {
+    const C = compose();
+    const t = TONES.includes(tone) ? tone : 'dark';
+    if (!C) return { toneName: t, bg: '#033162', ink: '#FFFFFF', accent: '#0A7DFA', allowed: ['#033162', '#FFFFFF', '#0A7DFA', '#000000'] };
+    const base = C.makePalette(colors, { name, pair, pairs });
+    return C.tonePalette(base, t);
+  }
+  function tokenMap(p = {}) {
+    return {
+      bg: p.bg, bg2: p.bg2, ink: p.ink, inkSmall: p.inkSmall || p.ink, inkSoft: p.inkSoft || p.ink, accent: p.accent, accent2: p.accent2 || p.accent,
+      paper: p.paper, paperInk: p.paperInk, box: p.box || p.accent, boxInk: p.boxInk || p.onAccent || '#FFFFFF', boxHi: p.boxHi || p.boxInk,
+      tag: p.tag || p.accent, tagInk: p.tagInk || p.onAccent, rule: p.rule || p.inkSoft, deep: p.deep, onAccent: p.onAccent, mist: p.mist || p.bg,
+      white: '#FFFFFF', black: '#000000', 'es-blue': '#0A7DFA', 'es-navy': '#033162',
+    };
+  }
+  const normHex = value => {
+    const text = String(value || '').trim();
+    if (/^#[0-9a-f]{3}$/i.test(text)) return `#${text.slice(1).split('').map(c => c + c).join('')}`.toUpperCase();
+    return /^#[0-9a-f]{6}$/i.test(text) ? text.toUpperCase() : '';
+  };
+  // "$accent" -> hex; a hex stays (checked against the palette later); anything else -> ''.
+  function resolveColor(value, map) {
+    if (typeof value !== 'string') return value;
+    const m = value.match(/^\$([a-zA-Z0-9-]+)$/);
+    if (m) return normHex(map[m[1]]) || '';
+    return normHex(value) || (/^rgba?\(/i.test(value) ? value : '');
+  }
+
+  // ─── 4. Compile: spec -> compose scene ───────────────────────────────────
+  // Paths: "headline", "bullets.2" (= bullets.2.text), "rows.0.name",
+  // "compare.metrics.1.a", "item.text" / "item.n" inside a repeat.
+  const ITEM_DEFAULT = { bullets: 'text', timeline: 'text', rows: 'name', stats: 'value', quotes: 'text', schedule: 'what', sides: 'text', metrics: 'label' };
+  function lookup(data, path, item = null, index = 0) {
+    const parts = String(path || '').split('.').filter(Boolean);
+    if (!parts.length) return { ok: false, value: '' };
+    if (parts[0] === 'item') {
+      if (!item) return { ok: false, value: '' };
+      const key = parts[1] || ITEM_DEFAULT[item.__of] || 'text';
+      if (key === 'n') return { ok: true, value: String(index + 1), ordinal: true };
+      if (key === 'rank') return { ok: Boolean(item.rank), value: String(item.rank || index + 1), ordinal: true };
+      const v = item[key];
+      return { ok: v != null && clean(v) !== '', value: clean(v), user: isUserField(item.__of, key) };
+    }
+    let cur = data;
+    let coll = '';
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      if (cur == null) return { ok: false, value: '' };
+      if (Array.isArray(cur)) {
+        const at = Number(p);
+        if (!Number.isInteger(at)) return { ok: false, value: '' };
+        cur = cur[at];
+        if (cur && typeof cur === 'object' && i === parts.length - 1) {
+          const field = ITEM_DEFAULT[coll] || 'text';
+          return { ok: clean(cur[field]) !== '', value: clean(cur[field]), user: isUserField(coll, field) };
+        }
+        continue;
+      }
+      if (p === 'rank' && coll === 'rows') return { ok: true, value: clean(cur.rank), ordinal: true };
+      coll = Array.isArray(cur[p]) ? p : coll;
+      cur = cur[p];
+    }
+    if (cur == null || typeof cur === 'object') return { ok: false, value: '' };
+    const field = parts[parts.length - 1];
+    return { ok: clean(cur) !== '', value: clean(cur), user: ['headline', 'body'].includes(parts[0]) || isUserField(coll, field) };
+  }
+  // Text the person wrote (kept word for word): headline, bullets, quotes, steps.
+  function isUserField(coll, field) {
+    return (coll === 'bullets' && field === 'text') || (coll === 'quotes' && field === 'text') || (coll === 'timeline' && field === 'text') || (coll === 'sides' && field === 'text') || (coll === 'schedule' && field === 'what');
+  }
+  const caseFor = layer => layer.case || (layer.font === 'display' || layer.font === 'pill' || layer.box || layer.type === 'pill' ? 'upper' : 'as-is');
+  const applyCase = (text, how) => (how === 'upper' ? upper(text) : how === 'title' ? titleCase(text) : clean(text));
+
+  // Expand the two macros (repeat, bars) into plain layers.
+  function expand(layers, data, issues) {
+    const out = [];
+    (Array.isArray(layers) ? layers : []).forEach((layer, li) => {
+      if (!layer || typeof layer !== 'object') return;
+      if (layer.type === 'repeat') {
+        const over = String(layer.over || '');
+        const list = over === 'metrics' ? (data.compare?.metrics || []) : (Array.isArray(data[over]) ? data[over] : null);
+        if (!list) { issues.push({ rule: 'schema', msg: `repeat #${li + 1}: unknown collection "${over}"` }); return; }
+        const from = Math.max(0, Number(layer.from) || 0);
+        const count = Math.min(list.length - from, Math.max(0, Number(layer.count) || list.length));
+        const cols = Math.max(1, Math.min(4, Number(layer.cols) || 1));
+        const dx = Number(layer.dx) || 0;
+        const dy = Number(layer.dy) || 0;
+        const ox = Number(layer.x) || 0;
+        const oy = Number(layer.y) || 0;
+        for (let k = 0; k < count; k += 1) {
+          const index = from + k;
+          const item = { ...list[index], __of: over };
+          const col = k % cols;
+          const row = Math.floor(k / cols);
+          // One column: each item steps by (dx, dy). Grid: col * dx across, row * dy down.
+          const shiftX = cols > 1 ? ox + col * dx : ox + k * dx;
+          const sy = cols > 1 ? oy + row * dy : oy + k * dy;
+          (layer.layers || []).forEach(child => {
+            if (!child || typeof child !== 'object') return;
+            const c = JSON.parse(JSON.stringify(child));
+            c.x = (Number(c.x) || 0) + shiftX;
+            c.y = (Number(c.y) || 0) + sy;
+            c.group = `${over}-${index}`;
+            c.__item = item;
+            c.__index = index;
+            if (c.highlightFirst && k === 0 && c.highlightColor) c.color = c.highlightColor;
+            delete c.highlightFirst; delete c.highlightColor;
+            out.push(c);
+          });
+        }
+        return;
+      }
+      if (layer.type === 'bars') {
+        const over = layer.over === 'rows' ? 'rows' : 'stats';
+        const list = (data[over] || []).filter(it => !Number.isNaN(num(it.value)));
+        if (list.length < 2) { issues.push({ rule: 'empty-slot', msg: `bars #${li + 1}: needs 2+ numbers in ${over}` }); return; }
+        const max = Math.max(...list.map(it => num(it.value))) || 1;
+        const x = Number(layer.x) || SAFE; const y = Number(layer.y) || 400; const w = Number(layer.w) || W - SAFE * 2; const h = Number(layer.h) || 700;
+        const gap = Number(layer.gap ?? 20);
+        const rowH = Math.min(200, (h - gap * (list.length - 1)) / list.length);
+        const labelW = Math.round(w * 0.34);
+        const valueW = Math.round(w * 0.18);
+        const barX = x + labelW + 16;
+        const barW = w - labelW - valueW - 32;
+        list.forEach((it, k) => {
+          const index = (data[over] || []).indexOf(it);
+          const item = { ...it, __of: over };
+          const ry = Math.round(y + k * (rowH + gap));
+          const len = Math.max(12, Math.round(barW * (num(it.value) / max)));
+          const group = `${over}-${index}`;
+          out.push({ type: 'text', role: 'label', bind: over === 'rows' ? 'item.name' : 'item.label', x, y: ry, w: labelW, h: rowH, font: 'display', size: Math.round(rowH * 0.42), minSize: 24, maxLines: 2, color: layer.labelColor || '$ink', align: 'left', valign: 'middle', group, __item: item, __index: index });
+          out.push({ type: 'shape', shape: 'rect', x: barX, y: ry + rowH * 0.22, w: barW, h: rowH * 0.56, color: layer.track || '$bg2', group });
+          out.push({ type: 'shape', shape: 'rect', x: barX, y: ry + rowH * 0.22, w: len, h: rowH * 0.56, color: k === 0 && layer.leadColor ? layer.leadColor : (layer.color || '$accent'), group, bar: { of: over, index, value: num(it.value), max } });
+          out.push({ type: 'text', role: 'number', bind: 'item.value', x: x + w - valueW, y: ry, w: valueW, h: rowH, font: 'display', size: Math.round(rowH * 0.5), minSize: 24, maxLines: 1, color: layer.valueColor || '$accent', align: 'right', valign: 'middle', group, __item: item, __index: index });
+        });
+        return;
+      }
+      out.push(JSON.parse(JSON.stringify(layer)));
+    });
+    return out;
+  }
+
+  // spec: { structure, name, why, tone, layers }. opts: { palette (base colours: { colors, pair }), swipe }.
+  // -> { scene, issues } (issues: what could not be filled; validate() adds the rest).
+  function compile(spec, data, opts = {}) {
+    const issues = [];
+    const s = spec && typeof spec === 'object' ? spec : {};
+    const tone = TONES.includes(s.tone) ? s.tone : 'dark';
+    const palette = paletteFor(opts.palette || {}, tone);
+    const map = tokenMap(palette);
+    const expanded = expand(s.layers, data, issues);
+    const photos = data.photos || [];
+    const layers = [];
+    let idn = 0;
+    expanded.forEach((raw, i) => {
+      const layer = { ...raw };
+      const item = layer.__item || null;
+      const index = layer.__index || 0;
+      delete layer.__item; delete layer.__index;
+      if (layer.type === 'logo' || layer.type === 'cutout') { issues.push({ rule: 'logo-placement', msg: `layer ${i + 1}: ${layer.type} layers are not allowed (the ES mark is placed by the editor)` }); return; }
+      // Colours: tokens -> the tone's palette.
+      COLOR_KEYS.forEach(key => { if (key in layer) { const c = resolveColor(layer[key], map); if (!c) issues.push({ rule: 'es-colours', msg: `layer ${i + 1}: colour "${String(layer[key]).slice(0, 20)}" is not a palette token` }); layer[key] = c || map.ink; } });
+      if (layer.box && typeof layer.box === 'object') layer.box = { ...layer.box, color: resolveColor(layer.box.color || '$box', map) || map.box };
+      if (layer.highlight && typeof layer.highlight === 'object') layer.highlight = { ...layer.highlight, color: resolveColor(layer.highlight.color || '$accent', map) || map.accent, words: (layer.highlight.words || []).map(upper) };
+      if (layer.fill && Array.isArray(layer.fill.colors)) layer.fill = { ...layer.fill, colors: layer.fill.colors.map(c => resolveColor(c, map) || map.bg) };
+      if (layer.border && typeof layer.border === 'object') layer.border = { ...layer.border, color: resolveColor(layer.border.color, map) || map.ink };
+      // Text slots: filled from the data, word for word.
+      if (layer.bind && (layer.type === 'text' || layer.type === 'pill')) {
+        const hit = lookup(data, layer.bind, item, index);
+        if (!hit.ok) { issues.push({ rule: 'empty-slot', msg: `layer ${i + 1}: "${layer.bind}" has no data` }); return; }
+        layer.slot = item ? String(layer.bind).replace(/^item/, `${item.__of}.${index}`) : String(layer.bind);
+        layer.text = applyCase(hit.value, caseFor(layer));
+        if (hit.ordinal) layer.ordinal = true;
+        if (hit.user) layer.user = true;
+      } else if (layer.type === 'text' || layer.type === 'pill') {
+        layer.text = applyCase(layer.text, caseFor(layer));
+        layer.free = true;
+      }
+      if (layer.type === 'number') {
+        const hit = layer.bind ? lookup(data, layer.bind, item, index) : { ok: Boolean(clean(layer.value)), value: clean(layer.value) };
+        if (!hit.ok) { issues.push({ rule: 'empty-slot', msg: `layer ${i + 1}: number "${layer.bind || ''}" has no data` }); return; }
+        const m = hit.value.match(/^([$£€#]?)\s*([\d.,]+)\s*(%|\+|[kKmMbB]\b)?\s*(.*)$/);
+        layer.prefix = m ? m[1] : (layer.prefix || '');
+        layer.value = m ? m[2] : hit.value;
+        layer.suffix = m ? (m[3] || '') : (layer.suffix || '');
+        if (layer.bind) layer.slot = item ? String(layer.bind).replace(/^item/, `${item.__of}.${index}`) : String(layer.bind);
+        if (hit.ordinal) layer.ordinal = true;
+        const lb = layer.labelBind ? lookup(data, layer.labelBind, item, index) : null;
+        if (lb && lb.ok) { layer.label = upper(lb.value); layer.labelSlot = item ? String(layer.labelBind).replace(/^item/, `${item.__of}.${index}`) : layer.labelBind; } else if (layer.labelBind) layer.label = '';
+        else layer.label = upper(layer.label || (m && m[4]) || '');
+        delete layer.labelBind;
+      }
+      // Photo slots: the ES Image Pool's checked photos (never AI people).
+      if (layer.type === 'photo') {
+        const slot = String(layer.photo || '');
+        let photo = null;
+        if (slot === 'item' && item) photo = item.photo ? { url: item.photo } : null;
+        else if (/^rows\.\d+$/.test(slot)) photo = data.rows?.[Number(slot.split('.')[1])]?.photo ? { url: data.rows[Number(slot.split('.')[1])].photo } : null;
+        else if (/^subject(?:\.\d+)?$/.test(slot) || !slot) photo = photos[Number(slot.split('.')[1] || 0)] || null;
+        if (!photo?.url) { issues.push({ rule: 'empty-slot', msg: `layer ${i + 1}: photo slot "${slot || 'subject'}" has no checked ES photo` }); return; }
+        layer.photoSlot = slot === 'item' && item ? `${item.__of}.${index}` : (slot || 'subject');
+        layer.src = photo.url;
+        if (photo.focus && !layer.focus) layer.focus = photo.focus;
+        delete layer.photo;
+      }
+      delete layer.bind;
+      delete layer.case;
+      layer.id = `L${idn += 1}`;
+      layers.push(layer);
+    });
+    const allowed = new Set([...(palette.allowed || []).map(normHex), ...Object.values(map).map(normHex)].filter(Boolean));
+    const scene = {
+      v: 1, kind: 'composed', archetype: 'ai-layout', archetypeName: clean(s.name) || (STRUCTURE_BY_ID[s.structure]?.name || 'New layout'),
+      family: 'ai-layout', focal: clean(s.focal || ''), tone,
+      layout: { structure: STRUCTURE_BY_ID[s.structure] ? s.structure : 'custom', name: clean(s.name).slice(0, 40) || STRUCTURE_BY_ID[s.structure]?.name || 'New layout', why: clean(s.why).slice(0, 160), base: opts.palette ? { colors: (opts.palette.colors || []).slice(0, 4), name: opts.palette.name || '', pair: opts.palette.pair || null } : null },
+      size: { w: W, h: H },
+      palette: { ...palette, allowed: [...allowed] },
+      facts: (data.facts || []).map(f => ({ id: f.id, text: f.text, source: f.source })),
+      swipe: Boolean(opts.swipe),
+      layers,
+    };
+    return { scene, issues };
+  }
+
+  // ─── 5. Validate ─────────────────────────────────────────────────────────
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const isWordy = l => l.type === 'text' || l.type === 'number' || l.type === 'pill' || l.type === 'chart';
+  function boxOf(l) {
+    if (l.type === 'pill') {
+      const est = Math.min(l.maxW || 700, (clean(l.text).length * (l.h || 52) * 0.5) + (l.h || 52) * 0.3);
+      const x = l.align === 'right' ? (l.x || 0) + (l.maxW || est) - est : l.align === 'center' ? (l.x || 0) + ((l.maxW || est) - est) / 2 : (l.x || 0);
+      return { x, y: l.y || 0, w: est, h: l.h || 52 };
+    }
+    return { x: l.x || 0, y: l.y || 0, w: l.w || l.maxW || 0, h: l.h || 0 };
+  }
+  // Where the words really sit (a text box is often taller than its lines).
+  function inkBox(l) {
+    const b = boxOf(l);
+    if (l.type !== 'text') return b;
+    const size = Number(l.size) || 60;
+    const font = l.box ? 'pill' : l.font || 'display';
+    const charW = size * (font === 'body' ? 0.5 : font === 'condensed' ? 0.46 : 0.42);
+    const text = clean(l.text);
+    let lines = 1;
+    let fit = size;
+    for (let k = 0; k < 40; k += 1) {
+      const per = Math.max(1, Math.floor(b.w / (charW * fit / size)));
+      lines = Math.ceil(text.length / per) || 1;
+      const lh = (l.lineHeight || (font === 'body' ? 1.18 : 0.95)) * fit;
+      if ((lines <= (l.maxLines || 3) && lines * lh <= b.h) || fit <= (l.minSize || 24)) break;
+      fit *= 0.94;
+    }
+    const h = Math.min(b.h, lines * fit * (l.lineHeight || (font === 'body' ? 1.18 : 0.95)));
+    const y = l.valign === 'bottom' ? b.y + b.h - h : l.valign === 'middle' ? b.y + (b.h - h) / 2 : b.y;
+    return { x: b.x, y, w: b.w, h };
+  }
+  // Share of a horizontal band covered by content (12 x 8 samples).
+  function fillOf(layers, y0, y1) {
+    const boxes = layers.filter(l => l.type !== 'background' && !(l.type === 'shape' && ['vignette', 'grain', 'texture'].includes(l.shape)) && !(l.type === 'shape' && l.shape === 'gradient') && (l.opacity ?? l.fx?.opacity ?? 1) >= 0.3)
+      .filter(l => !((l.w || 0) >= W * 0.95 && (l.h || 0) >= H * 0.95 && l.type === 'shape'))
+      .map(l => (isWordy(l) ? inkBox(l) : boxOf(l)));
+    let hit = 0; let total = 0;
+    for (let i = 0; i < 12; i += 1) for (let j = 0; j < 8; j += 1) {
+      const x = (i + 0.5) * W / 12; const y = y0 + (j + 0.5) * (y1 - y0) / 8;
+      total += 1;
+      if (boxes.some(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) hit += 1;
+    }
+    return hit / total;
+  }
+  const tag = (l, i) => `${l.id || `#${i + 1}`} ${l.type}${l.role ? `:${l.role}` : ''}${l.slot ? ` [${l.slot}]` : ''}`;
+  // The text the person wrote that must reach the design, each piece exactly once.
+  function requiredSlots(data = {}) {
+    const need = [];
+    if (data.headline) need.push({ slot: 'headline', text: data.headline });
+    if (data.body) need.push({ slot: 'body', text: data.body });
+    if (data.timeline?.length >= 2) data.timeline.slice(0, 8).forEach((t, i) => need.push({ slot: `timeline.${i}`, text: t.text, alt: data.bullets?.[i] ? `bullets.${i}` : '' }));
+    else (data.bullets || []).slice(0, 8).forEach((b, i) => need.push({ slot: `bullets.${i}`, text: b.text }));
+    (data.quotes || []).slice(0, 2).forEach((q, i) => need.push({ slot: `quotes.${i}`, text: q.text }));
+    (data.rows || []).forEach((r, i) => need.push({ slot: `rows.${i}`, text: r.name, field: 'name' }));
+    if (data.compare) {
+      need.push({ slot: 'compare.a', text: data.compare.a.name, field: 'name' }, { slot: 'compare.b', text: data.compare.b.name, field: 'name' });
+      data.compare.metrics.forEach((m, i) => need.push({ slot: `compare.metrics.${i}`, text: m.label, field: 'label', soft: true }));
+    }
+    (data.schedule || []).forEach((s, i) => need.push({ slot: `schedule.${i}`, text: s.what, field: 'what' }));
+    return need;
+  }
+  const slotBase = slot => String(slot || '').replace(/\.(?:text|name|what|label)$/, '');
+
+  function validate(scene, data = {}, opts = {}) {
+    const errors = [];
+    const warnings = [];
+    if (!scene || !Array.isArray(scene.layers)) return { ok: false, errors: [{ rule: 'schema', msg: 'not a scene' }], warnings, scene };
+    const L = scene.layers;
+    if (!L.length) errors.push({ rule: 'schema', msg: 'no layers' });
+    if (L.length > MAX_LAYERS) errors.push({ rule: 'schema', msg: `${L.length} layers (at most ${MAX_LAYERS}: use fewer decorative shapes)` });
+    if (scene.size?.w !== W || scene.size?.h !== H) errors.push({ rule: 'canvas-size', msg: `canvas must be ${W}x${H}` });
+    if (!L.some(l => l.type === 'background')) errors.push({ rule: 'schema', msg: 'the first layer must be a background' });
+    const allowed = new Set((scene.palette?.allowed || []).map(normHex));
+    L.forEach((l, i) => {
+      const t = tag(l, i);
+      if (!TYPES.includes(l.type)) { errors.push({ rule: 'schema', msg: `${t}: unknown type` }); return; }
+      if (l.type !== 'background') {
+        ['x', 'y', 'w', 'h'].forEach(k => { if (l.type !== 'pill' || k !== 'w') if (l[k] != null && !Number.isFinite(Number(l[k]))) errors.push({ rule: 'schema', msg: `${t}: ${k} is not a number` }); });
+        const b = boxOf(l);
+        if (!(l.type === 'shape' && ['vignette', 'grain', 'texture'].includes(l.shape)) && (b.w <= 0 || b.h <= 0)) errors.push({ rule: 'schema', msg: `${t}: needs a width and height` });
+        if (b.x < -W * 0.25 || b.y < -H * 0.25 || b.x + b.w > W * 1.25 || b.y + b.h > H * 1.25) errors.push({ rule: 'bounds', msg: `${t}: far outside the canvas` });
+      }
+      if (l.type === 'shape' && l.shape && !SHAPES.includes(l.shape)) errors.push({ rule: 'schema', msg: `${t}: shape "${l.shape}" is not one of ${SHAPES.join(', ')}` });
+      if (l.font && !FONTS.includes(l.font)) errors.push({ rule: 'es-fonts', msg: `${t}: font "${l.font}" is not an ES font (display, condensed, body or pill)` });
+      ['fontFamily', 'stroke', 'outline', 'textStroke'].forEach(k => { if (k in l) errors.push({ rule: 'es-fonts', msg: `${t}: "${k}" is not allowed` }); });
+      if ((l.type === 'text') && Number(l.size) && Number(l.size) < MIN_TYPE) errors.push({ rule: 'legibility', msg: `${t}: ${l.size}px is too small (min ${MIN_TYPE}px)` });
+      if (l.type === 'text' && Number(l.minSize) && Number(l.minSize) < MIN_TYPE) l.minSize = MIN_TYPE;
+      // Colours: from the palette only.
+      const cols = [...COLOR_KEYS.map(k => l[k]), l.box?.color, l.highlight?.color, l.border?.color, ...(l.fill?.colors || [])].filter(c => typeof c === 'string' && c && !/^rgba?\(/i.test(c));
+      cols.forEach(c => { if (allowed.size && !allowed.has(normHex(c))) errors.push({ rule: 'es-colours', msg: `${t}: ${c} is not an ES / team palette colour` }); });
+      if (isWordy(l)) {
+        const b = boxOf(l);
+        if (b.x < SAFE - 1 || b.y < SAFE - 1 || b.x + b.w > W - SAFE + 1 || b.y + b.h > H - SAFE + 1) errors.push({ rule: 'safe-area', msg: `${t}: outside the 50px safe area (box ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)})` });
+        if (overlap(b, ZONES.logoRight) > 0 || overlap(b, ZONES.logoLeft) > 0) errors.push({ rule: 'logo-zone', msg: `${t}: words in a logo corner (keep x 222-858 or start at y >= ${CONTENT_TOP})` });
+        if (overlap(b, ZONES.swipe) > 0) errors.push({ rule: 'swipe-zone', msg: `${t}: words over the swipe button zone (bottom-right ${ZONES.swipe.x},${ZONES.swipe.y})` });
+        const words2 = clean(l.text || l.value || '');
+        if (l.type !== 'number' && !words2) errors.push({ rule: 'empty-slot', msg: `${t}: no text` });
+        if (PLACEHOLDER_RE.test(words2)) errors.push({ rule: 'placeholder', msg: `${t}: placeholder text "${words2.slice(0, 40)}"` });
+      }
+    });
+    // Words never sit on other words.
+    const wordy = L.map((l, i) => ({ l, i, b: boxOf(l) })).filter(x => isWordy(x.l) && x.b.w > 0 && x.b.h > 0);
+    for (let a = 0; a < wordy.length; a += 1) {
+      for (let c = a + 1; c < wordy.length; c += 1) {
+        const A = wordy[a]; const B = wordy[c];
+        const ov = overlap(A.b, B.b);
+        const small = Math.min(A.b.w * A.b.h, B.b.w * B.b.h) || 1;
+        if (ov / small > 0.12) errors.push({ rule: 'overlap', msg: `${tag(A.l, A.i)} and ${tag(B.l, B.i)} overlap` });
+      }
+    }
+    // Legibility: sentences readable on a phone.
+    L.forEach((l, i) => {
+      if (l.type !== 'text' || !['body', 'quote'].includes(l.role)) return;
+      if (Number(l.size) && Number(l.size) < MIN_BODY) errors.push({ rule: 'legibility', msg: `${tag(l, i)}: ${l.size}px sentences are too small on a phone (min ${MIN_BODY}px; give the text more room)` });
+      if (Number(l.minSize) && Number(l.minSize) < MIN_BODY_FIT) l.minSize = MIN_BODY_FIT;
+    });
+    L.forEach((l, i) => { if (l.type === 'number' && l.label && Number(l.labelSize) && Number(l.labelSize) < 24) errors.push({ rule: 'legibility', msg: `${tag(l, i)}: label ${l.labelSize}px (min 24px)` }); });
+    // Balance: the whole 1080x1350 is used; no empty lower third.
+    const lower = fillOf(L, 0.62 * H, H - SAFE - 30);
+    if (lower < MIN_LOWER_FILL) errors.push({ rule: 'balance', msg: `the lower third is ${Math.round(lower * 100)}% filled (min ${Math.round(MIN_LOWER_FILL * 100)}%): scale type and blocks to fill the canvas, spread rows down to y~1200, or add a photo band` });
+    // The person's words: every piece there, exactly as written, once.
+    const userText = requiredSlots(data);
+    const bound = L.filter(l => l.slot);
+    userText.forEach(need => {
+      const uses = bound.filter(l => slotBase(l.slot) === need.slot || (need.alt && slotBase(l.slot) === need.alt) || (need.field && l.slot === `${need.slot}.${need.field}`));
+      const free = L.filter(l => l.free && norm(l.text) === norm(need.text));
+      const count = uses.length + free.length;
+      if (!count && !need.soft) errors.push({ rule: 'user-text', msg: `missing ${need.slot}: "${need.text.slice(0, 60)}" must appear word for word` });
+      if (count > 1 && need.slot === 'headline') warnings.push({ rule: 'user-text', msg: 'the headline appears more than once' });
+    });
+    bound.filter(l => l.user && (l.type === 'text' || l.type === 'pill')).forEach((l, i) => {
+      const hit = lookup(data, slotForLookup(l.slot));
+      if (hit.ok && norm(l.text) !== norm(hit.value)) errors.push({ rule: 'user-text', msg: `${tag(l, i)}: the person's words were changed` });
+    });
+    // Free text: the brief's own words (exact), or short design copy that never rewords them.
+    const briefN = norm(data.brief || '');
+    const sentences = [data.headline, ...(data.bullets || []).map(b => b.text), ...(data.quotes || []).map(q => q.text), ...(data.timeline || []).map(t => t.text)].filter(Boolean);
+    L.filter(l => l.free && (l.type === 'text' || l.type === 'pill')).forEach((l, i) => {
+      const n = norm(l.text);
+      if (!n) return;
+      if (briefN.includes(n)) return;
+      if (l.role === 'headline' && data.headline) errors.push({ rule: 'user-text', msg: `${tag(l, i)}: the brief has its own headline; bind "headline" instead of writing one` });
+      const kw = new Set(keyWords(l.text));
+      const reworded = sentences.find(sn => {
+        const sk = keyWords(sn);
+        if (!sk.length || kw.size < 3) return false;
+        const shared = sk.filter(w => kw.has(w)).length;
+        return shared / Math.min(kw.size, sk.length) >= 0.6;
+      });
+      if (reworded) errors.push({ rule: 'user-text', msg: `${tag(l, i)}: rewords the person's text ("${reworded.slice(0, 40)}"); bind its slot instead` });
+      if (words(l.text).length > 9) errors.push({ rule: 'copy', msg: `${tag(l, i)}: design copy is ${words(l.text).length} words (max 9); use the brief's own text through a slot` });
+    });
+    // Numbers: only from the brief or the cited research.
+    const factDigits = new Set((data.facts || []).flatMap(f => digitsIn(f.text)));
+    L.filter(isWordy).forEach((l, i) => {
+      if (l.ordinal) return;
+      const text = l.type === 'number' ? `${l.prefix || ''}${l.value || ''}${l.suffix || ''} ${l.label || ''}` : String(l.text || '');
+      const stray = digitsIn(text).filter(d => !factDigits.has(d));
+      if (stray.length) errors.push({ rule: 'numbers', msg: `${tag(l, i)}: "${stray.join(', ')}" is not a number from the brief or the research` });
+    });
+    // Run the composer's own ES gate too (it applies its small fixes in place).
+    const C = compose();
+    let fixes = [];
+    if (C && opts.gate !== false) {
+      const gate = C.checkScene(scene, { facts: scene.facts || data.facts || [] });
+      fixes = gate.fixes || [];
+      (gate.errors || []).forEach(e => { if (e.rule === 'composition' && /too many layers/.test(e.msg)) return; if (!errors.some(x => x.msg === e.msg)) errors.push({ rule: e.rule, msg: e.msg }); });
+    }
+    return { ok: !errors.length, errors, warnings, fixes, scene };
+  }
+  const slotForLookup = slot => String(slot || '');
+
+  // ─── 6. Code-built specs (free mode, tests, stubs) ───────────────────────
+  // Same format the designer writes, so they also serve as examples.
+  const head = (data, y = CONTENT_TOP, h = 230, opts = {}) => (data.headline
+    ? { type: 'text', role: 'headline', bind: 'headline', x: SAFE, y, w: W - SAFE * 2, h, font: opts.font || 'display', size: opts.size || 104, minSize: 48, maxLines: opts.maxLines || 3, lineHeight: 0.92, color: opts.color || '$ink', align: opts.align || 'left', valign: opts.valign || 'top', ...(opts.box ? { box: { color: opts.box } } : {}) }
+    : opts.title ? { type: 'text', role: 'headline', text: opts.title, x: SAFE, y, w: W - SAFE * 2, h, font: 'display', size: opts.size || 104, minSize: 48, maxLines: 2, lineHeight: 0.92, color: opts.color || '$ink', align: 'left', valign: 'top' } : null);
+  function titleFor(data) {
+    if (data.headline) return '';
+    if (data.rows?.length) return `Top ${data.rows.length}${/\bnfl\b/i.test(data.brief) ? ' NFL' : ''} ${/\bplayers?\b/i.test(data.brief) ? 'players' : ''}`.replace(/\s+/g, ' ').trim();
+    if (data.compare) return `${data.compare.a.name} vs ${data.compare.b.name}`;
+    if (data.subject) return data.subject;
+    return '';
+  }
+  const BUILD = {
+    'vertical-timeline'(d) {
+      const items = d.timeline?.length >= 2 ? 'timeline' : 'bullets';
+      const list = d[items].slice(0, 7);
+      const dated = items === 'timeline';
+      const short = list.every(it => clean(it.text).length < 60);
+      // A photo band only when the steps keep room for phone-size type.
+      const usePhoto = d.photos?.length && list.length <= 5;
+      const photo = usePhoto ? [{ type: 'photo', photo: 'subject', x: 0, y: 0, w: W, h: 400, mask: 'rect' }, { type: 'shape', shape: 'gradient', x: 0, y: 170, w: W, h: 232, color: '$bg', stops: [[0, 0], [1, 1]] }] : [];
+      const top = usePhoto ? 290 : CONTENT_TOP;
+      const headH = d.headline && d.headline.length > 40 ? 250 : 180;
+      const startY = top + headH + 36;
+      const step = Math.floor((1206 - startY) / list.length);
+      const textH = step - (dated ? 70 : 24);
+      const size = Math.round(Math.max(MIN_BODY, Math.min(short ? 66 : 46, textH / (short ? 1.3 : 2.5))));
+      return {
+        structure: 'vertical-timeline', name: 'Vertical timeline', tone: 'dark', why: 'Each line becomes a step on a timeline, in order.',
+        layers: [
+          { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
+          ...photo,
+          head(d, top, headH, { size: 84, box: '$box', font: 'pill', title: titleFor(d) }),
+          { type: 'shape', shape: 'rect', x: 107, y: startY + 22, w: 6, h: step * (list.length - 1), color: '$rule' },
+          { type: 'repeat', over: items, x: 0, y: startY, dy: step, layers: [
+            { type: 'shape', shape: 'circle', x: 88, y: 4, w: 44, h: 44, color: '$accent' },
+            ...(dated ? [{ type: 'pill', role: 'label', bind: 'item.date', x: 160, y: 0, h: 50, maxW: 460, color: '$tagInk', bg: '$tag' }] : []),
+            { type: 'text', role: 'body', bind: 'item.text', x: 160, y: dated ? 62 : 0, w: W - SAFE - 160, h: textH, font: short ? 'display' : 'body', size, minSize: 28, maxLines: short ? 2 : 4, lineHeight: short ? 1.02 : 1.16, color: '$ink', align: 'left', valign: 'top', case: 'as-is' },
+          ] },
+        ],
+      };
+    },
+    'numbered-cards'(d) {
+      const items = d.schedule?.length >= 2 ? 'schedule' : d.timeline?.length >= 2 ? 'timeline' : 'bullets';
+      const list = d[items].slice(0, 6);
+      const cols = list.length >= 4 && list.every(it => clean(it.text || it.what).length < 28) ? 2 : 1;
+      const top = CONTENT_TOP + (d.headline || titleFor(d) ? 230 : 0);
+      const rows = Math.ceil(list.length / cols);
+      const gap = 24;
+      const cardW = (W - SAFE * 2 - gap * (cols - 1)) / cols;
+      // The cards share all the room down to y~1206 (never a blank lower third).
+      const cardH = Math.floor((1206 - top - gap * (rows - 1)) / rows);
+      const ordW = Math.round(Math.min(cols > 1 ? 110 : 150, cardH * 0.6));
+      const textW = cardW - ordW - 70;
+      const longest = Math.max(...list.map(it => clean(it.text || it.what).length));
+      const lines = Math.max(1, Math.ceil((longest * 0.5 * 56) / textW));
+      const size = Math.round(Math.max(MIN_BODY, Math.min(cols > 1 ? 54 : 64, (cardH - 56) / (lines * 1.2))));
+      return {
+        structure: 'numbered-cards', name: 'Numbered cards', tone: 'light', why: 'One card per line, numbered, so each fact reads on its own.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          head(d, CONTENT_TOP, 200, { size: 96, color: '$ink', title: titleFor(d) }),
+          { type: 'repeat', over: items, x: SAFE, y: top, cols, dx: cols > 1 ? cardW + gap : 0, dy: cardH + gap, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: cardW, h: cardH, color: '$bg2', radius: 12 },
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: 10, h: cardH, color: '$accent' },
+            { type: 'text', role: 'number', bind: 'item.n', x: 34, y: 20, w: ordW, h: Math.min(ordW * 1.1, cardH - 40), font: 'display', size: Math.round(ordW * 1.05), minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'top' },
+            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ordW + 50, y: 24, w: textW, h: cardH - 48, font: lines <= 2 ? 'display' : 'body', size, minSize: 28, maxLines: 6, lineHeight: lines <= 2 ? 1.02 : 1.16, color: '$ink', align: 'left', valign: 'middle', case: 'as-is' },
+          ] },
+        ],
+      };
+    },
+    'photo-split'(d) {
+      const items = d.bullets?.length ? 'bullets' : d.timeline?.length ? 'timeline' : '';
+      const list = items ? d[items].slice(0, 8) : [];
+      const long = (d.headline || '').length > 40 || list.length > 0;
+      const px = long ? 400 : 520;
+      const tx = px + 44;
+      const tw = W - SAFE - tx;
+      const pill = (d.headline || '').length > 40 ? 62 : 84;
+      const headH = d.headline ? Math.min(380, Math.ceil(d.headline.length / Math.max(8, Math.floor(tw / (pill * 0.5)))) * pill * 1.02 + 20) : 0;
+      const startY = CONTENT_TOP + headH + 36;
+      const step = list.length ? Math.floor((1206 - startY) / list.length) : 0;
+      return {
+        structure: 'photo-split', name: 'Photo split', tone: 'paper', why: 'The photo on one side, the story on a clean panel beside it.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          { type: 'photo', photo: 'subject', x: 0, y: 0, w: px, h: H, mask: 'rect' },
+          { type: 'shape', shape: 'rect', x: px, y: 0, w: 12, h: H, color: '$accent' },
+          ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: tx, y: CONTENT_TOP, w: tw, h: headH, font: 'pill', size: pill, minSize: 40, maxLines: 6, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
+          ...(d.body && !list.length ? [{ type: 'text', role: 'body', bind: 'body', x: tx, y: startY, w: tw, h: 1206 - startY, font: 'body', size: 46, minSize: 30, maxLines: 14, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(d.quotes?.length && !list.length && !d.body ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: tx, y: startY, w: tw, h: 1206 - startY, font: 'display', size: 84, minSize: 34, maxLines: 10, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(list.length ? [{ type: 'repeat', over: items, x: tx, y: startY, dy: step, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 6, w: 10, h: Math.max(30, step - 34), color: '$accent' },
+            { type: 'text', role: 'body', bind: 'item.text', x: 30, y: 0, w: tw - 30, h: step - 18, font: 'body', size: Math.round(Math.max(MIN_BODY, Math.min(44, step / 4))), minSize: 28, maxLines: 6, lineHeight: 1.14, color: '$ink', align: 'left', valign: 'top' },
+          ] }] : []),
+        ],
+      };
+    },
+    'ranked-photo-list'(d) {
+      const n = Math.min(d.rows.length, 8);
+      const title = titleFor(d);
+      const top = CONTENT_TOP + 170;
+      const rowH = Math.floor((1210 - top) / n);
+      const sq = Math.min(84, rowH - 24);
+      const hasPhoto = d.rows.slice(0, n).every(r => r.photo);
+      const hasTeam = d.rows.slice(0, n).every(r => r.team);
+      const nameX = SAFE + sq + 24 + (hasPhoto ? sq + 20 : 0);
+      return {
+        structure: 'ranked-photo-list', name: 'Ranked list with photos', tone: 'paper', why: 'The ranking in order, a photo and the key number on every row.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          head(d, CONTENT_TOP, 150, { size: 88, title, maxLines: 2 }),
+          { type: 'shape', shape: 'rect', x: SAFE, y: top - 14, w: W - SAFE * 2, h: 5, color: '$ink' },
+          { type: 'repeat', over: 'rows', count: n, x: SAFE, y: top, dy: rowH, layers: [
+            { type: 'pill', role: 'label', bind: 'item.rank', x: 0, y: (rowH - sq * 0.8) / 2, h: Math.round(sq * 0.8), maxW: sq, color: '$boxInk', bg: '$box', align: 'left' },
+            ...(hasPhoto ? [{ type: 'photo', photo: 'item', x: sq + 20, y: (rowH - sq) / 2, w: sq, h: sq, mask: 'circle', focus: { x: 0.5, y: 0.25 } }] : []),
+            { type: 'text', role: 'name', bind: 'item.name', x: nameX - SAFE, y: hasTeam ? 8 : 12, w: 560 - (nameX - SAFE - 130), h: hasTeam ? rowH * 0.55 : rowH - 24, font: 'display', size: Math.round(rowH * (hasTeam ? 0.36 : 0.42)), minSize: 24, maxLines: 1, color: '$ink', align: 'left', valign: hasTeam ? 'bottom' : 'middle' },
+            ...(hasTeam ? [{ type: 'text', role: 'label', bind: 'item.team', x: nameX - SAFE, y: rowH * 0.55 + 6, w: 520, h: rowH * 0.4 - 10, font: 'condensed', size: Math.round(rowH * 0.22), minSize: 22, maxLines: 1, color: '$inkSoft', align: 'left', valign: 'top' }] : []),
+          ] },
+          ...(d.rows.slice(0, n).every(r => r.value) ? [{ type: 'repeat', over: 'rows', count: n, x: SAFE, y: top, dy: rowH, layers: [
+            { type: 'text', role: 'number', bind: 'item.value', x: W - SAFE * 2 - 260, y: 10, w: 260, h: rowH - 20, font: 'display', size: Math.round(rowH * 0.4), minSize: 24, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' },
+          ] }] : []),
+          ...Array.from({ length: n - 1 }, (_, k) => ({ type: 'shape', shape: 'rect', x: SAFE, y: top + (k + 1) * rowH - 1, w: W - SAFE * 2, h: 2, color: '$rule' })),
+        ].filter(Boolean),
+      };
+    },
+    podium(d) {
+      const title = titleFor(d);
+      const cardY = CONTENT_TOP + 170;
+      const rest = d.rows.slice(3, 8);
+      const photos = d.rows.slice(0, 3).every(r => r.photo);
+      // No. 1 is the focal point: the widest, tallest card in the accent.
+      const gap = 20;
+      const w1 = Math.round((W - SAFE * 2 - gap * 2) * 0.4);
+      const w2 = Math.round((W - SAFE * 2 - gap * 2 - w1) / 2);
+      const ch = rest.length >= 3 ? 460 : rest.length ? 620 : 1206 - cardY;
+      const listY = cardY + ch + 30;
+      // Three or more after the podium: a two-column grid, so each row stays big.
+      const listCols = rest.length >= 3 ? 2 : 1;
+      const listRows = Math.ceil(rest.length / listCols);
+      const rowH = rest.length ? Math.floor((1206 - listY - 12 * (listRows - 1)) / listRows) : 0;
+      const rowW = listCols > 1 ? (W - SAFE * 2 - 16) / 2 : W - SAFE * 2 - 240;
+      const card = (k, x, w) => {
+        const drop = k === 0 ? 0 : 70;
+        const y = cardY + drop;
+        const h = ch - drop;
+        const photoH = photos ? Math.round(h * 0.52) : 0;
+        return [
+          { type: 'shape', shape: 'rect', x, y, w, h, color: k === 0 ? '$accent' : '$bg2', radius: 12 },
+          ...(photos ? [{ type: 'photo', photo: `rows.${k}`, x: x + 14, y: y + 14, w: w - 28, h: photoH, mask: 'round', radius: 8, focus: { x: 0.5, y: 0.25 } }] : []),
+          photos
+            ? { type: 'pill', role: 'label', bind: `rows.${k}.rank`, x: x + 28, y: y + 28, h: k === 0 ? 96 : 72, maxW: 140, color: k === 0 ? '$boxInk' : '$tagInk', bg: k === 0 ? '$box' : '$tag' }
+            : { type: 'text', role: 'number', bind: `rows.${k}.rank`, x: x + 20, y: y + 20, w: w - 40, h: Math.round(h * 0.42), font: 'display', size: Math.round(h * (k === 0 ? 0.42 : 0.36)), minSize: 40, maxLines: 1, color: k === 0 ? '$onAccent' : '$accent', align: 'left', valign: 'top' },
+          { type: 'text', role: 'name', bind: `rows.${k}.name`, x: x + 20, y: y + h - (d.rows[k].value ? 176 : 130), w: w - 40, h: 110, font: 'display', size: k === 0 ? 64 : 48, minSize: 26, maxLines: 2, color: k === 0 ? '$onAccent' : '$ink', align: 'left', valign: 'bottom' },
+          ...(d.rows[k].value ? [{ type: 'text', role: 'number', bind: `rows.${k}.value`, x: x + 20, y: y + h - 62, w: w - 40, h: 46, font: 'condensed', size: k === 0 ? 42 : 34, minSize: 24, maxLines: 1, color: k === 0 ? '$onAccent' : '$inkSoft', align: 'left', valign: 'top', case: 'upper' }] : []),
+        ];
+      };
+      return {
+        structure: 'podium', name: 'Top 3 podium + list', tone: 'dark', why: 'The top three get the big cards, No. 1 the biggest; the rest follow in order.',
+        layers: [
+          { type: 'background', fill: { kind: 'radial', colors: ['$bg2', '$bg'], at: { x: 0.5, y: 0.3 } } },
+          head(d, CONTENT_TOP, 150, { size: 88, title, maxLines: 2 }),
+          ...card(1, SAFE, w2), ...card(0, SAFE + w2 + gap, w1), ...card(2, SAFE + w2 + gap + w1 + gap, w2),
+          ...(rest.length ? [{ type: 'repeat', over: 'rows', from: 3, count: rest.length, x: SAFE, y: listY, cols: listCols, dx: listCols > 1 ? rowW + 16 : 0, dy: rowH + 12, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: rowW, h: rowH, color: '$bg2', radius: 10 },
+            { type: 'text', role: 'label', bind: 'item.rank', x: 24, y: 8, w: 80, h: rowH - 16, font: 'display', size: Math.min(80, Math.round(rowH * 0.5)), minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
+            { type: 'text', role: 'name', bind: 'item.name', x: 110, y: 8, w: rowW - 130, h: rowH - 16, font: 'display', size: Math.min(58, Math.round(rowH * 0.4)), minSize: 24, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
+          ] }] : []),
+        ],
+      };
+    },
+    'hero-stat'(d) {
+      const stats = d.stats.length ? d.stats : [];
+      const rest = stats.slice(1, 4);
+      const title = titleFor(d);
+      const hasPhoto = d.photos?.length;
+      const cellW = rest.length ? (W - SAFE * 2 - 24 * (rest.length - 1)) / rest.length : 0;
+      if (!stats.length && d.record) {
+        // A score: the number fills the middle, the headline sits under it in ES boxes.
+        return {
+          structure: 'hero-stat', name: 'Score card', tone: 'esblue', why: 'The score fills the canvas; the story reads under it.',
+          layers: [
+            { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } },
+            { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 6, color: '$ink' },
+            { type: 'text', role: 'number', bind: 'record', x: SAFE, y: CONTENT_TOP + 60, w: W - SAFE * 2, h: 560, font: 'display', size: 520, minSize: 140, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' },
+            ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: SAFE, y: 880, w: W - SAFE * 2, h: 330, font: 'pill', size: 110, minSize: 50, maxLines: 3, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
+          ],
+        };
+      }
+      return {
+        structure: 'hero-stat', name: 'Hero stat', tone: 'esblue', why: 'One number leads; the others back it up.',
+        layers: [
+          { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } },
+          ...(hasPhoto ? [{ type: 'photo', photo: 'subject', x: 500, y: 0, w: 580, h: 900, mask: 'rect', grayscale: true }, { type: 'shape', shape: 'gradient', x: 500, y: 0, w: 580, h: 900, color: '$bg', dir: 'left', stops: [[0, 0], [0.7, 0.9], [1, 0.9]] }, { type: 'shape', shape: 'gradient', x: 0, y: 700, w: W, h: 200, color: '$bg', stops: [[0, 0], [1, 0.9]] }] : []),
+          head(d, CONTENT_TOP, 180, { size: 90, title, maxLines: 2, color: '$ink' }),
+          ...(stats[0] ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: 400, w: hasPhoto ? 620 : W - SAFE * 2, h: 560, size: 500, labelSize: 60, color: '$ink', labelColor: '$ink', align: 'left' }] : []),
+          ...(rest.length ? [{ type: 'shape', shape: 'rect', x: SAFE, y: 990, w: W - SAFE * 2, h: 5, color: '$ink' }] : []),
+          ...rest.map((s, k) => ({ type: 'number', bind: `stats.${k + 1}.value`, labelBind: `stats.${k + 1}.label`, x: SAFE + k * (cellW + 24), y: 1015, w: cellW - (k === rest.length - 1 && cellW > 300 ? 230 : 0), h: 200, size: 190, labelSize: 36, color: '$ink', labelColor: '$ink', align: 'left' })),
+        ],
+      };
+    },
+    'stat-bars'(d) {
+      const over = (d.rows || []).filter(r => !Number.isNaN(num(r.value))).length >= 3 ? 'rows' : 'stats';
+      const title = titleFor(d);
+      return {
+        structure: 'stat-bars', name: 'Mini bar chart', tone: 'light', why: 'Bars sized from the real numbers make the gap obvious.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          head(d, CONTENT_TOP, 200, { size: 92, title, maxLines: 2 }),
+          { type: 'bars', over, x: SAFE, y: 480, w: W - SAFE * 2, h: 720, color: '$accent', track: '$bg2', labelColor: '$ink', valueColor: '$ink' },
+        ],
+      };
+    },
+    'comparison-grid'(d) {
+      const m = d.compare.metrics.slice(0, 6);
+      const top = CONTENT_TOP + 330;
+      const rowH = Math.min(150, Math.floor((1210 - top) / m.length));
+      const colW = 300;
+      return {
+        structure: 'comparison-grid', name: 'Comparison grid', tone: 'dark', why: 'Side by side, metric by metric.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          head(d, CONTENT_TOP, 110, { size: 70, title: titleFor(d), maxLines: 1 }),
+          { type: 'pill', role: 'name', bind: 'compare.a.name', x: SAFE, y: CONTENT_TOP + 150, h: 70, maxW: 440, color: '$boxInk', bg: '$box', align: 'left' },
+          { type: 'pill', role: 'name', bind: 'compare.b.name', x: W - SAFE - 440, y: CONTENT_TOP + 150, h: 70, maxW: 440, color: '$tagInk', bg: '$tag', align: 'right' },
+          { type: 'repeat', over: 'metrics', x: SAFE, y: top, dy: rowH, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: W - SAFE * 2, h: rowH - 12, color: '$bg2', radius: 6 },
+            { type: 'text', role: 'number', bind: 'item.a', x: 24, y: 8, w: colW, h: rowH - 28, font: 'display', size: Math.round(rowH * 0.6), minSize: 30, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' },
+            { type: 'text', role: 'label', bind: 'item.label', x: (W - SAFE * 2) / 2 - 140, y: 8, w: 280, h: rowH - 28, font: 'condensed', size: 36, minSize: 22, maxLines: 1, color: '$inkSoft', align: 'center', valign: 'middle' },
+            { type: 'text', role: 'number', bind: 'item.b', x: W - SAFE * 2 - 24 - colW, y: 8, w: colW, h: rowH - 28, font: 'display', size: Math.round(rowH * 0.6), minSize: 30, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' },
+          ] },
+        ],
+      };
+    },
+    'split-versus'(d) {
+      const m = d.compare.metrics.slice(0, 4);
+      const top = CONTENT_TOP + 200;
+      const cell = Math.floor((1180 - top) / m.length);
+      return {
+        structure: 'split-versus', name: 'Split versus', tone: 'vivid', why: 'Two fields, one per side, the numbers stacked.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          { type: 'shape', shape: 'rect', x: 540, y: 0, w: 540, h: H, color: '$deep' },
+          { type: 'text', role: 'name', bind: 'compare.a.name', x: SAFE, y: CONTENT_TOP, w: 440, h: 160, font: 'display', size: 80, minSize: 36, maxLines: 2, color: '$ink', align: 'left', valign: 'top' },
+          { type: 'text', role: 'name', bind: 'compare.b.name', x: 590, y: CONTENT_TOP, w: 440, h: 160, font: 'display', size: 80, minSize: 36, maxLines: 2, color: '$ink', align: 'left', valign: 'top' },
+          { type: 'repeat', over: 'metrics', count: m.length, x: 0, y: top, dy: cell, layers: [
+            { type: 'number', bind: 'item.a', labelBind: 'item.label', x: SAFE, y: 0, w: 440, h: cell - 30, size: 170, labelSize: 32, color: '$ink', labelColor: '$ink', align: 'left' },
+            { type: 'number', bind: 'item.b', labelBind: 'item.label', x: 590, y: 0, w: 380, h: cell - 30, size: 170, labelSize: 32, color: '$ink', labelColor: '$ink', align: 'left' },
+          ] },
+        ],
+      };
+    },
+    'quote-stat'(d) {
+      const hasStat = d.stats?.length;
+      const quoteH = hasStat ? 520 : 760;
+      return {
+        structure: 'quote-stat', name: 'Quote + stat', tone: 'dark', why: 'The exact words, large, with the number that backs them.',
+        layers: [
+          { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
+          { type: 'text', role: 'label', text: '“', x: SAFE, y: CONTENT_TOP - 10, w: 220, h: 220, font: 'display', size: 300, minSize: 120, maxLines: 1, color: '$accent', align: 'left', valign: 'top', guard: false },
+          { type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: CONTENT_TOP + 200, w: W - SAFE * 2, h: quoteH, font: 'display', size: 130, minSize: 40, maxLines: 8, lineHeight: 0.96, color: '$ink', align: 'left', valign: 'bottom' },
+          ...(d.quotes[0].by ? [{ type: 'pill', role: 'name', bind: 'quotes.0.by', x: SAFE, y: CONTENT_TOP + 220 + quoteH, h: 56, maxW: 600, color: '$boxInk', bg: '$box' }] : []),
+          ...(hasStat ? [
+            { type: 'shape', shape: 'rect', x: SAFE, y: 1040, w: 700, h: 170, color: '$bg2', radius: 8 },
+            { type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE + 30, y: 1055, w: 640, h: 140, size: 110, labelSize: 30, color: '$accent', labelColor: '$ink', align: 'left' },
+          ] : []),
+        ],
+      };
+    },
+    'quote-card'(d) {
+      const hasStat = d.stats?.length;
+      return {
+        structure: 'quote-card', name: 'Quote card', tone: 'light', why: 'The words centred on a clean card, the number as a ribbon under them.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: hasStat ? 760 : 940, color: '$bg2', radius: 12 },
+          { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: 14, h: hasStat ? 760 : 940, color: '$accent' },
+          { type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE + 70, y: CONTENT_TOP + 70, w: W - SAFE * 2 - 140, h: hasStat ? 520 : 700, font: 'display', size: 88, minSize: 40, maxLines: 8, lineHeight: 0.98, color: '$ink', align: 'center', valign: 'middle' },
+          ...(d.quotes[0].by ? [{ type: 'text', role: 'name', bind: 'quotes.0.by', x: SAFE + 70, y: CONTENT_TOP + (hasStat ? 620 : 800), w: W - SAFE * 2 - 140, h: 70, font: 'condensed', size: 40, minSize: 24, maxLines: 1, color: '$inkSoft', align: 'center', valign: 'middle', case: 'upper' }] : []),
+          ...(hasStat ? [
+            { type: 'shape', shape: 'rect', x: SAFE, y: 1010, w: W - SAFE * 2 - 250, h: 190, color: '$accent', radius: 12 },
+            { type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE + 36, y: 1025, w: W - SAFE * 2 - 320, h: 160, size: 120, labelSize: 32, color: '$onAccent', labelColor: '$onAccent', align: 'left' },
+          ] : []),
+        ],
+      };
+    },
+    'schedule-list'(d) {
+      const list = d.schedule.slice(0, 7);
+      const top = CONTENT_TOP + (d.headline || titleFor(d) ? 200 : 0);
+      const rowH = Math.floor((1210 - top) / list.length);
+      return {
+        structure: 'schedule-list', name: 'Schedule', tone: 'paper', why: 'One row per game: when, who, where.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          head(d, CONTENT_TOP, 170, { size: 92, title: titleFor(d) || '', maxLines: 2 }),
+          { type: 'repeat', over: 'schedule', x: SAFE, y: top, dy: rowH, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: 300, h: rowH - 14, color: '$accent' },
+            { type: 'text', role: 'label', bind: 'item.when', x: 18, y: 10, w: 264, h: rowH - 34, font: 'condensed', size: 44, minSize: 22, maxLines: 2, color: '$onAccent', align: 'left', valign: 'middle', case: 'upper' },
+            { type: 'text', role: 'name', bind: 'item.what', x: 324, y: 6, w: 656, h: (rowH - 14) * 0.6, font: 'display', size: 76, minSize: 24, maxLines: 1, color: '$ink', align: 'left', valign: 'bottom' },
+            ...(list.every(it => it.where) ? [{ type: 'text', role: 'label', bind: 'item.where', x: 324, y: (rowH - 14) * 0.6 + 8, w: 656, h: (rowH - 14) * 0.4 - 8, font: 'condensed', size: 36, minSize: 22, maxLines: 1, color: '$inkSoft', align: 'left', valign: 'top' }] : []),
+          ] },
+        ],
+      };
+    },
+    'before-after'(d) {
+      const bullets = (d.bullets || []).slice(0, 4);
+      const y1 = CONTENT_TOP + (d.headline ? 230 : 0);
+      const panelH = bullets.length ? 260 : Math.min(380, Math.floor((1200 - y1 - 60) / 2));
+      const y2 = y1 + panelH + 60;
+      const by = y2 + panelH + 30;
+      const step = bullets.length ? Math.floor((1210 - by) / bullets.length) : 0;
+      return {
+        structure: 'before-after', name: 'Before / after', tone: 'dark', why: 'The change in the headline, then the steps that made it.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          head(d, CONTENT_TOP, 210, { size: 70, maxLines: 3 }),
+          { type: 'shape', shape: 'rect', x: SAFE, y: y1, w: W - SAFE * 2, h: panelH, color: '$bg2', radius: 10 },
+          { type: 'pill', role: 'label', bind: 'sides.0.label', x: SAFE + 30, y: y1 + 28, h: 46, maxW: 300, color: '$tagInk', bg: '$tag' },
+          { type: 'text', role: 'highlight', bind: 'sides.0.text', x: SAFE + 30, y: y1 + 92, w: W - SAFE * 2 - 60, h: panelH - 120, font: 'display', size: 120, minSize: 40, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
+          { type: 'shape', shape: 'rect', x: W / 2 - 4, y: y1 + panelH + 8, w: 8, h: 44, color: '$accent' },
+          { type: 'shape', shape: 'rect', x: SAFE, y: y2, w: W - SAFE * 2, h: panelH, color: '$accent', radius: 10 },
+          { type: 'pill', role: 'label', bind: 'sides.1.label', x: SAFE + 30, y: y2 + 28, h: 46, maxW: 300, color: '$boxInk', bg: '$box' },
+          { type: 'text', role: 'highlight', bind: 'sides.1.text', x: SAFE + 30, y: y2 + 92, w: W - SAFE * 2 - 60, h: panelH - 120, font: 'display', size: 120, minSize: 40, maxLines: 2, color: '$onAccent', align: 'left', valign: 'middle' },
+          ...(bullets.length ? [{ type: 'repeat', over: 'bullets', count: bullets.length, x: SAFE, y: by, dy: step, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 10, w: 8, h: 26, color: '$accent' },
+            { type: 'text', role: 'body', bind: 'item.text', x: 24, y: 0, w: W - SAFE * 2 - 24 - 230, h: step - 8, font: 'body', size: 26, minSize: 22, maxLines: 3, lineHeight: 1.12, color: '$ink', align: 'left', valign: 'top' },
+          ] }] : []),
+        ],
+      };
+    },
+    'score-hero'(d) {
+      return {
+        structure: 'score-hero', name: 'Score hero', tone: 'vivid', why: 'The score is the story.',
+        layers: [
+          { type: 'background', fill: { kind: 'radial', colors: ['$bg2', '$bg'], at: { x: 0.5, y: 0.45 } } },
+          { type: 'text', role: 'number', bind: 'record', x: SAFE, y: 420, w: W - SAFE * 2, h: 420, font: 'display', size: 400, minSize: 120, maxLines: 1, color: '$ink', align: 'center', valign: 'middle' },
+          head(d, 900, 260, { size: 90, title: d.subject || '', align: 'center', maxLines: 3 }),
+        ],
+      };
+    },
+    'editorial-cover'(d) {
+      return {
+        structure: 'editorial-cover', name: 'Editorial cover', tone: 'dark', why: 'A big photo with the headline in ES boxes.',
+        layers: [
+          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+          { type: 'photo', photo: 'subject', x: 0, y: 0, w: W, h: H, mask: 'rect' },
+          { type: 'shape', shape: 'gradient', x: 0, y: 600, w: W, h: 750, color: '$mist', stops: [[0, 0], [0.42, 0.56], [0.7, 0.83], [1, 0.9]] },
+          ...(d.body ? [{ type: 'text', role: 'body', bind: 'body', x: SAFE, y: 980, w: W - SAFE * 2 - 230, h: 220, font: 'body', size: 34, minSize: 24, maxLines: 5, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: SAFE, y: d.body ? 560 : 760, w: W - SAFE * 2, h: d.body ? 390 : 440, font: 'pill', size: 120, minSize: 60, maxLines: 4, color: '$boxInk', align: 'left', valign: 'bottom', box: { color: '$box' } }]
+            : d.quotes?.length ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: 760, w: W - SAFE * 2, h: 440, font: 'display', size: 90, minSize: 40, maxLines: 6, color: '$ink', align: 'left', valign: 'bottom' }] : []),
+        ],
+      };
+    },
+  };
+  function fallbackSpec(structure, data) {
+    const fn = BUILD[structure];
+    if (!fn) return null;
+    try {
+      const spec = fn(data);
+      spec.layers = spec.layers.filter(Boolean);
+      return spec;
+    } catch (error) { return null; }
+  }
+
+  // ─── 7. The critic's improvement round ───────────────────────────────────
+  // ops: [{ op: 'move'|'resize', id, x?, y?, w?, h? }, { op: 'size', id, size?, minSize?, maxLines? },
+  //       { op: 'color', id, color: '$token' }, { op: 'align', id, align }, { op: 'remove', id } (decorative only),
+  //       { op: 'tone', tone }, { op: 'fix', name } (a frameup-compose FIXES name)]
+  const OPS = ['move', 'resize', 'size', 'color', 'align', 'remove', 'tone', 'fix', 'valign', 'lineHeight'];
+  function applyOps(scene, ops = [], ctx = {}) {
+    let current = JSON.parse(JSON.stringify(scene));
+    const applied = [];
+    const skipped = [];
+    const data = ctx.data || {};
+    for (const raw of (Array.isArray(ops) ? ops : []).slice(0, 12)) {
+      const op = raw && typeof raw === 'object' ? raw : {};
+      if (!OPS.includes(op.op)) { skipped.push({ op, why: 'unknown op' }); continue; }
+      let next = JSON.parse(JSON.stringify(current));
+      const layer = op.id ? next.layers.find(l => l.id === op.id) : null;
+      if (['move', 'resize', 'size', 'color', 'align', 'remove', 'valign', 'lineHeight'].includes(op.op) && !layer) { skipped.push({ op, why: 'no such layer' }); continue; }
+      if (op.op === 'move' || op.op === 'resize') ['x', 'y', 'w', 'h'].forEach(k => { if (Number.isFinite(Number(op[k]))) layer[k] = Math.round(Number(op[k])); });
+      else if (op.op === 'size') {
+        if (Number(op.size) >= MIN_TYPE && Number(op.size) <= 460) layer.size = Math.round(Number(op.size));
+        if (Number(op.minSize) >= MIN_TYPE) layer.minSize = Math.round(Number(op.minSize));
+        if (Number(op.maxLines) >= 1 && Number(op.maxLines) <= 10) layer.maxLines = Math.round(Number(op.maxLines));
+      } else if (op.op === 'color') {
+        const map = tokenMap(next.palette || {});
+        const c = resolveColor(String(op.color || ''), map);
+        if (!c) { skipped.push({ op, why: 'not a palette colour' }); continue; }
+        if (layer.type === 'pill' && op.key === 'bg') layer.bg = c; else layer.color = c;
+      } else if (op.op === 'align') { if (['left', 'center', 'right'].includes(op.align)) layer.align = op.align; }
+      else if (op.op === 'valign') { if (['top', 'middle', 'bottom'].includes(op.valign)) layer.valign = op.valign; }
+      else if (op.op === 'lineHeight') { if (Number(op.lineHeight) >= 0.8 && Number(op.lineHeight) <= 1.5) layer.lineHeight = Number(op.lineHeight); }
+      else if (op.op === 'remove') {
+        if (layer.slot || layer.photoSlot || layer.type === 'background') { skipped.push({ op, why: 'only decorative layers can be removed' }); continue; }
+        next.layers = next.layers.filter(l => l !== layer);
+      } else if (op.op === 'tone') {
+        if (!TONES.includes(op.tone)) { skipped.push({ op, why: 'unknown tone' }); continue; }
+        next = retone(next, op.tone);
+      } else if (op.op === 'fix') {
+        const C = compose();
+        if (!C || !C.FIXES.includes(op.name)) { skipped.push({ op, why: 'unknown fix' }); continue; }
+        next = C.applyFix(next, op.name);
+      }
+      const check = validate(JSON.parse(JSON.stringify(next)), data, { gate: ctx.gate });
+      const before = ctx.baseErrors ?? validate(JSON.parse(JSON.stringify(current)), data, { gate: ctx.gate }).errors.length;
+      if (check.errors.length > before) { skipped.push({ op, why: `breaks a rule: ${check.errors[0]?.msg || ''}`.slice(0, 160) }); continue; }
+      current = next;
+      applied.push(op);
+    }
+    return { scene: current, applied, skipped };
+  }
+  // A new tone: every colour that was a token of the old palette becomes the same token of the new one.
+  function retone(scene, tone) {
+    const next = JSON.parse(JSON.stringify(scene));
+    const base = next.layout?.base || {};
+    const oldMap = tokenMap(next.palette || {});
+    const pal = paletteFor(base, tone);
+    const newMap = tokenMap(pal);
+    const reverse = new Map();
+    Object.entries(oldMap).forEach(([k, v]) => { const h = normHex(v); if (h && !reverse.has(h)) reverse.set(h, k); });
+    const swap = c => { const h = normHex(c); const k = h && reverse.get(h); return k ? normHex(newMap[k]) || c : c; };
+    next.layers.forEach(l => {
+      COLOR_KEYS.forEach(k => { if (typeof l[k] === 'string') l[k] = swap(l[k]); });
+      if (l.box?.color) l.box.color = swap(l.box.color);
+      if (l.highlight?.color) l.highlight.color = swap(l.highlight.color);
+      if (l.fill?.colors) l.fill.colors = l.fill.colors.map(swap);
+    });
+    next.tone = tone;
+    next.palette = { ...pal, allowed: [...new Set([...(pal.allowed || []), ...Object.values(newMap).map(normHex)].filter(Boolean))] };
+    return next;
+  }
+
+  // ─── 8. Edits (panel and the "Edit with AI" box) ─────────────────────────
+  // patch: { op: 'text', id | slot, text }      the person's own edit (kept as typed, layer casing)
+  //        { op: 'tone', tone }                 palette / mood
+  //        { op: 'photo', id | slot, url, focus? } swap a photo
+  //        { op: 'remove', id | group }         drop a block (its whole group)
+  //        { op: 'add', layer, after? }         add a block (checked)
+  //        { op: 'move' | 'resize' | 'size' | 'color' | 'align', ... }  as applyOps
+  //        or { ops: [...] } for several at once.
+  function applyEditPatch(scene, patch, ctx = {}) {
+    const list = Array.isArray(patch?.ops) ? patch.ops : [patch];
+    let current = JSON.parse(JSON.stringify(scene));
+    const applied = [];
+    const skipped = [];
+    for (const p of list) {
+      if (!p || typeof p !== 'object') continue;
+      const find = () => current.layers.find(l => (p.id && l.id === p.id) || (p.slot && l.slot === p.slot) || (p.slot && l.photoSlot === p.slot));
+      if (p.op === 'text') {
+        const layer = find();
+        if (!layer || !(layer.type === 'text' || layer.type === 'pill' || layer.type === 'number')) { skipped.push({ patch: p, why: 'no text layer' }); continue; }
+        const value = String(p.text ?? '').replace(/\r/g, '').slice(0, 400);
+        if (layer.type === 'number') {
+          const m = clean(value).match(/^([$£€#]?)\s*([\d.,]+)\s*(%|\+|[kKmMbB]\b)?$/);
+          if (!m) { skipped.push({ patch: p, why: 'not a number' }); continue; }
+          layer.prefix = m[1]; layer.value = m[2]; layer.suffix = m[3] || '';
+        } else layer.text = applyCase(value, layer.font === 'display' || layer.font === 'pill' || layer.box || layer.type === 'pill' ? (isAllCaps(layer.text) ? 'upper' : 'as-is') : 'as-is');
+        layer.edited = true;
+        applied.push(p);
+      } else if (p.op === 'photo') {
+        const layer = find() || current.layers.find(l => l.type === 'photo');
+        if (!layer || layer.type !== 'photo' || !/^(?:https?:|data:image\/|\/)/.test(String(p.url || ''))) { skipped.push({ patch: p, why: 'no photo layer or bad url' }); continue; }
+        layer.src = String(p.url);
+        if (p.focus) layer.focus = p.focus; else delete layer.focus;
+        applied.push(p);
+      } else if (p.op === 'remove') {
+        const target = find();
+        const group = p.group || target?.group;
+        const before = current.layers.length;
+        current.layers = current.layers.filter(l => (group ? l.group !== group : l !== target) || l.type === 'background');
+        if (current.layers.length === before) skipped.push({ patch: p, why: 'nothing to remove' }); else applied.push(p);
+      } else if (p.op === 'add') {
+        const layer = p.layer && typeof p.layer === 'object' ? JSON.parse(JSON.stringify(p.layer)) : null;
+        if (!layer || !TYPES.includes(layer.type) || layer.type === 'background') { skipped.push({ patch: p, why: 'bad layer' }); continue; }
+        const map = tokenMap(current.palette || {});
+        COLOR_KEYS.forEach(k => { if (k in layer) layer[k] = resolveColor(layer[k], map) || map.ink; });
+        if (layer.box) layer.box.color = resolveColor(layer.box.color || '$box', map) || map.box;
+        layer.id = `L${Math.max(0, ...current.layers.map(l => Number(String(l.id || '').slice(1)) || 0)) + 1}`;
+        if (layer.type === 'text' || layer.type === 'pill') { layer.text = clean(layer.text); layer.free = true; }
+        const at = p.after ? current.layers.findIndex(l => l.id === p.after) + 1 : current.layers.length;
+        current.layers.splice(at > 0 ? at : current.layers.length, 0, layer);
+        const check = validate(JSON.parse(JSON.stringify(current)), ctx.data || {}, { gate: false });
+        if (check.errors.some(e => String(e.msg).startsWith(layer.id))) { current.layers = current.layers.filter(l => l !== layer); skipped.push({ patch: p, why: check.errors.find(e => String(e.msg).startsWith(layer.id)).msg }); continue; }
+        applied.push(p);
+      } else if (p.op === 'tone') {
+        if (!TONES.includes(p.tone)) { skipped.push({ patch: p, why: 'unknown tone' }); continue; }
+        current = retone(current, p.tone);
+        applied.push(p);
+      } else if (OPS.includes(p.op)) {
+        const r = applyOps(current, [p], { data: ctx.data || {}, gate: false });
+        current = r.scene;
+        applied.push(...r.applied);
+        skipped.push(...r.skipped.map(s => ({ patch: s.op, why: s.why })));
+      } else skipped.push({ patch: p, why: 'unknown op' });
+    }
+    return { scene: current, applied, skipped };
+  }
+  const isAllCaps = text => { const t = clean(text); return Boolean(t) && t === t.toUpperCase() && /[A-Z]/.test(t); };
+  // The editable pieces of a scene, in reading order (panel list).
+  function editable(scene) {
+    return (scene?.layers || []).map(l => {
+      if (l.type === 'text' || l.type === 'pill') return l.ordinal || (l.role === 'label' && l.text === '“') ? null : { id: l.id, kind: 'text', role: l.role || 'body', slot: l.slot || '', text: l.text, multiline: l.type === 'text' && (l.maxLines || 1) > 1, y: l.y || 0, x: l.x || 0 };
+      if (l.type === 'number') return { id: l.id, kind: 'number', role: 'number', slot: l.slot || '', text: `${l.prefix || ''}${l.value || ''}${l.suffix || ''}`, label: l.label || '', y: l.y || 0, x: l.x || 0 };
+      if (l.type === 'photo') return { id: l.id, kind: 'photo', slot: l.photoSlot || '', src: l.src, y: l.y || 0, x: l.x || 0 };
+      return null;
+    }).filter(Boolean).sort((a, b) => (Math.round(a.y / 40) - Math.round(b.y / 40)) || (a.x - b.x));
+  }
+  const ROLE_LABEL = { headline: 'Headline', kicker: 'Kicker', body: 'Text', label: 'Label', quote: 'Quote', name: 'Name', number: 'Number', highlight: 'Highlight' };
+  function labelFor(item) {
+    const m = String(item.slot || '').match(/^(bullets|timeline|rows|stats|quotes|schedule|sides|compare\.metrics)\.(\d+)(?:\.(\w+))?/);
+    if (m) {
+      const n = Number(m[2]) + 1;
+      const names = { bullets: 'Bullet', timeline: 'Step', rows: 'Row', stats: 'Stat', quotes: 'Quote', schedule: 'Game', sides: 'Side', 'compare.metrics': 'Metric' };
+      return `${names[m[1]]} ${n}${m[3] && !['text'].includes(m[3]) ? ` · ${m[3]}` : ''}`;
+    }
+    if (item.kind === 'photo') return 'Photo';
+    return ROLE_LABEL[item.role] || 'Text';
+  }
+
+  // ─── 9. Team templates: save and reuse ───────────────────────────────────
+  // slotify: the structure with every word replaced by its slot (text the
+  // person wrote never stays in a template) and every photo by its slot.
+  function slotify(scene, { name = '', by = '' } = {}) {
+    const layers = (scene.layers || []).map(l => {
+      const c = JSON.parse(JSON.stringify(l));
+      delete c.edited;
+      if (c.type === 'text' || c.type === 'pill') {
+        if (c.slot) { c.bind = c.group ? c.slot.replace(/^([a-z.]+?)\.(\d+)/, (m0, coll) => `item`) : c.slot; delete c.text; }
+        else if (c.free) c.sample = c.text;
+      }
+      if (c.type === 'number' && c.slot) { c.bind = c.group ? 'item.value' : c.slot; delete c.value; delete c.prefix; delete c.suffix; if (c.labelSlot) { c.labelBind = c.group ? 'item.label' : c.labelSlot; delete c.label; } }
+      if (c.type === 'photo') { c.photo = c.group && /^\w+\.\d+$/.test(c.photoSlot || '') ? 'item' : (c.photoSlot || 'subject'); delete c.src; }
+      delete c.slot; delete c.photoSlot; delete c.labelSlot; delete c.user;
+      return c;
+    });
+    // Repeated groups keep one prototype per collection (re-expanded on reuse).
+    const groups = {};
+    const out = [];
+    layers.forEach(l => {
+      const m = String(l.group || '').match(/^([a-z]+)-(\d+)$/);
+      if (!m) { out.push(l); return; }
+      const [, coll, idx] = m;
+      const key = coll;
+      if (!groups[key]) { groups[key] = { first: Number(idx), firstY: null, firstX: null, proto: [], items: new Set(), ys: {}, xs: {} }; out.push({ type: 'repeat', over: coll, __key: key }); }
+      const g = groups[key];
+      g.items.add(Number(idx));
+      g.ys[idx] = Math.min(g.ys[idx] ?? Infinity, l.y || 0);
+      g.xs[idx] = Math.min(g.xs[idx] ?? Infinity, l.x || 0);
+      if (Number(idx) === g.first) g.proto.push(l);
+    });
+    out.forEach(l => {
+      if (l.type !== 'repeat' || !l.__key) return;
+      const g = groups[l.__key];
+      const idxs = [...g.items].sort((a, b) => a - b);
+      const y0 = g.ys[idxs[0]]; const x0 = g.xs[idxs[0]];
+      const y1 = idxs[1] != null ? g.ys[idxs[1]] : y0; const x1 = idxs[1] != null ? g.xs[idxs[1]] : x0;
+      const dx = x1 - x0; const dy = y1 - y0;
+      const cols = dx > 0 && Math.abs(dy) < 4 ? idxs.filter(i => Math.abs(g.ys[i] - y0) < 4).length : 1;
+      const rowDy = cols > 1 ? (idxs[cols] != null ? g.ys[idxs[cols]] - y0 : 0) : dy;
+      l.x = x0; l.y = y0; l.from = 0; l.count = idxs.length; l.cols = cols; l.dx = dx; l.dy = rowDy;
+      l.layers = g.proto.map(p => { const c = { ...p, x: (p.x || 0) - x0, y: (p.y || 0) - y0 }; delete c.group; delete c.id; return c; });
+      delete l.__key;
+    });
+    out.forEach(l => { delete l.id; delete l.group; });
+    const needs = {};
+    Object.entries(groups).forEach(([k, g]) => { needs[k] = g.items.size; });
+    const usesHeadline = layers.some(l => l.bind === 'headline');
+    return {
+      v: 1, kind: 'layout-template', name: clean(name).slice(0, 60) || scene.layout?.name || 'Team layout', by: clean(by).slice(0, 80),
+      structure: scene.layout?.structure || 'custom', tone: scene.tone || 'dark', base: scene.layout?.base || null,
+      needs: { ...needs, headline: usesHeadline, photos: layers.filter(l => l.type === 'photo' && !/^item$|^rows\./.test(l.photo || '')).length },
+      spec: { structure: scene.layout?.structure || 'custom', name: clean(name) || scene.layout?.name || 'Team layout', tone: scene.tone || 'dark', why: 'A saved team layout.', layers: out },
+      savedAt: new Date().toISOString(),
+    };
+  }
+  // A template filled with new data: repeats re-expand to the new counts (up to the space the
+  // template had), missing photos drop with their group. Placeholder slot names fill empty slots
+  // only when `samples` is on (opening a blank team layout in the editor).
+  function fillTemplate(template, data, opts = {}) {
+    const spec = JSON.parse(JSON.stringify(template?.spec || {}));
+    const d = opts.samples ? withSamples(template, data) : data;
+    spec.layers = (spec.layers || []).map(l => {
+      if (l.type === 'repeat') {
+        const list = l.over === 'metrics' ? (d.compare?.metrics || []) : (d[l.over] || []);
+        const room = Math.max(1, Number(l.count) || list.length);
+        return { ...l, count: Math.min(list.length, room + (opts.grow ? 2 : 0)) };
+      }
+      if ((l.type === 'text' || l.type === 'pill') && !l.bind && l.sample) return { ...l, text: l.sample };
+      return l;
+    });
+    const { scene, issues } = compile(spec, d, { palette: opts.palette || template.base || {}, swipe: opts.swipe });
+    scene.layout.template = { name: template.name, savedAt: template.savedAt };
+    return { scene, issues };
+  }
+  function withSamples(template, data = {}) {
+    const d = JSON.parse(JSON.stringify(data || {}));
+    const n = k => Math.max(1, template.needs?.[k] || 0);
+    if (!d.headline && template.needs?.headline) d.headline = 'Your headline';
+    if (!d.bullets?.length && template.needs?.bullets) d.bullets = Array.from({ length: n('bullets') }, (_, i) => ({ text: `Bullet ${i + 1}` }));
+    if (!d.timeline?.length && template.needs?.timeline) d.timeline = Array.from({ length: n('timeline') }, (_, i) => ({ date: `Date ${i + 1}`, text: `Step ${i + 1}` }));
+    if (!d.rows?.length && template.needs?.rows) d.rows = Array.from({ length: n('rows') }, (_, i) => ({ rank: String(i + 1), name: `Name ${i + 1}`, team: 'Team', value: '', note: '', photo: '' }));
+    if (!d.schedule?.length && template.needs?.schedule) d.schedule = Array.from({ length: n('schedule') }, (_, i) => ({ when: `Day ${i + 1}`, what: `Game ${i + 1}`, where: 'Venue' }));
+    if (!d.stats?.length && template.needs?.stats) d.stats = Array.from({ length: n('stats') }, () => ({ value: '0', label: 'Stat' }));
+    d.facts = [...(d.facts || []), { id: 'samples', text: '0 1 2 3 4 5 6 7 8 9 10', source: 'sample' }];
+    return d;
+  }
+
+  // ─── 10. Where new layouts go among the template matches ─────────────────
+  // layouts: [{ score (0-10, the critic), structure }], options: the brief's
+  // template options ({ confidence }). A new layout leads when the critic rates
+  // it 8+ and the data is a shape the fixed templates hold poorly (a timeline,
+  // a comparison grid, a schedule, a before/after, a chart, or more rows than
+  // a template has), or when the best template match is low-confidence.
+  const WEAK_FOR_TEMPLATES = new Set(['timeline', 'comparison', 'schedule', 'before-after', 'quote-stat', 'stats']);
+  function rankOptions(layouts = [], options = [], data = {}) {
+    const shape = shapeOf(data);
+    const topConf = options[0]?.confidence || 'medium';
+    const many = (data.bullets?.length || 0) > 6 || (data.rows?.length || 0) > 7;
+    const scored = layouts.map(l => ({ ...l, lead: (Number(l.score) || 0) >= 8 && (WEAK_FOR_TEMPLATES.has(shape) || many || topConf === 'low') }));
+    const leaders = scored.filter(l => l.lead).sort((a, b) => b.score - a.score);
+    const rest = scored.filter(l => !l.lead).sort((a, b) => b.score - a.score);
+    // Order: a leading new layout, the template matches, then the other new layouts
+    // (a great layout leads; a good one sits right after the best template).
+    const out = [];
+    if (leaders.length) out.push(...leaders.slice(0, 1).map(l => ({ kind: 'layout', item: l })));
+    if (options.length) out.push({ kind: 'option', item: options[0] });
+    [...leaders.slice(1), ...rest].forEach(l => out.push({ kind: 'layout', item: l }));
+    options.slice(1).forEach(o => out.push({ kind: 'option', item: o }));
+    return out;
+  }
+
+  return {
+    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, fillOf, inkBox, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
+    clean, norm, digitsIn, num,
+    dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
+    paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,
+    fallbackSpec, applyOps, retone, applyEditPatch, editable, labelFor, slotify, fillTemplate, rankOptions,
+  };
+}));

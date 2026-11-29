@@ -122,7 +122,7 @@
           </div>
           ${dialog ? `<button class="rb__close" type="button" id="rb-ideas-close" aria-label="Close the ideas room">${X}</button>` : ''}
         </header>
-        <p class="rb__lede">Type a story or pick a trend. You get the angles ES would take, each with a storyboard, checked against ES articles and real data.</p>
+        <p class="rb__lede">Type a story or pick a trend to get ES angles, each with a storyboard checked against ES articles and data.</p>
         ${demo ? `<div class="rb-demo" role="note">
           <span class="rb-demo__tag">Sample data</span>
           <span class="rb-demo__text">Local preview: made-up teams, players and articles. No AI or network calls.</span>

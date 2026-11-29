@@ -21154,6 +21154,8 @@ registerInfographicTemplates();
 setupInfographicCanvasDrag();
 
 function slideHasContent(slideState) {
+  // An AI layout (frameup-layout-ai.js) carries its own words and photos.
+  if (slideState?.postType === 'ai-layout' && slideState?.aiLayout?.scene) return true;
   return Boolean(slideState?.photo) || (slideState?.lines || []).some(line => String(line || '').trim());
 }
 
@@ -22196,6 +22198,8 @@ function syncPostTypeControls() {
     twitterMultiFields.classList.toggle('is-visible', isInstagram && activeType === 'twitter-multi');
     if (isInstagram && activeType === 'twitter-multi') syncMultiTweetFields();
   }
+  // AI Layout (frameup-layout-ai.js): its own panel section.
+  window.FrameUpLayoutAI?.syncControls?.(isInstagram && activeType === 'ai-layout');
   ['player-stat-line', 'team-record'].forEach(type => {
     const fields = document.getElementById(`${type}-fields`);
     if (!fields) return;
@@ -25243,8 +25247,11 @@ loadFont().then(() => render());
 <script src="frameup-editor-ui.js?v=20261130-bar2"></script>
 <script src="frameup-inspector.js?v=20261128-ux2" defer></script>
 <!-- Guided right panel (Steps; desktop >= 901px). ?panel=classic brings back the long panel. -->
-<script src="frameup-panel-ux.js?v=20261130-steps2" defer></script>
-<link rel="stylesheet" href="frameup-brief.css?v=20261128-briefui1">
-<script src="frameup-brief.js?v=20261129-geniq9"></script>
+<script src="frameup-panel-ux.js?v=20261130-steps3" defer></script>
+<!-- Layout AI (LAYOUT-AI lane): the AI Layout post type; brief layouts and Team layouts only with ?layouts=on. frameup-compose.js loads on first use. -->
+<link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
+<script src="frameup-layout-ai.js?v=20261130-layout1"></script>
+<link rel="stylesheet" href="frameup-brief.css?v=20261130-layout2">
+<script src="frameup-brief.js?v=20261130-genlive2"></script>
 </body>
 </html>

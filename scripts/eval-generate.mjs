@@ -555,6 +555,28 @@ async function runMocked() {
         checks['iq2.lazy'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
       }
     }
+    // Live QA 2026-11-30: a vague ask's words are never the copy
+    // ("SOMETHING ON THE AARON RODGERS SITUATION"), in any path.
+    if (kase.expect.noEcho) {
+      const briefWords = normName(kase.brief).split(' ').filter(w => w.length > 2);
+      const echo = text => { const t = normName(text); if (/\bsomething\b|\banything\b/.test(t)) return true; const w = t.split(' ').filter(x => x.length > 2); return w.length >= 3 && w.filter(x => briefWords.includes(x)).length / w.length >= 0.85; };
+      const why = [];
+      [['gen', oracleDesigns], ['gen-down', downDesigns], ['brief-ai', aiDesigns], ['brief-rules', rulesDesigns]].forEach(([name, list]) => (list || []).forEach(d => {
+        const lines = designTexts(d).map(x => x.text);
+        if (echo(lines.join(' '))) why.push(`${name} ${d.template} says "${lines.join(' / ').slice(0, 60)}"`);
+      }));
+      checks['iq2.instruction'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+    }
+    // The full quote and the stats both kept (a quote + stat line brief).
+    if (kase.expect.quoteKept || kase.expect.statsKept) {
+      const why = [];
+      [['gen', oracle.body?.designs?.map(d => ({ template: d.postType, fields: d.fields }))], ['brief-rules', rules.body?.options], ['gen-down', down.body?.designs?.map(d => ({ template: d.postType, fields: d.fields }))]].forEach(([name, list]) => {
+        const all = list || [];
+        if (kase.expect.quoteKept && all.some(o => ['quote', 'long-quote'].includes(o.template)) && !all.some(o => normName(o.template === 'quote' ? (o.fields?.lines || []).join(' ') : o.fields?.text) === normName(kase.expect.quoteKept))) why.push(`${name}: the quote is not kept in full`);
+        if (kase.expect.statsKept && name !== 'gen' && !all.some(o => ['player-stat-line', 'stats-single-ent'].includes(o.template))) why.push(`${name}: no stats design (the stats were dropped)`);
+      });
+      checks['iq2.keep'] = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+    }
     // Quotes as written (every case with a quote in the brief).
     {
       const quotes = CORE.readAsk(kase.brief).quotes.map(q => normName(q.text)).filter(Boolean);
@@ -582,7 +604,7 @@ async function runMocked() {
 //   _test.briefIntent(brief, found = {}) -> { template, templates?, count: number|null, needsResearch: boolean, subject? }
 // (template / templates: TEMPLATES keys, best first), the eval adds a gen.intent
 // check per case: family, row count and needs-research against the suite.
-const CHECK_ORDER = ['gen.route', 'gen.intent', 'gen.research', 'gen.deliver', 'gen.placeholder', 'gen.numbers', 'gen.lazy', 'gen.fallback', 'brief.route', 'brief.rules', 'brief.deliver', 'brief.placeholder', 'brief.numbers', 'iq2.subject', 'iq2.photo', 'iq2.headline', 'iq2.diverse', 'iq2.slides', 'iq2.lazy', 'iq2.verbatim', 'iq2.quotes'];
+const CHECK_ORDER = ['gen.route', 'gen.intent', 'gen.research', 'gen.deliver', 'gen.placeholder', 'gen.numbers', 'gen.lazy', 'gen.fallback', 'brief.route', 'brief.rules', 'brief.deliver', 'brief.placeholder', 'brief.numbers', 'iq2.subject', 'iq2.photo', 'iq2.headline', 'iq2.diverse', 'iq2.slides', 'iq2.lazy', 'iq2.verbatim', 'iq2.quotes', 'iq2.instruction', 'iq2.keep'];
 const CHECK_TEXT = {
   'gen.route': 'Generate: the code read of the brief points at the right template family',
   'gen.intent': 'Generate: _test.briefIntent gets the family, row count and needs-research right',
@@ -605,6 +627,8 @@ const CHECK_TEXT = {
   'iq2.lazy': 'An AI reply of three rewritten Covers is fixed: bullet card leads, headline restored, options diverse',
   'iq2.verbatim': 'Bullet card rows are the brief\'s bullets word for word (max 6, each within the card\'s 200 chars)',
   'iq2.quotes': 'Quote cards carry a full quote from the brief, never a trimmed one',
+  'iq2.instruction': 'A vague ask\'s words ("something on ...") are never a design\'s copy, in any path',
+  'iq2.keep': 'A quote + stats brief keeps the full quote and a stats design',
 };
 const pct = (n, d) => (d ? `${Math.round((n / d) * 100)}%` : '-');
 const pad = (text, n) => String(text).slice(0, n).padEnd(n);

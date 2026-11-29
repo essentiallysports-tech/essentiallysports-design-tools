@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "about": "Layout AI eval: varied data shapes. Each case: the brief, stubbed research / rows / photos (fixture data, not live facts), and what the layout must be (the data shape, structures that may hold it, and data that must all be shown). Used by scripts/check-layout-eval.mjs and scripts/qa-layout-contact-sheet.mjs. Research rows and their numbers are stubs for the test, not checked facts.",
+  "cases": [
+    {
+      "id": "azzi-slide1",
+      "note": "The owner's real brief (Google Doc paste).",
+      "brief": "SLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS\n• When Azzi was a toddler, she was adopted by Tim Fudd, who was married to Katie Smrcka-Duffy.\n• Tim's mother, Georgia Hecker, regularly fostered children at her home outside Atlanta.\n• Before passing away from lung cancer in 2011, she was fostering two boys, Jon and Jose.\n• Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.",
+      "subject": "Azzi Fudd",
+      "photos": ["Azzi Fudd UConn Huskies guard in action", "Azzi Fudd at media day"],
+      "expect": { "shape": "bullets", "structures": ["vertical-timeline", "photo-split", "numbered-cards", "before-after"], "all": ["headline", "bullets"] }
+    },
+    {
+      "id": "nfl-top7",
+      "note": "The owner's ranking brief; rows as the web research returns them (stub values).",
+      "brief": "top 7 NFL players currently",
+      "research": { "items": [
+        { "rank": 1, "name": "Josh Allen", "team": "Buffalo Bills", "value": "31 TD" },
+        { "rank": 2, "name": "Lamar Jackson", "team": "Baltimore Ravens", "value": "29 TD" },
+        { "rank": 3, "name": "Patrick Mahomes", "team": "Kansas City Chiefs", "value": "26 TD" },
+        { "rank": 4, "name": "Joe Burrow", "team": "Cincinnati Bengals", "value": "33 TD" },
+        { "rank": 5, "name": "Ja'Marr Chase", "team": "Cincinnati Bengals", "value": "14 TD" },
+        { "rank": 6, "name": "Saquon Barkley", "team": "Philadelphia Eagles", "value": "1,710 YDS" },
+        { "rank": 7, "name": "Myles Garrett", "team": "Cleveland Browns", "value": "14 SACKS" }
+      ], "sources": [{ "url": "https://www.nfl.com/news/mvp-tracker", "title": "MVP tracker" }] },
+      "rowPhotos": true,
+      "expect": { "shape": "ranked", "structures": ["ranked-photo-list", "podium", "stat-bars"], "all": ["rows"] }
+    },
+    {
+      "id": "clark-stat-line",
+      "brief": "Caitlin Clark tonight: 38 points, 12 assists, 8 rebounds for the Fever",
+      "subject": "Caitlin Clark",
+      "photos": ["Caitlin Clark Indiana Fever guard dribbles"],
+      "expect": { "shape": "stats", "structures": ["hero-stat", "stat-bars", "numbered-cards"], "all": [] }
+    },
+    {
+      "id": "mahomes-allen",
+      "brief": "Mahomes vs Allen this season: Mahomes 3,928 yards, 26 TD, 11 INT; Allen 3,731 yards, 28 TD, 6 INT",
+      "expect": { "shape": "comparison", "structures": ["comparison-grid", "split-versus", "stat-bars"], "all": ["compare"] }
+    },
+    {
+      "id": "brady-timeline",
+      "brief": "Tom Brady's career timeline\n2000 - drafted 199th overall by the Patriots\n2002 - first Super Bowl win\n2008 - the 16-0 regular season\n2021 - seventh ring, with the Bucs\n2023 - retired for good",
+      "subject": "Tom Brady",
+      "expect": { "shape": "timeline", "structures": ["vertical-timeline", "numbered-cards", "photo-split"], "all": ["timeline"] }
+    },
+    {
+      "id": "kelce-quote-stat",
+      "brief": "Kelce on retirement: \"I still love this game and I am not ready to walk away\" - Travis Kelce. He has 1,004 catches in his career.",
+      "subject": "Travis Kelce",
+      "photos": ["Travis Kelce Kansas City Chiefs tight end"],
+      "expect": { "shape": "quote-stat", "structures": ["quote-stat", "hero-stat", "photo-split"], "all": ["quotes"] }
+    },
+    {
+      "id": "chiefs-schedule",
+      "brief": "Chiefs next three games\nSun Dec 7, 4:25 PM ET - Chiefs vs Texans (Arrowhead Stadium)\nSun Dec 14, 1:00 PM ET - Chiefs at Chargers (SoFi Stadium)\nThu Dec 18, 8:15 PM ET - Chiefs vs Broncos (Arrowhead Stadium)",
+      "expect": { "shape": "schedule", "structures": ["schedule-list", "numbered-cards"], "all": ["schedule"] }
+    },
+    {
+      "id": "barkley-before-after",
+      "brief": "Saquon Barkley went from Giants castoff to Eagles MVP candidate",
+      "subject": "Saquon Barkley",
+      "photos": ["Saquon Barkley Philadelphia Eagles running back"],
+      "expect": { "shape": "before-after", "structures": ["before-after", "comparison-grid", "photo-split"], "all": ["sides"] }
+    },
+    {
+      "id": "chiefs-score",
+      "brief": "Chiefs beat Bills 31-28 in OT",
+      "expect": { "shape": "result", "structures": ["score-hero", "hero-stat"], "all": [] }
+    },
+    {
+      "id": "pasted-ranking",
+      "brief": "Rank these: 1. Josh Allen 41 TD, 2. Lamar Jackson 38 TD, 3. Joe Burrow 43 TD, 4. Jared Goff 37 TD",
+      "expect": { "shape": "ranked", "structures": ["ranked-photo-list", "podium", "stat-bars"], "all": ["rows"] }
+    },
+    {
+      "id": "clark-rookie-six",
+      "note": "A 6-step dated timeline as Google Doc bullets.",
+      "brief": "SLIDE 1 - CAITLIN CLARK'S ROOKIE YEAR\n- May 14 - WNBA debut against the Sun\n- June 1 - first double-double\n- July 6 - first triple-double by a rookie\n- July 17 - single-game assist record\n- August 18 - All-Star starter\n- September 19 - Rookie of the Year",
+      "subject": "Caitlin Clark",
+      "photos": ["Caitlin Clark Indiana Fever"],
+      "expect": { "shape": "timeline", "structures": ["vertical-timeline", "numbered-cards", "photo-split"], "all": ["timeline"] }
+    },
+    {
+      "id": "ohtani-season",
+      "brief": "Shohei Ohtani 2025 season stats: 55 HR, 130 RBI, 20 SB, 146 R",
+      "subject": "Shohei Ohtani",
+      "photos": ["Shohei Ohtani Los Angeles Dodgers"],
+      "expect": { "shape": "stats", "structures": ["hero-stat", "stat-bars", "numbered-cards"], "all": [] }
+    },
+    {
+      "id": "week13-bullets",
+      "note": "Bullets with no subject photo.",
+      "brief": "SLIDE 1 - WHAT WE LEARNED IN WEEK 13\n- The Lions defense is back to its best\n- Jalen Hurts looks fully healthy again\n- The AFC North race is a total mess",
+      "expect": { "shape": "bullets", "structures": ["vertical-timeline", "numbered-cards", "before-after"], "all": ["headline", "bullets"] }
+    },
+    {
+      "id": "clark-return-story",
+      "note": "A short story with a photo.",
+      "brief": "headline: Caitlin Clark is back\nCaitlin Clark returned from her groin injury on Sunday and led the Fever to a win over the Sky. She looked sharp from the first minute.",
+      "subject": "Caitlin Clark",
+      "photos": ["Caitlin Clark Indiana Fever returns"],
+      "expect": { "shape": "story", "structures": ["photo-split", "editorial-cover", "numbered-cards"], "all": ["headline"] }
+    }
+  ]
+}

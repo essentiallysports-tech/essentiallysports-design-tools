@@ -27,10 +27,10 @@
   <link rel="stylesheet" href="es-ui.css?v=20261130-polish2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
-  <link rel="stylesheet" href="video-ads.css?v=20261130-polish1">
-  <link rel="stylesheet" href="video-ads-moments.css?v=20261130-polish1">
-  <link rel="stylesheet" href="video-ads-findclip.css?v=20261130-polish1">
-  <link rel="stylesheet" href="video-ads-competitors.css?v=20261130-polish1">
+  <link rel="stylesheet" href="video-ads.css?v=20261130-polish2b">
+  <link rel="stylesheet" href="video-ads-moments.css?v=20261130-polish2b">
+  <link rel="stylesheet" href="video-ads-findclip.css?v=20261130-polish2b">
+  <link rel="stylesheet" href="video-ads-competitors.css?v=20261130-polish2b">
   <script src="theme.js?v=20261120-rel2"></script>
   <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="site-chrome.js?v=20261120-rel2"></script>
@@ -356,9 +356,9 @@
           <header class="va-pane__head va-pane__head--action">
             <div class="va-pane__titles">
               <h2 id="va-h-clip" tabindex="-1">Find a clip</h2>
-              <p>Recent game clips from official team, league and network accounts and sites, 720p and up, most popular first.</p>
+              <p>Recent official clips, 720p and up, most popular first.</p>
             </div>
-            <button class="va-icon-btn va-lib-btn" type="button" id="va-tab-library" data-tab="library" aria-controls="va-by-library" aria-pressed="false" aria-label="Clip library: every fresh clip we've found" title="Clip library">
+            <button class="va-icon-btn va-lib-btn" type="button" id="va-tab-library" data-tab="library" aria-controls="va-by-library" aria-pressed="false" aria-label="Clip library" title="Clip library">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></svg>
             </button>
           </header>
@@ -422,7 +422,7 @@
               <button class="es-segmented__item" type="button" role="radio" data-sport="cfb" aria-checked="true">CFB</button>
               <button class="es-segmented__item" type="button" role="radio" data-sport="mlb" aria-checked="false">MLB</button>
             </div>
-            <p class="va-hint" id="va-lib-status" role="status">Every fresh clip we have found, for everyone. No search needed.</p>
+            <p class="va-hint" id="va-lib-status" role="status">Every recent clip we have found.</p>
             <div class="va-lib-found" id="va-lib-found" aria-live="polite"></div>
           </div>
 
@@ -472,7 +472,7 @@
             </div>
           </div>
           <div class="va-field va-grid" id="va-grid-row">
-            <label class="va-switch"><input type="checkbox" id="va-grid"><span class="va-switch__track" aria-hidden="true"></span><span>Export 3 styles <span class="va-hint">A test set: the same copy in 3 styles</span></span></label>
+            <label class="va-switch"><input type="checkbox" id="va-grid"><span class="va-switch__track" aria-hidden="true"></span><span>Export 3 styles <span class="va-hint">The same copy in 3 styles, for testing</span></span></label>
             <div class="va-grid-styles" id="va-grid-styles" role="group" aria-label="Styles in the test set" hidden></div>
             <p class="va-hint va-grid-names" id="va-grid-names"></p>
           </div>
@@ -506,7 +506,7 @@
               <h3 class="va-label" id="va-preflight-title">Check before you export</h3>
               <button class="es-btn es-btn--sm" type="button" id="va-check">Check this ad</button>
             </div>
-            <p class="va-hint" id="va-preflight-hint">Free and instant: offer, 55+ readability, trust, fit and safe zones. An AI score is optional.</p>
+            <p class="va-hint" id="va-preflight-hint">Checks the offer, 55+ readability, trust, fit and safe zones. The AI score is optional.</p>
             <div class="va-preflight__out" id="va-preflight-out" aria-live="polite"></div>
           </section>
           <label class="va-check" id="va-rights-row"><input type="checkbox" id="va-rights"><span>I have the rights to use this footage <span class="va-hint">Optional reminder</span></span></label>
@@ -546,6 +546,6 @@
   <script src="es-motion.js?v=20261115-ds1"></script>
   <script src="league-logos.js?v=20261128-nba1"></script>
   <script src="video-ads.js?v=20261127-ux1"></script>
-  <script src="video-ads-competitors.js?v=20261121-compads"></script>
+  <script src="video-ads-competitors.js?v=20261130-polish2b"></script>
 </body>
 </html>

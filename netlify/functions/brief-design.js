@@ -21,6 +21,11 @@
 // POST { mode: 'rewrite', workspace, brief, option, how: shorter|punchier|formal }
 //   One Haiku call rewrites one option's text, checked the same way.
 //
+// POST { mode: 'edit', workspace, brief, design, instruction, history, fromCanvas }
+//   Edit with AI (frameup-brief-edit.js): one plain-words change to the design
+//   on screen -> a checked patch. The work is in _brief-edit.js; this file
+//   lends it checkOption, the photo search and the facts.
+//
 // Cost: one main-tier (Haiku) call per design, about $0.001-0.003; a repair
 // or a rewrite is one more. Logged as feature "brief-design" (FEATURE_NAMES).
 const { verifyEsUser } = require('./_supabase-auth.js');
@@ -32,6 +37,9 @@ const RULES = require('../../frameup-rules.js');
 const CORE = require('../../frameup-brief-core.js');
 const GEN = require('./es-generate.js').briefKit;
 const INTENT = require('./_brief-intent.js');
+// LAYOUT-AI lane: new layouts for the brief's data (modes 'layout' / 'layout-critic').
+const LAYOUT_AI = require('./_layout-ai.js');
+const EDITS = require('./_brief-edit.js');
 
 let ASSETS = null;
 try { ASSETS = require('./_asset-service.js'); } catch (error) { ASSETS = null; }
@@ -69,6 +77,15 @@ const callAi = args => aiCall({
   system: args.system, messages: args.messages, json: Boolean(args.json), effort: args.effort,
   maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace,
   fallbackTier: args.tier || BRIEF_WRITER_TIER,
+});
+// Edit with AI: its own route (brief-design-edit), the tier by the size of
+// the change (fast = Sonnet 5.5 for small edits, reason = Opus 5.5 for
+// structural ones), Haiku last.
+const callEdit = args => aiCall({
+  feature: 'brief-design-edit', tier: args.tier,
+  system: args.system, messages: args.messages, json: Boolean(args.json), effort: args.effort,
+  maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace,
+  fallbackTier: 'main',
 });
 const callResearch = args => aiCall({
   feature: args.track?.feature || 'design-research', research: true, tier: RESEARCH_ROUTE_TIER,
@@ -150,6 +167,7 @@ const deps = {
   // own routes (design-research-intent / -subject / -critic), no context pack.
   aiLight: args => aiCall({ feature: args.track?.task || args.track?.feature || 'design-research', system: args.system, messages: args.messages, json: Boolean(args.json), maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, fallbackTier: args.tier || 'light', context: false }),
   aiWebResearch: callResearch,
+  aiEdit: callEdit,
   fetchArticle,
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
@@ -545,6 +563,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
         // The person's words as written (headline, bullets, quotes): a design
         // that can't hold them whole is left out, never shortened.
         if (workspace === 'instagram' && item?.fields && !INTENT.keepUserText(item.template, item.fields, intent)) { unfit.add(item.template); return; }
+        if (workspace === 'instagram' && item?.fields && !INTENT.deEcho(item.template, item.fields, intent, facts.listed)) return;
         // A second Cover / card that now says the same headline is the same
         // design: skipped here, not sent to a repair round.
         if (workspace === 'instagram' && intent.headline && ['cover', 'asap-template-1'].includes(item?.template)) {
@@ -629,6 +648,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     [...fromBrief, ...rulesOptions(workspace, brief, shortlist, ctx)].forEach((item, index) => {
       if (options.length >= OPTION_COUNT || !familyOk(item.template)) return;
       if (workspace === 'instagram' && item.fields && !INTENT.keepUserText(item.template, item.fields = { ...item.fields }, intent)) { unfit.add(item.template); return; }
+      if (workspace === 'instagram' && item.fields && !INTENT.deEcho(item.template, item.fields, intent, facts.listed)) return;
       const result = checkOption(workspace, item, ctx, options.length + index);
       if (!result.option) return;
       const key = optionKey(result.option);
@@ -832,7 +852,9 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       engine: mode,
       intent: {
         format: intent.format, locked: intent.locked, subject: intent.subject || '', subjectSource: intent.subjectSource || '', headline: intent.headline || '', n: intent.n, sport: intent.sport, timeframe: intent.timeframe, season: intent.season, source: intent.source,
-        web: web ? { cached: Boolean(web.cached), failed: Boolean(web.failed), useful: Boolean(web.useful), confidence: web.confidence || 'low', asOf: web.asOf || '', sources: (web.sources || []).slice(0, 3), costUsd: Number((web.cost || 0).toFixed(5)) } : null,
+        web: web ? { cached: Boolean(web.cached), failed: Boolean(web.failed), useful: Boolean(web.useful), confidence: web.confidence || 'low', asOf: web.asOf || '', sources: (web.sources || []).slice(0, 3), costUsd: Number((web.cost || 0).toFixed(5)),
+          // LAYOUT-AI lane: the researched rows and facts, so a new layout uses the same checked numbers.
+          items: (web.items || []).slice(0, 10).map(it => ({ rank: it.rank, name: it.name, team: it.team || '', value: it.value || '', metric1: it.metric1 || '', metric2: it.metric2 || '' })), facts: (web.facts || []).slice(0, 12), quote: web.quote || null } : null,
         rebuilt: iq.rebuilt, dropped: iq.dropped, critic: iq.critic,
       },
       ms: clock.now() - started,
@@ -878,6 +900,22 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
   }
 }
 
+// ─── Edit with AI ──────────────────────────────────────────────────────────
+function editDesign(body, { canAi, token, email }) {
+  return EDITS.edit({
+    workspace: body.workspace, brief: body.brief, design: body.design, instruction: String(body.instruction || ''),
+    history: body.history, fromCanvas: body.fromCanvas === true, options: body.options, current: Number(body.current) || 0,
+    track: { email, token },
+    kit: {
+      canAi, isBudgetError,
+      aiText: deps.aiEdit,
+      checkOption,
+      findPhotos: (args, ctx) => deps.findPhotos(args, ctx),
+      gatherFacts: brief => gatherFacts(brief, CORE.linksIn(brief)),
+    },
+  });
+}
+
 // ─── Handler ───────────────────────────────────────────────────────────────
 const cleanBrief = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
 
@@ -891,15 +929,50 @@ exports.handler = withAiMode(async function handler(event) {
     const workspace = String(body.workspace || 'instagram');
     if (!CORE.WORKSPACES[workspace] || !Object.keys(CORE.templatesFor(workspace)).length) return json(400, { error: 'Design from a brief is not available in this editor yet.' });
     const brief = cleanBrief(body.brief);
-    if (brief.length < 3) return json(400, { error: 'Describe what you need in a few words.' });
     const token = tokenOf(event);
+    if (body.mode === 'edit') {
+      // A design opened from the canvas has no brief: the edit still works.
+      const [gate, overHour] = await Promise.all([aiSpendGate(token, { feature: 'brief-design-edit' }), userOverHourlyLimit(token)]);
+      const free = freeModeGate(gate);
+      if (gate && !free) return json(gate.status, { error: gate.error, reason: gate.reason });
+      if (overHour && !free) return json(429, { error: "You've made a lot of changes this hour. Take a short break and try again soon.", reason: 'limit' });
+      const result = await editDesign({ ...body, workspace, brief: brief.length >= 3 ? brief : '' }, { canAi: !free && gatewayConfigured() && !inFreeMode(), token, email: auth.user.email });
+      return json(result.status, result.body);
+    }
+    if (brief.length < 3) return json(400, { error: 'Describe what you need in a few words.' });
     const mode = body.mode === 'rewrite' ? 'rewrite' : 'design';
-    const feature = mode === 'rewrite' ? `brief-design-rewrite-${CORE.REWRITES[body.how] ? body.how : 'other'}` : 'brief-design';
+    // LAYOUT-AI lane (start): new layouts; the page sends these only with ?layouts=on.
+    const layoutMode = body.mode === 'layout' || body.mode === 'layout-critic' ? body.mode : '';
+    const feature = layoutMode ? (layoutMode === 'layout' ? LAYOUT_AI.FEATURE : LAYOUT_AI.CRITIC_FEATURE)
+      : mode === 'rewrite' ? `brief-design-rewrite-${CORE.REWRITES[body.how] ? body.how : 'other'}` : 'brief-design';
+    // LAYOUT-AI lane (end)
     const [gate, overHour] = await Promise.all([aiSpendGate(token, { feature }), userOverHourlyLimit(token)]);
     // Free mode (a weekly budget is used up): designs come from the rules;
     // rewrites are AI-only, so they are skipped ({ mode: 'free', skipped: true }).
     const free = freeModeGate(gate);
     if (gate && !free) return json(gate.status, { error: gate.error, reason: gate.reason });
+    // LAYOUT-AI lane (start): free mode designs the code's own layouts (no AI); the critic is skipped.
+    if (layoutMode) {
+      if (workspace !== 'instagram') return json(400, { error: 'New layouts are for Social Media posts.' });
+      if (overHour && !free) return json(429, { error: "You've made a lot of designs this hour. Take a short break and try again soon.", reason: 'limit' });
+      const track = { feature, email: auth.user.email, token };
+      const layoutDeps = {
+        aiCall: args => aiCall({ ...args, fallbackTier: BRIEF_WRITER_TIER }),
+        subjectPhotos: (who, opts) => subjectPhotos(who, { ...opts, track: { ...track, feature: 'brief-design-photo' } }),
+        readIntent: text => INTENT.readIntent(text, { now: new Date(clock.now()) }),
+        resolveSubject: async intent => (intent.subject ? (await INTENT.resolveSubject(intent, { tags: deps.esTags, aiText: free ? null : deps.aiLight, brief, track: { feature: 'design-research', task: 'design-research-subject', email: auth.user.email, token }, timeoutMs: LIMITS.intentMs })).name || intent.subject : ''),
+      };
+      if (layoutMode === 'layout-critic') {
+        if (free || !gatewayConfigured()) return json(200, { verdicts: [], source: 'heuristic', mode: free ? 'free' : 'off' });
+        return json(200, await LAYOUT_AI.critic({ brief, layouts: Array.isArray(body.layouts) ? body.layouts : [], track, deps: layoutDeps }));
+      }
+      const research = body.research && typeof body.research === 'object' ? { items: (Array.isArray(body.research.items) ? body.research.items : []).slice(0, 10), sources: (Array.isArray(body.research.sources) ? body.research.sources : []).slice(0, 3), facts: (Array.isArray(body.research.facts) ? body.research.facts : []).slice(0, 12), quote: body.research.quote || null } : null;
+      const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && /^(?:https:\/\/|\/api\/)/.test(String(p.url || ''))).slice(0, 6);
+      const rows = Array.isArray(body.rows) ? body.rows.slice(0, 10).map(r => ({ rank: cut(r?.rank, 4), name: cut(r?.name, 60), team: cut(r?.team, 60), value: cut(r?.value, 40), note: cut(r?.note, 60), photo: /^(?:https:\/\/|\/api\/|data:image\/)/.test(String(r?.photo || '')) ? String(r.photo).slice(0, 200000) : '' })) : null;
+      const result = await LAYOUT_AI.design({ brief, research, rows, photos: photos.length ? photos : null, subject: cut(body.subject, 80), swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured() });
+      return json(200, { ...result, mode: free ? 'free' : (gatewayConfigured() ? 'ai' : 'code') });
+    }
+    // LAYOUT-AI lane (end)
     if (mode === 'rewrite') {
       if (free) return json(503, { error: 'Rewrites are paused while AI is in free mode.', reason: 'free' });
       if (overHour) return json(429, { error: "You've made a lot of changes this hour. Take a short break and try again soon.", reason: 'limit' });
@@ -923,4 +996,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, callAi, callResearch, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

@@ -647,6 +647,50 @@ const CORE_ASK_BULLETS = () => require(path.join(root, 'frameup-brief-core.js'))
   ok(body.options.filter(o => o.template === 'cover').every(o => o.fields.pills.join(' ') === AZZI_HEAD), 'verbatim e2e: the Cover shows the headline as written');
 }
 
+{
+  // Live QA 2026-11-30 (AI Studio, the composer path).
+  const Comp = require(path.join(fnDir, '_composer.js'));
+  // 1. A vague ask: the instruction is not the headline; the judge caps an echo.
+  const vague = 'something on the Aaron Rodgers situation';
+  ok(Comp.isInstruction(vague) && !Comp.isInstruction('Aaron Rodgers retires after 21 seasons'), 'vague: an instruction is told apart from a headline');
+  const read = Comp.readCreative(vague, { articles: [{ title: 'Aaron Rodgers weighs retirement after the Steelers season ends', url: 'https://www.essentiallysports.com/x/', excerpt: 'Rodgers said he will take time before deciding.' }] });
+  const plan = Comp.planDeterministic(read, {}, { want: 3 });
+  const heads = (plan.directions || plan).map(d => d.headline);
+  ok(heads.length && heads.every(h => !Comp.echoesInstruction(h, read)), `vague: no headline repeats the request (${heads.join(' | ')})`);
+  ok(Comp.echoesInstruction('SOMETHING ON THE AARON RODGERS SITUATION', read), 'vague: the live headline is caught as an echo');
+  const capped = Comp.capEchoes({ directions: [{ id: 'd1', scores: { a: { total: 4.4 } } }] }, [{ direction: 'd1', headline: 'SOMETHING ON THE AARON RODGERS SITUATION' }], vague);
+  ok(capped.directions[0].scores.a.total <= 2 && capped.directions[0].echo, 'vague: the art director\'s 4.4 for the echo is capped at 2');
+  const vi = I.readIntent(vague, { now: NOW });
+  const echoCover = { pills: ['Something on the', 'Aaron Rodgers', 'Situation'] };
+  ok(I.deEcho('cover', echoCover, vi, [{ title: 'Aaron Rodgers weighs his future' }]) && !/something/i.test(echoCover.pills.join(' ')), `vague (templates): an echo Cover takes the ES headline (${echoCover.pills.join(' / ')})`);
+  eq(vi.esQuery, 'Aaron Rodgers', 'vague: ES research looks for the subject');
+  // 2. An inline ranking: the ranked table, its rows and title as written.
+  const mvp = 'Top 5 NBA MVP candidates: 1. Nikola Jokic 2. Shai Gilgeous-Alexander 3. Giannis Antetokounmpo 4. Luka Doncic 5. Jayson Tatum';
+  const rr = Comp.readCreative(mvp, {});
+  eq(rr.ranking?.rows.map(r => r.name), ['Nikola Jokic', 'Shai Gilgeous-Alexander', 'Giannis Antetokounmpo', 'Luka Doncic', 'Jayson Tatum'], 'ranking: the five rows, in order');
+  const rpRaw = Comp.planDeterministic(rr, {}, { want: 3 });
+  const rp = rpRaw.directions || rpRaw;
+  const table = rp.find(d => d.archetype === 'ranked-table');
+  ok(table && rp[0] === table, `ranking: the ranked table leads (${rp.map(d => d.archetype).join(', ')})`);
+  const tin = Comp.inputsFor(table, rr, {});
+  ok(tin.rows.length === 5 && tin.headline === 'Top 5 NBA MVP candidates', 'ranking: the table gets the rows and the title as written');
+  eq(require(path.join(root, 'frameup-brief-core.js')).readAsk(mvp).table?.rows.length, 5, 'ranking (templates): the shared reader sees the inline list too');
+  // 3. A quote with two sentences: kept whole; the stats stay.
+  const qb = 'Jalen Brunson 44 PTS 9 AST 5 REB vs the Celtics. After the game: "We play for each other. This city deserves it."';
+  const qr = Comp.readCreative(qb, {});
+  eq(qr.quotes.map(q => q.text), ['We play for each other. This city deserves it.'], 'quote: both sentences kept (was cut to the first)');
+  ok(qr.facts.some(f => /44/.test(f.text)), 'quote: the stats are still facts');
+  // 4. Notes describe what was built.
+  const d = { archetype: 'cover-boxes', noteFor: 'headshot-grid', note: 'Four equal headshots under the headline.', input: {}, story: 's1', factIds: [] };
+  Comp.honestNote(d, qr);
+  ok(!/headshot/i.test(d.note), `notes: a note for another layout is replaced (${d.note})`);
+  // 5. Learning events: the creative page's names are filed, not refused.
+  const M = require(path.join(fnDir, '_direction-memory.js'));
+  ok(M.normalizeEvent({ type: 'generate_run', payload: {} }).row?.type === 'directions_shown', 'events: generate_run is filed as directions_shown');
+  ok(M.normalizeEvent({ type: 'direction_more', payload: {} }).row?.type === 'more_like_this', 'events: direction_more is filed as more_like_this');
+  ok(M.normalizeEvent({ type: 'design_exported', postType: 'creative:stat-stack', payload: {} }).row, 'events: a creative look as postType is moved to the payload');
+}
+
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────
 {
   const composer = require(path.join(fnDir, '_composer.js'));

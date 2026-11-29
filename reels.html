@@ -22,7 +22,7 @@
   <link rel="stylesheet" href="theme.css?v=20261130-esselect">
   <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
   <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
-  <link rel="stylesheet" href="reels.css?v=20261130-polish1">
+  <link rel="stylesheet" href="reels.css?v=20261130-polish2a">
   <link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
 <link rel="stylesheet" href="es-ui.css?v=20261130-polish2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
@@ -101,33 +101,29 @@
           <span id="reels-transcript-source" hidden>No speech recognition yet</span>
           <div class="reels-command-bar">
             <button type="button" class="reels-btn is-primary es-btn--static" id="reels-transcribe-btn" disabled>Auto-caption</button>
-            <button type="button" class="reels-btn is-quiet" id="reels-add-caption-btn" disabled>Add Caption</button>
+            <button type="button" class="reels-btn is-quiet" id="reels-add-caption-btn" disabled>Add caption</button>
             <button type="button" class="reels-btn is-quiet" id="reels-download-srt-btn" disabled>Download SRT</button>
           </div>
           <p class="reels-status" id="reels-transcribe-status" hidden>Upload a clip to begin.</p>
-          <p class="reels-first-step">Start by uploading a clip. Auto-captions, styling and export unlock once it loads.</p>
+          <p class="reels-first-step">Upload a clip to add captions.</p>
           <div class="reels-transcript-list" id="reels-transcript-list">
-            <button type="button" class="reels-btn is-secondary reels-empty-upload" id="reels-upload-btn" data-reels-upload-trigger>Upload Clip</button>
+            <button type="button" class="reels-btn is-secondary reels-empty-upload" id="reels-upload-btn" data-reels-upload-trigger>Upload clip</button>
           </div>
         </section>
 
         <section class="reels-task-section" data-reels-panel="style">
           <div class="reels-panel-head">
             <div>
-              <h2>Caption Styles</h2>
-              <p>Use the inspector to set position, sport, team, and color.</p>
+              <h2>Caption style</h2>
+              <p>Set position, sport, team and colours in the panel on the right.</p>
             </div>
-          </div>
-          <div class="reels-helper-card">
-            <strong>Style Inspector</strong>
-            <span>Caption presets, safe-zone placement, sport colors, and team palette controls stay pinned on the right.</span>
           </div>
         </section>
 
         <section class="reels-task-section" data-reels-panel="lower-thirds">
           <details class="reels-lower-thirds" open>
             <summary>
-              <span>Lower Thirds</span>
+              <span>Lower thirds</span>
               <small id="reels-lt-count">0 placed</small>
             </summary>
             <div class="reels-lower-thirds-body">
@@ -140,12 +136,12 @@
         <section class="reels-task-section" data-reels-panel="rewrite">
           <div class="reels-panel-head">
             <div>
-              <h2>Rewrite Helper</h2>
+              <h2>Rewrite</h2>
               <p>Works on the selected caption.</p>
             </div>
             <span id="reels-intel-source">Caption helper</span>
           </div>
-          <textarea id="reels-intel-prompt" aria-label="Rewrite instruction" placeholder="Make this caption punchier, shorter, or more brand-safe"></textarea>
+          <textarea id="reels-intel-prompt" aria-label="Rewrite instruction" placeholder="Shorter and punchier"></textarea>
           <button type="button" class="reels-btn is-secondary" id="reels-intel-btn" disabled>Apply rewrite</button>
           <p class="reels-status" id="reels-intel-status"></p>
         </section>
@@ -156,8 +152,8 @@
           <canvas id="reels-canvas"></canvas>
           <div class="reels-stage-empty" id="reels-stage-empty">
             <strong>Upload a clip to start</strong>
-            <span>Drop a video here, or choose a file · MP4, MOV or WebM</span>
-            <button type="button" class="reels-btn is-primary reels-stage-upload" data-reels-upload-trigger>Upload Clip</button>
+            <span>Drop a video or choose a file · MP4, MOV or WebM</span>
+            <button type="button" class="reels-btn is-primary reels-stage-upload" data-reels-upload-trigger>Upload clip</button>
           </div>
         </div>
         <input type="file" id="reels-file-input" accept="video/*" hidden>
@@ -180,8 +176,8 @@
           <div class="reels-timeline-card">
             <div class="reels-timeline-head">
               <div>
-                <strong>Caption Timeline</strong>
-                <span>Select a caption to adjust timing</span>
+                <strong>Caption timeline</strong>
+                <span>Select a caption to change its timing</span>
               </div>
               <div class="reels-timeline-tools">
                 <span id="reels-caption-count">0 segments</span>
@@ -214,7 +210,7 @@
               <select id="reels-tool-select" data-reels-tool-select aria-label="Reels tool">
                 <option value="captions">Captions</option>
                 <option value="style">Style</option>
-                <option value="lower-thirds">Lower Thirds</option>
+                <option value="lower-thirds">Lower thirds</option>
                 <option value="rewrite">Rewrite</option>
               </select>
             </label>
@@ -232,13 +228,13 @@
             </label>
             <details class="reels-brand-card studio-accordion-section is-open" open>
               <summary class="studio-accordion-trigger">
-                <span>Brand &amp; Colors</span>
+                <span>Brand &amp; colours</span>
                 <span class="studio-accordion-chevron" aria-hidden="true"></span>
               </summary>
               <div class="reels-brand-body studio-accordion-body">
                 <div class="field-row">
                   <label class="field-group">
-                    <span class="section-label">Sports</span>
+                    <span class="section-label">Sport</span>
                     <select id="reels-sport-select" aria-label="Caption sport"></select>
                   </label>
                   <label class="field-group">
@@ -247,7 +243,7 @@
                   </label>
                 </div>
                 <div class="reels-brand-colors">
-                  <strong class="color-group-label">Pill &amp; Text</strong>
+                  <strong class="color-group-label">Pill &amp; text</strong>
                   <div class="reels-palette-row palette-row" id="reels-palette-row" aria-label="Caption pill color options"></div>
                 </div>
               </div>
@@ -277,6 +273,6 @@
 
   <footer class="site-footer" aria-label="Site footer"></footer>
   <script src="brand-kit.js?v=20261111-tennis1"></script>
-  <script src="reels.js?v=20261129-ux3"></script>
+  <script src="reels.js?v=20261130-polish2a"></script>
 </body>
 </html>
