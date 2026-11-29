@@ -3,6 +3,35 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-11-30-reels-studio-honest-ready-to-post",
+      "date": "2026-11-30",
+      "title": "Reels Studio: honest Ready to post",
+      "draft": true,
+      "commit": "81474de",
+      "items": [
+        {
+          "title": "Ready to post means ready",
+          "text": "The badge and the status line now agree. A reel is ready only when the AI planned it, the voice recorded, the AI critic passed and the AI review has nothing left to fix. Otherwise it says what is missing, with Rebuild with AI, Retry the voice or Check again with AI.",
+          "page": "reels.html"
+        },
+        {
+          "title": "Honest clip labels",
+          "text": "Each clip says what was checked: checked by AI, team clip (labelled with the team, not the person), or not checked by AI. Clips the review flags as the wrong person do not count.",
+          "page": "reels.html"
+        },
+        {
+          "title": "Find clips always finishes",
+          "text": "Find clips now ends within a few minutes, every time. If it cannot finish, it says so and offers Retry.",
+          "page": "reels.html"
+        },
+        {
+          "title": "Hot Seat looks like Hot Seat",
+          "text": "Hot Seat reels open on a press conference, put quotes on screen, show the years in a timeline and end on the fans' real choice, even when AI is paused.",
+          "page": "reels.html"
+        }
+      ]
+    },
+    {
       "id": "2026-11-28-custom-logos",
       "date": "2026-11-28",
       "title": "Your own logos in Social Media and Newsletter",
