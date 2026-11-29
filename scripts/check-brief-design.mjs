@@ -387,6 +387,17 @@ try {
   expect(await waitFor(resultShown, 15000), 'tweet: ready');
   expect(await evaluate(`state.postType === 'twitter-quote' && state.tweetQuote.text === ${JSON.stringify(TWEET.text)} && state.tweetQuote.headline === 'LeBron Goes Off' && state.tweetQuote.metrics === ''`), 'tweet: the card shows the linked post and the headline, never sample metrics');
 
+  // ── A brief that needs the live web check: its steps say so.
+  mode = 'slow';
+  await typeBrief('make a listicle of 7 people top 7 nfl players currently');
+  await submit();
+  expect(await waitFor(`/Checking the web for current facts/.test(document.querySelector('.fu-brief__steps')?.textContent || '')`, 2000), 'research brief: the steps say the web is being checked');
+  expect(await waitFor(resultShown, 15000), 'research brief: ready');
+  await typeBrief('LeBron James drops 41 points');
+  await submit();
+  expect(await waitFor(`/Picking a template/.test(document.querySelector('.fu-brief__steps')?.textContent || '')`, 2000), 'plain brief: the usual steps come back');
+  expect(await waitFor(resultShown, 15000), 'plain brief: ready');
+
   // ── A Google Doc carousel brief: slide 1 gets the options, slides 2-3 theirs.
   mode = 'carousel';
   await evaluate(`switchInstagramSlide(2), true`);

@@ -199,6 +199,33 @@ async function verifiedPhotos(subject, { sport = '', team = '', others = [], tra
   };
 }
 
+const VAGUE_HEADER = /^(?:|value|values|stat|stats|number|numbers|no\.?|#|metric|metric ?[12]|total|totals|score|data|figure|count|-)$/i;
+function clearTableHeaders(option, web) {
+  // Only the writer's tables: a pasted or rules-built one keeps the person's own columns.
+  if (option.template !== 'listicle-type-1' || (option.source && option.source !== 'ai') || option.built === 'pasted' || option.built === 'brief') return true;
+  const fields = option.listicle || option.fields || {};
+  const rows = fields.rows || [];
+  const research = (web?.items || []).map(item => ({ key: squash(item.name), text: `${item.value || ''} ${item.metric1 || ''} ${item.metric2 || ''}` }));
+  for (const k of ['metric1', 'metric2']) {
+    const values = rows.map(r => String(r[k] || '').trim()).filter(v => v && v !== '-');
+    const bare = values.length && values.every(v => /^[\d.,]+%?$/.test(v));
+    const header = String(fields[`${k}Header`] || '').trim();
+    if (!bare || !VAGUE_HEADER.test(header)) continue;
+    const votes = new Map();
+    rows.forEach(r => {
+      const v = String(r[k] || '').trim();
+      const hit = research.find(item => item.key === squash(r.entity));
+      const m = hit && v ? hit.text.match(new RegExp(`(?:^|[^\\d.,])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*([A-Za-z%][A-Za-z% ]{0,11}?)(?=[,;)]|\\s*$|\\s+\\d)`)) : null;
+      if (m) votes.set(m[1].trim().toUpperCase(), (votes.get(m[1].trim().toUpperCase()) || 0) + 1);
+    });
+    const label = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    if (!label || label.length > 14) return false;
+    fields[`${k}Header`] = label;
+    if (option.fields && option.fields !== fields) option.fields[`${k}Header`] = label;
+  }
+  return true;
+}
+
 function hasTeamGraphic(team, sport = '') {
   if (!team) return false;
   const key = squash(team);
@@ -236,6 +263,7 @@ function systemPrompt(workspace) {
     '- Quote templates only for words someone actually said, copied exactly from the brief or the facts.',
     '- Stats templates only when the brief or facts give those stats.',
     '- Pick by the shape of the brief: a headline with bullet facts (a Google Doc slide) -> asap-template-1, the headline + bullet points card, then a Cover with the same headline; a ranking -> a list template; someone\'s exact words -> a quote template; one game\'s numbers -> player-stat-line; a score or record -> team-record; plain news or an announcement -> cover.',
+    '- A Rankings Table (listicle-type-1) header says what its column is (TD, YDS, PTS, WINS, MVP RANK); every value in a column has that same unit.',
     '- When the brief gives its own headline (a slide title, a "Headline:" line), use it word for word; only casing and line breaks may change.',
     '- Prefer the shortlisted templates, best first. The three options use different templates whenever more than one fits; two options may share a template only when nothing else fits.',
     '- When the brief asks for a format (a listicle or top-N, a comparison, a quote, a result), every option answers in that format; a Cover is never the answer to a list.',
@@ -397,18 +425,34 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const webJob = canAi && intent.needs.length
     ? INTENT.researchGaps(intent, { aiWebResearch: deps.aiWebResearch, track: { feature: 'design-research', email, token }, timeoutMs: LIMITS.webMs, now: new Date(clock.now()) })
     : Promise.resolve(null);
-  const [facts, tweets, stats, web] = await Promise.all([
+  // A ranking that needs the live check: the research, the writer and the
+  // row photos run side by side. The list is built from the research when it
+  // answers (a list from memory gives way); the writer is the fallback.
+  const sideBySide = workspace === 'instagram' && intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items') && canAi;
+  const [facts, tweets, stats, webFirst] = await Promise.all([
     gatherFacts(brief, links, intent.esQuery),
     workspace === 'instagram' ? Promise.all(links.tweets.map(url => timebox(deps.fetchTweet(url, event), LIMITS.tweetMs, null))).then(list => list.filter(Boolean)) : [],
     teamStats().catch(() => ({})),
-    webJob.catch(() => null),
+    sideBySide ? null : webJob.catch(() => null),
   ]);
-  if (web) cost += Number(web.cost) || 0;
-  const webText = INTENT.researchText(web, intent);
-  if (webText.digest) {
-    facts.digest = `${webText.digest}\n\n${facts.digest}`.slice(0, 8000);
-    facts.corpus = `${webText.corpus}\n${facts.corpus}`;
-  }
+  let web = webFirst;
+  const mergeWeb = found => {
+    if (!found) return;
+    cost += Number(found.cost) || 0;
+    const webText = INTENT.researchText(found, intent);
+    if (webText.digest) {
+      facts.digest = `${webText.digest}\n\n${facts.digest}`.slice(0, 8000);
+      facts.corpus = `${webText.corpus}\n${facts.corpus}`;
+    }
+  };
+  mergeWeb(web);
+  // The researched rows' photos start the moment the research lands.
+  const earlyRowsJob = sideBySide
+    ? webJob.catch(() => null).then(found => {
+      const list = found?.useful ? INTENT.buildFromResearch(intent, found) : null;
+      return list?.fields?.rows?.length ? INTENT.rowPhotos(list.fields.rows, { findPhotos: deps.findPhotos, sport: intent.sport, budgetMs: LIMITS.rowPhotoMs, track: { feature: 'brief-design-photo', email, token } }) : null;
+    }).catch(() => null)
+    : Promise.resolve(null);
   if (links.tweets.length && tweets.length < links.tweets.length) notes.push(tweets.length ? 'One X post could not be read, so it was left out.' : 'The X post could not be read (it may be private or deleted).');
   if (links.es.length && !facts.article) notes.push('The ES article could not be read, so the design uses your words and ES coverage.');
 
@@ -447,6 +491,16 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const sections = workspace === 'instagram' ? (intent.sections || []).slice(1, MAX_SLIDES) : [];
   const slideAsk = sections.length ? `\n- The brief is a carousel. "options" are for slide 1 only. Also return "slides": [{"n": <slide number>, "template": "<id>", "fields": {...}}] with one design for each later slide (${sections.map(sec => `slide ${sec.n}: "${sec.title}"`).join('; ')}), each picked by that slide's own shape (a headline with bullets: asap-template-1; a quote: quote; a stat line: player-stat-line), its title used word for word.` : '';
   let aiSlides = [];
+  // The side-by-side research joins once the writer has answered (its facts
+  // check the writer's numbers and build the researched list).
+  let joined = !sideBySide;
+  const joinWeb = async () => {
+    if (joined) return;
+    joined = true;
+    web = await webJob.catch(() => null);
+    mergeWeb(web);
+    ctx.corpus = [facts.corpus, ...tweets.map(t => t.text)].join('\n');
+  };
   if (canAi) {
     try {
       const reply = await deps.aiText({
@@ -458,6 +512,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
         effort: 'low', maxTokens: slideAsk ? 2600 : 1800, timeoutMs: Math.max(6000, Math.min(LIMITS.aiMs, LIMITS.doneBy - elapsed() - 3500)), track,
       });
       cost += Number(reply.cost) || 0;
+      await joinWeb();
       const parsed = GEN.extractJson(reply.text) || {};
       ctx.sport = cut(parsed.sport, 20) || ctx.sport;
       ctx.team = cut(parsed.team, 40) || ctx.team;
@@ -503,6 +558,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     mode = inFreeMode() ? 'free' : 'rules';
   }
 
+  await joinWeb();
   // 3. Self-check: the ask's family leads, a list has its N rows, nothing is a
   //    placeholder. What fails is dropped; when nothing answers the ask, the
   //    design is built straight from the research (one re-plan, no AI call).
@@ -583,6 +639,11 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     : Promise.resolve(null);
   const rowsJob = Promise.all(options.map(async option => {
     if (option.template !== 'listicle-type-2' || !option.listicle?.rows?.length || timeLeft() < 1500) return;
+    // Photos the early search already found, by name.
+    const early = await earlyRowsJob;
+    const byName = new Map((early?.rows || []).filter(r => r.photo).map(r => [squash(r.entity), r.photo]));
+    option.listicle = { ...option.listicle, rows: option.listicle.rows.map(r => (r.photo || !byName.has(squash(r.entity)) ? r : { ...r, photo: byName.get(squash(r.entity)) })) };
+    if (early) cost += Number(early.cost) || 0;
     const res = await INTENT.rowPhotos(option.listicle.rows, { findPhotos: deps.findPhotos, sport: option.sport || intent.sport, budgetMs: Math.min(LIMITS.rowPhotoMs, timeLeft() - 1000), track: { ...track, feature: 'brief-design-photo' } });
     option.listicle = { ...option.listicle, rows: res.rows };
     option.fields = option.listicle;
@@ -660,6 +721,22 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     }
     return { status: 422, body: { error: 'Nothing in that brief could fill a template. Add a name, a headline or a link and try again.', reason: 'empty', shortlist, notes: notes.filter(Boolean) } };
   }
+  // Two designs of one list are one design: the same template with the same
+  // names in the same order is kept once (the second would only repeat it).
+  {
+    const seen = new Set();
+    options = options.filter(option => {
+      if (!option.listicle?.rows?.length) return true;
+      const key = `${option.template}|${option.listicle.rows.map(r => squash(r.entity)).join('|')}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  // A Rankings Table column of bare numbers says what they are: a vague or
+  // missing header takes the stat label the research gives with those numbers
+  // ("26 TD" -> TD); a column nobody can name is not shipped.
+  options = options.filter(option => clearTableHeaders(option, web));
   // Carousel slides 2..5: the AI's design for each when it holds the rules,
   // else one built from that slide's own words (bullets: the bullet card; a
   // quote, a stat line, a score: their card; else its title on a Cover).
@@ -815,4 +892,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

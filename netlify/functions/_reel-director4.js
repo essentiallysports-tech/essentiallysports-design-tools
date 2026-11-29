@@ -10,17 +10,21 @@
 //
 //   segmentScript   code: sentences, long ones cut at a clause; join(' ') === script
 //   scriptToV4      code only ($0): the script as v4 chapters (AI off, free mode, fallback)
-//   runDirectorV4   Haiku; Sonnet only when the plan comes back weak (tier allowing).
+//   runDirectorV4   Opus 5.5 (REEL_MODEL_TIER) with the full Reels Studio
+//                   context; validated strictly, one repair turn on problems.
 //                   Writes chapters, headlines, media kind + subject, modules
 //                   (numbers from the script + sources only), stamps, tags,
 //                   the yourCall close. Never throws; falls back to scriptToV4.
 //   validateV4      never trusts the model: starts repaired, modules shaped and
 //                   number-checked, quotes verbatim, motion rule, ≥1 clip asked.
-//   critiqueV4      code checks + one Haiku call: scores, safe auto-fixes on
-//                   visuals / structure / on-screen text only; script edits are
-//                   optional notes. Never touches vo.
-//   reviseV4        "punchier headlines" etc.: the director again with a note; vo unchanged.
-//   draftScript     the small "Need a script?" helper (one Haiku call, optional).
+//   critiqueV4      code checks + one Opus call: scores, safe auto-fixes on
+//                   visuals / structure / on-screen text only (incl. a better
+//                   module, number-checked); script edits are optional notes.
+//                   Never touches vo.
+//   reviseV4        "punchier headlines" etc.: the director again with a note and
+//                   the full current plan; vo unchanged. A one-scene note changes
+//                   that scene only (mergeBeatScope).
+//   draftScript     the small "Need a script?" helper (one Opus call, optional).
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,6 +38,21 @@ const SPORT = () => require('./_reel-sport.js');
 // The v3 engine's whole-phrase logic (phraseFor, DANGLE): headlines are
 // complete phrases that never end on a word that leads into the next.
 const ES = () => require('../../reel-es.js');
+// Reels Studio knowledge shared by every Reels AI call, and askJson (ask,
+// validate strictly, repair once).
+const CTX = require('./_reel-ai-context.js');
+
+// ─── Models: the one place this file picks them ──────────────────────────
+// Owner (2026-11-29): the best models, cost is not the constraint, it must
+// work. Gateway tier 'top' = anthropic/claude-opus-5.5 (AI_TOP_MODEL).
+// AI-CORE's tier table (aiCall) replaces these tier names with a tiny diff.
+// Opus 5.5 always thinks (adaptive): thinking tokens count against
+// maxTokens, so the caps leave room for it. reel-maker's maxDuration is 300 s.
+const REEL_MODEL_TIER = 'top'; // director, revise, critic, script draft
+const DIRECTOR_CALL = { effort: 'medium', maxTokens: 16000, timeoutMs: 120000 };
+const CRITIC_CALL = { effort: 'medium', maxTokens: 10000, timeoutMs: 75000 };
+const DRAFT_CALL = { effort: 'medium', maxTokens: 8000, timeoutMs: 60000 };
+const DIRECTOR_BUDGET_MS = 250000; // one plan request: the call + one repair, under maxDuration 300 s
 
 // ─── Styles, lengths, pacing ─────────────────────────────────────────────
 const V4_STYLES = {
@@ -829,59 +848,71 @@ function referenceShapes() {
 const shapeLine = s => `- ${s.esStyle}: ${s.chapters.map((c, i) => `ch${i}[${c.join(', ')}]`).join(' ')} close:${s.close}`;
 
 // ─── Prompt ──────────────────────────────────────────────────────────────
+// The system prompt is stable text (cached by the Gateway): the full Reels
+// Studio context, the director's job, the output schema, the rules and a
+// self-check. Everything per request (style, length, script, sources,
+// lessons, editor note) goes in the user message.
 let cachedSystem = null;
+const DIRECTOR_SCHEMA = '{"title":"short reel title, no numbers unless in the script","team":"the main team, exactly as in the script, or \\"\\"","styleFit":"ok, or one line on which style would fit better and why","chapters":[{"label":"THE RUN (1-2 words; empty for the hook)","headline":"DALLAS BLEW A *21-POINT* LEAD","tone":"blue|red","beats":[{"start":0,"why":"<= 12 words: what this beat shows and why","media":{"kind":"clip|presser|photo|cards|cutout|none","subject":{"type":"player|team|moment|game","name":"Dak Prescott","team":"Dallas Cowboys","date":"","moment":"the 4th-and-1 sack"},"label":"COWBOYS BALL","cards":[{"name":"","tag":"","sticker":"OUT"}]},"module":{"type":"...","...":"exact fields below"},"stamp":{"text":"BAD CALL","tone":"red|blue","at":"media|module"},"tag":{"text":"59-YD FG · 0:02 LEFT","tone":"red|blue|ink"}}]}],"close":{"prompt":"COWBOYS FANS: YOUR CALL","options":[{"text":"RED SIDE"},{"text":"BLUE SIDE"}],"comment":"COMMENT: WHO\'S TO BLAME?"},"scriptNotes":["optional script suggestion for the editor; never applied"]}';
 function v4System() {
   if (cachedSystem) return cachedSystem;
   cachedSystem = [
-    'You are the EssentiallySports (ES) reels director for 9:16 "breakdown" reels (Instagram Reels, TikTok, Shorts). The editor has written the voiceover SCRIPT. You never write, rewrite, shorten or reorder the script: it is read word for word.',
-    'The script is given as numbered SEGMENTS (s0, s1, ...). Your job is everything the viewer SEES:',
-    '- cut the script into chapters and beats: each beat starts at a segment ("start": index); beats run in order and together cover every segment;',
-    '- a headline per chapter: 2-7 words, an excerpt of or a tight summary of that chapter\'s words, in CAPS, with exactly ONE word wrapped in *asterisks* (it is coloured);',
-    '- per beat, the media: kind clip (game footage), presser (press conference / interview), photo, cards (two photo name cards), cutout (a cut-out player), or none (the module carries the beat), and the subject it must show;',
-    '- per beat, at most one data module that proves the beat\'s claim; numbers only from the SCRIPT or SOURCES;',
-    '- stamps (rotated rubber stamps for punchlines, 1-3 words) and tags (event tags, "59-YD FG · 0:02 LEFT");',
-    '- the close: "TEAM FANS: YOUR CALL" with two options drawn from the script\'s argument (red first, blue second) and a comment prompt.',
-    '',
-    'Return JSON only:',
-    '{"title":"...","team":"team name or empty","chapters":[{"label":"THE RUN","headline":"DALLAS BLEW A *21-POINT* LEAD","tone":"blue|red","beats":[{"start":0,"media":{"kind":"clip","subject":{"type":"player|team|moment|game","name":"Dak Prescott","team":"Dallas Cowboys","date":"","moment":"the 4th-down sack"},"label":"COWBOYS BALL","cards":[{"name":"","tag":"","sticker":"OUT"}]},"module":{...},"stamp":{"text":"BAD CALL","tone":"red","at":"media|module"},"tag":{"text":"...","tone":"red|blue|ink"}}]}],"close":{"prompt":"COWBOYS FANS: YOUR CALL","options":[{"text":"FIRE HIM"},{"text":"ONE MORE YEAR"}],"comment":"COMMENT: WHO\'S TO BLAME?"},"scriptNotes":["optional: a script edit you would suggest; never applied"]}',
-    '',
-    'Modules (exact fields; omit "module" when no module fits):',
-    ...Object.values(MODULE_SPEC).map(s => `- ${s}`),
-    '',
-    'Rules:',
-    '1. Facts: every number on screen (modules, headlines, stamps, tags, labels, the close) must appear in the SCRIPT or SOURCES. Never invent, round or estimate. Quotes only word for word from SOURCES or the SCRIPT.',
-    '2. One idea per chapter. The first chapter is the hook: one beat, the claim or the contradiction; it has no label. Later chapters get a 1-2 word label (THE RUN, THE THROW, THE CHOICE).',
-    '3. Media matches the words: the subject is the person, team or moment the beat\'s words are about, named exactly as in the script or sources. At least one beat is a clip or presser. A beat with media "none" must have a module.',
-    '4. Modules build within a chapter: reuse the same module type across a chapter\'s beats where the data continues (a bar grows, a dot slides, "?" flips).',
-    '5. Colour: blue = neutral or good, red = bad. Never yellow. At most one stamp per chapter.',
-    '6. ES voice on screen: punchy, plain, no emojis, hashtags, links, "Breaking" or hype words.',
-    '',
-    'STYLES:',
-    ...V4_IDS.map(id => `- ${id} (${V4_STYLES[id].label}, ${V4_STYLES[id].skin}): ${V4_STYLES[id].brief} Favoured modules: ${V4_STYLES[id].prefer.join(', ')}.`),
-    '',
-    'REFERENCE SHAPES (structure of reels the ES team posted; media+module+stamp/tag per beat; copy the rhythm, never the topic or words):',
+    'You are the ES Reels director: the best short-form sports video producer at EssentiallySports. You plan everything the viewer SEES in a 9:16 breakdown reel while the editor\'s voiceover plays.',
+    CTX.reelsContext({ spec: MODULE_SPEC }),
+    [
+      'YOUR JOB:',
+      'The script comes as numbered SEGMENTS (s0, s1, ...), each with its word count. You decide:',
+      '1. Chapters and beats. Each beat starts at a segment ("start": its index). Starts strictly increase, the first beat starts at 0, and together the beats cover every segment (a beat runs until the next beat\'s start). The hook chapter is ONE beat: the claim or contradiction. Then the requested number of chapters, each one idea, 1-4 beats of 3-8 s (8-22 words).',
+      '2. A headline per chapter that states its point (not a topic label): 2-7 words, CAPS, one *marked* word, the hook\'s headline is the reel\'s promise. A marker label (1-2 words) for every chapter after the hook.',
+      '3. Per beat, the media: the kind that fits the words and the subject it must show, named exactly as in the script. Prefer a clip whenever the words describe a play, a game moment or a run of games; presser when they are about what someone said; photo/cutout/cards for a person or two when no play is described; none only when a module carries the beat alone.',
+      '4. Per beat, at most one module that PROVES the beat\'s claim with that beat\'s own figures (see MODULES). Prefer the style\'s favoured modules when they fit. Keep one module type across a chapter while the data continues so it morphs. Fill every field the shape needs; leave the module out rather than guess.',
+      '5. Stamps on punchlines (at most one per chapter) and tags for event details or framing ("RUMOUR", "4TH & 1").',
+      '6. The close: the two real sides of the script\'s argument as short vote buttons (red first, blue second), the fans prompt, a comment prompt.',
+      '',
+      `Return ONE JSON object only (no prose, no code fences), compact, exactly this schema:\n${DIRECTOR_SCHEMA}`,
+      '',
+      'BEFORE YOU ANSWER, CHECK: starts increase from 0 and cover the script; the hook is one beat; the chapter count fits the length; every beat has media that is not "none" or a module; at least one beat is a clip or presser; every number on screen is in the script or sources (spelled-out numbers in the script count); every quote is word for word; every name is spelled as in the script; one *marked* word per headline; at most one stamp per chapter.',
+    ].join('\n'),
+    'REFERENCE SHAPES (media+module+stamp/tag per beat, per chapter, from the reels above):',
     ...referenceShapes().map(shapeLine),
-  ].join('\n');
+  ].join('\n\n');
   return cachedSystem;
 }
-function lessonsLines(lessons) {
-  const items = list(lessons, 6).map(l => str(l && (l.lesson || l.text || l), 180)).filter(Boolean);
-  return items.length ? ['HOUSE LESSONS (learned from what ES editors kept and changed; follow them):', ...items.map(l => `- ${l}`)].join('\n') : '';
+function lessonsLines(lessons) { return CTX.lessonsBlock(lessons); }
+// The current plan as the model's own schema (starts, full modules), for revise.
+function planAsReply(plan, segs) {
+  if (!plan || !Array.isArray(plan.chapters)) return null;
+  const segStarts = [];
+  let acc = 0;
+  segs.forEach(s => { segStarts.push(acc); acc += words(s).length; });
+  let pos = 0;
+  // The segment a beat starts in (by word position; the nearest at or before it).
+  const startOf = vo => { let best = 0; segStarts.forEach((w, i) => { if (w <= pos) best = i; }); pos += words(vo).length; return best; };
+  return {
+    title: plan.title || '', team: plan.team && plan.team.name ? plan.team.name : '',
+    chapters: plan.chapters.map(c => ({
+      label: typeof c.marker === 'string' ? c.marker.replace(/^\d+\s*·\s*/, '') : '', headline: c.headline, tone: c.tone,
+      beats: (c.beats || []).map(b => ({ start: startOf(b.vo || ''), media: b.media || { kind: 'none' }, ...(b.module ? { module: b.module } : {}), ...(b.stamp ? { stamp: b.stamp } : {}), ...(b.tag ? { tag: b.tag } : {}) })),
+    })),
+    close: plan.close || null,
+  };
 }
 function directorRequestV4({ segs, read, styleId, length, steer = '', lessons = [], current = null }) {
   const L = lengthOf(length);
   const pace = pacingOf(segs.join(' '), L.id);
+  const fit = pace.fit === 'ok' ? '' : ` It reads ${pace.fit === 'long' ? 'longer' : 'shorter'} than ${L.label} (${L.range[0]}-${L.range[1]} s): keep every word anyway; mention it in scriptNotes.`;
   return [
-    `STYLE: ${styleId} (${V4_STYLES[styleId].label})`,
-    `LENGTH: ${L.label}, about ${L.sec} s. Use ${L.chapters[0]}-${L.chapters[1]} chapters after the hook, ${L.beatsPerChapter[0]}-${L.beatsPerChapter[1]} beats each. The script is ${pace.words} words (~${pace.estSec} s at ${WPM} wpm).`,
-    read.team ? `TEAM: ${read.team.name}` : '',
-    steer ? `EDITOR NOTE: ${str(steer, 400)}` : '',
+    `STYLE (chosen by the editor): ${styleId} (${V4_STYLES[styleId].label}, ${V4_STYLES[styleId].skin} skin). Favoured modules: ${V4_STYLES[styleId].prefer.join(', ')}. If another style fits this script clearly better, say so in "styleFit" but plan in ${styleId}.`,
+    `LENGTH: ${L.label}, about ${L.sec} s. The hook chapter (1 beat), then ${L.chapters[0]}-${L.chapters[1]} chapters of ${L.beatsPerChapter[0]}-${L.beatsPerChapter[1]} beats. The script is ${pace.words} words (~${pace.estSec} s at ${WPM} wpm).${fit}`,
+    read.sport ? `SPORT: ${String(read.sport).toUpperCase()}${['nfl', 'cfb', 'mlb'].includes(read.sport) ? ' (clip search available)' : ' (no clip search: lean on photos and modules, still ask for one clip)'}` : 'SPORT: not detected (clip search may not run: lean on photos and modules, still ask for one clip)',
+    read.team ? `TEAM (guessed by code from the words; use the script's main team if this is wrong): ${read.team.name}` : '',
     lessonsLines(lessons),
-    current ? `CURRENT PLAN (keep what works, change what the note asks):\n${JSON.stringify(current).slice(0, 5000)}` : '',
+    steer ? `EDITOR NOTE (do this): ${str(steer, 400)}` : '',
+    current ? `CURRENT PLAN (the editor's reel now; keep everything the note does not ask to change, exactly):\n${JSON.stringify(current).slice(0, 16000)}` : '',
     'SCRIPT SEGMENTS (read word for word; you only choose where beats start):',
-    ...segs.map((s, i) => `s${i}: ${s}`),
-    'SOURCES (facts you may put on screen, besides the script):',
-    '<<<', str(read.sources || '', 6000) || '(none)', '>>>',
+    ...segs.map((s, i) => `s${i} (${words(s).length}w): ${s}`),
+    'SOURCES (facts you may put on screen besides the script; may be empty):',
+    '<<<', str(read.sources || '', 12000) || '(none)', '>>>',
   ].filter(Boolean).join('\n');
 }
 
@@ -893,6 +924,9 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   const text = normScript(script);
   const segs = segmentScript(text);
   const issues = [];
+  // problems: what the model got wrong, said to the model in the repair turn
+  // (significant ones only; a dropped stamp is not worth a second call).
+  const problems = [];
   let dropped = 0;
   const set = sourceNumbers(read.corpus);
   const corpusSq = squash(read.corpus);
@@ -905,13 +939,13 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   list(p.chapters, 8).forEach((c, ci) => list(c && c.beats, 6).forEach(b => flat.push({ ci, c, b, start: Math.round(Number(b && b.start)) })));
   const kept = [];
   flat.forEach(x => {
-    if (!Number.isFinite(x.start) || x.start < 0 || x.start >= segs.length) { dropped += 1; return; }
+    if (!Number.isFinite(x.start) || x.start < 0 || x.start >= segs.length) { dropped += 1; problems.push(`A beat had start ${JSON.stringify(x.b && x.b.start)}; starts are segment indexes 0-${segs.length - 1}.`); return; }
     const prev = kept[kept.length - 1];
-    if (prev && x.start <= prev.start) { dropped += 1; issues.push(`A beat starting at s${x.start} overlapped the one before, so it was merged.`); return; }
+    if (prev && x.start <= prev.start) { dropped += 1; issues.push(`A beat starting at s${x.start} overlapped the one before, so it was merged.`); problems.push(`A beat starts at s${x.start}, not after the beat before it (s${prev.start}); starts must strictly increase.`); return; }
     kept.push(x);
   });
   if (!kept.length || kept[0].start !== 0) {
-    if (kept.length) kept[0].start = 0; else issues.push('The model\'s beats did not fit the script.');
+    if (kept.length) { problems.push(`The first beat must start at s0 (it started at s${kept[0].start}).`); kept[0].start = 0; } else { issues.push('The model\'s beats did not fit the script.'); problems.push('No beat fitted the script: give chapters with beats whose "start" are segment indexes from 0.'); }
   }
   const chaptersOut = [];
   let bn = 0;
@@ -923,16 +957,18 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
     const beat = { id: `b${bn}`, vo };
     const b = x.b || {};
     let mod = shapeModule(b.module);
-    if (b.module && b.module.type && !mod) { issues.push(`A ${str(b.module.type, 16)} module without its data was dropped.`); dropped += 1; }
+    if (b.module && b.module.type && !mod) { issues.push(`A ${str(b.module.type, 16)} module without its data was dropped.`); problems.push(MODULE_TYPES.includes(b.module.type) ? `Beat at s${x.start}: the ${b.module.type} module is missing required fields (shape: ${MODULE_SPEC[b.module.type]}).` : `Beat at s${x.start}: "${str(b.module.type, 20)}" is not a module type; use one of ${MODULE_TYPES.join(', ')}.`); dropped += 1; }
     if (mod) {
       const bad = unsourced(moduleClaims(mod), set);
-      if (bad.length) { issues.push(`A ${mod.type} with ${bad.join(', ')} (not in the script or sources) was dropped.`); dropped += 1; mod = null; }
-      else if (mod.type === 'quote' && !corpusSq.includes(squash(mod.text))) { issues.push('A quote that is not word for word in the sources was dropped.'); dropped += 1; mod = null; }
+      if (bad.length) { issues.push(`A ${mod.type} with ${bad.join(', ')} (not in the script or sources) was dropped.`); problems.push(`Beat at s${x.start}: the ${mod.type} shows ${bad.join(', ')}, which is not in the script or sources. Use only numbers written there, or another module.`); dropped += 1; mod = null; }
+      else if (mod.type === 'quote' && !corpusSq.includes(squash(mod.text))) { issues.push('A quote that is not word for word in the sources was dropped.'); problems.push(`Beat at s${x.start}: the quote is not word for word in the script or sources; copy it exactly or drop it.`); dropped += 1; mod = null; }
       else if (mod.type === 'dotGrid' && mod.avatar && !corpusSq.includes(squash(mod.avatar))) delete mod.avatar;
     }
     if (mod) { beat.module = mod; modules += 1; }
     beat.media = shapeMedia(b.media, { read, team: teamName, vo });
-    if (beat.media.kind === 'none' && !beat.module) beat.media.kind = 'clip';
+    const askedName = b.media && b.media.subject && typeof b.media.subject === 'object' ? str(b.media.subject.name, 60) : '';
+    if (askedName && beat.media.subject && squash(askedName) !== squash(beat.media.subject.name || '')) problems.push(`Beat at s${x.start}: the media subject "${askedName}" is not named in the script or sources; use a name exactly as written there.`);
+    if (beat.media.kind === 'none' && !beat.module) { beat.media.kind = 'clip'; problems.push(`Beat at s${x.start}: media "none" needs a module (nothing would move).`); }
     if (beat.media.label && unsourced([beat.media.label], set).length) delete beat.media.label;
     const stamp = shapeStamp(b.stamp);
     if (stamp && !unsourced([stamp.text], set).length) beat.stamp = stamp;
@@ -958,11 +994,14 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   });
   // Too many chapters for the length: the extras join their neighbour.
   const maxCh = L.chapters[1] + 1;
+  if (chaptersOut.length > maxCh) problems.push(`${chaptersOut.length - 1} chapters after the hook; ${L.label} takes ${L.chapters[0]}-${L.chapters[1]}.`);
   while (chaptersOut.length > maxCh) {
     const a = chaptersOut.pop();
     chaptersOut[chaptersOut.length - 1].beats.push(...a.beats);
     issues.push('Merged a chapter to fit the length.');
   }
+  if (chaptersOut.length && chaptersOut.length < L.chapters[0] + 1 && segs.length >= 2 * (L.chapters[0] + 1)) problems.push(`Only ${Math.max(0, chaptersOut.length - 1)} chapter(s) after the hook; ${L.label} takes ${L.chapters[0]}-${L.chapters[1]}.`);
+  if (chaptersOut[0] && chaptersOut[0].beats.length > 1 && chaptersOut.length > 1) problems.push(`The hook chapter has ${chaptersOut[0].beats.length} beats; it is one beat (the claim), the rest belong in chapter 1.`);
   // Ids in order; at most one stamp per chapter.
   let id = 0;
   chaptersOut.forEach(ch => { let stamped = false; ch.beats.forEach(b => { id += 1; b.id = `b${id}`; if (b.stamp) { if (stamped) delete b.stamp; stamped = true; } }); });
@@ -970,8 +1009,9 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   const chapters = chaptersOut.map((ch, ci) => {
     const allVo = ch.beats.map(b => b.vo).join(' ');
     let headline = shapeHeadline(ch.raw.headline, headlineFromWords(allVo, ci === 0 ? 7 : 5));
-    if (unsourced([headline], set).length) { issues.push(`Chapter ${ci + 1}'s headline had a number not in the script or sources, so it was rebuilt from the words.`); headline = shapeHeadline('', headlineFromWords(allVo, 5)); }
-    if (RULES.BANNED.some(rule => rule.re.test(plain(headline)))) { issues.push(`Chapter ${ci + 1}'s headline used banned wording.`); headline = shapeHeadline('', headlineFromWords(allVo, 5)); }
+    if (!plain(ch.raw.headline || '').trim()) problems.push(`Chapter ${ci + 1} has no headline.`);
+    if (unsourced([headline], set).length) { issues.push(`Chapter ${ci + 1}'s headline had a number not in the script or sources, so it was rebuilt from the words.`); problems.push(`Chapter ${ci + 1}'s headline "${plain(headline)}" has a number not in the script or sources.`); headline = shapeHeadline('', headlineFromWords(allVo, 5)); }
+    if (RULES.BANNED.some(rule => rule.re.test(plain(headline)))) { issues.push(`Chapter ${ci + 1}'s headline used banned wording.`); problems.push(`Chapter ${ci + 1}'s headline uses banned hype wording.`); headline = shapeHeadline('', headlineFromWords(allVo, 5)); }
     const out = { id: `c${ci + 1}`, headline, tone: ch.raw.tone === 'red' ? 'red' : 'blue', beats: ch.beats };
     const mk = markerFor(styleId, ci, of, ch.raw.label);
     if (mk !== undefined) out.marker = mk;
@@ -994,11 +1034,12 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   const nBeats = plan.chapters.reduce((n, c) => n + c.beats.length, 0);
   let weak = false;
   if (!kept.length || plan.chapters.length < Math.min(2, segs.length)) weak = true;
-  if (modules === 0 && nBeats >= 3) { weak = true; issues.push('No chapter had a data module.'); }
+  if (modules === 0 && nBeats >= 3) { weak = true; issues.push('No chapter had a data module.'); problems.push('No beat has a module; most chapters need one that proves their claim.'); }
   if (dropped >= 3) weak = true;
-  if (styleId === 'outlier' && !plan.chapters.some(c => c.beats.some(b => b.module && ['dotGrid', 'scatter'].includes(b.module.type)))) issues.push('The Outlier works best with a dot grid or a scatter.');
+  if (!p.chapters || !list(p.chapters, 8).some(c => list(c && c.beats, 6).some(b => b && b.media && ['clip', 'presser'].includes(b.media.kind)))) problems.push('No beat asks for a clip or presser; at least one must.');
+  if (styleId === 'outlier' && !plan.chapters.some(c => c.beats.some(b => b.module && ['dotGrid', 'scatter'].includes(b.module.type)))) { issues.push('The Outlier works best with a dot grid or a scatter.'); if (/\b\d+\s+(?:of|out of)\s+\d+|\bevery\b|\bonly\b|\bnobody\b|\bno one\b|\b1 in \d+/i.test(text)) problems.push('The Outlier needs a dotGrid or scatter where the script gives a share or the field ("x of y", "only", "every"); add one with the script\'s numbers.'); }
   if (plan.pacing.fit !== 'ok') issues.push(`Your script reads in about ${plan.pacing.estSec} s; ${L.label} is ${L.range[0]}-${L.range[1]} s.`);
-  return { plan, issues, dropped, weak, scriptNotes };
+  return { plan, issues, problems: [...new Set(problems)], dropped, weak, scriptNotes, styleFit: str(p.styleFit, 160) };
 }
 // Assert: the beats read the script word for word, in order.
 function voMatchesScript(plan) {
@@ -1032,7 +1073,7 @@ function readV4({ script, topic = '', trend = null, facts = '', sport = '' }) {
   read.sources = [str(topic, 1200), trend ? [trend.title, ...(trend.related || []).map(r => r.title), trend.why].filter(Boolean).join('\n') : '', str(facts, 4000)].filter(Boolean).join('\n');
   return read;
 }
-async function runDirectorV4({ script = '', topic = '', trend = null, facts = '', sport = '', esStyle = 'breakdown', length = 'full', tier = 'standard', steer = '', lessons = [], current = null, track = null, speakSources = false, timeoutMs = 24000, startedAt = Date.now(), budgetMs = 50000, now = () => Date.now() } = {}) {
+async function runDirectorV4({ script = '', topic = '', trend = null, facts = '', sport = '', esStyle = 'breakdown', length = 'full', tier = 'standard', steer = '', lessons = [], current = null, track = null, speakSources = false, timeoutMs = DIRECTOR_CALL.timeoutMs, startedAt = Date.now(), budgetMs = DIRECTOR_BUDGET_MS, now = () => Date.now() } = {}) {
   // Credits ("Source: …", "Via …", URLs) are not spoken: they become the source line.
   const cut = splitCredits(script);
   const text = speakSources ? normScript(String(script || '').replace(URL_RE, ' ')) : cut.spoken;
@@ -1046,66 +1087,139 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
   const L = lengthOf(length);
   const read = readV4({ script: text, topic, trend, facts, sport });
   const segs = segmentScript(text);
-  const result = { plan: null, read, model: '', cost: 0, source: 'code', issues: [], escalated: false, scriptNotes: [] };
+  const result = { plan: null, read, model: '', cost: 0, source: 'code', issues: [], repaired: false, escalated: false, scriptNotes: [] };
   const code = () => scriptToV4(script, { esStyle: styleId, length: L.id, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources });
   let api;
   try { api = gateway(); } catch { api = null; }
   if (!api || !api.gatewayConfigured() || segs.length < 2) return { ...result, plan: code(), reason: segs.length < 2 ? 'short' : 'off' };
-  const ask = askTier => api.aiText({
-    tier: askTier, system: v4System(), cacheSystem: true, json: true,
-    messages: [{ role: 'user', content: directorRequestV4({ segs, read, styleId, length: L.id, steer, lessons, current }) }],
-    effort: 'low', maxTokens: 4200, timeoutMs,
-    track: track ? { ...track, feature: askTier === 'best' ? 'reels-director-sonnet' : 'reels-director' } : undefined,
-  });
-  let best = null;
-  const attempt = async askTier => {
-    const reply = await ask(askTier);
-    result.cost += Number(reply.cost) || 0;
-    const checked = validateV4(extractJson(reply.text), { script: text, read, esStyle: styleId, length: L.id });
-    checked.model = reply.model || '';
-    if (!best || (best.weak && !checked.weak)) best = checked;
-    return checked;
-  };
+  // One Opus call; on significant problems (beats off the script, modules
+  // without data or with unsourced numbers, chapter count, no clip...) one
+  // repair turn with the validator's findings, time allowing. The better
+  // plan wins; validateV4 still repairs whatever is left, in code.
+  let checked = null;
+  const check = parsed => { const v = validateV4(parsed, { script: text, read, esStyle: styleId, length: L.id }); return { value: v, problems: v.problems }; };
+  let out;
   try {
-    const first = await attempt('main');
-    if (first.weak && tier !== 'economy' && now() - startedAt < budgetMs - timeoutMs) {
-      result.escalated = true;
-      await attempt('best').catch(error => { if (api.isBudgetError(error)) result.reason = 'budget'; });
-    }
+    out = await CTX.askJson({
+      api, tier: REEL_MODEL_TIER, system: v4System(), cacheSystem: true,
+      user: directorRequestV4({ segs, read, styleId, length: L.id, steer, lessons, current }),
+      effort: DIRECTOR_CALL.effort, maxTokens: DIRECTOR_CALL.maxTokens, timeoutMs,
+      track: track ? { ...track, feature: 'reels-director' } : null,
+      check, repair: tier !== 'economy', canRepair: () => now() - startedAt < budgetMs - timeoutMs,
+    });
+    result.cost = out.cost;
+    result.repaired = out.repaired;
+    result.escalated = out.repaired; // older callers read "escalated"
+    checked = out.value;
+    if (out.repairError && api.isBudgetError && api.isBudgetError(out.repairError)) result.reason = 'budget';
   } catch (error) {
-    if (!best) return { ...result, plan: code(), reason: api.isBudgetError(error) ? 'budget' : 'error' };
+    return { ...result, plan: code(), reason: api.isBudgetError && api.isBudgetError(error) ? 'budget' : 'error' };
   }
-  if (!best || !best.plan.chapters.length || !voMatchesScript(best.plan)) return { ...result, plan: code(), reason: 'weak', issues: best ? best.issues : [] };
-  return { ...result, plan: credit(best.plan), model: best.model, source: result.escalated && /sonnet/.test(best.model) ? 'director-sonnet' : 'director', issues: best.issues, weak: best.weak, scriptNotes: best.scriptNotes };
+  if (!checked || !checked.plan.chapters.length || !voMatchesScript(checked.plan)) return { ...result, plan: code(), reason: 'weak', issues: checked ? checked.issues : [] };
+  return {
+    ...result, plan: credit(checked.plan), model: out.model, source: out.repairUsed ? 'director-repaired' : 'director',
+    issues: checked.issues, problems: checked.problems, weak: checked.weak, scriptNotes: checked.scriptNotes, styleFit: checked.styleFit || '',
+  };
 }
 
-// Revise: the director again with the editor's note and the current plan.
-// The vo never changes (it is rebuilt from the script).
+// Revise: the director again with the editor's note and the full current
+// plan. The vo never changes (it is rebuilt from the script). A note about
+// one scene (scope 'beat') changes that scene only: the rest of the reel is
+// kept exactly as it was (mergeBeatScope).
 const REVISE_PRESETS_V4 = {
-  punchier: 'Make every headline, stamp and tag punchier: fewer words, stronger verbs.',
-  hook: 'Make the hook chapter land harder: a sharper headline and a module or stamp that shows the contradiction.',
-  visual: 'More motion: more modules that build, and clips where the words name a play.',
+  punchier: 'Make every headline, stamp and tag punchier: fewer words, stronger verbs. Keep the media and modules.',
+  hook: 'Make the hook chapter land harder: a sharper headline (the reel\'s promise) and a module, tag or stamp that shows the contradiction.',
+  visual: 'More motion: more modules that build across each chapter\'s beats, and clips wherever the words name a play or a game.',
   calmer: 'Calmer on-screen words, fewer stamps, like a studio analyst.',
 };
-async function reviseV4({ plan, instruction = '', corpus = '', lessons = [], track = null } = {}) {
+const VISUAL_KEYS = ['media', 'module', 'stamp', 'tag', 'captionLed'];
+function mergeBeatScope(current, next, beatId) {
+  const merged = JSON.parse(JSON.stringify(current));
+  const target = merged.chapters.flatMap(c => c.beats).find(b => b.id === beatId);
+  if (!target || !next || !Array.isArray(next.chapters)) return null;
+  const nextBeats = next.chapters.flatMap(c => c.beats);
+  // The new beat with the same words, else the one that starts inside them.
+  const tv = normScript(target.vo);
+  const hit = nextBeats.find(b => normScript(b.vo) === tv) || nextBeats.find(b => tv.includes(normScript(b.vo).slice(0, 40))) || null;
+  if (!hit) return null;
+  VISUAL_KEYS.forEach(k => { delete target[k]; if (hit[k] !== undefined) target[k] = JSON.parse(JSON.stringify(hit[k])); });
+  ensureMotion(merged, []);
+  return merged;
+}
+async function reviseV4({ plan, instruction = '', corpus = '', lessons = [], track = null, beatId = '' } = {}) {
   const note = REVISE_PRESETS_V4[instruction] || str(instruction, 300);
   if (!note) throw new Error('Say what to change.');
   const script = plan && plan.script && plan.script.text;
   if (!script) throw new Error('This reel has no script to keep.');
-  const current = { chapters: (plan.chapters || []).map(c => ({ headline: c.headline, beats: c.beats.map(b => ({ media: b.media && b.media.kind, subject: b.media && b.media.subject && b.media.subject.name, module: b.module && b.module.type, stamp: b.stamp && b.stamp.text })) })), close: plan.close };
-  const out = await runDirectorV4({ script, topic: str(corpus, 8000), esStyle: plan.esStyle, length: plan.length, tier: 'economy', steer: note, lessons, current, track: track ? { ...track } : null, sport: plan.sport || '' });
+  const segs = segmentScript(normScript(script));
+  const scoped = beatId && (plan.chapters || []).some(c => (c.beats || []).some(b => b.id === beatId));
+  const current = planAsReply(plan, segs);
+  const steer = scoped ? `${note}\nChange ONLY the beat that reads: "${str((plan.chapters.flatMap(c => c.beats).find(b => b.id === beatId) || {}).vo, 300)}". Keep every other beat, headline and the close exactly as in CURRENT PLAN.` : note;
+  const out = await runDirectorV4({ script, topic: str(corpus, 12000), esStyle: plan.esStyle, length: plan.length, tier: 'standard', steer, lessons, current, track: track ? { ...track } : null, sport: plan.sport || '' });
+  // The AI did not answer (off, error, weak): the editor's reel stays as it
+  // is rather than being replaced by the code layout.
+  if (out.source === 'code') return { ...out, plan: null, issues: [...(out.issues || []), 'The AI could not revise this reel right now.'] };
   if (out.plan && plan.team && !out.plan.team) out.plan.team = plan.team;
+  if (scoped) {
+    const merged = mergeBeatScope(plan, out.plan, beatId);
+    return merged ? { ...out, plan: merged, scope: 'beat' } : { ...out, plan: null, issues: [...(out.issues || []), 'That scene could not be matched in the new plan.'] };
+  }
   return out;
 }
 
 // ─── Critic ──────────────────────────────────────────────────────────────
 const CRITIC_KEYS = ['hook', 'oneIdea', 'mediaWords', 'moduleClaim', 'pacing', 'close'];
-const CRITIC_SYSTEM = [
-  'You are the ES reels critic. You score a planned 9:16 breakdown reel before it is shown. The voiceover is the editor\'s own script: never rewrite it. Judge only what is on screen and the structure.',
-  'Score 1-5 each: hook (the first chapter lands the claim in its headline + picture), oneIdea (each chapter is one idea), mediaWords (each beat\'s media subject is what its words are about), moduleClaim (each module proves its beat\'s claim), pacing (beats change every 3-8 s, chapters balanced), close (the two options are the real argument).',
-  'Return JSON only: {"scores":{"hook":4,"oneIdea":4,"mediaWords":3,"moduleClaim":4,"pacing":4,"close":3},"fixes":[{"op":"headline|stamp|tag|mediaKind|mediaSubject|dropModule|closePrompt|closeOptions","chapter":"c1","beat":"b2","value":"...","why":"short"}],"scriptNotes":["optional suggestion for the editor\'s script; never applied"]}',
-  'Fixes: at most 6, only the ones that raise a score. headline: a CAPS line with one *marked* word. stamp/tag: {"text","tone"} or null to remove. mediaKind: clip|presser|photo|cards|cutout|none. mediaSubject: a name exactly as in the script. closeOptions: ["RED OPTION","BLUE OPTION"]. Never add a number that is not in the script or sources. Never touch the voiceover.',
-].join('\n');
+// The critic sees the same Reels Studio context as the director, so it
+// judges against the real rules (frame model, modules, motion, brand,
+// sourcing), not a generic idea of a good video.
+const CRITIC_FIX_OPS = ['headline', 'stamp', 'tag', 'mediaKind', 'mediaSubject', 'module', 'dropModule', 'closePrompt', 'closeOptions'];
+let cachedCritic = null;
+function criticSystem() {
+  if (cachedCritic) return cachedCritic;
+  cachedCritic = [
+    'You are the ES Reels critic: a senior short-form sports editor at EssentiallySports. You review a planned 9:16 breakdown reel before it is built and shown, and you fix what is on screen. The voiceover is the editor\'s own script: never rewrite it; judge the plan around it.',
+    CTX.reelsContext({ spec: MODULE_SPEC, references: false }),
+    [
+      'SCORE 1-5 each (5 = a reel the ES social team would post as is; 3 = acceptable; 1-2 = must change):',
+      '- hook: the first chapter\'s headline + picture land the claim or contradiction in the first 2 seconds.',
+      '- oneIdea: each chapter is one idea and its headline states that idea (not a vague label).',
+      '- mediaWords: each beat\'s media kind and subject are what its words are about (a play -> a clip of that player/team; a quote -> presser; data -> a module, media none or a photo of the subject).',
+      '- moduleClaim: each module proves its beat\'s claim with the beat\'s own figures, is the right type for that claim, and builds across the chapter.',
+      '- pacing: beats change every 3-8 s, chapters are balanced, nothing holds still.',
+      '- close: the two vote options are the real two sides of the argument, short and punchy.',
+      '',
+      'FIXES: at most 8, each one raising a score. Ops and values:',
+      '- headline (chapter): a CAPS line, 2-7 words, one *marked* word.',
+      '- stamp / tag (beat): {"text","tone"} (stamp tone red|blue, tag tone red|blue|ink), or null to remove. At most one stamp per chapter.',
+      '- mediaKind (beat): clip|presser|photo|cards|cutout|none ("none" only when the beat has a module).',
+      '- mediaSubject (beat): a person or team name exactly as written in the script.',
+      '- module (beat): a full module object in its exact shape (set or replace the beat\'s module), numbers only from the script or sources.',
+      '- dropModule (beat): remove a module that does not fit (the beat keeps its media).',
+      '- closePrompt: "TEAM FANS: YOUR CALL". closeOptions: ["RED OPTION","BLUE OPTION"].',
+      'Never add a number that is not in the script or sources. Never touch the voiceover. Use chapter ids (c1...) and beat ids (b1...) exactly as given.',
+      '',
+      'Return ONE JSON object only, no prose:',
+      '{"scores":{"hook":4,"oneIdea":4,"mediaWords":3,"moduleClaim":4,"pacing":4,"close":3},"verdict":"<= 20 words","fixes":[{"op":"headline|stamp|tag|mediaKind|mediaSubject|module|dropModule|closePrompt|closeOptions","chapter":"c1","beat":"b2","value":"...","why":"<= 12 words"}],"scriptNotes":["optional suggestion for the editor\'s script; never applied"]}',
+    ].join('\n'),
+  ].join('\n\n');
+  return cachedCritic;
+}
+function criticCheck(parsed, plan) {
+  const problems = [];
+  const s = parsed && parsed.scores && typeof parsed.scores === 'object' ? parsed.scores : null;
+  if (!s) problems.push('"scores" is missing.');
+  else CRITIC_KEYS.forEach(k => { const n = Number(s[k]); if (!(Number.isFinite(n) && n >= 1 && n <= 5)) problems.push(`scores.${k} must be a number 1-5.`); });
+  if (parsed && parsed.fixes != null && !Array.isArray(parsed.fixes)) problems.push('"fixes" must be an array.');
+  const ids = new Set((plan.chapters || []).flatMap(c => [c.id, ...(c.beats || []).map(b => b.id)]));
+  list(parsed && parsed.fixes, 8).forEach((f, i) => {
+    // An unknown op is only a suggestion (never applied); a fix aimed at a
+    // beat that does not exist, or a module without its data, is repaired.
+    if (!f || !CRITIC_FIX_OPS.includes(f.op)) return;
+    if (f.beat && !ids.has(String(f.beat))) problems.push(`fixes[${i}] names beat "${str(f.beat, 12)}", which is not in the reel.`);
+    else if (f.op === 'module' && !shapeModule(f.value)) problems.push(`fixes[${i}]: the module value is not a complete module in its exact shape.`);
+  });
+  return { value: problems.length && !s ? null : parsed, problems };
+}
 const CRITIQUE_CACHE = new Map();
 const CRITIQUE_TTL_MS = 30 * 60 * 1000;
 // Code checks: free, always run.
@@ -1162,6 +1276,16 @@ function applyFix(plan, fix, { set, corpusSq }) {
       beat.media.subject = { type: team && squash(team) === squash(name) ? 'team' : 'player', name, team: team || '' };
       return true;
     }
+    case 'module': {
+      if (!beat) return false;
+      let m = shapeModule(f.value);
+      if (!m || unsourced(moduleClaims(m), set).length) return false;
+      if (m.type === 'quote' && !corpusSq.includes(squash(m.text))) return false;
+      if (m.type === 'dotGrid' && m.avatar && !corpusSq.includes(squash(m.avatar))) { m = { ...m }; delete m.avatar; }
+      beat.module = m;
+      delete beat.captionLed;
+      return true;
+    }
     case 'dropModule': {
       if (!beat || !beat.module || !beat.media || beat.media.kind === 'none') return false;
       delete beat.module; return true;
@@ -1182,11 +1306,11 @@ function applyFix(plan, fix, { set, corpusSq }) {
 function critiqueSummary(plan) {
   return {
     style: plan.esStyle, length: plan.length, pacing: plan.pacing,
-    chapters: plan.chapters.map(c => ({ id: c.id, marker: c.marker, headline: c.headline, beats: c.beats.map(b => ({ id: b.id, vo: b.vo, media: b.media ? [b.media.kind, b.media.subject && b.media.subject.name, b.media.label].filter(Boolean).join(' · ') : 'none', module: b.module ? JSON.stringify(b.module).slice(0, 220) : '', stamp: b.stamp && b.stamp.text, tag: b.tag && b.tag.text })) })),
+    chapters: plan.chapters.map(c => ({ id: c.id, marker: c.marker, headline: c.headline, tone: c.tone, beats: c.beats.map(b => ({ id: b.id, words: words(b.vo).length, vo: b.vo, media: b.media ? [b.media.kind, b.media.subject && b.media.subject.name, b.media.subject && b.media.subject.moment, b.media.label].filter(Boolean).join(' · ') : 'none', module: b.module || null, stamp: b.stamp || null, tag: b.tag || null, captionLed: b.captionLed || undefined })) })),
     close: plan.close,
   };
 }
-async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, track = null, timeoutMs = 18000 } = {}) {
+async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, track = null, timeoutMs = CRITIC_CALL.timeoutMs } = {}) {
   if (!plan || plan.v !== 4 || !Array.isArray(plan.chapters)) return { ok: false, status: 400, error: 'There is no v4 reel to check.' };
   const fixed = JSON.parse(JSON.stringify(plan));
   const scriptBefore = fixed.script && fixed.script.text;
@@ -1203,14 +1327,18 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
     if (hit && Date.now() - hit.at < CRITIQUE_TTL_MS) { parsed = hit.parsed; out.cached = true; out.model = hit.model; }
     else {
       try {
-        const reply = await api.aiText({
-          tier: 'main', system: CRITIC_SYSTEM, cacheSystem: true, json: true, effort: 'low', maxTokens: 1200, timeoutMs,
-          messages: [{ role: 'user', content: [lessonText, `SOURCES:\n<<<\n${str(corpus, 4000) || '(none)'}\n>>>`, `REEL:\n${JSON.stringify(summary)}`].filter(Boolean).join('\n\n') }],
-          track: track ? { ...track, feature: 'reels-critique' } : undefined,
+        const reply = await CTX.askJson({
+          api, tier: REEL_MODEL_TIER, system: criticSystem(), cacheSystem: true,
+          user: [lessonText, `STYLE: ${fixed.esStyle} (${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).label}); favoured modules: ${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).prefer.join(', ')}.`, code.issues.length ? `CODE CHECKS ALREADY FOUND:\n${code.issues.map(i => `- ${i.text}`).join('\n')}` : '', `SOURCES:\n<<<\n${str(corpus, 12000) || '(none)'}\n>>>`, `SCRIPT (read word for word, never changed):\n${str(scriptBefore || '', 4000)}`, `REEL PLAN:\n${JSON.stringify(summary)}`].filter(Boolean).join('\n\n'),
+          effort: CRITIC_CALL.effort, maxTokens: CRITIC_CALL.maxTokens, timeoutMs,
+          track: track ? { ...track, feature: 'reels-critique' } : null,
+          check: p => criticCheck(p, fixed),
         });
         out.cost = Number(reply.cost) || 0;
         out.model = reply.model || '';
-        parsed = extractJson(reply.text);
+        out.repaired = reply.repaired;
+        parsed = reply.value;
+        if (parsed && parsed.verdict) out.verdict = str(parsed.verdict, 160);
         if (parsed) { CRITIQUE_CACHE.set(key, { at: Date.now(), parsed, model: out.model }); if (CRITIQUE_CACHE.size > 200) CRITIQUE_CACHE.delete(CRITIQUE_CACHE.keys().next().value); }
       } catch (error) { out.aiError = api.isBudgetError && api.isBudgetError(error) ? 'budget' : 'error'; }
     }
@@ -1220,7 +1348,7 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
       CRITIC_KEYS.forEach(k => { const n = Math.round(Number(s[k])); if (n >= 1 && n <= 5) out.scores[k] = Math.min(out.scores[k] ?? 5, n); });
       const set = sourceNumbers([scriptBefore, corpus].join('\n'));
       const corpusSq = squash([scriptBefore, corpus].join('\n'));
-      list(parsed.fixes, 6).forEach(f => {
+      list(parsed.fixes, 8).forEach(f => {
         const fix = { op: str(f && f.op, 16), chapter: str(f && f.chapter, 8), beat: str(f && f.beat, 8), value: f && f.value, why: str(f && f.why, 140) };
         if (applyFix(fixed, fix, { set, corpusSq })) out.applied.push(fix); else out.suggestions.push(fix);
       });
@@ -1238,24 +1366,54 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
 }
 
 // ─── "Need a script?" helper ─────────────────────────────────────────────
-// One Haiku call writes a first draft of a voiceover from the sources. It is
+// One Opus call writes a first draft of a voiceover from the sources. It is
 // shown to the person to edit; the director only ever reads what they keep.
-const SCRIPT_SYSTEM = 'You write first-draft voiceover scripts for EssentiallySports breakdown reels. Plain spoken American sports English, short sentences, a hook that states the contradiction, 2-4 parts that each prove one point, a payoff, and a question to fans at the end. Every number must appear in SOURCES; never invent one. No emojis, hashtags, links or hype words. Return JSON only: {"script":"..."}';
-async function draftScript({ topic = '', trend = null, facts = '', length = 'full', track = null, timeoutMs = 20000 } = {}) {
+let cachedScript = null;
+function scriptSystem() {
+  if (cachedScript) return cachedScript;
+  cachedScript = [
+    'You write first-draft voiceover scripts for EssentiallySports breakdown reels. The editor will read your draft, change it, and record it; the director then plans the visuals around their final words.',
+    CTX.PRODUCT,
+    `STYLES (the structure a script should give the director):\n${CTX.styleLines()}`,
+    [
+      'WRITE FOR THE EAR: plain spoken American sports English, the ES voice: confident, specific, a little wry, never hype. Short sentences (6-18 words). One idea per sentence. Numbers written as a sportscaster says them ("a 21-point lead", "47 percent").',
+      'STRUCTURE: a hook in the first sentence that states the contradiction or the surprising claim; then 2-4 parts that each prove one point with a concrete fact (a play, a number, a quote from SOURCES); a payoff line; end on a question to the fans that has two real sides ("Cowboys fans, your call: ...?").',
+      'Give the director things to show: name players and teams in full the first time, name the game or play when a moment matters, and put each key number in its own sentence.',
+      'FACTS: every number, quote, name and event must come from SOURCES. Never invent, estimate or add a stat you know from elsewhere; if SOURCES are thin, write a shorter script. No emojis, hashtags, links, "BREAKING", clickbait or hype words.',
+      'Return ONE JSON object only: {"script":"the voiceover as one paragraph","style":"breakdown|casefile|outlier|hotseat (the best fit)","notes":"<= 20 words for the editor, e.g. what to check"}',
+    ].join('\n'),
+  ].join('\n\n');
+  return cachedScript;
+}
+async function draftScript({ topic = '', trend = null, facts = '', length = 'full', track = null, timeoutMs = DRAFT_CALL.timeoutMs } = {}) {
   const L = lengthOf(length);
   const read = D().readReelBrief({ brief: str(topic, 2400), trend, facts });
   if (!read.corpus) return { ok: false, status: 400, error: 'Say what the reel is about first.' };
   const target = pacingOf('', L.id).wordsRange;
-  const reply = await gateway().aiText({
-    tier: 'main', system: SCRIPT_SYSTEM, cacheSystem: false, json: true, effort: 'low', maxTokens: 900, timeoutMs,
-    messages: [{ role: 'user', content: `LENGTH: ${target[0]}-${target[1]} words (${L.label}, ~${L.sec} s).\nSOURCES:\n<<<\n${read.corpus}\n>>>` }],
-    track: track ? { ...track, feature: 'reels-script-draft' } : undefined,
-  });
   const set = sourceNumbers(read.corpus);
-  const raw = normScript(str((extractJson(reply.text) || {}).script, 4000));
+  // Strict check: a script of the right length with no unsourced numbers.
+  const check = parsed => {
+    const raw = normScript(str(parsed && parsed.script, 4000));
+    const problems = [];
+    if (!raw) problems.push('"script" is empty.');
+    const n = words(raw).length;
+    if (raw && n < target[0] * 0.6) problems.push(`The script is ${n} words; aim for ${target[0]}-${target[1]}.`);
+    if (n > target[1] * 1.3) problems.push(`The script is ${n} words; keep it to ${target[0]}-${target[1]}.`);
+    const bad = unsourced([raw], set);
+    if (bad.length) problems.push(`These numbers are not in SOURCES: ${bad.join(', ')}. Remove them or use only numbers from SOURCES.`);
+    return { value: raw ? parsed : null, problems };
+  };
+  const reply = await CTX.askJson({
+    api: gateway(), tier: REEL_MODEL_TIER, system: scriptSystem(), cacheSystem: true,
+    user: `LENGTH: ${target[0]}-${target[1]} words (${L.label}, ~${L.sec} s at ${WPM} wpm).\nSOURCES:\n<<<\n${read.corpus}\n>>>`,
+    effort: DRAFT_CALL.effort, maxTokens: DRAFT_CALL.maxTokens, timeoutMs,
+    track: track ? { ...track, feature: 'reels-script-draft' } : null, check,
+  });
+  const raw = normScript(str((reply.value || {}).script, 4000));
   const issues = [];
-  const kept = segmentScript(raw).filter(s => { const bad = unsourced([s], set); if (bad.length) issues.push(`Left out a line with ${bad.join(', ')} (not in the sources).`); return !bad.length && !RULES.BANNED.some(r => r.re.test(s)); });
-  return { ok: true, script: kept.join(' '), issues, pacing: pacingOf(kept.join(' '), L.id), cost: Number(reply.cost) || 0, model: reply.model || '' };
+  const kept = segmentScript(raw).filter(s0 => { const bad = unsourced([s0], set); if (bad.length) issues.push(`Left out a line with ${bad.join(', ')} (not in the sources).`); return !bad.length && !RULES.BANNED.some(r => r.re.test(s0)); });
+  const style = V4_IDS.includes(reply.value && reply.value.style) ? reply.value.style : '';
+  return { ok: true, script: kept.join(' '), issues, pacing: pacingOf(kept.join(' '), L.id), cost: Number(reply.cost) || 0, model: reply.model || '', ...(style ? { style } : {}), ...(reply.value && reply.value.notes ? { notes: str(reply.value.notes, 160) } : {}) };
 }
 
 module.exports = {
@@ -1263,5 +1421,7 @@ module.exports = {
   splitCredits, figuresOf, moduleFor, claimOption, headlineFromWords, isCreditText,
   segmentScript, normScript, pacingOf, spelledNumbers, sourceNumbers, shapeModule, moduleClaims, shapeMedia, shapeHeadline, shapeClose, markerFor,
   scriptToV4, extraModuleFor, ensureMotion, structureOf, referenceShapes, setReferencePlans, v4System, directorRequestV4, lessonsLines, validateV4, voMatchesScript, flattenV4,
-  readV4, runDirectorV4, reviseV4, codeCritique, applyFix, critiqueV4, CRITIQUE_CACHE, CRITIC_SYSTEM, draftScript, SCRIPT_SYSTEM,
+  readV4, runDirectorV4, reviseV4, codeCritique, applyFix, critiqueV4, CRITIQUE_CACHE, criticSystem, criticCheck, CRITIC_FIX_OPS, draftScript, mergeBeatScope, planAsReply,
+  REEL_MODEL_TIER, DIRECTOR_CALL, CRITIC_CALL, DRAFT_CALL, DIRECTOR_BUDGET_MS,
+  get CRITIC_SYSTEM() { return criticSystem(); }, get SCRIPT_SYSTEM() { return scriptSystem(); },
 };

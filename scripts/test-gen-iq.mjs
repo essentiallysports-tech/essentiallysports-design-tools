@@ -239,7 +239,9 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   eq(status, 200, 'owner: 200');
   eq(webCalls.length, 1, 'owner: one web check');
   eq(webCalls[0].track.feature, 'design-research', 'owner: logged under its own feature name');
-  ok(/Ranking \(7, in order/.test(aiCalls[0].messages[0].content), 'owner: the researched list is in the writer\'s prompt');
+  // Speed (2026-11-29): the writer runs beside the web check, not after it; the
+  // list is then built from the research (the writer is the fallback).
+  ok(!/Ranking \(7, in order/.test(aiCalls[0].messages[0].content), 'owner: the writer runs beside the web check (it does not wait for it)');
   ok(/listicle of exactly 7 items/.test(aiCalls[0].messages[0].content), 'owner: the writer is told the ask');
   ok(/never the answer to a list/.test(aiCalls[0].system), 'owner: the system rules forbid a Cover for a list');
   const first = body.options[0];
@@ -566,6 +568,22 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Grandmother Georgia Hecker fostered children', 'Tim and Katie adopted Jon and Jose'] } }] });
   const bullets = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
   eq(bullets.body.options[0].fields.rows.length, 4, 'bullets: all four bullets are on the card (the writer gave three)');
+}
+
+{
+  // Live 2026-11-29: options 1 and 2 were the same Ranked List, and the
+  // Rankings Table's second column was bare numbers under an unclear header.
+  reset();
+  webReply = RESEARCH_LIST(7);
+  const tds = { 'Lamar Jackson': '27', 'Josh Allen': '25', 'Patrick Mahomes': '22' };
+  const table = { template: 'listicle-type-1', why: 'The table', fields: { title: 'Top 7 NFL Players\nRight Now', entityHeader: 'Player', metric1Header: 'Team', metric2Header: 'Value', rows: NFL7.map(([name, team], i) => ({ rank: String(i + 1), entity: name, metric1: team.split(' ').pop(), metric2: tds[name] || '-', team })) } };
+  aiQueue.push({ subject: '', sport: 'NFL', options: [listOf(7), { ...listOf(7), why: 'Again' }, table] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  eq(body.options.filter(o => o.template === 'listicle-type-2').length, 1, 'lists: the same Ranked List is offered once');
+  const t = body.options.find(o => o.template === 'listicle-type-1');
+  eq(t?.listicle.metric2Header, 'TD', 'lists: a bare-number column takes its stat label from the research ("27 TD" -> TD)');
+  ok(T.clearTableHeaders({ template: 'listicle-type-1', listicle: { metric1Header: 'Stat', metric2Header: 'TD', rows: [{ entity: 'A B', metric1: '12', metric2: '3' }] } }, { items: [] }) === false, 'lists: a bare-number column nobody can name is not shipped');
+  eq(T.clearTableHeaders({ template: 'listicle-type-1', listicle: { metric1Header: 'YDS', metric2Header: 'TD', rows: [{ entity: 'A B', metric1: '12', metric2: '3' }] } }, null), true, 'lists: clear headers stay as they are');
 }
 
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────
