@@ -41,7 +41,10 @@ globalThis.fetch = async (url, options = {}) => {
   if (href.startsWith('https://ai-gateway.vercel.sh/')) {
     const body = JSON.parse(options.body);
     aiCalls.push(body);
-    return reply(200, aiReply ? aiReply(body) : { choices: [{ message: { content: '{}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 0 } });
+    const out = aiReply ? aiReply(body) : { choices: [{ message: { content: '{}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 0 } };
+    // AI-TOOLS: Trends runs on Sonnet first (Anthropic /messages): same reply, Anthropic shape.
+    if (href.includes('/v1/messages')) return reply(200, { stop_reason: 'end_turn', content: [{ type: 'text', text: out.choices?.[0]?.message?.content || '' }], usage: { input_tokens: out.usage?.prompt_tokens || 0, output_tokens: out.usage?.completion_tokens || 0 } });
+    return reply(200, out);
   }
   throw new Error(`unexpected fetch ${href}`);
 };
@@ -247,7 +250,7 @@ feeds = {
   const post = (body, auth = true) => handler({ httpMethod: 'POST', headers: auth ? { authorization: 'Bearer tok' } : {}, body: JSON.stringify(body) })
     .then(r => ({ status: r.statusCode, body: JSON.parse(r.body || '{}') }));
   aiReply = body => {
-    const ids = [...body.messages.at(-1).content.matchAll(/^id: (\S+)/gm)].map(m => m[1]);
+    const ids = [...String(body.messages[0].content).matchAll(/^id: (\S+)/gm)].map(m => m[1]);
     return {
       choices: [{ message: { content: JSON.stringify({ items: ids.map(id => ({ id, why: 'Fans want to know if this changes the playoff race.', titles: ['Chiefs edge Bills again', 'Mahomes does it again', 'Is this Chiefs team back?', 'A fourth idea is dropped'], angle: { lens: 'fan-first', line: 'What this means for the fans who lived every snap' } })) }) }, finish_reason: 'stop' }],
       usage: { prompt_tokens: 760, completion_tokens: 1150 },
@@ -262,13 +265,14 @@ feeds = {
   assert.equal((await post({ mode: 'enrich', items: [{ id: nfl[0].id }] }, false)).status, 401, 'sign-in required');
   assert.equal((await post({ mode: 'enrich', items: [] })).status, 400);
 
-  // One batched call for several trends, light tier, logged with its feature.
+  // One batched call for several trends, Sonnet (AI-TOOLS), logged with its feature.
   usageRows = [];
   const res = await post({ mode: 'enrich', items: nfl.map(i => ({ id: i.id, title: 'ignored: the server copy wins', related: [] })) });
   assert.equal(res.status, 200);
   assert.equal(res.body.ai, true);
   assert.equal(aiCalls.length, 1, 'one call covers every requested trend');
-  assert.equal(aiCalls[0].model, 'openai/gpt-oss-20b', 'light tier');
+  assert.equal(aiCalls[0].model, 'anthropic/claude-sonnet-5.5', 'AI-TOOLS: Sonnet first');
+  assert.match(JSON.stringify(aiCalls[0].system), /FRAMEUP CONTEXT[\s\S]*This tool: Trends/, 'FrameUp context in the prompt');
   assert.ok(aiCalls[0].max_tokens <= 3000, 'output is capped');
   assert.ok(!aiCalls[0].messages.at(-1).content.includes('ignored'), 'prompt uses the server copy of a known trend');
   assert.equal(Object.keys(res.body.items).length, nfl.length);
@@ -281,7 +285,7 @@ feeds = {
   assert.equal(require('../netlify/functions/trend-design.js').cachedEnrichment, T.cachedEnrichment, 'exported for Reels Studio');
   assert.equal(usageRows.length, 1);
   assert.equal(usageRows[0].feature, 'trend-enrich', 'usage logged under its feature name');
-  assert.ok(usageRows[0].cost_usd > 0 && usageRows[0].cost_usd < 0.001, `cost per batch is tiny (${usageRows[0].cost_usd})`);
+  assert.ok(usageRows[0].cost_usd > 0 && usageRows[0].cost_usd < 0.03, `cost per Sonnet batch (${usageRows[0].cost_usd})`);
 
   // Cached per trend id, for everyone: no second call.
   aiCalls = [];

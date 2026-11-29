@@ -24,11 +24,22 @@
 //     adds at most 5 minutes on top.
 //
 // AI (POST mode "enrich"): a one-line "why fans care" and 3 headline ideas
-// per trend, only for cards someone opens, hovers or asks about. Light tier,
+// per trend, only for cards someone opens, hovers or asks about. AI-TOOLS
+// (2026-11-29): Sonnet 5.5 first (TRENDS_TIERS), the light tier / backup /
+// Groq as fallbacks, FrameUp context + a worked example, one repair turn;
 // up to 6 trends per call, cached per trend id for 45 minutes and shared by
 // every user of the instance; hourly and weekly limits apply.
 
 const { verifyEsUser, bearerToken } = require('./_supabase-auth.js');
+const AIX = require('./_ai-tools-context.js');
+// ─── AI-TOOLS: model tiers for Trends AI (one marked table) ────────────────
+// Owner directive 2026-11-29: the best models, full FrameUp context, must work.
+// primary: Sonnet 5.5 (_ai-gateway.js MODELS 'best'; fast enough for a card the
+// editor is looking at, 6 stories a call, cached 6 h per trend). If it fails
+// (not a budget / switch-off), the old chain runs: light tier, then the
+// backup model or Groq. Map onto AI-CORE's routing table when it lands.
+const TRENDS_TIERS = Object.freeze({ primary: 'best', fallback: 'light', backup: 'backup' });
+const TRENDS_TIMEOUTS = Object.freeze({ primary: 25000, fallback: 15000 });
 const { gatewayConfigured, aiText, isBudgetError, logBackupCall, userOverHourlyLimit, aiSpendGate, featureDisabled, freeModeGate, inFreeMode, withAiMode } = require('./_ai-gateway.js');
 let TEAMS = null;
 try { TEAMS = require('../../video-ads-teams.js'); } catch (error) { /* team logos are optional */ }
@@ -374,7 +385,9 @@ function aiProvider() {
   return null;
 }
 
-const TITLES_SYSTEM = 'You write headlines for EssentiallySports social media graphics (US sports fans). Each headline goes in a bold two-line pill, so it must be 3 to 7 words and at most 42 characters. Be punchy and factual. Every claim must be stated in the story: never add opponents, seeds, outcomes, numbers, quotes or predictions that are not there. Questions are fine only about what the story itself raises. No emojis, hashtags or clickbait. Use names fans know. Reply with JSON only: {"titles": ["...", "...", "...", "..."]} with 4 different angles: straight news, name-led, a question the story raises, and a short punchy version (3 to 5 words) that still reads as a complete headline with a subject and a verb.';
+const TITLES_SYSTEM_BASE = 'You write headlines for EssentiallySports social media graphics (US sports fans). Each headline goes in a bold two-line pill, so it must be 3 to 7 words and at most 42 characters. Be punchy and factual. Every claim must be stated in the story: never add opponents, seeds, outcomes, numbers, quotes or predictions that are not there. Questions are fine only about what the story itself raises. No emojis, hashtags or clickbait. Use names fans know. Reply with JSON only: {"titles": ["...", "...", "...", "..."]} with 4 different angles: straight news, name-led, a question the story raises, and a short punchy version (3 to 5 words) that still reads as a complete headline with a subject and a verb.';
+
+const TITLES_SYSTEM = [AIX.frameupContext('trends'), TITLES_SYSTEM_BASE, 'Example (made-up story "Harbor City Gulls rally from 17 down to beat the Rivals 24-20"): {"titles": ["Gulls rally past Rivals 24-20", "Marcus Reed leads Gulls comeback", "Are the Gulls for real now?", "Gulls erase 17-point hole"]}. Never: "INSANE Gulls comeback!!", "Gulls clinch the division" (not in the story).'].join('\n\n');
 
 function parseTitles(text) {
   const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
@@ -386,14 +399,25 @@ function parseTitles(text) {
   return titles;
 }
 
-// One light-tier JSON call: the Vercel AI Gateway first (logged with cost),
-// then Groq / opt-in OpenAI as the backup (logged as "<feature>-backup").
-async function lightJson({ system, user, maxTokens }, track) {
+// One JSON call. AI-TOOLS: Sonnet on the Gateway first; on a failure that is not
+// a budget or a switch-off, the light tier; then the backup model on the
+// Gateway, or Groq / opt-in OpenAI (logged as "<feature>-backup"). `messages`
+// (optional) replaces the single user turn, for the repair turn.
+async function lightJson({ system, user, messages: turnsIn, maxTokens }, track) {
   const provider = aiProvider();
+  const turns = Array.isArray(turnsIn) && turnsIn.length ? turnsIn : [{ role: 'user', content: user }];
   let lastError = null;
+  const stop = error => isBudgetError(error) || error?.code === 'feature-off';
   if (gatewayConfigured()) {
     try {
-      const { text, cost } = await aiText({ tier: 'light', system, messages: [{ role: 'user', content: user }], json: true, maxTokens, timeoutMs: 15000, track });
+      const { text, cost } = await aiText({ tier: TRENDS_TIERS.primary, system, cacheSystem: true, messages: turns, json: true, maxTokens: Math.max(maxTokens, 1200), timeoutMs: TRENDS_TIMEOUTS.primary, track });
+      return { text, cost };
+    } catch (error) {
+      lastError = error;
+      if (stop(error)) throw error;
+    }
+    try {
+      const { text, cost } = await aiText({ tier: TRENDS_TIERS.fallback, system, messages: turns, json: true, maxTokens, timeoutMs: TRENDS_TIMEOUTS.fallback, track });
       return { text, cost };
     } catch (error) {
       lastError = error;
@@ -402,13 +426,13 @@ async function lightJson({ system, user, maxTokens }, track) {
   if (!provider) {
     // No Groq / OpenAI key: one try on the Gateway backup model (a different
     // model from the light tier), unless the budget is gone or AI is switched off.
-    if (gatewayConfigured() && lastError && !isBudgetError(lastError) && lastError.code !== 'feature-off') {
-      const { text, cost } = await aiText({ tier: 'backup', system, messages: [{ role: 'user', content: user }], json: true, maxTokens, timeoutMs: 15000, track: track ? { ...track, feature: `${track.feature || 'trend'}-backup` } : track });
+    if (gatewayConfigured() && lastError && !stop(lastError)) {
+      const { text, cost } = await aiText({ tier: TRENDS_TIERS.backup, system, messages: turns, json: true, maxTokens, timeoutMs: TRENDS_TIMEOUTS.fallback, track: track ? { ...track, feature: `${track.feature || 'trend'}-backup` } : track });
       return { text, cost };
     }
     throw lastError || new Error('AI unavailable.');
   }
-  const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+  const messages = [{ role: 'system', content: system }, ...turns];
   for (const model of provider.models) {
     const started = Date.now();
     try {
@@ -445,8 +469,13 @@ async function aiTitles({ title, related = [], sport = '' }, track) {
   const hit = titleCache.get(cacheKey);
   if (hit && Date.now() - hit.at < ENRICH_TTL_MS) return hit.titles;
   const story = [`Headline: ${title}`, ...related.slice(0, 3).map(r => `Related: ${r}`), sport ? `Sport: ${sport}` : ''].filter(Boolean).join('\n');
-  const { text } = await lightJson({ system: TITLES_SYSTEM, user: story, maxTokens: 1500 }, track);
-  return rememberTitles(cacheKey, parseTitles(text));
+  const run = await AIX.jsonCall({
+    ask: messages => lightJson({ system: TITLES_SYSTEM, messages, maxTokens: 1500 }, track),
+    messages: [{ role: 'user', content: story }],
+    validate: (parsed, result) => { try { return { ok: true, value: parseTitles(result.text) }; } catch (error) { return { ok: false, errors: ['the reply needs {"titles": [4 headlines of 3-7 words]}'] }; } },
+  });
+  if (!run.value) throw new Error('No usable headlines.');
+  return rememberTitles(cacheKey, run.value);
 }
 
 // ── AI enrichment: "why fans care" + 3 headlines, several trends per call ──
@@ -461,7 +490,11 @@ const ENRICH_SYSTEM = [
   '- "angle": {"lens":"fan-first|quote-led|verdict|money|fan-reaction|behind-the-moment","line":"..."}: how ES would tell it, in one line of at most 16 words. Lenses: fan-first (what it means for fans), quote-led (only when the story itself quotes someone), verdict (a legend or insider judging a named star), money (only when the story gives a money figure), fan-reaction (how fans are reacting, only if the story says so), behind-the-moment (the moment behind the moment).',
   'Facts: use only what the story says. Never add opponents, numbers, quotes, outcomes or predictions. Any number you write must appear in the story.',
   'Reply with JSON only: {"items":[{"id":"<id>","why":"...","titles":["...","...","..."],"hook":"...","angle":{"lens":"...","line":"..."}}]} with one entry per story id.',
+  // AI-TOOLS: a worked example and the self-check.
+  'Example (made-up story; never reuse it): id: t1 / Headline: Harbor City Gulls rally from 17 down to beat the Rivals 24-20 -> {"id":"t1","why":"A 17-point comeback puts the Gulls back in the playoff race","titles":["Gulls rally past Rivals 24-20","Marcus Reed leads Gulls comeback","Gulls erase 17-point hole"],"hook":"Down 17, the Gulls refused to fold. Here is how.","angle":{"lens":"behind-the-moment","line":"The second-half switch that turned a 17-point hole into a win"}}. "playoff race" is fine only because a comeback win plainly matters to it; never add a seed, a record or an opponent the story does not name.',
+  'Before you answer, check: one entry per id; every number is in that story; titles are 3-7 words, at most 42 characters, and read as complete headlines.',
 ].join('\n');
+const ENRICH_SYSTEM_FULL = [AIX.frameupContext('trends'), ENRICH_SYSTEM].join('\n\n');
 
 const enrichCache = new Map(); // trend id -> { at, why, titles }
 function cachedEnrichment(id, now = Date.now()) {
@@ -538,8 +571,24 @@ async function enrich(stories, track, { now = Date.now() } = {}) {
     else misses.push(story);
   }
   if (!misses.length) return { items, calls: 0, cost: 0 };
-  const { text, cost } = await lightJson({ system: ENRICH_SYSTEM, user: misses.map(storyBlock).join('\n\n'), maxTokens: enrichMaxTokens(misses.length) }, track);
-  const parsed = parseEnrichment(text, misses.map(s => s.id), Object.fromEntries(misses.map(s => [s.id, [s.title, ...(s.related || [])].join(' · ')])));
+  const ids = misses.map(s => s.id);
+  const sources = Object.fromEntries(misses.map(s => [s.id, [s.title, ...(s.related || [])].join(' · ')]));
+  // AI-TOOLS: one repair turn when the reply is not JSON or covers under half the stories.
+  const run = await AIX.jsonCall({
+    ask: messages => lightJson({ system: ENRICH_SYSTEM_FULL, messages, maxTokens: enrichMaxTokens(misses.length) }, track),
+    messages: [{ role: 'user', content: misses.map(storyBlock).join('\n\n') }],
+    validate: (p, result) => {
+      let got;
+      try { got = parseEnrichment(result.text, ids, sources); } catch { return { ok: false, errors: ['the reply needs {"items": [...]} with one entry per story id'] }; }
+      const n = Object.keys(got).length;
+      if (n && n * 2 >= ids.length) return { ok: true, value: got };
+      const missing = ids.filter(id => !got[id]);
+      return { ok: false, value: got, errors: [`no usable entry for ${missing.join(', ')}: every number must be in that story, titles 3-7 words`] };
+    },
+  });
+  const cost = run.cost;
+  const parsed = run.value || {};
+  if (!Object.keys(parsed).length) throw new Error('No usable enrichment.');
   for (const story of misses) {
     const value = parsed[story.id];
     if (!value) continue;
@@ -1161,7 +1210,7 @@ exports._test = {
   classify, parseNews, parseTrends, key, suggestTitles, aiTitles,
   publishTime, withinCutoff, tokens, sameStory, dedupe, rankScore, trafficValue, trendId, teamFor,
   buildTrends, enrich, parseEnrichment, enrichMaxTokens, cachedEnrichment, withCachedEnrichment,
-  storyKeys, buildStorylines, signalFor, esFit, suggestTemplate, photoQuery, grounded, ENRICH_SYSTEM, parseAngle, ANGLE_LENSES,
+  storyKeys, buildStorylines, signalFor, esFit, suggestTemplate, photoQuery, grounded, ENRICH_SYSTEM, ENRICH_SYSTEM_FULL, TITLES_SYSTEM, TRENDS_TIERS, TRENDS_TIMEOUTS, parseAngle, ANGLE_LENSES,
   reset() { Object.keys(previousBuild).forEach(k => delete previousBuild[k]); Object.keys(caches).forEach(k => delete caches[k]); Object.keys(inflights).forEach(k => delete inflights[k]); enrichCache.clear(); titleCache.clear(); imageCache.clear(); },
   setCacheAge(window, ms) { if (caches[window]) caches[window].at = Date.now() - ms; },
   FRESH_MS, STALE_MAX_MS, ENRICH_TTL_MS, ENRICH_BATCH, MAX_AGE_H, CATEGORIES, CORE_SPORTS, SOURCES, SOURCES_2D, RULES,

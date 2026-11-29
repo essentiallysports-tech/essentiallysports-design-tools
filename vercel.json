@@ -135,7 +135,7 @@
       "maxDuration": 60
     },
     "api/trend-design.js": {
-      "maxDuration": 30
+      "maxDuration": 60
     },
     "api/video-ads.js": {
       "maxDuration": 180
