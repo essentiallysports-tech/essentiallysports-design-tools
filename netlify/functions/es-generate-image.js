@@ -4,8 +4,21 @@
 // those come from the ES Image Pool. Every image is logged to
 // frameup_ai_usage (images: 1, cost) through _ai-gateway.js.
 const { verifyEsUser } = require('./_supabase-auth.js');
-const { gatewayConfigured, aiImage, isBudgetError, userOverHourlyLimit, aiSpendGate, freeModeGate, withAiMode } = require('./_ai-gateway.js');
+const { gatewayConfigured, aiImage, isBudgetError, userOverHourlyLimit, aiSpendGate, freeModeGate, withAiMode, MODELS } = require('./_ai-gateway.js');
 const { _test: { sceneText } } = require('./es-generate.js');
+
+// ─── AI-TOOLS: the image models for scene images (one marked table) ─────────
+// Owner directive 2026-11-29: the best models; it must work. Gemini 3.1 Flash
+// Image (the strongest image model priced in _ai-gateway.js IMAGE_PRICES,
+// $0.067 an image) follows composition instructions (empty headline area,
+// lower third, logo corner) far better than the cheapest model. On a failure
+// that is not the budget, the Gateway's default image model (FLUX Klein,
+// $0.011) makes it instead. GENERATE_SCENE_IMAGE_MODEL overrides the primary.
+// Map onto AI-CORE's routing table when it lands.
+const SCENE_IMAGE_MODELS = Object.freeze({
+  primary: process.env.GENERATE_SCENE_IMAGE_MODEL || 'google/gemini-3.1-flash-image',
+  fallback: MODELS.image,
+});
 
 // A soft per-user cap on each warm server (the weekly Gateway cap is the hard one).
 const HOURLY_LIMIT = Number(process.env.GENERATE_IMAGE_HOURLY_LIMIT || 12);
@@ -16,10 +29,13 @@ function json(statusCode, body) {
 }
 
 // The words the image model sees. The scene is already stripped of names.
+// AI-TOOLS: the FrameUp context, in the words an image model uses: what the
+// background is for and where the ES template draws on top of it.
 function scenePrompt(scene) {
   return [
-    `Editorial sports photograph used as a social media background: ${scene}.`,
-    'Wide, cinematic, realistic, natural light, shallow depth of field, calm empty area for a headline.',
+    `Editorial sports photograph used as the background of an EssentiallySports Instagram post (portrait, 4:5): ${scene}.`,
+    'Realistic, high-end sports editorial look: natural or stadium light, real textures, shallow depth of field, rich but true colour.',
+    'Composition for the ES template: the lower third stays simple and fairly dark (headline pills and a colour mist sit there), the top-right corner stays plain (the ES logo sits there), and the main object or place sits in the upper middle.',
     'Strictly no people in focus, no faces, no players or athletes, no crowd close-ups,',
     'no logos, no brand marks, no team names, no jersey numbers, no text, no letters, no watermark.',
   ].join(' ');
@@ -62,7 +78,15 @@ exports.handler = withAiMode(async function handler(event) {
     return json(429, { error: 'That is a lot of scene images this hour. Try again later.', reason: 'limit' });
   }
   try {
-    const image = await aiImage({ prompt: scenePrompt(scene), track: { feature: 'generate-scene-image', email, token } });
+    const track = { feature: 'generate-scene-image', email, token };
+    let image;
+    try {
+      image = await aiImage({ prompt: scenePrompt(scene), model: SCENE_IMAGE_MODELS.primary, track });
+    } catch (error) {
+      if (isBudgetError(error) || error?.code === 'feature-off' || SCENE_IMAGE_MODELS.fallback === SCENE_IMAGE_MODELS.primary) throw error;
+      console.warn(`es-generate-image: ${SCENE_IMAGE_MODELS.primary} failed (${String(error?.message || error).slice(0, 80)}); using ${SCENE_IMAGE_MODELS.fallback}`);
+      image = await aiImage({ prompt: scenePrompt(scene), model: SCENE_IMAGE_MODELS.fallback, track });
+    }
     return json(200, { ok: true, scene, dataUrl: image.dataUrl, model: image.model, cost: image.cost });
   } catch (error) {
     if (isBudgetError(error)) return json(503, { error: "This week's AI budget is used up, so scene images are paused until it resets. ES photos still work.", reason: 'budget' });
@@ -71,4 +95,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { scenePrompt, underLimit };
+exports._test = { scenePrompt, underLimit, SCENE_IMAGE_MODELS };

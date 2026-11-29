@@ -30,7 +30,8 @@ const DESIGNS = { designs: [
 ] };
 
 let calls = [];
-let gatewayMode = 'ok'; // ok | budget
+let gatewayMode = 'ok'; // ok | budget | gemini-down
+const imageModels = [];
 let usageRows = [];
 globalThis.fetch = async (url, options = {}) => {
   const href = String(url);
@@ -58,10 +59,24 @@ globalThis.fetch = async (url, options = {}) => {
     return reply(200, { content: [{ type: 'text', text: JSON.stringify(DESIGNS) }], usage: { input_tokens: 5000, output_tokens: 1200 } });
   }
   if (href.startsWith('https://api.groq.com/')) return reply(200, { choices: [{ message: { content: JSON.stringify(DESIGNS) } }] });
+  // AI-TOOLS: scene images on Gemini 3.1 Flash Image (chat/completions with an image modality).
+  if (href.startsWith('https://ai-gateway.vercel.sh/v1/chat/completions') && JSON.parse(options.body).modalities) {
+    const body = JSON.parse(options.body);
+    imageModels.push(body.model);
+    if (gatewayMode === 'budget') return reply(402, { error: { message: 'Spend limit reached' } });
+    assert.equal(body.model, 'google/gemini-3.1-flash-image', 'AI-TOOLS: the best priced image model');
+    assert.deepEqual(body.modalities, ['text', 'image']);
+    const prompt = body.messages[0].content;
+    assert.match(prompt, /no people in focus/); assert.match(prompt, /no logos/); assert.match(prompt, /top-right corner stays plain/);
+    assert.doesNotMatch(prompt, /Fever|Clark/, 'no names or teams reach the image model');
+    if (gatewayMode === 'gemini-down') return reply(503, { error: { message: 'overloaded' } });
+    return reply(200, { choices: [{ message: { images: [{ image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }] } }] });
+  }
   if (href.startsWith('https://ai-gateway.vercel.sh/v1/images/generations')) {
     const body = JSON.parse(options.body);
+    imageModels.push(body.model);
     if (gatewayMode === 'budget') return reply(402, { error: { message: 'Spend limit reached' } });
-    assert.equal(body.model, 'bfl/flux-3-image-klein', 'the cheapest good image model by default');
+    assert.equal(body.model, 'bfl/flux-3-image-klein', 'the fallback image model');
     assert.match(body.prompt, /no people in focus/);
     assert.match(body.prompt, /no logos/);
     assert.doesNotMatch(body.prompt, /Fever|Clark/, 'no names or teams reach the image model');
@@ -168,11 +183,21 @@ gatewayMode = 'ok';
 usageRows = [];
 res = await post(img.handler, { scene: 'Empty basketball arena, Indiana Fever logo', sport: 'WNBA' });
 assert.equal(res.status, 200);
-assert.equal(res.body.dataUrl, 'data:image/jpeg;base64,/9j/AAAA');
+assert.equal(res.body.dataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+assert.equal(res.body.model, 'google/gemini-3.1-flash-image');
+assert.deepEqual(imageModels, ['google/gemini-3.1-flash-image'], 'one image call');
 assert.equal(usageRows.length, 1);
 assert.equal(usageRows[0].images, 1);
 assert.equal(usageRows[0].feature, 'generate-scene-image');
-assert.ok(usageRows[0].cost_usd > 0);
+assert.equal(usageRows[0].cost_usd, 0.067);
+// Gemini down (not the budget): FLUX Klein makes it instead.
+gatewayMode = 'gemini-down';
+imageModels.length = 0;
+res = await post(img.handler, { scene: 'empty football stadium at night' });
+assert.equal(res.status, 200, JSON.stringify(res.body));
+assert.deepEqual(imageModels, ['google/gemini-3.1-flash-image', 'bfl/flux-3-image-klein']);
+assert.equal(res.body.dataUrl, 'data:image/jpeg;base64,/9j/AAAA');
+gatewayMode = 'ok';
 res = await post(img.handler, { scene: 'Caitlin Clark', sport: 'WNBA' });
 assert.equal(res.status, 200, 'a name-only scene falls back to an empty arena for the sport');
 assert.equal(res.body.scene, 'empty wnba stadium at night under bright floodlights');
