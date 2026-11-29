@@ -442,6 +442,17 @@ html.es-shell.es-editor .es-topbar:has(.fu-canvas-bar) { gap: var(--es-space-3, 
 /* ─── Carousel slide menu ────────────────────────────────────────────────── */
 .carousel-workspace-nav:has(.fu-slide-menu) { display: flex; align-items: center; gap: 4px; }
 .fu-slide-menu { position: relative; display: inline-flex; }
+.fu-slide-clear, html[data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-clear {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  height: 32px; padding: 0 10px; margin: 0; border: 0; border-radius: 8px; background: transparent;
+  font-weight: 600; font-size: 13px; line-height: 1; font-family: inherit; white-space: nowrap; cursor: pointer; color: var(--es-bad, #C62828);
+}
+.fu-slide-clear svg { width: 16px; height: 16px; flex: none; }
+.fu-slide-clear:hover:not(:disabled) { background: rgb(198 40 40 / .08); }
+.fu-slide-clear:focus-visible { outline: 2px solid var(--es-focus-color, #1A73E8); outline-offset: 1px; }
+.fu-slide-clear:disabled { color: var(--es-ink-3, #8A919E); opacity: .6; cursor: not-allowed; }
+html[data-theme="dark"] .fu-slide-clear:not(:disabled), html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-clear:not(:disabled) { color: #FF8A80; }
+@media (max-width: 900px) { .fu-slide-clear span { display: none; } .fu-slide-clear, html[data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-clear { width: 36px; padding: 0; } }
 .fu-slide-menu__btn svg { width: 16px; height: 16px; }
 .fu-slide-menu__list {
   position: absolute;

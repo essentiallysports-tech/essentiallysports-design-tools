@@ -281,6 +281,7 @@
       search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
       safe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="10" height="8" x="7" y="8" rx="1"/></svg>',
       small: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
+      trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
       more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
       layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
     };
@@ -1168,7 +1169,13 @@
     // ── Carousel slides: duplicate, move, clear ───────────────────────────
     function ensureSlideMenu() {
       const switcher = doc.querySelector('.carousel-slide-switcher');
-      if (!switcher || switcher.parentElement.querySelector('.fu-slide-menu')) return;
+      if (!switcher) return;
+      const existing = switcher.parentElement.querySelector('.fu-slide-clear');
+      if (existing) {
+        const filledNow = !!call('slideHasContent', (g('instagramSlideStates') || [])[g('activeInstagramSlide') || 0]);
+        if (existing.disabled === filledNow) existing.disabled = !filledNow;
+        return;
+      }
       const wrap = doc.createElement('div');
       wrap.className = 'fu-slide-menu';
       wrap.innerHTML = `
@@ -1177,9 +1184,20 @@
           <button type="button" role="menuitem" data-slide-action="duplicate">Duplicate to next empty slide</button>
           <button type="button" role="menuitem" data-slide-action="left">Move slide left</button>
           <button type="button" role="menuitem" data-slide-action="right">Move slide right</button>
-          <button type="button" role="menuitem" data-slide-action="clear" class="is-danger">Clear this slide</button>
         </div>`;
-      switcher.insertAdjacentElement('afterend', wrap);
+      // "Clear slide" sits on the bar itself (owner: not hidden in the menu).
+      const clearBtn = doc.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'fu-slide-clear';
+      clearBtn.title = 'Clear this slide';
+      clearBtn.setAttribute('aria-label', 'Clear this slide');
+      clearBtn.innerHTML = `${ICONS.trash}<span>Clear slide</span>`;
+      clearBtn.addEventListener('click', () => {
+        if (call('clearInstagramSlide')) showToast(`Slide cleared. Undo with ${MOD}+Z`);
+        syncBar(); queue();
+      });
+      switcher.insertAdjacentElement('afterend', clearBtn);
+      clearBtn.insertAdjacentElement('afterend', wrap);
       const btn = wrap.querySelector('.fu-slide-menu__btn');
       const menu = wrap.querySelector('[role="menu"]');
       const items = () => [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
@@ -1194,7 +1212,6 @@
         const dup = menu.querySelector('[data-slide-action="duplicate"]');
         dup.disabled = next < 0 || !filled[index];
         dup.textContent = next < 0 ? 'Duplicate (no empty slide left)' : `Duplicate to slide ${next + 1}`;
-        menu.querySelector('[data-slide-action="clear"]').disabled = !filled[index];
         menu.hidden = false;
         btn.setAttribute('aria-expanded', 'true');
         items()[0]?.focus();
@@ -1219,8 +1236,6 @@
         } else if (action === 'left' || action === 'right') {
           const to = call('moveInstagramSlide', action === 'left' ? -1 : 1);
           if (Number.isInteger(to)) showToast(`Moved to slide ${to + 1}`);
-        } else if (action === 'clear') {
-          if (call('clearInstagramSlide')) showToast(`Slide cleared. Undo with ${MOD}+Z`);
         }
         syncBar();
       });
