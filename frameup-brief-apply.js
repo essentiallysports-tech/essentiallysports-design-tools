@@ -172,6 +172,27 @@
   }
   const apply = (option, ctx) => serial(() => applyNow(option, ctx));
 
+  // A carousel brief ("SLIDE 1 …", "SLIDE 2 …"): slides 2..N go to the next
+  // carousel slides in order (the carousel holds five), then the editor
+  // returns to the first one. ctxFor(i) -> the apply ctx for slide i (0-based
+  // in the list); step(task) wraps each slide's apply in its own undo step.
+  // -> how many slides were filled.
+  async function applySlides(slides, ctxFor, step = task => task()) {
+    if (activeWorkspace !== 'instagram' || !has('switchInstagramSlide') || !Array.isArray(slides)) return 0;
+    const room = Math.max(0, (Array.isArray(window.FrameUpEditorBridge?.instagramSlideStates) ? window.FrameUpEditorBridge.instagramSlideStates.length : 5) - 1);
+    let filled = 0;
+    for (const [i, slide] of slides.slice(0, room).entries()) {
+      if (!slide?.option?.template) continue;
+      call('switchInstagramSlide', i + 1);
+      try {
+        await step(() => serial(() => applyNow(slide.option, ctxFor(i))));
+        filled += 1;
+      } catch (error) { /* that slide keeps what it had */ }
+    }
+    call('switchInstagramSlide', 0);
+    return filled;
+  }
+
   // A small picture of an option (the renderer frame calls this).
   const thumb = (option, ctx = {}, width = 360) => serial(async () => {
     await applyNow(option, ctx);
@@ -514,7 +535,7 @@
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 
   window.FrameUpBriefApply = Object.freeze({
-    APPLIERS, LAYOUTS, apply, applyNow, thumb, serial, setPhoto, setPalette, brandPalette, swapPhoto, isHtml, widgetSnapshot, editorReady,
+    APPLIERS, LAYOUTS, apply, applyNow, applySlides, thumb, serial, setPhoto, setPalette, brandPalette, swapPhoto, isHtml, widgetSnapshot, editorReady,
     currentText, placeKey, currentTemplate, checks, repair, rechunk, has, call, wait, nextFrame,
   });
 })();
