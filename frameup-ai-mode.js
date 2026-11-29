@@ -1,7 +1,7 @@
 // FrameUp AI mode: one client helper for the weekly AI budget ("free mode").
 //
-// Policy (owner, 2026-11-20, testing phase): $20 per person and $45 for the
-// team each week (the Vercel AI Gateway stops at $50). Over a budget FrameUp
+// Policy (owner, 2026-11-29): $50 per person and $300 for the team each week
+// (was $20 / $45; the Vercel AI Gateway has its own hard stop). Over a budget FrameUp
 // runs in free mode: every tool keeps working on its no-AI path and the
 // server's replies say { ok: true, mode: 'free', reason, notice }.
 //

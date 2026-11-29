@@ -319,7 +319,7 @@ feeds = {
   assert.equal(hourly.body.items[nfl[0].id].ai, false);
   assert.equal(aiCalls.length, 0, 'no AI over the hourly limit');
   hourlyCount = 0;
-  weeklyUsd = 25;
+  weeklyUsd = 55;
   const weekly = await post({ mode: 'enrich', items: [{ id: nfl[0].id }] });
   assert.equal(weekly.status, 200, 'over the weekly cap: free mode (ai-free-mode)');
   assert.equal(weekly.body.mode, 'free');

@@ -8,6 +8,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
+// This file checks the feature's own flow on its callers' tiers; model routing
+// (best model per feature, _ai-gateway.js) is tested in test-ai-routing.mjs.
+process.env.AI_ROUTING = 'off';
 // These cover the template look's fallback photo pick (no asset service);
 // the verified path (classicPhotos + asset service) is in test-generate-classic-photos.mjs.
 require('../netlify/functions/_composer.js').setAssetService(null);

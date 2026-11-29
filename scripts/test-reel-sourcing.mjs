@@ -295,7 +295,7 @@ await test('review (code): unsourced tile dropped, long lines wrapped, yellow re
   assert.ok(issues.some(i => i.kind === 'brand' && i.fix === 'reorder'));
 });
 
-await test('review (AI): one Haiku call logged as reels-review; safe rewrites applied, a new number refused; ready only with no open critical', async () => {
+await test('review (AI): one Opus call logged as reels-review; safe rewrites applied, a new number refused; ready only with no open critical', async () => {
   const calls = [];
   const gw = {
     gatewayConfigured: () => true,
@@ -312,9 +312,10 @@ await test('review (AI): one Haiku call logged as reels-review; safe rewrites ap
   const picks = { b1: { kind: 'clip', gate: 'judge', relevance: 9, moment: 8 } };
   const res = await SRC.review({ plan: PLAN, picks, corpus: CORPUS }, { deps: { gateway: gw }, aiAllowed: true, track: { email: 'e' } });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].tier, 'main');
+  assert.equal(calls[0].tier, 'top', 'Opus 5.5 (REVIEW_TIER)');
   assert.equal(calls[0].track.feature, 'reels-review');
-  assert.ok(calls[0].maxTokens <= 700);
+  assert.ok(calls[0].maxTokens >= 4000, 'room for Opus thinking');
+  assert.match(calls[0].system, /MOTION RULE[\s\S]*SOURCING/, 'the review knows the Reels Studio rules');
   assert.match(calls[0].messages[0].content, /b1 \[hook\] subject: Aaron Rodgers/);
   assert.equal(res.plan.beats.find(b => b.id === 'b4').text, 'Green Bay went 15-1 in 2011');
   assert.ok(res.plan.beats.find(b => b.id === 'b4').block.lines.every(l => l.text.length <= 14));
@@ -326,6 +327,30 @@ await test('review (AI): one Haiku call logged as reels-review; safe rewrites ap
   const quiet = await SRC.review({ plan: PLAN, picks, corpus: CORPUS }, { deps: { gateway: gw }, aiAllowed: false });
   assert.equal(calls.length, 1);
   assert.equal(quiet.ready, true);
+});
+
+await test('photo verify for Reels runs on Opus 5.5 vision with room to think, logged as reels-photo-verify', async () => {
+  const seen = [];
+  const gw = { gatewayConfigured: () => true, aiText: async args => { seen.push(args); return { text: '{}', cost: 0 }; } };
+  await SRC._test.photoVerifyGateway(gw).aiText({ tier: 'best', maxTokens: 1600, timeoutMs: 16000, track: { email: 'e', feature: 'generate-photo-pick' }, messages: [] });
+  assert.equal(seen[0].tier, SRC.REEL_PHOTO_VERIFY_TIER);
+  assert.equal(seen[0].tier, 'top');
+  assert.ok(seen[0].maxTokens >= 6000 && seen[0].timeoutMs >= 35000);
+  assert.equal(seen[0].track.feature, 'reels-photo-verify');
+});
+
+await test('review (AI): a locked script (every v4 reel) never gets a voiceover rewrite; an unlocked v3 plan still can', async () => {
+  const reply = { issues: [{ beat: 'b4', kind: 'text', problem: 'vague', text: 'Green Bay went 15-1 in 2011', vo: 'Green Bay went 15-1 that year, the best record in football.' }] };
+  const calls = [];
+  const gw = { gatewayConfigured: () => true, aiText: async args => { calls.push(args); return { text: JSON.stringify(reply), model: 'anthropic/claude-opus-5.5', cost: 0.03 }; } };
+  const before = PLAN.beats.find(b => b.id === 'b4').vo;
+  const locked = await SRC.review({ plan: { ...structuredClone(PLAN), v: 4, script: { text: 'x', locked: true } }, picks: {}, corpus: CORPUS }, { deps: { gateway: gw }, aiAllowed: true });
+  assert.equal(locked.plan.beats.find(b => b.id === 'b4').vo, before, 'the vo is the editor\'s, untouched');
+  assert.match(calls[0].messages[0].content, /script: locked/);
+  const keepVo = await SRC.review({ plan: structuredClone(PLAN), picks: {}, corpus: CORPUS, keepVo: true }, { deps: { gateway: gw }, aiAllowed: true });
+  assert.equal(keepVo.plan.beats.find(b => b.id === 'b4').vo, before);
+  const open = await SRC.review({ plan: structuredClone(PLAN), picks: {}, corpus: CORPUS }, { deps: { gateway: gw }, aiAllowed: true });
+  assert.equal(open.plan.beats.find(b => b.id === 'b4').vo, reply.issues[0].vo, 'a v3 plan with AI-written words can still be fixed');
 });
 
 // ─── Director: subjects + data first ────────────────────────────────────

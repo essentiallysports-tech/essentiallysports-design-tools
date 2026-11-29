@@ -17,6 +17,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 const require = createRequire(import.meta.url);
+// This file checks the feature's own flow on its callers' tiers; model routing
+// (best model per feature, _ai-gateway.js) is tested in test-ai-routing.mjs.
+process.env.AI_ROUTING = 'off';
 const fnDir = path.resolve('netlify/functions');
 const modPath = path.join(fnDir, 'merch.js');
 const authPath = path.join(fnDir, '_supabase-auth.js');

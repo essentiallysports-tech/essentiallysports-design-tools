@@ -34,6 +34,12 @@ const INTENT = require('./_brief-intent.js');
 
 let ASSETS = null;
 try { ASSETS = require('./_asset-service.js'); } catch (error) { ASSETS = null; }
+let IMAGERY = null;
+try { IMAGERY = require('./_imagery.js'); } catch (error) { IMAGERY = null; }
+let LOGOS = null;
+try { LOGOS = require('../../logo-library.js'); } catch (error) { LOGOS = null; }
+let KIT = [];
+try { KIT = require('../../brand-kit.js'); } catch (error) { KIT = []; }
 let TWEETS = null;
 try { TWEETS = require('./tweet-oembed.js'); } catch (error) { TWEETS = null; }
 
@@ -43,9 +49,22 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // Brief to ready in under 8 s: each step has its own deadline.
 // A brief whose ask needs facts ES can't give (a current top-N, this season's
 // numbers, an exact quote) also gets one web check (webMs) before the fill;
-// the whole run stays inside the function's 30 s (doneBy).
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 4500, aiMs: 7000, repairBy: 4800, repairMs: 3200, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
+// the whole run stays inside the function's 60 s (doneBy 54 s; vercel.json maxDuration 60).
+// The photo search runs beside the writer, so it may use most of its time:
+// the vision-checked search (photoMs) and a caption-only one (photoFastMs:
+// the person's full name in an ES Image Pool caption counts, no vision) race.
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 24000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, doneBy: 54000 };
+// ─── MODEL TIER (owner, 2026-11-29: "use the best models; cost is not a
+// problem; it must actually work") ──────────────────────────────────────
+// The template pick and the design writing (and its repair / rewrites):
+// 'best' = Claude Sonnet 5.5 on the Gateway (_ai-gateway.js MODELS.best).
+// 'top' (Opus 5.5) does not fit the 30 s function with a repair. The small
+// reads around it (the ask, the subject, the critic) stay on 'light'.
+// To be replaced by the AI-CORE lane's tier table / aiCall when it lands.
+const BRIEF_WRITER_TIER = 'best';
 const OPTION_COUNT = 3;
+// The Social carousel holds five slides (index.html instagramSlideStates).
+const MAX_SLIDES = 5;
 
 const json = (statusCode, body) => ({ statusCode, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(body) });
 const timebox = (promise, ms, fallback) => {
@@ -119,6 +138,8 @@ const deps = {
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
   findPhotos: (args, ctx) => (ASSETS?.findPhotos ? ASSETS.findPhotos(args, ctx) : null),
+  // ES tags for a first name or nickname: [{ name, count }] (null unreachable).
+  esTags: name => (IMAGERY?.esTagFetch ? IMAGERY.esTagFetch(name) : null),
   usageRows: async since => REST.request(`frameup_usage_events?select=action,meta&category=eq.generate&action=in.(brief-design,brief-export)&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`, { service: true }),
 };
 
@@ -161,9 +182,9 @@ async function teamStats() {
 // ─── Photos ────────────────────────────────────────────────────────────────
 // Only photos that pass the right-person check; never a graphic or a
 // text-heavy image. [] = looked, none verified; null = the check isn't available.
-async function verifiedPhotos(subject, { sport = '', team = '', others = [], track }) {
+async function verifiedPhotos(subject, { sport = '', team = '', others = [], track, ms = LIMITS.photoMs, captionOnly = false }) {
   if (!subject) return null;
-  const res = await timebox(deps.findPhotos({ person: subject, sport, teams: team ? [team] : [], others: others.slice(0, 6), count: 6, track }), LIMITS.photoMs, null);
+  const res = await timebox(deps.findPhotos({ person: subject, sport, team, teams: team ? [team] : [], others: others.slice(0, 6), count: 6, track }, captionOnly ? { deps: { verify: null, vision: null } } : undefined), ms, null);
   if (!res || res.ok === false || res.subject === null) return null;
   const raw = (res.photos || []).filter(p => p && (p.url || p.src) && p.sourceUrl);
   const checked = raw.some(p => p.verified != null);
@@ -172,10 +193,61 @@ async function verifiedPhotos(subject, { sport = '', team = '', others = [], tra
     photos: raw
       .filter(p => (!checked || p.verified) && p.graphic !== true && !['object', 'graphic', 'text'].includes(String(p.kind || '')))
       .slice(0, 6)
-      .map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || subject, 120), kind: String(p.kind || ''), focus: p.focus || null })),
+      .map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || subject, 120), kind: String(p.kind || ''), focus: p.focus || null, source: String(p.source || ''), verified: p.verified === true, person: subject })),
     // Stored cut-outs of the person (YouTube player layouts); none are made here.
     cutouts: (res.cutouts || []).filter(c => c && /^https:\/\//.test(String(c.url || ''))).slice(0, 1).map(c => ({ url: String(c.url), person: cut(c.person || subject, 60) })),
   };
+}
+
+const VAGUE_HEADER = /^(?:|value|values|stat|stats|number|numbers|no\.?|#|metric|metric ?[12]|total|totals|score|data|figure|count|-)$/i;
+function clearTableHeaders(option, web) {
+  // Only the writer's tables: a pasted or rules-built one keeps the person's own columns.
+  if (option.template !== 'listicle-type-1' || (option.source && option.source !== 'ai') || option.built === 'pasted' || option.built === 'brief') return true;
+  const fields = option.listicle || option.fields || {};
+  const rows = fields.rows || [];
+  const research = (web?.items || []).map(item => ({ key: squash(item.name), text: `${item.value || ''} ${item.metric1 || ''} ${item.metric2 || ''}` }));
+  for (const k of ['metric1', 'metric2']) {
+    const values = rows.map(r => String(r[k] || '').trim()).filter(v => v && v !== '-');
+    const bare = values.length && values.every(v => /^[\d.,]+%?$/.test(v));
+    const header = String(fields[`${k}Header`] || '').trim();
+    if (!bare || !VAGUE_HEADER.test(header)) continue;
+    const votes = new Map();
+    rows.forEach(r => {
+      const v = String(r[k] || '').trim();
+      const hit = research.find(item => item.key === squash(r.entity));
+      const m = hit && v ? hit.text.match(new RegExp(`(?:^|[^\\d.,])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*([A-Za-z%][A-Za-z% ]{0,11}?)(?=[,;)]|\\s*$|\\s+\\d)`)) : null;
+      if (m) votes.set(m[1].trim().toUpperCase(), (votes.get(m[1].trim().toUpperCase()) || 0) + 1);
+    });
+    const label = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    if (!label || label.length > 14) return false;
+    fields[`${k}Header`] = label;
+    if (option.fields && option.fields !== fields) option.fields[`${k}Header`] = label;
+  }
+  return true;
+}
+
+function hasTeamGraphic(team, sport = '') {
+  if (!team) return false;
+  const key = squash(team);
+  const inKit = (Array.isArray(KIT) ? KIT : []).some(entry => squash(entry.team) === key);
+  const logo = LOGOS?.findTeam ? (LOGOS.findTeam(team, sport) || LOGOS.findTeam(team)) : null;
+  return Boolean(inKit && logo);
+}
+
+// The subject's photos: the vision-checked search and the caption-only one
+// side by side (the caption one answers in a few seconds; vision may not fit
+// the time). Checked photos first, then caption matches not already in.
+async function subjectPhotos(subject, opts) {
+  const budget = Math.max(2500, opts.ms || LIMITS.photoMs);
+  const [checked, captioned] = await Promise.all([
+    verifiedPhotos(subject, { ...opts, ms: budget }).catch(() => null),
+    verifiedPhotos(subject, { ...opts, ms: Math.min(LIMITS.photoFastMs, budget), captionOnly: true }).catch(() => null),
+  ]);
+  if (!checked && !captioned) return null;
+  const seen = new Set();
+  const photos = [...(checked?.photos || []), ...(captioned?.photos || []).filter(p => p.verified)]
+    .filter(p => !seen.has(p.sourceUrl) && seen.add(p.sourceUrl)).slice(0, 6);
+  return { cost: (checked?.cost || 0) + (captioned?.cost || 0), photos, cutouts: checked?.cutouts?.length ? checked.cutouts : (captioned?.cutouts || []), visionChecked: Boolean(checked?.photos?.length) };
 }
 
 // ─── The prompt ────────────────────────────────────────────────────────────
@@ -190,7 +262,10 @@ function systemPrompt(workspace) {
     '- Facts, names, numbers, scores, dates and quotes come ONLY from the brief, the linked article or the ES facts given. Never invent or round a number; leave out what you do not have.',
     '- Quote templates only for words someone actually said, copied exactly from the brief or the facts.',
     '- Stats templates only when the brief or facts give those stats.',
-    '- Prefer the shortlisted templates, best first. Two options may share a template only with clearly different wording or layout.',
+    '- Pick by the shape of the brief: a headline with bullet facts (a Google Doc slide) -> asap-template-1, the headline + bullet points card, then a Cover with the same headline; a ranking -> a list template; someone\'s exact words -> a quote template; one game\'s numbers -> player-stat-line; a score or record -> team-record; plain news or an announcement -> cover.',
+    '- A Rankings Table (listicle-type-1) header says what its column is (TD, YDS, PTS, WINS, MVP RANK); every value in a column has that same unit.',
+    '- When the brief gives its own headline (a slide title, a "Headline:" line), use it word for word; only casing and line breaks may change.',
+    '- Prefer the shortlisted templates, best first. The three options use different templates whenever more than one fits; two options may share a template only when nothing else fits.',
     '- When the brief asks for a format (a listicle or top-N, a comparison, a quote, a result), every option answers in that format; a Cover is never the answer to a list.',
     '- Every field and every "why" is finished copy: never a placeholder, sample name, "TBD", or an instruction to the editor ("swap in", "add the list", "once you have").',
     'Reply with JSON only:',
@@ -333,23 +408,51 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const understood = await INTENT.understand(words0, { aiText: canAi ? deps.aiLight : null, track: { feature: 'design-research', task: 'design-research-intent', email, token }, timeoutMs: LIMITS.intentMs, now: new Date(clock.now()) });
   const intent = workspace === 'instagram' ? understood.intent : { ...understood.intent, locked: false, needs: [] };
   cost += understood.cost;
+  // 1b. Who it is about: a first name or nickname gets its full name (the
+  //     brief's own surname, an ES tag, else one light-model read).
+  if (workspace === 'instagram' && intent.subject && intent.format !== 'listicle') {
+    const who = await INTENT.resolveSubject(intent, { tags: deps.esTags, aiText: canAi ? deps.aiLight : null, brief: words0, track: { feature: 'design-research', task: 'design-research-subject', email, token }, timeoutMs: LIMITS.intentMs });
+    cost += who.cost;
+    if (who.name && who.name !== intent.subject) {
+      intent.subjects = [who.name, ...intent.subjects.filter(n => n !== intent.subject && n !== who.name)];
+      intent.subject = who.name;
+      intent.esQuery = who.name;
+    }
+    intent.subjectSource = who.source;
+  }
   // 2. Facts: ES, X posts, the team's template stats and (when the ask needs
   //    them) one web check through the Gateway, all at once.
   const webJob = canAi && intent.needs.length
     ? INTENT.researchGaps(intent, { aiWebResearch: deps.aiWebResearch, track: { feature: 'design-research', email, token }, timeoutMs: LIMITS.webMs, now: new Date(clock.now()) })
     : Promise.resolve(null);
-  const [facts, tweets, stats, web] = await Promise.all([
+  // A ranking that needs the live check: the research, the writer and the
+  // row photos run side by side. The list is built from the research when it
+  // answers (a list from memory gives way); the writer is the fallback.
+  const sideBySide = workspace === 'instagram' && intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items') && canAi;
+  const [facts, tweets, stats, webFirst] = await Promise.all([
     gatherFacts(brief, links, intent.esQuery),
     workspace === 'instagram' ? Promise.all(links.tweets.map(url => timebox(deps.fetchTweet(url, event), LIMITS.tweetMs, null))).then(list => list.filter(Boolean)) : [],
     teamStats().catch(() => ({})),
-    webJob.catch(() => null),
+    sideBySide ? null : webJob.catch(() => null),
   ]);
-  if (web) cost += Number(web.cost) || 0;
-  const webText = INTENT.researchText(web, intent);
-  if (webText.digest) {
-    facts.digest = `${webText.digest}\n\n${facts.digest}`.slice(0, 8000);
-    facts.corpus = `${webText.corpus}\n${facts.corpus}`;
-  }
+  let web = webFirst;
+  const mergeWeb = found => {
+    if (!found) return;
+    cost += Number(found.cost) || 0;
+    const webText = INTENT.researchText(found, intent);
+    if (webText.digest) {
+      facts.digest = `${webText.digest}\n\n${facts.digest}`.slice(0, 8000);
+      facts.corpus = `${webText.corpus}\n${facts.corpus}`;
+    }
+  };
+  mergeWeb(web);
+  // The researched rows' photos start the moment the research lands.
+  const earlyRowsJob = sideBySide
+    ? webJob.catch(() => null).then(found => {
+      const list = found?.useful ? INTENT.buildFromResearch(intent, found) : null;
+      return list?.fields?.rows?.length ? INTENT.rowPhotos(list.fields.rows, { findPhotos: deps.findPhotos, sport: intent.sport, budgetMs: LIMITS.rowPhotoMs, track: { feature: 'brief-design-photo', email, token } }) : null;
+    }).catch(() => null)
+    : Promise.resolve(null);
   if (links.tweets.length && tweets.length < links.tweets.length) notes.push(tweets.length ? 'One X post could not be read, so it was left out.' : 'The X post could not be read (it may be private or deleted).');
   if (links.es.length && !facts.article) notes.push('The ES article could not be read, so the design uses your words and ES coverage.');
 
@@ -368,7 +471,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const sportGuess = facts.article ? GEN.sportFromUrl(facts.article.url) : (intent.sport || '');
   const wantsPhoto = !ownPhoto && shortlist.some(item => CORE.templateOf(workspace, item.value)?.photo);
   const photoJob = wantsPhoto && subjectGuess
-    ? verifiedPhotos(subjectGuess, { sport: sportGuess, team: intent.team, others: names.filter(n => n !== subjectGuess).slice(0, 6), track: { ...track, feature: 'brief-design-photo' } }).catch(() => null)
+    ? subjectPhotos(subjectGuess, { sport: sportGuess, team: intent.team, others: names.filter(n => n !== subjectGuess).slice(0, 6), track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoMs, LIMITS.doneBy - elapsed() - 6000) }).catch(() => null)
       // An X handle the pool may know as written ("AdamSchefter").
       .then(res => (res?.photos?.length || !handle || subjectGuess !== author ? res : verifiedPhotos(handle, { sport: sportGuess, track: { ...track, feature: 'brief-design-photo' } }).catch(() => res)))
     : Promise.resolve(null);
@@ -383,23 +486,42 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   let subject = subjectGuess;
   const ask = workspace === 'instagram' ? INTENT.promptBlock(intent, web) : '';
   const aiStarted = clock.now();
+  // A carousel brief: slide 1 gets the three options; each later slide (up to
+  // the carousel's 5) gets one design by its own shape, in the same call.
+  const sections = workspace === 'instagram' ? (intent.sections || []).slice(1, MAX_SLIDES) : [];
+  const slideAsk = sections.length ? `\n- The brief is a carousel. "options" are for slide 1 only. Also return "slides": [{"n": <slide number>, "template": "<id>", "fields": {...}}] with one design for each later slide (${sections.map(sec => `slide ${sec.n}: "${sec.title}"`).join('; ')}), each picked by that slide's own shape (a headline with bullets: asap-template-1; a quote: quote; a stat line: player-stat-line), its title used word for word.` : '';
+  let aiSlides = [];
+  // The side-by-side research joins once the writer has answered (its facts
+  // check the writer's numbers and build the researched list).
+  let joined = !sideBySide;
+  const joinWeb = async () => {
+    if (joined) return;
+    joined = true;
+    web = await webJob.catch(() => null);
+    mergeWeb(web);
+    ctx.corpus = [facts.corpus, ...tweets.map(t => t.text)].join('\n');
+  };
   if (canAi) {
     try {
       const reply = await deps.aiText({
-        tier: 'main',
+        tier: BRIEF_WRITER_TIER,
         system: systemPrompt(workspace),
         cacheSystem: true,
-        messages: [{ role: 'user', content: userPrompt({ brief, shortlist, facts, tweets, ownPhoto, ask }) }],
-        effort: 'low', maxTokens: 1800, timeoutMs: LIMITS.aiMs, track,
+        messages: [{ role: 'user', content: userPrompt({ brief, shortlist, facts, tweets, ownPhoto, ask: `${ask}${slideAsk}` }) }],
+        // Inside the function's 30 s: what the web check and reads left.
+        effort: 'low', maxTokens: slideAsk ? 2600 : 1800, timeoutMs: Math.max(6000, Math.min(LIMITS.aiMs, LIMITS.doneBy - elapsed() - 3500)), track,
       });
       cost += Number(reply.cost) || 0;
+      await joinWeb();
       const parsed = GEN.extractJson(reply.text) || {};
       ctx.sport = cut(parsed.sport, 20) || ctx.sport;
       ctx.team = cut(parsed.team, 40) || ctx.team;
       subject = intent.format === 'listicle' ? '' : (cut(parsed.subject, 60) || subject);
+      aiSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, MAX_SLIDES) : [];
       const raw = (Array.isArray(parsed.options) ? parsed.options : []).slice(0, OPTION_COUNT + 1);
       const failed = [];
       raw.forEach((item, index) => {
+        if (workspace === 'instagram' && item?.fields) INTENT.keepHeadline(item.template, item.fields, intent);
         const result = checkOption(workspace, item, ctx, index);
         if (result.option) options.push({ ...result.option, source: 'ai' });
         else failed.push({ item, errors: result.errors });
@@ -407,7 +529,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       // One repair call for what broke, while there is time for it.
       if (failed.length && options.length < OPTION_COUNT && clock.now() - aiStarted < LIMITS.repairBy && elapsed() < LIMITS.doneBy - LIMITS.repairMs - 2000) {
         const repair = await deps.aiText({
-          tier: 'main',
+          tier: BRIEF_WRITER_TIER,
           system: systemPrompt(workspace),
           cacheSystem: true,
           messages: [{ role: 'user', content: [
@@ -415,12 +537,13 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
             `These options broke a rule. Fix each one (same template unless the fix needs another), changing nothing else:\n${failed.map(f => `${JSON.stringify(f.item).slice(0, 900)}\nProblems: ${f.errors.join(' | ')}`).join('\n\n')}`,
             `Reply with JSON only: {"options": [...the fixed options, same shape]}`,
           ].join('\n\n') }],
-          effort: 'low', maxTokens: 1400, timeoutMs: LIMITS.repairMs, track: { ...track, feature: 'brief-design-repair' },
+          effort: 'low', maxTokens: 1400, timeoutMs: Math.min(LIMITS.repairMs, LIMITS.doneBy - elapsed() - 2000), track: { ...track, feature: 'brief-design-repair' },
         }).catch(error => { if (isBudgetError(error)) throw error; return null; });
         if (repair) {
           cost += Number(repair.cost) || 0;
           const fixed = GEN.extractJson(repair.text);
           (Array.isArray(fixed?.options) ? fixed.options : []).slice(0, failed.length).forEach((item, index) => {
+            if (workspace === 'instagram' && item?.fields) INTENT.keepHeadline(item.template, item.fields, intent);
             const result = checkOption(workspace, item, ctx, raw.length + index);
             if (result.option) options.push({ ...result.option, source: 'ai', repaired: true });
           });
@@ -435,6 +558,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     mode = inFreeMode() ? 'free' : 'rules';
   }
 
+  await joinWeb();
   // 3. Self-check: the ask's family leads, a list has its N rows, nothing is a
   //    placeholder. What fails is dropped; when nothing answers the ask, the
   //    design is built straight from the research (one re-plan, no AI call).
@@ -443,7 +567,8 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const built = workspace === 'instagram' ? (builtAll[0] || INTENT.buildFromResearch(intent, web)) : null;
   const tryBuilt = () => {
     if (!built) return false;
-    const result = checkOption(workspace, { template: built.postType, why: built.why, fields: built.fields }, ctx, options.length);
+    // Its own lead check: a dropped option's title must not count as a repeat.
+    const result = checkOption(workspace, { template: built.postType, why: built.why, fields: built.fields }, { ...ctx, leads: new Map() }, options.length);
     if (!result.option) return false;
     options = options.filter(o => optionKey(o) !== optionKey(result.option));
     options.unshift({ ...result.option, sport: result.option.sport || built.sport, source: built.built === 'research' ? 'research' : 'rules', built: built.built });
@@ -455,6 +580,13 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const fatal = new Set(first.problems.filter(p => p.index >= 0 && (p.code === 'placeholder' || p.code === 'family' || (p.code === 'count' && built))).map(p => p.index));
     iq.dropped = options.filter((_, i) => fatal.has(i)).map(o => o.template);
     options = INTENT.orderByIntent(options.filter((_, i) => !fatal.has(i)), intent);
+    // A ranking the live web check answered: a list from memory (more than one
+    // name not in the researched ranking) gives way to the researched one.
+    if (intent.format === 'listicle' && !intent.pasted && web?.useful && (web.items || []).length >= 3) {
+      const researched = new Set(web.items.map(item => squash(item.name)));
+      const fromMemory = o => o.listicle?.rows?.length && o.listicle.rows.filter(r => researched.has(squash(r.entity))).length < o.listicle.rows.length - 1;
+      if (options.some(fromMemory)) { iq.dropped.push(...options.filter(fromMemory).map(o => `${o.template}:not-researched`)); options = options.filter(o => !fromMemory(o)); }
+    }
     const fam = INTENT.family(intent);
     if (intent.locked && fam.primary.length && (!options[0] || !fam.primary.includes(options[0].template))) tryBuilt();
   }
@@ -467,6 +599,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const fromBrief = builtAll.map(spec => ({ template: spec.postType, why: spec.why, fields: spec.fields }));
     [...fromBrief, ...rulesOptions(workspace, brief, shortlist, ctx)].forEach((item, index) => {
       if (options.length >= OPTION_COUNT || !familyOk(item.template)) return;
+      if (workspace === 'instagram' && item.fields) INTENT.keepHeadline(item.template, item.fields = { ...item.fields }, intent);
       const result = checkOption(workspace, item, ctx, options.length + index);
       if (!result.option) return;
       const key = optionKey(result.option);
@@ -474,6 +607,28 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       have.add(key);
       options.push({ ...result.option, why: item.why || result.option.why, source: 'rules' });
     });
+  }
+  // The ask's own family leads after the fill too (a bullet card the rules
+  // added comes before the AI's Cover).
+  if (workspace === 'instagram') options = INTENT.orderByIntent(options, intent);
+  // Different templates when more than one fits: a repeat of a template
+  // gives way to a design from the brief's own facts in another one.
+  if (workspace === 'instagram' && builtAll.length) {
+    const have = new Set(options.map(o => o.template));
+    const extra = [];
+    builtAll.filter(spec => familyOk(spec.postType) && !have.has(spec.postType)).forEach((spec, index) => {
+      const result = checkOption(workspace, { template: spec.postType, why: spec.why, fields: spec.fields }, ctx, options.length + index);
+      if (result.option && !have.has(result.option.template)) { have.add(result.option.template); extra.push({ ...result.option, why: spec.why || result.option.why, source: 'rules', built: spec.built }); }
+    });
+    if (extra.length) {
+      const seen = new Set();
+      const firsts = [];
+      const repeats = [];
+      options.forEach(o => { (seen.has(o.template) ? repeats : firsts).push(o); seen.add(o.template); });
+      options = [...firsts, ...extra, ...repeats].slice(0, OPTION_COUNT);
+      // The ask's own family still leads (a bullet card before a Cover).
+      options = INTENT.orderByIntent(options, intent);
+    }
   }
   // The cheap critic's second look at the option that leads (light tier),
   // beside the row photos, inside the time left.
@@ -484,6 +639,11 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     : Promise.resolve(null);
   const rowsJob = Promise.all(options.map(async option => {
     if (option.template !== 'listicle-type-2' || !option.listicle?.rows?.length || timeLeft() < 1500) return;
+    // Photos the early search already found, by name.
+    const early = await earlyRowsJob;
+    const byName = new Map((early?.rows || []).filter(r => r.photo).map(r => [squash(r.entity), r.photo]));
+    option.listicle = { ...option.listicle, rows: option.listicle.rows.map(r => (r.photo || !byName.has(squash(r.entity)) ? r : { ...r, photo: byName.get(squash(r.entity)) })) };
+    if (early) cost += Number(early.cost) || 0;
     const res = await INTENT.rowPhotos(option.listicle.rows, { findPhotos: deps.findPhotos, sport: option.sport || intent.sport, budgetMs: Math.min(LIMITS.rowPhotoMs, timeLeft() - 1000), track: { ...track, feature: 'brief-design-photo' } });
     option.listicle = { ...option.listicle, rows: res.rows };
     option.fields = option.listicle;
@@ -500,27 +660,45 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   if (photo) cost += photo.cost;
   if (second) cost += second.cost;
   let photos = photo?.photos || [];
+  const needsPhoto = option => CORE.templateOf(workspace, option.template)?.photo;
+  // Nothing yet, and the writer named the subject's team ("UConn Huskies"):
+  // one more caption-only pool search with the team in the query.
+  const teamName = cut(ctx.team || intent.team, 40);
+  if (!ownPhoto && !photos.length && subject && teamName && options.some(needsPhoto) && timeLeft() > 2500) {
+    const more = await verifiedPhotos(subject, { sport: ctx.sport || intent.sport, team: teamName, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoFastMs, timeLeft() - 1200), captionOnly: true }).catch(() => null);
+    if (more) { cost += more.cost; photos = (more.photos || []).filter(p => p.verified); }
+  }
   // A photo template with no photo of the subject: a team or topic photo
   // (ES pool), else the team graphic in the editor; with neither, the slot
   // would print black, so that option gives way to one without a photo slot.
-  const needsPhoto = option => CORE.templateOf(workspace, option.template)?.photo;
   if (!ownPhoto && !photos.length && options.some(needsPhoto) && timeLeft() > 1500) {
     const team = ctx.team || intent.team;
     const query = team || intent.esQuery || ctx.sport || intent.sport;
     if (query) {
-      const res = await timebox(deps.findPhotos(team ? { team, query: team, sport: ctx.sport || '', count: 3 } : { query, sport: ctx.sport || intent.sport || '', count: 3 }), Math.min(LIMITS.photoMs, timeLeft() - 800), null);
+      // Caption evidence only (fast): the stand-in is labelled as not the subject anyway.
+      const res = await timebox(deps.findPhotos(team ? { team, query: team, sport: ctx.sport || '', count: 3 } : { query, sport: ctx.sport || intent.sport || '', count: 3 }, { deps: { verify: null, vision: null } }), Math.min(LIMITS.photoFastMs, timeLeft() - 800), null);
       photos = (res?.photos || []).filter(p => p && (p.url || p.src) && p.sourceUrl && p.graphic !== true && !['object', 'graphic', 'text'].includes(String(p.kind || '')))
-        .slice(0, 3).map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || query, 120), kind: String(p.kind || ''), focus: p.focus || null, topic: true }));
+        .slice(0, 3).map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(subject ? `${team ? `${team} photo` : 'Topic photo'}, not ${subject}` : (p.title || query), 120), kind: String(p.kind || ''), focus: p.focus || null, topic: true }));
       cost += Number(res?.cost) || 0;
+      if (photos.length && subject) notes.push(`No photo of ${subject} came back from the ES Image Pool, so this uses a ${team ? `${team} ` : ''}photo that is not ${subject}. Use Swap photo or your own.`);
     }
   }
   // A list, quote or stats ask that needed facts and got none: no half answer.
   if (intent.locked && intent.needs.length && !options.some(o => o.template !== 'cover' && INTENT.family(intent).allowed.includes(o.template))) options = [];
-  const teamGraphic = Boolean(ctx.team);
-  if (!ownPhoto && !photos.length && !teamGraphic && options.some(o => !needsPhoto(o))) {
+  // The team graphic stands in only for a team the editor can draw (its brand
+  // kit and logo library both know it); the AI naming a team is not enough.
+  const teamGraphic = hasTeamGraphic(ctx.team || intent.team, ctx.sport);
+  if (!ownPhoto && !photos.length && !teamGraphic && options.some(needsPhoto)) {
     const before = options.length;
-    options = options.filter(o => !needsPhoto(o));
+    const noSlot = options.filter(o => !needsPhoto(o));
+    // Every option needs a photo: the bullet card still reads (its card holds
+    // the story); a Cover with nothing behind it never ships.
+    options = noSlot.length ? noSlot : options.filter(o => o.template === 'asap-template-1').slice(0, 1);
     if (options.length < before) iq.dropped.push('photo-slot');
+    if (!noSlot.length && options.length) notes.push(`No ES photo${subject ? ` of ${subject}` : ''} was found: add one with the Photo button.`);
+    if (!options.length && before) {
+      return { status: 422, body: { error: `No ES photo${subject ? ` of ${subject}` : ''} was found for this design. Add your own photo (Photo button) and design again.`, reason: 'no-photo', shortlist, notes: notes.filter(Boolean) } };
+    }
   }
   const cutouts = [...(photo?.cutouts || []), ...(second?.cutouts || [])].slice(0, 2);
   // YouTube player layouts need their cut-outs: without them an option
@@ -543,6 +721,56 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     }
     return { status: 422, body: { error: 'Nothing in that brief could fill a template. Add a name, a headline or a link and try again.', reason: 'empty', shortlist, notes: notes.filter(Boolean) } };
   }
+  // Two designs of one list are one design: the same template with the same
+  // names in the same order is kept once (the second would only repeat it).
+  {
+    const seen = new Set();
+    options = options.filter(option => {
+      if (!option.listicle?.rows?.length) return true;
+      const key = `${option.template}|${option.listicle.rows.map(r => squash(r.entity)).join('|')}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  // A Rankings Table column of bare numbers says what they are: a vague or
+  // missing header takes the stat label the research gives with those numbers
+  // ("26 TD" -> TD); a column nobody can name is not shipped.
+  options = options.filter(option => clearTableHeaders(option, web));
+  // Carousel slides 2..5: the AI's design for each when it holds the rules,
+  // else one built from that slide's own words (bullets: the bullet card; a
+  // quote, a stat line, a score: their card; else its title on a Cover).
+  const slides = [];
+  sections.forEach(sec => {
+    const text = [sec.title, ...sec.bullets.map(row => `• ${row}`)].join('\n');
+    const own = INTENT.readIntent(text, { now: new Date(clock.now()) });
+    if (!own.subject || own.subject.split(' ').length < 2) own.subject = intent.subject || own.subject;
+    const slideCtx = { ...ctx, brief: `${brief}`, leads: new Map() };
+    const tryOne = item => {
+      if (!item?.template || !item.fields || typeof item.fields !== 'object') return null;
+      INTENT.keepHeadline(item.template, item.fields, own);
+      const result = checkOption(workspace, item, slideCtx, 0);
+      return result.option || null;
+    };
+    let option = tryOne(aiSlides.find(item => Number(item?.n) === sec.n));
+    let source = 'ai';
+    if (!option) {
+      source = 'rules';
+      for (const spec of INTENT.buildFromBrief(own)) {
+        option = tryOne({ template: spec.postType, why: spec.why, fields: spec.fields });
+        if (option) break;
+      }
+    }
+    if (!option) {
+      const pills = CORE.chunkWords(CORE.recase(sec.title), 20, 4);
+      option = pills.length ? tryOne({ template: 'cover', why: 'The slide title over a photo', fields: { pills } }) : null;
+    }
+    // No photo and no team graphic: a Cover slide would print black.
+    if (option && !ownPhoto && !photos.length && !teamGraphic && needsPhoto(option) && option.template !== 'asap-template-1') option = null;
+    if (option) slides.push({ n: sec.n, title: sec.title, option: { ...option, source, id: `brief-${clock.now().toString(36)}-s${sec.n}`, rank: 0 } });
+  });
+  const totalSlides = (intent.sections || []).length;
+  if (totalSlides > MAX_SLIDES) notes.push(`This brief has ${totalSlides} slides and the carousel holds ${MAX_SLIDES}, so slides ${MAX_SLIDES + 1}-${totalSlides} were left out.`);
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
   if (intent.format === 'listicle' && !intent.pasted && !web?.useful && options.some(o => o.listicle)) notes.push('These names come from the AI without a live check: confirm them before posting.');
@@ -561,6 +789,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     status: 200,
     body: {
       options: finish(options),
+      ...(totalSlides ? { slides, slideCount: totalSlides } : {}),
       shortlist,
       subject,
       photos,
@@ -571,7 +800,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
       notes: finalNotes,
       engine: mode,
       intent: {
-        format: intent.format, locked: intent.locked, n: intent.n, sport: intent.sport, timeframe: intent.timeframe, season: intent.season, source: intent.source,
+        format: intent.format, locked: intent.locked, subject: intent.subject || '', subjectSource: intent.subjectSource || '', headline: intent.headline || '', n: intent.n, sport: intent.sport, timeframe: intent.timeframe, season: intent.season, source: intent.source,
         web: web ? { cached: Boolean(web.cached), failed: Boolean(web.failed), useful: Boolean(web.useful), confidence: web.confidence || 'low', asOf: web.asOf || '', sources: (web.sources || []).slice(0, 3), costUsd: Number((web.cost || 0).toFixed(5)) } : null,
         rebuilt: iq.rebuilt, dropped: iq.dropped, critic: iq.critic,
       },
@@ -594,7 +823,7 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
   const ctx = { brief, corpus: [facts.corpus, ...tweets.map(t => t.text)].join('\n'), leads: new Map(), tweets: own.needs ? [{}, {}, {}] : [], urls: new Set([...facts.urls, ...((option.fields?.items || []).map(item => item?.url)), option.fields?.url].filter(Boolean)), sport: cut(option.sport, 20), team: cut(option.team, 40) };
   try {
     const reply = await deps.aiText({
-      tier: 'main',
+      tier: BRIEF_WRITER_TIER,
       system: systemPrompt(workspace),
       cacheSystem: true,
       messages: [{ role: 'user', content: [
@@ -604,7 +833,7 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
         facts.digest ? `ES facts you may use:\n${facts.digest}` : '',
         `Reply with JSON only: {"template": "${option.template}", "why": "${cut(option.why, 80)}", "fields": {...}}`,
       ].filter(Boolean).join('\n\n') }],
-      effort: 'low', maxTokens: 1200, timeoutMs: 8000, track: { feature: `brief-design-rewrite-${how}`, email, token },
+      effort: 'low', maxTokens: 1200, timeoutMs: 15000, track: { feature: `brief-design-rewrite-${how}`, email, token },
     });
     const parsed = GEN.extractJson(reply.text) || {};
     const result = checkOption(workspace, { ...parsed, template: option.template, layout: option.layout }, ctx, 0);
@@ -663,4 +892,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

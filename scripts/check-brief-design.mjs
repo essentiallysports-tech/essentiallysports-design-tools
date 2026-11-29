@@ -65,7 +65,7 @@ const YT_OPTIONS = [
 ];
 const withIds = list => list.map((option, rank) => ({ ...option, id: `brief-qa-${rank}`, rank }));
 
-let mode = 'ok'; // ok | free | error500 | error500nolocal | error503off | error429 | tweet | slow
+let mode = 'ok'; // ok | free | error500 | error500nolocal | error503off | error429 | tweet | carousel | slow
 let calls = [];
 const api = async (req, url, body) => {
   if (url.pathname !== '/api/brief-design') return null;
@@ -88,6 +88,16 @@ const api = async (req, url, body) => {
   if (mode === 'error500' || mode === 'error500nolocal') return { status: 500, delay: 300, body: { error: 'Internal error: TypeError: x is undefined' } };
   if (mode === 'error503off') return { status: 503, delay: 200, body: { error: 'Design from a brief is switched off for now. Everything else in FrameUp still works.', reason: 'feature-off' } };
   if (mode === 'error429') return { status: 429, delay: 300, body: { error: "You've made a lot of designs this hour. Take a short break and try again soon.", reason: 'limit' } };
+  if (mode === 'carousel') {
+    const card = (title, rows) => ({ template: 'asap-template-1', label: 'Timeline', why: 'The headline with its facts, as bullets', layout: 'default', fields: { title, rows }, lines: [title, ...rows], listicle: null, sport: 'WNBA', team: '', warnings: [], source: 'ai' });
+    const cover = { template: 'cover', label: 'Cover Image', why: 'Your headline over a photo', layout: 'stagger', fields: { pills: ['Azzi Went From Being', 'an Only Child to', 'Having Two Brothers'] }, lines: ['Azzi Went From Being', 'an Only Child to', 'Having Two Brothers'], listicle: null, sport: 'WNBA', team: '', warnings: [], source: 'rules' };
+    const quote = { template: 'quote', label: 'Quote', why: 'Their words, as said', layout: 'logo-bottom', fields: { lines: ['They Are The', 'Reason I Play'] }, lines: ['They Are The', 'Reason I Play'], listicle: null, sport: 'WNBA', team: '', warnings: [], source: 'rules' };
+    return { status: 200, delay: 400, body: {
+      options: withIds([card('Azzi Went From Being an Only Child to Having Two Brothers', ['Adopted by Tim Fudd as a toddler', 'Two foster brothers, Jon and Jose']), cover]),
+      slides: [{ n: 2, title: 'THE BROTHERS ARE HER BIGGEST FANS', option: { ...card('The Brothers Are Her Biggest Fans', ['Jon and Jose travel to her games', 'Courtside for the title']), id: 'brief-qa-s2', rank: 0 } }, { n: 3, title: 'IN HER OWN WORDS', option: { ...quote, id: 'brief-qa-s3', rank: 0 } }],
+      slideCount: 3, photos: [{ url: '/__qa/photo/lebron-1.svg', title: 'Azzi Fudd' }], tweets: [], subject: 'Azzi Fudd', notes: [], engine: 'ai', ms: 400, costUsd: 0.004,
+    } };
+  }
   if (mode === 'tweet') return { status: 200, delay: 800, body: { options: withIds([TWEET_OPTION, COVER_OPTION]), photos: [], tweets: [TWEET], subject: 'LeBron James', notes: [], engine: 'ai', ms: 800, costUsd: 0.0011 } };
   if (mode === 'free') {
     return { status: 200, delay: 300, body: { options: withIds([{ ...COVER_OPTION, source: 'rules', why: 'A headline over a photo' }]), photos: [], tweets: [], subject: 'LeBron James', notes: [], engine: 'free', ms: 300, costUsd: 0, ok: true, mode: 'free', reason: 'user-limit', notice: 'You reached your AI limit for this week, so this was designed from your words without AI.' } };
@@ -376,6 +386,28 @@ try {
   await submit();
   expect(await waitFor(resultShown, 15000), 'tweet: ready');
   expect(await evaluate(`state.postType === 'twitter-quote' && state.tweetQuote.text === ${JSON.stringify(TWEET.text)} && state.tweetQuote.headline === 'LeBron Goes Off' && state.tweetQuote.metrics === ''`), 'tweet: the card shows the linked post and the headline, never sample metrics');
+
+  // ── A brief that needs the live web check: its steps say so.
+  mode = 'slow';
+  await typeBrief('make a listicle of 7 people top 7 nfl players currently');
+  await submit();
+  expect(await waitFor(`/Checking the web for current facts/.test(document.querySelector('.fu-brief__steps')?.textContent || '')`, 2000), 'research brief: the steps say the web is being checked');
+  expect(await waitFor(resultShown, 15000), 'research brief: ready');
+  await typeBrief('LeBron James drops 41 points');
+  await submit();
+  expect(await waitFor(`/Picking a template/.test(document.querySelector('.fu-brief__steps')?.textContent || '')`, 2000), 'plain brief: the usual steps come back');
+  expect(await waitFor(resultShown, 15000), 'plain brief: ready');
+
+  // ── A Google Doc carousel brief: slide 1 gets the options, slides 2-3 theirs.
+  mode = 'carousel';
+  await evaluate(`switchInstagramSlide(2), true`);
+  await typeBrief('SLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS\n• When Azzi was a toddler, she was adopted by Tim Fudd.\n• Tim and Katie brought two boys into their family.\nSLIDE 2 - THE BROTHERS ARE HER BIGGEST FANS\n• They travel to her games.\n• Courtside for the title.\nSLIDE 3 - IN HER OWN WORDS\n"They are the reason I play," Azzi Fudd said.');
+  await submit();
+  expect(await waitFor(resultShown, 15000), 'carousel: ready');
+  expect(await waitFor(`activeInstagramSlide === 0 && state.postType === 'asap-template-1'`, 8000), 'carousel: back on slide 1, the bullet card');
+  expect(await evaluate(`instagramSlideStates[1].postType === 'asap-template-1' && instagramSlideStates[1].asapTemplate1Data.title === 'The Brothers Are Her Biggest Fans'`), 'carousel: slide 2 is its bullet card with its own title');
+  expect(await evaluate(`instagramSlideStates[2].postType === 'quote'`), 'carousel: slide 3 is the quote');
+  expect(await evaluate(`/Slides 2-3 of the carousel/.test(document.querySelector('.fu-brief-dock').textContent)`), 'carousel: the panel says slides 2-3 were filled');
 
   // ── Own photo.
   mode = 'ok';

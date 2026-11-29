@@ -7,6 +7,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
+// This file checks the feature's own flow on its callers' tiers; model routing
+// (best model per feature, _ai-gateway.js) is tested in test-ai-routing.mjs.
+process.env.AI_ROUTING = 'off';
 const fnDir = path.resolve('netlify/functions');
 const genPath = path.join(fnDir, 'es-generate.js');
 const authPath = path.join(fnDir, '_supabase-auth.js');
@@ -119,7 +122,7 @@ globalThis.fetch = async (url, options = {}) => {
   if (href.includes('/wp-json/wp/v2/')) return reply(200, []);
   if (href.includes('/rest/v1/frameup_ai_usage')) { seen.usage.push(JSON.parse(options.body)); return reply(201, {}); }
   if (href.endsWith('/rest/v1/rpc/frameup_my_ai_calls_last_hour')) return reply(200, 0);
-  if (href.endsWith('/rest/v1/rpc/frameup_my_ai_spend')) return reply(200, [{ total_usd: overWeek ? 30 : 0 }]);
+  if (href.endsWith('/rest/v1/rpc/frameup_my_ai_spend')) return reply(200, [{ total_usd: overWeek ? 60 : 0 }]);
   if (href.includes('/rest/v1/')) return reply(404, { code: 'PGRST202' });
   if (href.startsWith('https://ai-gateway.vercel.sh/v1/chat/completions')) {
     const prompt = JSON.parse(options.body).messages[0].content;

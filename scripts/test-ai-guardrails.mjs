@@ -5,7 +5,7 @@
 //   1. prices: Anthropic list prices, every default model priced, long context, audio
 //   2. kill switches (AI_DISABLE): no fetch, feature and task names, prefixes, "all"
 //   3. economy mode (AI_ECONOMY=1): best runs on main
-//   4. team cap: $45 by default (policy), AI_TEAM_WEEKLY_LIMIT_USD only lowers it; under, at, over
+//   4. team cap: $300 by default (policy, owner 2026-11-29), AI_TEAM_WEEKLY_LIMIT_USD only lowers it; under, at, over
 //   5. fail open with a warning event / fail closed with AI_FAIL_CLOSED=1
 //   6. every AI handler: team over the cap -> free mode (200, no AI call), feature-off 503, trend rules
 //   7. logUsage: cache tokens, task, run id; works before the migration (PGRST204)
@@ -119,7 +119,7 @@ const reset = () => { calls = []; warnings.length = 0; };
   close(gw.costUsd('anthropic/claude-sonnet-5.5', { input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 }), 2 + 10 + 0.10 + 2.5, 'Sonnet cost');
   close(gw.costUsd('anthropic/claude-haiku-5.5', { input: 2000, output: 1000, cacheRead: 3000 }), 2000 * 0.10e-6 + 1000 * 0.50e-6 + 3000 * 0.01e-6, 'Haiku cost');
   close(gw.costUsd('anthropic/claude-haiku-5.5', { input: 120000, output: 1000 }), 120000 * 0.50e-6 + 1000 * 2.50e-6, 'Haiku over 100K tokens bills the long-context rate');
-  close(gw.costUsd('unknown/model', { input: 50000 }), 0.005, 'unknown models count at main rates');
+  close(gw.costUsd('unknown/model', { input: 50000 }), 0.2, 'unknown models count at reason-tier (Opus) rates, so caps hold');
   close(gw.audioCostUsd('gpt-4o-transcribe', 90), 0.009, '90 s of gpt-4o-transcribe');
   close(gw.audioCostUsd('gpt-4o-mini-transcribe', 60), 0.003, 'a minute of the mini model');
 }
@@ -183,11 +183,11 @@ const reset = () => { calls = []; warnings.length = 0; };
 // ── 4. Team cap ────────────────────────────────────────────────────────────
 {
   reset();
-  // Policy (owner 2026-11-20): $45 team cap by default, just under the $50 Gateway budget.
-  assert.equal(gw.teamWeeklyLimitUsd(), 45, '$45 when unset');
+  // Policy (owner 2026-11-29): $300 team cap by default (was $45).
+  assert.equal(gw.teamWeeklyLimitUsd(), 300, '$300 when unset');
   assert.equal(await gw.aiSpendGate('tok', { feature: 'generate' }), null);
   assert.equal(fetched(h => h.endsWith('frameup_team_ai_spend')).length, 1, 'the team RPC is read with no env set');
-  for (const bad of ['', '0', '-5', 'abc', '60', '$100']) { process.env.AI_TEAM_WEEKLY_LIMIT_USD = bad; assert.equal(gw.teamWeeklyLimitUsd(), 45, `"${bad}" keeps the $45 policy cap`); }
+  for (const bad of ['', '0', '-5', 'abc', '301', '$1,000']) { process.env.AI_TEAM_WEEKLY_LIMIT_USD = bad; assert.equal(gw.teamWeeklyLimitUsd(), 300, `"${bad}" keeps the $300 policy cap`); }
   process.env.AI_TEAM_WEEKLY_LIMIT_USD = '$40';
   assert.equal(gw.teamWeeklyLimitUsd(), 40, '"$40" lowers it');
   process.env.AI_TEAM_WEEKLY_LIMIT_USD = '30 USD';
@@ -207,7 +207,7 @@ const reset = () => { calls = []; warnings.length = 0; };
   assert.equal((await gw.aiSpendGate('tok', {})).reason, 'team-limit', 'a scalar-object reply counts');
   assert.equal(await gw.teamOverWeeklyLimit('tok'), true);
   // The person's own cap is checked first.
-  mySpend = { status: 200, body: [{ total_usd: 25 }] };
+  mySpend = { status: 200, body: [{ total_usd: 55 }] };
   assert.equal((await gw.aiSpendGate('tok', {})).reason, 'weekly-limit', 'the personal cap message wins');
   mySpend = { status: 200, body: [{ total_usd: 0 }] };
   // A switched-off feature beats every cap and reads no spend.
@@ -512,7 +512,7 @@ for (const [name, handler, body, feature] of cases) {
   assert.equal(rows[0].user_email, 'designer@essentiallysports.com');
   assert.equal(rows[0].cost_usd, 0.009, '90 s at $0.006 a minute');
   // Over the weekly cap: the paid provider is not called.
-  mySpend = { status: 200, body: [{ total_usd: 20 }] };
+  mySpend = { status: 200, body: [{ total_usd: 55 }] };
   reset();
   const capped = await call(handlers.reels, { action: 'transcribe', fileName: 'a.wav', mimeType: 'audio/wav', data: Buffer.from('fake-audio').toString('base64') });
   assert.equal(capped.status, 200, 'over the cap: free mode, captions off with a note');
@@ -534,7 +534,9 @@ for (const [name, handler, body, feature] of cases) {
   process.env.AI_ECONOMY = 'true';
   process.env.SLACK_AI_ALERTS_WEBHOOK_URL = SLACK;
   const got = JSON.parse((await status.handler({ httpMethod: 'GET', headers: { authorization: 'Bearer tok' } })).body);
-  assert.equal(got.userWeeklyLimitUsd, 20, '$20 per person by default');
+  assert.equal(got.userWeeklyLimitUsd, 50, '$50 per person by default');
+  assert.equal(got.routing.on, false, 'economy mode turns the routing upgrades off');
+  assert.ok(!JSON.stringify(got.routing).includes('sk-'), 'routing summary has no secrets');
   assert.equal(got.teamWeeklyLimitUsd, 35);
   assert.deepEqual(got.disabled, ['video-ads-find-clips']);
   assert.equal(got.economy, true);

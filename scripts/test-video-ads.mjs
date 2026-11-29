@@ -10,6 +10,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
+// This file checks the feature's own flow on its callers' tiers; model routing
+// (best model per feature, _ai-gateway.js) is tested in test-ai-routing.mjs.
+process.env.AI_ROUTING = 'off';
 const fnDir = path.resolve('netlify/functions');
 const adsPath = path.join(fnDir, 'video-ads.js');
 const authPath = path.join(fnDir, '_supabase-auth.js');
