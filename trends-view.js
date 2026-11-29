@@ -395,10 +395,10 @@
     if (!kind) { els.empty.hidden = true; els.empty.innerHTML = ''; return; }
     const brand = brands().find(b => b.id === prefs.brand);
     const copy = {
-      saved: ['Your shortlist is empty', 'Press Shortlist (or S) on a story to keep it here, even after it drops off the board. Copy the list to share it with your team.', '<button class="es-btn es-btn--sm" type="button" data-filter="all">Browse trends</button>'],
+      saved: ['Your shortlist is empty', 'Press Shortlist (or S) on a story to keep it here, even after it drops off the board. Copy the list to share it.', '<button class="es-btn es-btn--sm" type="button" data-filter="all">Browse trends</button>'],
       brand: [`No ${esc(leagueName(active))} stories for ${esc(brand?.label || 'this newsletter')}`, `${esc(brand?.label || 'This newsletter')} covers ${esc(leagueName(brand?.sport || ''))}.`, '<button class="es-btn es-btn--sm" type="button" data-brand-all>Show all of ES</button>'],
       sport: [`No ${esc(leagueName(active))} trends in the last 48 hours`, 'New stories land every few minutes.', '<button class="es-btn es-btn--sm" type="button" data-filter="all">See all sports</button><button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-refresh>Refresh</button>'],
-      all: ['No sports trends right now', 'Google had nothing new for US sports fans. Refresh in a few minutes, or start from your own brief.', '<button class="es-btn es-btn--sm" type="button" data-refresh>Refresh</button><a class="es-btn es-btn--sm es-btn--tertiary" href="generate.html">Write a brief</a>'],
+      all: ['No sports trends right now', 'No new US sports trends from Google. Refresh in a few minutes, or start from your own brief.', '<button class="es-btn es-btn--sm" type="button" data-refresh>Refresh</button><a class="es-btn es-btn--sm es-btn--tertiary" href="generate.html">Write a brief</a>'],
     }[kind];
     els.empty.innerHTML = `<p class="es-empty__title">${copy[0]}</p><p class="es-empty__copy">${copy[1]}</p><div class="trends-empty__actions">${copy[2]}</div>`;
     els.empty.hidden = false;
@@ -621,7 +621,7 @@
       failed = false;
       store.set(KEY.feed, json);
       els.notice.hidden = !(json.sourcesFailed?.length);
-      if (json.sourcesFailed?.length) els.notice.textContent = 'Some sources didn’t respond this time, so a few trends may be missing. They’ll be back on the next refresh.';
+      if (json.sourcesFailed?.length) els.notice.textContent = 'Some sources didn’t respond, so a few trends may be missing until the next refresh.';
       // A background refresh must not wipe the cards while someone is
       // working in them: keep the list, update counts and status.
       if (!first && !force && els.body.contains(document.activeElement)) { renderFilters(); renderStats(); } else render();
