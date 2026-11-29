@@ -90,7 +90,10 @@ function systemPrompt() {
 ## Modern layout principles
 - A clear grid (8px steps, 50px margins, 24px gutters); align edges; equal rhythm for repeated items.
 - One focal point (the hero number, the photo, or the headline), strong hierarchy (sizes step down 1.5x or more), high contrast, real negative space. Never clutter: fewer, bigger elements.
-- The layout fits the text, never the reverse: size boxes for the real words (long bullets need wide boxes and smaller body type; short labels can be big). Every word must stay readable on a phone (body >= 26px, labels >= 22px).
+- The layout fits the text, never the reverse: size boxes for the real words (long bullets need wide boxes; short labels can be big).
+- Readable on a 390px phone: sentences (body, quote) at least ${LAYOUT.MIN_BODY}px on the 1080 canvas (minSize >= 28), labels at least 24px. Scale type UP to fill the room it has: short lines and few items deserve big display type, not small text in big boxes.
+- Use the WHOLE canvas: content (words, panels, photo) runs down to about y=1200; the lower third is never empty (checked: at least ${Math.round(LAYOUT.MIN_LOWER_FILL * 100)}% filled). Distribute rows over the full height, grow cards to fill, or add a photo band when a photo exists.
+- Long headlines in narrow columns become towers of tiny pills: give a long headline a wide column (2-4 lines), or a smaller pill size.
 
 ## ES style references (our templates and the ES board)
 - ${STYLE_REFS}
@@ -279,8 +282,8 @@ function summary(data, shape) {
 const RUBRIC = ['hierarchy', 'balance', 'brand', 'data', 'clean'];
 function criticPrompt(brief, items) {
   return `You are the ES art director. Judge each rendered 1080x1350 Social layout (shown small) for a phone feed. Score 1-10 on:
-- hierarchy: one clear focal point; headline and key numbers legible at phone size (390px wide);
-- balance: grid, alignment, whitespace, no dead half, no crowding;
+- hierarchy: one clear focal point; headline and key numbers legible at phone size (390px wide); sentences at least ${LAYOUT.MIN_BODY}px on the 1080 canvas, type scaled to its box (no tiny text in big cards);
+- balance: the whole canvas used (no empty lower third or dead half), grid, alignment, whitespace, no crowding; a long headline reads in 2-4 lines, not a tower of narrow pills;
 - brand: ES look (Acumin condensed caps, ES pill boxes, team / ES palette, 90% mist), modern, not generic;
 - data: shows the brief's data correctly and completely (compare with the brief and the layer list), word for word;
 - clean: no overlaps, nothing clipped or cut off, nothing in the logo corners or the bottom-right swipe zone.

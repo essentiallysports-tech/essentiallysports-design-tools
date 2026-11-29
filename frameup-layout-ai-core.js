@@ -68,6 +68,11 @@
   // Lists need more layers than compose's own archetypes (34): 7 rows x 5 + chrome.
   const MAX_LAYERS = 48;
   const MIN_TYPE = 22;
+  // Readable on a 390px-wide phone: sentences >= 34px (12px on the phone), never fitted below 28px.
+  const MIN_BODY = 34;
+  const MIN_BODY_FIT = 28;
+  // Balance: the lower third of the canvas must carry content (ink, panels or a photo).
+  const MIN_LOWER_FILL = 0.14;
 
   // ─── Text helpers ────────────────────────────────────────────────────────
   const clean = value => String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[‐-―−]/g, '-').replace(/\s+/g, ' ').trim();
@@ -529,6 +534,40 @@
     }
     return { x: l.x || 0, y: l.y || 0, w: l.w || l.maxW || 0, h: l.h || 0 };
   }
+  // Where the words really sit (a text box is often taller than its lines).
+  function inkBox(l) {
+    const b = boxOf(l);
+    if (l.type !== 'text') return b;
+    const size = Number(l.size) || 60;
+    const font = l.box ? 'pill' : l.font || 'display';
+    const charW = size * (font === 'body' ? 0.5 : font === 'condensed' ? 0.46 : 0.42);
+    const text = clean(l.text);
+    let lines = 1;
+    let fit = size;
+    for (let k = 0; k < 40; k += 1) {
+      const per = Math.max(1, Math.floor(b.w / (charW * fit / size)));
+      lines = Math.ceil(text.length / per) || 1;
+      const lh = (l.lineHeight || (font === 'body' ? 1.18 : 0.95)) * fit;
+      if ((lines <= (l.maxLines || 3) && lines * lh <= b.h) || fit <= (l.minSize || 24)) break;
+      fit *= 0.94;
+    }
+    const h = Math.min(b.h, lines * fit * (l.lineHeight || (font === 'body' ? 1.18 : 0.95)));
+    const y = l.valign === 'bottom' ? b.y + b.h - h : l.valign === 'middle' ? b.y + (b.h - h) / 2 : b.y;
+    return { x: b.x, y, w: b.w, h };
+  }
+  // Share of a horizontal band covered by content (12 x 8 samples).
+  function fillOf(layers, y0, y1) {
+    const boxes = layers.filter(l => l.type !== 'background' && !(l.type === 'shape' && ['vignette', 'grain', 'texture'].includes(l.shape)) && !(l.type === 'shape' && l.shape === 'gradient') && (l.opacity ?? l.fx?.opacity ?? 1) >= 0.3)
+      .filter(l => !((l.w || 0) >= W * 0.95 && (l.h || 0) >= H * 0.95 && l.type === 'shape'))
+      .map(l => (isWordy(l) ? inkBox(l) : boxOf(l)));
+    let hit = 0; let total = 0;
+    for (let i = 0; i < 12; i += 1) for (let j = 0; j < 8; j += 1) {
+      const x = (i + 0.5) * W / 12; const y = y0 + (j + 0.5) * (y1 - y0) / 8;
+      total += 1;
+      if (boxes.some(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) hit += 1;
+    }
+    return hit / total;
+  }
   const tag = (l, i) => `${l.id || `#${i + 1}`} ${l.type}${l.role ? `:${l.role}` : ''}${l.slot ? ` [${l.slot}]` : ''}`;
   // The text the person wrote that must reach the design, each piece exactly once.
   function requiredSlots(data = {}) {
@@ -595,6 +634,16 @@
         if (ov / small > 0.12) errors.push({ rule: 'overlap', msg: `${tag(A.l, A.i)} and ${tag(B.l, B.i)} overlap` });
       }
     }
+    // Legibility: sentences readable on a phone.
+    L.forEach((l, i) => {
+      if (l.type !== 'text' || !['body', 'quote'].includes(l.role)) return;
+      if (Number(l.size) && Number(l.size) < MIN_BODY) errors.push({ rule: 'legibility', msg: `${tag(l, i)}: ${l.size}px sentences are too small on a phone (min ${MIN_BODY}px; give the text more room)` });
+      if (Number(l.minSize) && Number(l.minSize) < MIN_BODY_FIT) l.minSize = MIN_BODY_FIT;
+    });
+    L.forEach((l, i) => { if (l.type === 'number' && l.label && Number(l.labelSize) && Number(l.labelSize) < 24) errors.push({ rule: 'legibility', msg: `${tag(l, i)}: label ${l.labelSize}px (min 24px)` }); });
+    // Balance: the whole 1080x1350 is used; no empty lower third.
+    const lower = fillOf(L, 0.62 * H, H - SAFE - 30);
+    if (lower < MIN_LOWER_FILL) errors.push({ rule: 'balance', msg: `the lower third is ${Math.round(lower * 100)}% filled (min ${Math.round(MIN_LOWER_FILL * 100)}%): scale type and blocks to fill the canvas, spread rows down to y~1200, or add a photo band` });
     // The person's words: every piece there, exactly as written, once.
     const userText = requiredSlots(data);
     const bound = L.filter(l => l.slot);
@@ -663,23 +712,28 @@
     'vertical-timeline'(d) {
       const items = d.timeline?.length >= 2 ? 'timeline' : 'bullets';
       const list = d[items].slice(0, 7);
-      const photo = d.photos?.length ? [{ type: 'photo', photo: 'subject', x: 0, y: 0, w: W, h: 470, mask: 'rect', fade: { from: 0.55, to: 1, color: '$bg' } }, { type: 'shape', shape: 'gradient', x: 0, y: 200, w: W, h: 272, color: '$bg', stops: [[0, 0], [1, 1]] }] : [];
-      const top = photo.length ? 300 : CONTENT_TOP;
-      const headH = d.headline && d.headline.length > 40 ? 290 : 200;
-      const startY = top + headH + 40;
-      const avail = 1200 - startY;
-      const step = Math.floor(avail / list.length);
+      const dated = items === 'timeline';
+      const short = list.every(it => clean(it.text).length < 60);
+      // A photo band only when the steps keep room for phone-size type.
+      const usePhoto = d.photos?.length && list.length <= 5;
+      const photo = usePhoto ? [{ type: 'photo', photo: 'subject', x: 0, y: 0, w: W, h: 400, mask: 'rect' }, { type: 'shape', shape: 'gradient', x: 0, y: 170, w: W, h: 232, color: '$bg', stops: [[0, 0], [1, 1]] }] : [];
+      const top = usePhoto ? 290 : CONTENT_TOP;
+      const headH = d.headline && d.headline.length > 40 ? 250 : 180;
+      const startY = top + headH + 36;
+      const step = Math.floor((1206 - startY) / list.length);
+      const textH = step - (dated ? 70 : 24);
+      const size = Math.round(Math.max(MIN_BODY, Math.min(short ? 66 : 46, textH / (short ? 1.3 : 2.5))));
       return {
         structure: 'vertical-timeline', name: 'Vertical timeline', tone: 'dark', why: 'Each line becomes a step on a timeline, in order.',
         layers: [
           { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
           ...photo,
-          head(d, top, headH, { size: 92, box: '$box', font: 'pill', title: titleFor(d) }),
-          { type: 'shape', shape: 'rect', x: 117, y: startY + 18, w: 6, h: step * (list.length - 1) + 10, color: '$rule' },
+          head(d, top, headH, { size: 84, box: '$box', font: 'pill', title: titleFor(d) }),
+          { type: 'shape', shape: 'rect', x: 107, y: startY + 22, w: 6, h: step * (list.length - 1), color: '$rule' },
           { type: 'repeat', over: items, x: 0, y: startY, dy: step, layers: [
-            { type: 'shape', shape: 'circle', x: 100, y: 4, w: 40, h: 40, color: '$accent' },
-            ...(items === 'timeline' ? [{ type: 'pill', role: 'label', bind: 'item.date', x: 170, y: 0, h: 44, maxW: 420, color: '$tagInk', bg: '$tag' }] : []),
-            { type: 'text', role: 'body', bind: 'item.text', x: 170, y: items === 'timeline' ? 54 : 0, w: W - SAFE - 170, h: step - (items === 'timeline' ? 70 : 20), font: items === 'timeline' || list.every(it => clean(it.text).length < 60) ? 'display' : 'body', size: Math.round(Math.min(list.every(it => clean(it.text).length < 60) ? 64 : 46, Math.max(32, step * 0.3))), minSize: 24, maxLines: 4, lineHeight: 1.12, color: '$ink', align: 'left', valign: 'top', case: 'as-is' },
+            { type: 'shape', shape: 'circle', x: 88, y: 4, w: 44, h: 44, color: '$accent' },
+            ...(dated ? [{ type: 'pill', role: 'label', bind: 'item.date', x: 160, y: 0, h: 50, maxW: 460, color: '$tagInk', bg: '$tag' }] : []),
+            { type: 'text', role: 'body', bind: 'item.text', x: 160, y: dated ? 62 : 0, w: W - SAFE - 160, h: textH, font: short ? 'display' : 'body', size, minSize: 28, maxLines: short ? 2 : 4, lineHeight: short ? 1.02 : 1.16, color: '$ink', align: 'left', valign: 'top', case: 'as-is' },
           ] },
         ],
       };
@@ -687,21 +741,28 @@
     'numbered-cards'(d) {
       const items = d.schedule?.length >= 2 ? 'schedule' : d.timeline?.length >= 2 ? 'timeline' : 'bullets';
       const list = d[items].slice(0, 6);
-      const cols = list.length >= 4 && list.every(it => clean(it.text || it.what).length < 90) ? 2 : 1;
-      const top = CONTENT_TOP + (d.headline || titleFor(d) ? 250 : 0);
+      const cols = list.length >= 4 && list.every(it => clean(it.text || it.what).length < 28) ? 2 : 1;
+      const top = CONTENT_TOP + (d.headline || titleFor(d) ? 230 : 0);
       const rows = Math.ceil(list.length / cols);
       const gap = 24;
       const cardW = (W - SAFE * 2 - gap * (cols - 1)) / cols;
-      const cardH = Math.min(320, (1210 - top - gap * (rows - 1)) / rows);
+      // The cards share all the room down to y~1206 (never a blank lower third).
+      const cardH = Math.floor((1206 - top - gap * (rows - 1)) / rows);
+      const ordW = Math.round(Math.min(cols > 1 ? 110 : 150, cardH * 0.6));
+      const textW = cardW - ordW - 70;
+      const longest = Math.max(...list.map(it => clean(it.text || it.what).length));
+      const lines = Math.max(1, Math.ceil((longest * 0.5 * 56) / textW));
+      const size = Math.round(Math.max(MIN_BODY, Math.min(cols > 1 ? 54 : 64, (cardH - 56) / (lines * 1.2))));
       return {
         structure: 'numbered-cards', name: 'Numbered cards', tone: 'light', why: 'One card per line, numbered, so each fact reads on its own.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 220, { size: 96, color: '$ink', title: titleFor(d) }),
+          head(d, CONTENT_TOP, 200, { size: 96, color: '$ink', title: titleFor(d) }),
           { type: 'repeat', over: items, x: SAFE, y: top, cols, dx: cols > 1 ? cardW + gap : 0, dy: cardH + gap, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 0, w: cardW, h: cardH, color: '$bg2', radius: 10 },
-            { type: 'text', role: 'number', bind: 'item.n', x: 28, y: 22, w: 110, h: Math.min(120, cardH - 44), font: 'display', size: 110, minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'top' },
-            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: 150, y: 24, w: cardW - 178, h: cardH - 48, font: 'body', size: Math.round(Math.min(cols > 1 ? 40 : 50, Math.max(30, cardH * 0.2))), minSize: 24, maxLines: 5, lineHeight: 1.16, color: '$ink', align: 'left', valign: 'middle' },
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: cardW, h: cardH, color: '$bg2', radius: 12 },
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: 10, h: cardH, color: '$accent' },
+            { type: 'text', role: 'number', bind: 'item.n', x: 34, y: 20, w: ordW, h: Math.min(ordW * 1.1, cardH - 40), font: 'display', size: Math.round(ordW * 1.05), minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'top' },
+            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ordW + 50, y: 24, w: textW, h: cardH - 48, font: lines <= 2 ? 'display' : 'body', size, minSize: 28, maxLines: 6, lineHeight: lines <= 2 ? 1.02 : 1.16, color: '$ink', align: 'left', valign: 'middle', case: 'as-is' },
           ] },
         ],
       };
@@ -709,24 +770,26 @@
     'photo-split'(d) {
       const items = d.bullets?.length ? 'bullets' : d.timeline?.length ? 'timeline' : '';
       const list = items ? d[items].slice(0, 8) : [];
-      const px = list.length > 5 ? 440 : 540;
-      const tx = px + 40;
+      const long = (d.headline || '').length > 40 || list.length > 0;
+      const px = long ? 400 : 520;
+      const tx = px + 44;
       const tw = W - SAFE - tx;
-      const headH = d.headline ? (d.headline.length > 40 ? 420 : 280) : 0;
-      const startY = CONTENT_TOP + headH + 30;
-      const step = list.length ? Math.floor((1200 - startY) / list.length) : 0;
+      const pill = (d.headline || '').length > 40 ? 62 : 84;
+      const headH = d.headline ? Math.min(380, Math.ceil(d.headline.length / Math.max(8, Math.floor(tw / (pill * 0.5)))) * pill * 1.02 + 20) : 0;
+      const startY = CONTENT_TOP + headH + 36;
+      const step = list.length ? Math.floor((1206 - startY) / list.length) : 0;
       return {
         structure: 'photo-split', name: 'Photo split', tone: 'paper', why: 'The photo on one side, the story on a clean panel beside it.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
           { type: 'photo', photo: 'subject', x: 0, y: 0, w: px, h: H, mask: 'rect' },
           { type: 'shape', shape: 'rect', x: px, y: 0, w: 12, h: H, color: '$accent' },
-          ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: tx, y: CONTENT_TOP, w: tw, h: headH, font: 'pill', size: 80, minSize: 40, maxLines: 6, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
-          ...(d.body && !list.length ? [{ type: 'text', role: 'body', bind: 'body', x: tx, y: startY, w: tw, h: 1180 - startY, font: 'body', size: 40, minSize: 24, maxLines: 12, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
-          ...(d.quotes?.length && !list.length ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: tx, y: startY, w: tw, h: 1180 - startY, font: 'display', size: 72, minSize: 30, maxLines: 9, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: tx, y: CONTENT_TOP, w: tw, h: headH, font: 'pill', size: pill, minSize: 40, maxLines: 6, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
+          ...(d.body && !list.length ? [{ type: 'text', role: 'body', bind: 'body', x: tx, y: startY, w: tw, h: 1206 - startY, font: 'body', size: 46, minSize: 30, maxLines: 14, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(d.quotes?.length && !list.length && !d.body ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: tx, y: startY, w: tw, h: 1206 - startY, font: 'display', size: 84, minSize: 34, maxLines: 10, color: '$ink', align: 'left', valign: 'top' }] : []),
           ...(list.length ? [{ type: 'repeat', over: items, x: tx, y: startY, dy: step, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 8, w: 10, h: Math.max(30, step - 40), color: '$accent' },
-            { type: 'text', role: 'body', bind: 'item.text', x: 30, y: 0, w: tw - 30, h: step - 20, font: 'body', size: 30, minSize: 22, maxLines: 6, lineHeight: 1.16, color: '$ink', align: 'left', valign: 'top' },
+            { type: 'shape', shape: 'rect', x: 0, y: 6, w: 10, h: Math.max(30, step - 34), color: '$accent' },
+            { type: 'text', role: 'body', bind: 'item.text', x: 30, y: 0, w: tw - 30, h: step - 18, font: 'body', size: Math.round(Math.max(MIN_BODY, Math.min(44, step / 4))), minSize: 28, maxLines: 6, lineHeight: 1.14, color: '$ink', align: 'left', valign: 'top' },
           ] }] : []),
         ],
       };
@@ -762,28 +825,44 @@
     podium(d) {
       const title = titleFor(d);
       const cardY = CONTENT_TOP + 170;
-      const cw = (W - SAFE * 2 - 40) / 3;
-      const ch = 470;
       const rest = d.rows.slice(3, 8);
-      const listY = cardY + ch + 40;
-      const rowH = rest.length ? Math.floor((1210 - listY) / rest.length) : 0;
-      const card = (k, x) => [
-        { type: 'shape', shape: 'rect', x, y: cardY + (k === 0 ? 0 : 40), w: cw, h: ch - (k === 0 ? 0 : 40), color: k === 0 ? '$accent' : '$bg2', radius: 10 },
-        ...(d.rows[k].photo ? [{ type: 'photo', photo: `rows.${k}`, x: x + 16, y: cardY + (k === 0 ? 16 : 56), w: cw - 32, h: 250, mask: 'round', radius: 8, focus: { x: 0.5, y: 0.25 } }] : []),
-        { type: 'text', role: 'number', bind: `rows.${k}.rank`, x: x + 16, y: d.rows[k].photo ? cardY + 284 : cardY + (k === 0 ? 30 : 70), w: cw - 32, h: d.rows[k].photo ? 70 : 220, font: 'display', size: d.rows[k].photo ? 70 : 220, minSize: 30, maxLines: 1, color: k === 0 ? '$onAccent' : '$accent', align: 'left', valign: 'top' },
-        { type: 'text', role: 'name', bind: `rows.${k}.name`, x: x + 16, y: cardY + 360, w: cw - 32, h: 96, font: 'display', size: 46, minSize: 24, maxLines: 2, color: k === 0 ? '$onAccent' : '$ink', align: 'left', valign: 'top' },
-        ...(!d.rows[k].photo && d.rows[k].value ? [{ type: 'text', role: 'number', bind: `rows.${k}.value`, x: x + 16, y: cardY + 300, w: cw - 32, h: 56, font: 'condensed', size: 40, minSize: 22, maxLines: 1, color: k === 0 ? '$onAccent' : '$inkSoft', align: 'left', valign: 'top' }] : []),
-      ];
+      const photos = d.rows.slice(0, 3).every(r => r.photo);
+      // No. 1 is the focal point: the widest, tallest card in the accent.
+      const gap = 20;
+      const w1 = Math.round((W - SAFE * 2 - gap * 2) * 0.4);
+      const w2 = Math.round((W - SAFE * 2 - gap * 2 - w1) / 2);
+      const ch = rest.length >= 3 ? 460 : rest.length ? 620 : 1206 - cardY;
+      const listY = cardY + ch + 30;
+      // Three or more after the podium: a two-column grid, so each row stays big.
+      const listCols = rest.length >= 3 ? 2 : 1;
+      const listRows = Math.ceil(rest.length / listCols);
+      const rowH = rest.length ? Math.floor((1206 - listY - 12 * (listRows - 1)) / listRows) : 0;
+      const rowW = listCols > 1 ? (W - SAFE * 2 - 16) / 2 : W - SAFE * 2 - 240;
+      const card = (k, x, w) => {
+        const drop = k === 0 ? 0 : 70;
+        const y = cardY + drop;
+        const h = ch - drop;
+        const photoH = photos ? Math.round(h * 0.52) : 0;
+        return [
+          { type: 'shape', shape: 'rect', x, y, w, h, color: k === 0 ? '$accent' : '$bg2', radius: 12 },
+          ...(photos ? [{ type: 'photo', photo: `rows.${k}`, x: x + 14, y: y + 14, w: w - 28, h: photoH, mask: 'round', radius: 8, focus: { x: 0.5, y: 0.25 } }] : []),
+          photos
+            ? { type: 'pill', role: 'label', bind: `rows.${k}.rank`, x: x + 28, y: y + 28, h: k === 0 ? 96 : 72, maxW: 140, color: k === 0 ? '$boxInk' : '$tagInk', bg: k === 0 ? '$box' : '$tag' }
+            : { type: 'text', role: 'number', bind: `rows.${k}.rank`, x: x + 20, y: y + 20, w: w - 40, h: Math.round(h * 0.42), font: 'display', size: Math.round(h * (k === 0 ? 0.42 : 0.36)), minSize: 40, maxLines: 1, color: k === 0 ? '$onAccent' : '$accent', align: 'left', valign: 'top' },
+          { type: 'text', role: 'name', bind: `rows.${k}.name`, x: x + 20, y: y + h - (d.rows[k].value ? 176 : 130), w: w - 40, h: 110, font: 'display', size: k === 0 ? 64 : 48, minSize: 26, maxLines: 2, color: k === 0 ? '$onAccent' : '$ink', align: 'left', valign: 'bottom' },
+          ...(d.rows[k].value ? [{ type: 'text', role: 'number', bind: `rows.${k}.value`, x: x + 20, y: y + h - 62, w: w - 40, h: 46, font: 'condensed', size: k === 0 ? 42 : 34, minSize: 24, maxLines: 1, color: k === 0 ? '$onAccent' : '$inkSoft', align: 'left', valign: 'top', case: 'upper' }] : []),
+        ];
+      };
       return {
-        structure: 'podium', name: 'Top 3 podium + list', tone: 'dark', why: 'The top three get the big cards; the rest follow in order.',
+        structure: 'podium', name: 'Top 3 podium + list', tone: 'dark', why: 'The top three get the big cards, No. 1 the biggest; the rest follow in order.',
         layers: [
           { type: 'background', fill: { kind: 'radial', colors: ['$bg2', '$bg'], at: { x: 0.5, y: 0.3 } } },
           head(d, CONTENT_TOP, 150, { size: 88, title, maxLines: 2 }),
-          ...card(1, SAFE), ...card(0, SAFE + cw + 20), ...card(2, SAFE + (cw + 20) * 2),
-          ...(rest.length ? [{ type: 'repeat', over: 'rows', from: 3, count: rest.length, x: SAFE, y: listY, dy: rowH, layers: [
-            { type: 'text', role: 'label', bind: 'item.rank', x: 0, y: 6, w: 70, h: rowH - 12, font: 'display', size: Math.min(56, rowH * 0.6), minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
-            { type: 'text', role: 'name', bind: 'item.name', x: 90, y: 6, w: 600, h: rowH - 12, font: 'display', size: Math.min(52, rowH * 0.55), minSize: 24, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' },
-            { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
+          ...card(1, SAFE, w2), ...card(0, SAFE + w2 + gap, w1), ...card(2, SAFE + w2 + gap + w1 + gap, w2),
+          ...(rest.length ? [{ type: 'repeat', over: 'rows', from: 3, count: rest.length, x: SAFE, y: listY, cols: listCols, dx: listCols > 1 ? rowW + 16 : 0, dy: rowH + 12, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 0, w: rowW, h: rowH, color: '$bg2', radius: 10 },
+            { type: 'text', role: 'label', bind: 'item.rank', x: 24, y: 8, w: 80, h: rowH - 16, font: 'display', size: Math.min(80, Math.round(rowH * 0.5)), minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
+            { type: 'text', role: 'name', bind: 'item.name', x: 110, y: 8, w: rowW - 130, h: rowH - 16, font: 'display', size: Math.min(58, Math.round(rowH * 0.4)), minSize: 24, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
           ] }] : []),
         ],
       };
@@ -794,15 +873,27 @@
       const title = titleFor(d);
       const hasPhoto = d.photos?.length;
       const cellW = rest.length ? (W - SAFE * 2 - 24 * (rest.length - 1)) / rest.length : 0;
+      if (!stats.length && d.record) {
+        // A score: the number fills the middle, the headline sits under it in ES boxes.
+        return {
+          structure: 'hero-stat', name: 'Score card', tone: 'esblue', why: 'The score fills the canvas; the story reads under it.',
+          layers: [
+            { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } },
+            { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 6, color: '$ink' },
+            { type: 'text', role: 'number', bind: 'record', x: SAFE, y: CONTENT_TOP + 60, w: W - SAFE * 2, h: 560, font: 'display', size: 520, minSize: 140, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' },
+            ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: SAFE, y: 880, w: W - SAFE * 2, h: 330, font: 'pill', size: 110, minSize: 50, maxLines: 3, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
+          ],
+        };
+      }
       return {
         structure: 'hero-stat', name: 'Hero stat', tone: 'esblue', why: 'One number leads; the others back it up.',
         layers: [
           { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } },
-          ...(hasPhoto ? [{ type: 'photo', photo: 'subject', x: 540, y: 0, w: 540, h: 760, mask: 'rect', grayscale: true }, { type: 'shape', shape: 'gradient', x: 540, y: 0, w: 540, h: 760, color: '$bg', dir: 'left', stops: [[0, 0], [0.75, 0.9], [1, 0.9]] }] : []),
-          head(d, CONTENT_TOP, 200, { size: 90, title, maxLines: 2, color: '$ink' }),
-          ...(stats[0] ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: 450, w: hasPhoto ? 600 : W - SAFE * 2, h: 470, size: 420, labelSize: 52, color: '$ink', labelColor: '$ink', align: 'left' }] : d.record ? [{ type: 'text', role: 'number', bind: 'record', x: SAFE, y: 450, w: W - SAFE * 2, h: 400, font: 'display', size: 380, minSize: 100, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' }] : []),
-          ...(rest.length ? [{ type: 'shape', shape: 'rect', x: SAFE, y: 960, w: W - SAFE * 2, h: 4, color: '$ink' }] : []),
-          ...rest.map((s, k) => ({ type: 'number', bind: `stats.${k + 1}.value`, labelBind: `stats.${k + 1}.label`, x: SAFE + k * (cellW + 24), y: 990, w: cellW - (k === rest.length - 1 ? 220 : 0), h: 210, size: 150, labelSize: 34, color: '$ink', labelColor: '$ink', align: 'left' })),
+          ...(hasPhoto ? [{ type: 'photo', photo: 'subject', x: 500, y: 0, w: 580, h: 900, mask: 'rect', grayscale: true }, { type: 'shape', shape: 'gradient', x: 500, y: 0, w: 580, h: 900, color: '$bg', dir: 'left', stops: [[0, 0], [0.7, 0.9], [1, 0.9]] }, { type: 'shape', shape: 'gradient', x: 0, y: 700, w: W, h: 200, color: '$bg', stops: [[0, 0], [1, 0.9]] }] : []),
+          head(d, CONTENT_TOP, 180, { size: 90, title, maxLines: 2, color: '$ink' }),
+          ...(stats[0] ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: 400, w: hasPhoto ? 620 : W - SAFE * 2, h: 560, size: 500, labelSize: 60, color: '$ink', labelColor: '$ink', align: 'left' }] : []),
+          ...(rest.length ? [{ type: 'shape', shape: 'rect', x: SAFE, y: 990, w: W - SAFE * 2, h: 5, color: '$ink' }] : []),
+          ...rest.map((s, k) => ({ type: 'number', bind: `stats.${k + 1}.value`, labelBind: `stats.${k + 1}.label`, x: SAFE + k * (cellW + 24), y: 1015, w: cellW - (k === rest.length - 1 && cellW > 300 ? 230 : 0), h: 200, size: 190, labelSize: 36, color: '$ink', labelColor: '$ink', align: 'left' })),
         ],
       };
     },
@@ -894,7 +985,7 @@
     'schedule-list'(d) {
       const list = d.schedule.slice(0, 7);
       const top = CONTENT_TOP + (d.headline || titleFor(d) ? 200 : 0);
-      const rowH = Math.min(240, Math.floor((1210 - top) / list.length));
+      const rowH = Math.floor((1210 - top) / list.length);
       return {
         structure: 'schedule-list', name: 'Schedule', tone: 'paper', why: 'One row per game: when, who, where.',
         layers: [
@@ -1238,7 +1329,7 @@
   }
 
   return {
-    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
+    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, fillOf, inkBox, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
     clean, norm, digitsIn, num,
     dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
     paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,
