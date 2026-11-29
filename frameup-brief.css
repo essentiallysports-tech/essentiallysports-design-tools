@@ -95,7 +95,7 @@ html[data-theme="dark"] .fu-brief-dock {
   margin: 0;
   padding: 4px 4px 4px 12px;
   border: 0;
-  border-radius: var(--es-radius-control, 12px);
+  border-radius: var(--es-radius-control);
   background: var(--fb-bg);
   box-shadow: inset 0 0 0 1px var(--fb-line);
   color: var(--fb-ink-2);
@@ -352,7 +352,7 @@ html:root[data-theme="dark"] body .fu-brief-dock.is-sheet .fu-brief__input:focus
   box-shadow: inset 0 0 0 1px var(--fb-line-2);
   transition: box-shadow var(--es-dur, 160ms) var(--es-ease, ease);
 }
-.fu-brief__field:focus-within { box-shadow: inset 0 0 0 2px var(--fb-focus), var(--es-focus-halo, 0 0 0 3px rgb(10 125 250 / .16)); }
+.fu-brief__field:focus-within { box-shadow: inset 0 0 0 2px var(--fb-focus), var(--es-focus-halo); }
 .fu-brief-dock.is-drop .fu-brief__field { background: var(--fb-brand-soft); box-shadow: inset 0 0 0 2px var(--fb-brand); }
 .fu-brief__input,
 html[data-theme="dark"] .fu-brief-dock .fu-brief__input,
@@ -366,9 +366,9 @@ html:root[data-theme="dark"] body .fu-brief-dock .fu-brief__input:focus {
   padding: 0 4px 0 0;
   border: 0 !important;
   border-radius: 0;
-  outline: none !important;
+  outline: none;
   background: transparent !important;
-  box-shadow: none !important;
+  box-shadow: none;
   color: var(--fb-ink) !important;
   font: 400 15px/24px var(--es-font-ui, "Roboto", sans-serif);
   resize: none;
@@ -689,7 +689,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
   margin: 0;
   padding: 0 16px 0 12px;
   border: 0;
-  border-radius: var(--es-radius-control, 12px);
+  border-radius: var(--es-radius-control);
   background: var(--fb-bg);
   box-shadow: inset 0 0 0 1px var(--fb-line);
   color: var(--fb-brand);
@@ -709,7 +709,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
   display: grid;
   gap: var(--es-space-3, 12px);
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--fb-sunk);
 }
 .fu-brief__edit-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--es-space-2, 8px); }
@@ -720,12 +720,12 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
   align-items: flex-end;
   gap: var(--es-space-2, 8px);
   padding: 4px 4px 4px 12px;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--fb-bg);
   box-shadow: inset 0 0 0 1px var(--fb-line-2);
   transition: box-shadow var(--es-dur, 160ms) var(--es-ease, ease);
 }
-.fu-brief__edit-field:focus-within { box-shadow: inset 0 0 0 2px var(--fb-focus), var(--es-focus-halo, 0 0 0 3px rgb(10 125 250 / .16)); }
+.fu-brief__edit-field:focus-within { box-shadow: inset 0 0 0 2px var(--fb-focus), var(--es-focus-halo); }
 .fu-brief__edit-input,
 html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input,
 html:root[data-theme="dark"] body .fu-brief-dock .fu-brief__edit-input:focus {
@@ -739,9 +739,9 @@ html:root[data-theme="dark"] body .fu-brief-dock .fu-brief__edit-input:focus {
   padding: 8px 0;
   border: 0 !important;
   border-radius: 0;
-  outline: none !important;
+  outline: none;
   background: transparent !important;
-  box-shadow: none !important;
+  box-shadow: none;
   color: var(--fb-ink) !important;
   font: 400 14px/24px var(--es-font-ui, "Roboto", sans-serif);
   resize: none;
@@ -758,7 +758,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input::placeholder { colo
   height: var(--fb-ctl);
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--fb-go-bg);
   color: var(--fb-go-ink);
   cursor: pointer;
@@ -774,7 +774,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input::placeholder { colo
   margin: 0;
   padding: 0 12px;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--es-radius-chip);
   background: var(--fb-bg);
   box-shadow: inset 0 0 0 1px var(--fb-line);
   color: var(--fb-ink);
@@ -806,7 +806,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input::placeholder { colo
   gap: var(--es-space-2, 8px);
   min-height: 40px;
   padding: 4px 4px 4px 12px;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--fb-bg);
 }
 .fu-brief__edit-item-text { flex: 1 1 auto; display: grid; min-width: 0; }

@@ -96,10 +96,10 @@
   "important": 375
  },
  "frameup-brief.css": {
-  "colour": 41,
+  "colour": 40,
   "font": 0,
   "radius": 0,
-  "important": 9
+  "important": 11
  },
  "frameup-editor-assist.css": {
   "colour": 24,
