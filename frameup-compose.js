@@ -4574,7 +4574,9 @@
 
   // Draw a scene. canvas: an HTMLCanvasElement (resized here). scale: 1 = 1080 wide.
   // Returns a report: measured text sizes, overflow, contrast, missing images.
-  async function render(scene, canvas, { scale = 1, pass = 1 } = {}) {
+  // logo: false leaves the ES mark to the host (the editor's ai-layout post
+  // type draws its own brand logo picker mark and swipe button).
+  async function render(scene, canvas, { scale = 1, pass = 1, logo = true } = {}) {
     const W = scene.size?.w || 1080;
     const H = scene.size?.h || 1350;
     canvas.width = Math.round(W * scale);
@@ -4607,8 +4609,8 @@
     delete report.layerIndex;
     // Heads and faces stay clear of numbers and text: one more pass when needed.
     const roomy = pass === 1 && report.cutouts?.length ? planHeadroom(scene, report) : null;
-    if (roomy) return render(roomy, canvas, { scale, pass: 2 });
-    await drawEsLogo(g, scene, scale);
+    if (roomy) return render(roomy, canvas, { scale, pass: 2, logo });
+    if (logo !== false) await drawEsLogo(g, scene, scale);
     delete report.palette;
     delete report.size;
     report.heuristic = scoreReport(report, scene);

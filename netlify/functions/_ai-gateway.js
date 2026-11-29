@@ -317,6 +317,9 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'brief-design-repair', tier: 'reason', timeoutMs: 15000, why: 'Repairs a fill that failed the checks' },
   { feature: 'brief-design-rewrite', tier: 'reason', timeoutMs: 20000, latencyMs: 15000, why: 'Rewrite buttons on a brief design' },
   { feature: 'brief-design-photo', tier: 'vision', timeoutMs: 20000, why: 'Photo pick for a brief design' },
+  // Layout AI (_layout-ai.js via brief-design modes 'layout' / 'layout-critic', flag ?layouts=on)
+  { feature: 'brief-design-layout', tier: 'reason', timeoutMs: 38000, why: 'Designs a new layout (scene spec) for the brief\'s data; one repair turn' },
+  { feature: 'brief-design-layout-critic', tier: 'vision', timeoutMs: 28000, why: 'Judges the rendered new layouts (images) and suggests one improvement round' },
   // Generate + brief: the read of the ask, the web fact check, the critic
   { feature: 'design-research', tier: 'search', timeoutMs: 40000, why: 'Web fact check (current lists, season numbers, quotes)' },
   { feature: 'design-research-intent', tier: 'fast', timeoutMs: 8000, why: 'Reads an unclear instruction' },
