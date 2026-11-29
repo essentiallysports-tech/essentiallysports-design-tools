@@ -5,9 +5,12 @@
 //
 //   1. Local intents first ("brighten the photo", "bigger number", "swap to the
 //      versus layout"): applied in code, no AI call, $0.
-//   2. Otherwise one AI call: Haiku (tier main) for copy and small edits,
-//      Sonnet (tier best) for layout changes. Feature 'generate-assistant'
-//      (logged by aiText with logUsage; es-generate.js runs aiSpendGate first).
+//   2. Otherwise one AI call (AI-TOOLS 2026-11-29: Sonnet 5.5 for every ask,
+//      low effort for copy and small edits, medium effort for layout changes;
+//      interactive, so not Opus), with the FrameUp context. A reply that is not
+//      JSON, or whose ops all fail the engine / checkScene, gets ONE repair turn
+//      with the exact reasons. Feature 'generate-assistant' (logged by aiText
+//      with logUsage; es-generate.js runs aiSpendGate first).
 //   3. Never trusts the model: unknown ops / props are dropped, photos only
 //      from this design's ES photos, logos only from the story's teams,
 //      palettes only from the team kits / ES, and every op is re-checked by
@@ -20,6 +23,13 @@ const BRAND_KIT = require('../../brand-kit.js');
 const RULES = require('../../frameup-rules.js');
 
 const gateway = () => require('./_ai-gateway.js');
+const AIX = require('./_ai-tools-context.js');
+// ─── AI-TOOLS: model tiers for the design assistant (one marked table) ─────
+// _ai-gateway.js MODELS keys (best = Sonnet 5.5; AI_ECONOMY=1 routes it to
+// Haiku). Map onto AI-CORE's routing table when it lands.
+const ASSIST_TIERS = Object.freeze({ simple: 'best', complex: 'best' });
+const ASSIST_EFFORT = Object.freeze({ simple: 'low', complex: 'medium' });
+const ASSIST_TIMEOUT_MS = 35000;
 const clean = (value, max = 300) => String(value == null ? '' : value).replace(/<[^>]*>/g, ' ').replace(/[{}`]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 const MAX_SCENE_CHARS = 120 * 1000;
 const COMPLEX = /\b(?:layout|composition|versus|split|rearrange|re-?arrange|redesign|restructure|re-?compose|swap to|switch to|turn (?:it )?into|grid|stack(?:ed)?|collage|story size|square)\b/i;
@@ -104,8 +114,16 @@ function SYSTEM() {
     '- Keep one focal point; small, purposeful changes. Prefer 1-4 ops.',
     ...RULES.VOICE.map(line => `- ${line}`),
     '',
+    // AI-TOOLS: worked examples and the self-check.
+    '',
+    'Examples: "make the headline punchier" on a headline "JOE BURROW HAS A HUGE NIGHT AGAINST PITTSBURGH" -> {"reply":"Shorter, sharper headline.","ops":[{"op":"text","target":{"role":"headline"},"text":"Burrow torches Pittsburgh"}],"suggestions":["Bigger number","Darker mist"]}. "it feels flat" -> {"reply":"More contrast and a darker mist so the number pops.","ops":[{"op":"fix","name":"more-contrast"},{"op":"fix","name":"darker-mist"}],"suggestions":["Try the team palette"]}. "add his yards" when no yards are in the facts -> {"reply":"I can\'t add yards: no yardage is in this story\'s facts.","ops":[],"suggestions":["Bigger headline"]}.',
+    'Before you answer, check: every target exists in the layer list; every digit you write is in the facts; photos, logos, palettes and compositions are ones listed for this design; suggestions have no digits.',
     'Reply with JSON only: {"reply":"one short sentence saying what you changed (or why you could not)","ops":[...],"suggestions":["2-4 short next asks"]}',
   ].join('\n');
+}
+// What the model is sent: the FrameUp context ahead of the designer's brief (static, cached).
+function SYSTEM_FULL() {
+  return [AIX.frameupContext('design-assistant'), SYSTEM()].join('\n\n');
 }
 
 function request({ instruction, scene, history, ctx }) {
@@ -165,7 +183,7 @@ function normalizeOps(raw, ctx) {
 const suggestionsFrom = list => (Array.isArray(list) ? list : []).map(s => clean(s, 60)).filter(s => s.length >= 4 && !/\d/.test(s)).slice(0, 4);
 
 // assist(...) -> { status, body }
-async function assist({ instruction, scene, history = [], context = {}, track = null, timeoutMs = 22000 } = {}) {
+async function assist({ instruction, scene, history = [], context = {}, track = null, timeoutMs = ASSIST_TIMEOUT_MS } = {}) {
   const text = clean(instruction, 300);
   if (text.length < 2) return { status: 400, body: { error: 'Type what to change.' } };
   const bad = sceneError(scene);
@@ -183,27 +201,42 @@ async function assist({ instruction, scene, history = [], context = {}, track = 
   // 2. One AI call.
   const { aiText, gatewayConfigured, isBudgetError } = gateway();
   if (gatewayConfigured && !gatewayConfigured()) return { status: 503, body: { error: 'The AI assistant is not available right now. Simple asks (brighten the photo, bigger number, more drama) still work.', reason: 'off' } };
-  const tier = COMPLEX.test(text) || text.split(/\band\b/i).length > 2 ? 'best' : 'main';
-  let reply;
+  const kind = COMPLEX.test(text) || text.split(/\band\b/i).length > 2 ? 'complex' : 'simple';
+  const tier = ASSIST_TIERS[kind];
+  const system = SYSTEM_FULL();
+  let run;
   try {
-    reply = await aiText({
-      tier,
-      system: SYSTEM(),
-      cacheSystem: true,
+    run = await AIX.jsonCall({
+      ask: messages => aiText({
+        tier, system, cacheSystem: true, messages, effort: ASSIST_EFFORT[kind],
+        maxTokens: kind === 'complex' ? 1800 : 1200, timeoutMs,
+        track: track ? { ...track, feature: 'generate-assistant' } : undefined,
+      }),
       messages: [{ role: 'user', content: request({ instruction: text, scene, history: turns, ctx }) }],
-      effort: 'low',
-      maxTokens: tier === 'best' ? 1400 : 900,
-      timeoutMs,
-      track: track ? { ...track, feature: 'generate-assistant' } : undefined,
+      validate: parsed => {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, errors: ['the reply needs {"reply","ops","suggestions"}'] };
+        const rawOps = Array.isArray(parsed.ops) ? parsed.ops : [];
+        // No ops is a valid answer (the assistant explains why it can't).
+        if (!rawOps.length) return { ok: true, value: { parsed, ops: [], res: null } };
+        const ops = normalizeOps(rawOps, ctx);
+        const res = ops.length ? ENGINE.applyPatch(scene, ops, ctx) : { ok: false, applied: [], skipped: [], fixes: [], scene };
+        if (res.ok) return { ok: true, value: { parsed, ops, res } };
+        const errors = ops.length
+          ? (res.skipped || []).slice(0, 6).map(sk => `op "${sk.op}" was rejected: ${sk.why}`)
+          : ['none of the ops is one of the listed ops with a listed photo / logo / palette / composition'];
+        return { ok: false, value: { parsed, ops, res }, errors };
+      },
+      score: v => (v.res?.applied?.length || 0),
     });
   } catch (error) {
     if (isBudgetError?.(error)) return { status: 503, body: { error: "This week's AI budget is used up, so the assistant is paused until it resets.", reason: 'budget' } };
     if (error?.code === 'feature-off') return { status: 503, body: { error: error.message, reason: 'feature-off' } };
     return { status: 502, body: { error: 'The assistant did not answer. Try again in a moment.' } };
   }
-  const parsed = extractJson(reply.text) || {};
-  const ops = normalizeOps(parsed.ops, ctx);
-  const res = ops.length ? ENGINE.applyPatch(scene, ops, ctx) : { ok: false, applied: [], skipped: [], fixes: [], scene };
+  const reply = { ...run.result, cost: run.cost };
+  const parsed = run.value?.parsed || {};
+  const ops = run.value?.ops || [];
+  const res = run.value?.res || { ok: false, applied: [], skipped: [], fixes: [], scene };
   const costUsd = Number((Number(reply.cost) || 0).toFixed(5));
   return {
     status: 200,
@@ -217,9 +250,10 @@ async function assist({ instruction, scene, history = [], context = {}, track = 
       suggestions: suggestionsFrom(parsed.suggestions),
       model: reply.model || '',
       tier,
+      ...(run.repaired ? { repaired: true } : {}),
       costUsd,
     },
   };
 }
 
-module.exports = { assist, normalizeOps, cleanContext, describe, SYSTEM, request, sceneError, COMPLEX };
+module.exports = { assist, normalizeOps, cleanContext, describe, SYSTEM, SYSTEM_FULL, ASSIST_TIERS, ASSIST_EFFORT, request, sceneError, COMPLEX };

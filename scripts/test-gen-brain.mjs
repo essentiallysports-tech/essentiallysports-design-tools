@@ -311,11 +311,12 @@ const bigNumber = nflPlan.directions.find(d => d.archetype === 'big-number')?.ca
   assert.equal(res.body.costUsd, 0);
   assert.equal(res.body.model, 'rules');
   assert.equal(aiRequests.length, 0);
-  // Haiku for copy; an invented number in one op is skipped, the rest applied.
+  // Sonnet (low effort) for copy; an invented number in one op is skipped, the rest applied.
   aiReplies = [{ reply: 'Punchier headline, darker mist.', ops: [{ op: 'text', target: { role: 'headline' }, text: 'Burrow torches Pittsburgh' }, { op: 'text', target: { type: 'number' }, text: '500 YARDS' }, { op: 'fix', name: 'darker-mist' }, { op: 'palette', palette: 'team:Nowhere' }, { op: 'replace', scene: { kind: 'composed', layers: [] } }], suggestions: ['Add the logo', 'Try 3 lines'] }];
   res = await D.assist({ instruction: 'make the headline punchier', scene: bigNumber, context: ctx, history: [{ role: 'user', text: 'hi' }] });
   const call = aiRequests.at(-1);
-  assert.ok(call.model.includes('haiku'), 'Haiku first');
+  assert.ok(call.model.includes('sonnet'), 'AI-TOOLS: Sonnet for every ask');
+  assert.equal(call.output_config.effort, 'low', 'low effort for copy edits');
   assert.ok(call.messages[0].content.includes('Editor: make the headline punchier'));
   assert.ok(call.messages[0].content.includes('Conversation so far'), 'multi-turn context');
   assert.equal(res.body.ok, true);
@@ -328,8 +329,26 @@ const bigNumber = nflPlan.directions.find(d => d.archetype === 'big-number')?.ca
   aiReplies = [{ reply: 'Rebuilt as a versus.', ops: [{ op: 'photo', photo: 'p1' }, { op: 'photo', photo: 'p9' }] }];
   res = await D.assist({ instruction: 'rearrange it into a different layout with the photo', scene: bigNumber, context: ctx });
   assert.ok(aiRequests.at(-1).model.includes('sonnet'), 'Sonnet for layout changes');
+  assert.equal(aiRequests.at(-1).output_config.effort, 'medium', 'medium effort for layout changes');
   assert.equal(D.normalizeOps([{ op: 'photo', photo: 'p9' }], D.cleanContext(ctx, bigNumber)).length, 0);
   assert.equal(D.normalizeOps([{ op: 'palette', palette: 'es' }], D.cleanContext(ctx, bigNumber))[0].colors[0], '#033162');
+  // AI-TOOLS: the FrameUp context in the system prompt; a reply whose ops all
+  // fail gets ONE repair turn naming the problem; no ops is a valid answer.
+  assert.match(JSON.stringify(aiRequests.at(-1).system), /FRAMEUP CONTEXT[\s\S]*This tool: The design assistant[\s\S]*senior designer at EssentiallySports/);
+  let before = aiRequests.length;
+  aiReplies = [{ reply: 'Swapped the photo.', ops: [{ op: 'photo', photo: 'p9' }] }, { reply: 'Darker mist instead.', ops: [{ op: 'fix', name: 'darker-mist' }] }];
+  res = await D.assist({ instruction: 'make the headline punchier and moodier', scene: bigNumber, context: ctx });
+  assert.equal(aiRequests.length - before, 2, 'one repair turn');
+  const fixTurn = aiRequests.at(-1).messages;
+  assert.equal(fixTurn.length, 3); assert.equal(fixTurn[1].role, 'assistant');
+  assert.match(String(fixTurn[2].content), /none of the ops is one of the listed ops/);
+  assert.equal(res.body.ok, true); assert.equal(res.body.repaired, true); assert.deepEqual(res.body.ops.map(o => o.op), ['fix']);
+  before = aiRequests.length;
+  aiReplies = [{ reply: "I can't add yards: none are in the facts.", ops: [], suggestions: ['Bigger headline'] }];
+  res = await D.assist({ instruction: 'add his passing yards', scene: bigNumber, context: ctx });
+  assert.equal(aiRequests.length - before, 1, 'an honest no-op is not repaired');
+  assert.equal(res.body.ok, false); assert.match(res.body.reply, /can't add yards/);
+  aiReplies = [];
   // Bad input.
   assert.equal((await D.assist({ instruction: 'x', scene: bigNumber })).status, 400);
   assert.equal((await D.assist({ instruction: 'bigger', scene: { kind: 'template' } })).status, 400);
