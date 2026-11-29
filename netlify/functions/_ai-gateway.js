@@ -151,6 +151,7 @@ const FEATURE_NAMES = [
   ['generate-assistant', 'The design assistant'],
   ['generate-scene-image', 'AI scene images'],
   ['generate', 'AI design writing'],
+  ['brief-design-edit', 'Edit with AI'],
   ['brief-design', 'Design from a brief'],
   // Generate + Design from a brief: the read of the ask, the web fact check
   // (current lists, season numbers, exact quotes) and the self-check critic.
@@ -317,6 +318,7 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'brief-design-repair', tier: 'reason', timeoutMs: 15000, why: 'Repairs a fill that failed the checks' },
   { feature: 'brief-design-rewrite', tier: 'reason', timeoutMs: 20000, latencyMs: 15000, why: 'Rewrite buttons on a brief design' },
   { feature: 'brief-design-photo', tier: 'vision', timeoutMs: 20000, why: 'Photo pick for a brief design' },
+  { feature: 'brief-design-edit', tier: 'reason', timeoutMs: 18000, latencyMs: 14000, why: 'Edit with AI on a brief design: structural edits on reason, small ones pass tier fast' },
   // Generate + brief: the read of the ask, the web fact check, the critic
   { feature: 'design-research', tier: 'search', timeoutMs: 40000, why: 'Web fact check (current lists, season numbers, quotes)' },
   { feature: 'design-research-intent', tier: 'fast', timeoutMs: 8000, why: 'Reads an unclear instruction' },

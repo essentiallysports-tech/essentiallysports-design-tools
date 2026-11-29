@@ -671,13 +671,158 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 .fu-brief__note[data-tone="good"]::before { background: var(--fb-good); }
 .fu-brief__note[data-tone="warn"]::before { background: var(--fb-warn); }
 
+/* ─── Edit with AI (frameup-brief-edit.js) ────────────────────────────── */
+/* A design opened from the canvas has no options to pick or brief to rewrite. */
+.fu-brief__opts-head[hidden],
+.fu-brief__opts[hidden],
+.fu-brief__menu-wrap[hidden] { display: none; }
+/* The strip's entry for a design not made from a brief: beside the launch row. */
+.fu-brief.has-edit { display: flex; gap: var(--es-space-2, 8px); }
+.fu-brief.has-edit .fu-brief__launch { flex: 1 1 auto; min-width: 0; }
+.fu-brief__edit-launch[hidden] { display: none; }
+.fu-brief__edit-launch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--es-space-2, 8px);
+  height: 48px;
+  margin: 0;
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: var(--es-radius-control, 12px);
+  background: var(--fb-bg);
+  box-shadow: inset 0 0 0 1px var(--fb-line);
+  color: var(--fb-brand);
+  font: 500 14px/20px var(--es-font-ui, "Roboto", sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fu-brief__edit-launch:hover { background: var(--fb-brand-soft); box-shadow: inset 0 0 0 1px var(--fb-line-2); }
+.fu-brief__edit-launch svg { flex: none; }
+@container fubrief (max-width: 420px) {
+  .fu-brief__edit-launch { width: 48px; padding: 0; justify-content: center; }
+  .fu-brief__edit-launch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+}
+
+/* The edit box, under the ready design. */
+.fu-brief__edit:not([hidden]) {
+  display: grid;
+  gap: var(--es-space-3, 12px);
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--fb-sunk);
+}
+.fu-brief__edit-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--es-space-2, 8px); }
+.fu-brief__edit-tip { color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); }
+.fu-brief__edit-form { display: block; margin: 0; }
+.fu-brief__edit-field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--es-space-2, 8px);
+  padding: 4px 4px 4px 12px;
+  border-radius: 8px;
+  background: var(--fb-bg);
+  box-shadow: inset 0 0 0 1px var(--fb-line-2);
+  transition: box-shadow var(--es-dur, 160ms) var(--es-ease, ease);
+}
+.fu-brief__edit-field:focus-within { box-shadow: inset 0 0 0 2px var(--fb-focus), var(--es-focus-halo, 0 0 0 3px rgb(10 125 250 / .16)); }
+.fu-brief__edit-input,
+html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input,
+html:root[data-theme="dark"] body .fu-brief-dock .fu-brief__edit-input:focus {
+  flex: 1 1 auto;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 132px;
+  margin: 0;
+  padding: 8px 0;
+  border: 0 !important;
+  border-radius: 0;
+  outline: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--fb-ink) !important;
+  font: 400 14px/24px var(--es-font-ui, "Roboto", sans-serif);
+  resize: none;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.fu-brief__edit-input::placeholder,
+html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input::placeholder { color: var(--fb-placeholder) !important; opacity: 1; }
+.fu-brief__edit-go {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--fb-ctl);
+  height: var(--fb-ctl);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fb-go-bg);
+  color: var(--fb-go-ink);
+  cursor: pointer;
+}
+.fu-brief__edit-go:hover:not(:disabled) { background: var(--fb-go-bg-hover); }
+.fu-brief__edit-go:disabled { opacity: .6; cursor: progress; }
+.fu-brief__chips { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
+.fu-brief__chips:empty { display: none; }
+.fu-brief__chip-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--fb-bg);
+  box-shadow: inset 0 0 0 1px var(--fb-line);
+  color: var(--fb-ink);
+  font: 500 13px/16px var(--es-font-ui, "Roboto", sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fu-brief__chip-btn:hover:not(:disabled) { background: var(--fb-brand-soft); box-shadow: inset 0 0 0 1px var(--fb-brand); color: var(--fb-brand); }
+.fu-brief__chip-btn:disabled { cursor: progress; color: var(--fb-ink-3); }
+.fu-brief__edit-status:not([hidden]) {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--es-space-2, 8px);
+  margin: 0;
+  color: var(--fb-ink-2);
+  font: 400 13px/20px var(--es-font-ui, "Roboto", sans-serif);
+  overflow-wrap: anywhere;
+}
+.fu-brief__edit-status .fu-brief__spinner { margin-top: 2px; }
+.fu-brief__edit-status[data-tone="good"] { color: var(--fb-ink); }
+.fu-brief__edit-status[data-tone="warn"] { color: var(--fb-ink); padding-left: 12px; box-shadow: inset 4px 0 0 var(--fb-warn); }
+.fu-brief__edit-offer:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); justify-items: start; }
+.fu-brief__edit-offer-text { margin: 0; color: var(--fb-ink-2); font: 400 13px/20px var(--es-font-ui, "Roboto", sans-serif); }
+.fu-brief__edit-log:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); }
+.fu-brief__edit-history { display: grid; gap: var(--es-space-1, 4px); margin: 0; padding: 0; list-style: none; }
+.fu-brief__edit-item {
+  display: flex;
+  align-items: center;
+  gap: var(--es-space-2, 8px);
+  min-height: 40px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 8px;
+  background: var(--fb-bg);
+}
+.fu-brief__edit-item-text { flex: 1 1 auto; display: grid; min-width: 0; }
+.fu-brief__edit-said { color: var(--fb-ink); font: 500 13px/20px var(--es-font-ui, "Roboto", sans-serif); overflow-wrap: anywhere; }
+.fu-brief__edit-reply { color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); overflow-wrap: anywhere; }
+.fu-brief__edit-undo { gap: var(--es-space-1, 4px); padding: 0 8px; }
+.fu-brief__edit-new { justify-self: start; margin-left: -8px; }
+
 /* Touch: 44 px targets. */
 @media (pointer: coarse) {
   .fu-brief,
   .fu-brief-dock { --fb-ctl: 44px; }
   .fu-brief__tool,
   .fu-brief__link,
-  .fu-brief__chip-x { min-height: 44px; }
+  .fu-brief__chip-x,
+  .fu-brief__chip-btn { min-height: 44px; }
   .fu-brief__tool { height: 44px; }
 }
 
