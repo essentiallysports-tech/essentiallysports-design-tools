@@ -14,13 +14,13 @@ body[data-instagram-post-type="ai-layout"] .image-tool-rail { display: none !imp
 
 .fu-layout-fields .fu-layout-head { margin: 0 0 var(--es-space-2, 8px); }
 .fu-layout-fields .fu-layout-head strong { color: var(--es-text-primary, inherit); font-weight: 600; }
-.fu-layout-fields .fu-layout-sub { color: var(--es-text-secondary, #5b6573); font-weight: 400; }
+.fu-layout-fields .fu-layout-sub { color: var(--es-text-secondary); font-weight: 400; }
 .fu-layout-fields textarea.pill-entry { resize: vertical; min-height: 56px; }
 .fu-layout-photo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--es-space-2, 8px); }
 .fu-layout-photo__actions { display: inline-flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
 .fu-layout-upload { cursor: pointer; }
-.fu-layout-upload:focus-within { outline: 2px solid var(--es-blue-500, #0A7DFA); outline-offset: 2px; }
-.fu-layout-save { display: grid; gap: var(--es-space-2, 8px); margin-top: var(--es-space-3, 12px); padding-top: var(--es-space-3, 12px); border-top: 1px solid var(--es-border, rgba(0, 0, 0, 0.12)); }
+.fu-layout-upload:focus-within { outline: 2px solid var(--es-blue-500); outline-offset: 2px; }
+.fu-layout-save { display: grid; gap: var(--es-space-2, 8px); margin-top: var(--es-space-3, 12px); padding-top: var(--es-space-3, 12px); border-top: 1px solid var(--es-line); }
 .fu-layout-save .es-btn { justify-self: start; min-height: 40px; }
 .fu-layout-save .listicle-note { margin: 0; }
 
@@ -30,14 +30,14 @@ body[data-instagram-post-type="ai-layout"] .image-tool-rail { display: none !imp
   margin-left: var(--es-space-1, 4px);
   padding: 0 6px;
   border-radius: 4px;
-  background: var(--es-blue-100, #E8F2FF);
-  color: var(--es-blue-700, #085EBC);
+  background: var(--es-blue-100);
+  color: var(--es-blue-700);
   font: 600 11px/16px var(--es-font-ui, "Roboto", sans-serif);
   vertical-align: 1px;
 }
 .fu-layout-status {
   margin: var(--es-space-2, 8px) 0 0;
-  color: var(--es-text-secondary, #5b6573);
+  color: var(--es-text-secondary);
   font: 400 13px/18px var(--es-font-ui, "Roboto", sans-serif);
 }
 .fu-layout-status[data-state="busy"]::before {
@@ -47,13 +47,13 @@ body[data-instagram-post-type="ai-layout"] .image-tool-rail { display: none !imp
   height: 8px;
   margin-right: 8px;
   border-radius: 50%;
-  background: var(--es-blue-500, #0A7DFA);
+  background: var(--es-blue-500);
   animation: fu-layout-pulse 1.2s ease-in-out infinite;
   vertical-align: 1px;
 }
-.fu-layout-status[data-state="error"] { color: var(--es-warning-text, #8a5a00); }
+.fu-layout-status[data-state="error"] { color: var(--es-warn); }
 @keyframes fu-layout-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fu-layout-status[data-state="busy"]::before { animation: none; } }
 
-html[data-theme="dark"] .fu-layout-badge { background: rgba(157, 203, 253, 0.16); color: var(--es-blue-300, #9DCBFD); }
-html[data-theme="dark"] .fu-layout-status { color: var(--es-text-secondary, #b4bcc8); }
+html[data-theme="dark"] .fu-layout-badge { background: color-mix(in srgb, var(--es-blue-300) 16%, transparent); color: var(--es-blue-300); }
+html[data-theme="dark"] .fu-layout-status { color: var(--es-text-secondary); }
