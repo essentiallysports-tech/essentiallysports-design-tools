@@ -247,29 +247,60 @@
   // The badge: Draft, Needs clips, N to fix, a static scene, the critic, else Ready to post.
   //   beats: [{ id, ok }], clipCount, critic: null (did not run) | { pass, score?, notes? },
   //   critical / warnings: the code checks and the AI review.
-  function readiness({ draft = false, beats = [], clipCount = 0, critic = null, critical = 0, warnings = 0, gated = true } = {}) {
+  // The one source of truth for "Ready to post" (2026-11-30, live QA): the
+  // header line, the badge and the checklist all read this. Ready only when
+  // every check passes: no open fix (incl. the AI review), planned by the AI
+  // (not free mode / the code layout) when AI is available, the voice
+  // recorded when it is on, >= 1 AI-confirmed clip, every scene moves, and
+  // the AI critic ran and passed (a code-only critic is not a pass).
+  //   aiBuilt      the plan came from the AI director
+  //   requireAi    AI is available on this site (free mode / caps do not count as "off")
+  //   voiceFailed  the voiceover was asked for and did not record
+  //   reviewOpen   AI review findings not fixed yet (pictures, facts, words)
+  //   flagged      clips the AI review says show the wrong subject (never counted as confirmed)
+  function readiness({ draft = false, beats = [], clipCount = 0, critic = null, critical = 0, warnings = 0, gated = true, aiBuilt = true, requireAi = false, voiceFailed = false, reviewOpen = 0, flagged = 0 } = {}) {
     const still = beats.filter(b => !b.ok).length;
+    const criticRan = Boolean(critic && critic.aiChecked !== false);
+    const criticOk = criticRan && critic.pass !== false;
+    const score = critic && critic.score != null ? `${critic.score}/5` : '';
+    const needAi = gated && requireAi;
     const checks = gated ? [
+      ...(needAi ? [{ id: 'ai', ok: aiBuilt, label: aiBuilt ? 'Planned by the AI director' : 'Laid out by code, not the AI (free mode or AI paused): rebuild with AI before posting', severity: 'critical' }] : []),
+      ...(voiceFailed ? [{ id: 'voice', ok: false, label: 'The voiceover did not record: captions only. Retry the voice before posting', severity: 'critical' }] : []),
       { id: 'motion', ok: !still, label: still ? `${plural(still, 'scene')} with no motion: add a clip, a photo or a data block` : 'Every scene moves', severity: 'critical' },
-      { id: 'clips', ok: clipCount >= 1, label: clipCount ? `${plural(clipCount, 'confirmed clip')}` : 'No confirmed clip yet: a reel needs at least one', severity: 'critical' },
-      { id: 'critic', ok: critic ? critic.pass !== false : true, label: critic ? (critic.pass === false ? 'AI critic: the story needs work' : `AI critic: passed${critic.score != null ? ` (${critic.score}/10)` : ''}`) : 'AI critic did not run (AI is off or capped)', severity: critic ? 'warning' : 'info' },
+      { id: 'clips', ok: clipCount >= 1, label: clipCount ? `${plural(clipCount, 'clip')} confirmed by the AI${flagged ? ` (${plural(flagged, 'clip')} flagged by the review not counted)` : ''}` : (flagged ? `No confirmed clip: the AI review flagged ${plural(flagged, 'clip')} as the wrong subject` : 'No AI-confirmed clip yet: a reel needs at least one'), severity: 'critical' },
+      ...(reviewOpen ? [{ id: 'review', ok: false, label: `AI review: ${plural(reviewOpen, 'thing')} to fix`, severity: 'critical' }] : []),
+      { id: 'critic', ok: criticOk || !needAi && !critic, label: criticOk ? `AI critic: passed${score ? ` (${score})` : ''}` : (criticRan ? `AI critic: the story needs work${score ? ` (${score})` : ''}` : 'AI critic did not run (AI paused, capped or unavailable): check again with AI'), severity: needAi ? 'critical' : 'info' },
     ] : [];
     let state = 'ready';
     if (draft) state = 'draft';
-    else if (critical) state = 'fix';
+    else if (critical || (gated && reviewOpen)) state = 'fix';
+    else if (needAi && !aiBuilt) state = 'free';
+    else if (gated && voiceFailed) state = 'voice';
     else if (gated && clipCount < 1) state = 'clips';
     else if (gated && still) state = 'motion';
-    else if (gated && critic && critic.pass === false) state = 'critic';
+    else if (gated && criticRan && critic.pass === false) state = 'critic';
+    else if (needAi && !criticRan) state = 'unchecked';
+    const toFix = Math.max(critical, 0) + (gated ? reviewOpen : 0);
     const label = {
       draft: gated && clipCount < 1 ? 'Draft · needs clips' : 'Draft',
-      fix: `${critical} to fix before posting`,
-      clips: 'Needs clips',
+      fix: `${toFix} to fix before posting`,
+      free: 'Built without AI · rebuild with AI',
+      voice: 'Voice failed · captions only',
+      clips: flagged ? 'Needs clips · review flagged the clips' : 'Needs clips',
       motion: `${plural(still, 'static scene')}`,
       critic: 'Critic flagged the story',
+      unchecked: 'Not checked by the AI critic',
       ready: warnings ? `Ready to post · ${warnings} to review` : 'Ready to post',
     }[state];
-    const tone = { draft: 'draft', fix: 'bad', clips: 'warn', motion: 'warn', critic: 'warn', ready: 'good' }[state];
-    return { state, label, tone, ready: state === 'ready', still, needsClips: gated && clipCount < 1, checks };
+    const tone = { draft: 'draft', fix: 'bad', free: 'bad', voice: 'bad', clips: 'warn', motion: 'warn', critic: 'warn', unchecked: 'warn', ready: 'good' }[state];
+    // The actions that clear what is missing.
+    const actions = [];
+    if (needAi && !aiBuilt) actions.push('rebuild-ai');
+    else if (needAi && !criticRan) actions.push('recheck');
+    if (gated && voiceFailed) actions.push('retry-voice');
+    if (gated && clipCount < 1) actions.push('find-clips');
+    return { state, label, tone, ready: state === 'ready', still, needsClips: gated && clipCount < 1, checks, actions };
   }
   const dotsLine = (count, highlight) => {
     const c = Math.max(0, Math.round(Number(count) || 0));
@@ -404,7 +435,10 @@
         const ids = state.photos[beat.id] || [];
         const asset = ids[0] ? state.assets[ids[0]] : null;
         const src = state.visualSrc[beat.id] || (asset ? (asset.kind === 'clip' ? 'x-clip' : 'photo') : 'none');
-        return { asset, src, img: ids[0] && state.images[ids[0]], clip: Boolean(asset && asset.kind === 'clip'), verified: Boolean(asset && asset.verified) };
+        const clip = Boolean(asset && asset.kind === 'clip');
+        // A clip shows its check mark only when the AI confirmed its subject and the review did not flag it.
+        const verified = Boolean(asset && asset.verified) && !(clip && (asset.confirmed === false || asset.reviewFlag));
+        return { asset, src, img: ids[0] && state.images[ids[0]], clip, verified };
       }
       const mediaBadge = m => (m.asset ? `${m.clip ? 'Clip' : 'Photo'}${m.verified ? ' ✓' : ''}` : 'No clip or photo');
       // Allowed blocks for the scene: the style's list when the engine gives one.
@@ -558,6 +592,16 @@
         if (focus) (editorEl.querySelector('input, textarea') || card.querySelector('[data-sb-face]'))?.focus({ preventScroll: true });
       }
 
+      // A sourced clip's honest status: the review's flag first, then what the
+      // judge checked (ReelClips.clipStatus). Clips the person added have no gate.
+      function clipStatusHtml(a) {
+        if (a.reviewFlag) return `<span class="rm-meta is-warn" role="note">${ICON.warn || ''}<span>AI review: ${esc(a.reviewFlag)}</span></span>`;
+        if (!a.gate) return '';
+        const C = (typeof window !== 'undefined' && window.ReelClips) || null;
+        const name = a.subject && a.subject.name ? a.subject.name : '';
+        const st = C && typeof C.clipStatus === 'function' ? C.clipStatus({ gate: a.gate, team: a.team, aiChecked: a.aiChecked }, name) : { tone: a.confirmed ? 'good' : 'warn', text: a.confirmed ? 'Checked by AI' : 'Not checked by AI' };
+        return st.tone === 'good' ? `<span class="rm-verified">${ICON.check}<span>${esc(st.text)}</span></span>` : `<span class="rm-meta">${esc(st.text)}</span>`;
+      }
       // ── The picked scene's editor (Review panel) ──
       let swapJob = 0;
       function mediaSection(beat, i) {
@@ -569,7 +613,10 @@
         const by = m.asset && m.asset.checkedBy;
         const what = m.clip ? 'Checked: right subject and moment' : (by === 'caption' ? 'From an agency caption' : (by && by !== 'vision' ? 'Checked by its source' : 'Checked: shows the right person'));
         const shortNote = m.clip && m.asset.short ? '<span class="rm-meta">The clip is shorter than the scene, so it loops.</span>' : '';
-        const status = m.asset ? (m.verified ? `<span class="rm-verified${by === 'caption' && !m.clip ? ' is-caption' : ''}">${by === 'caption' && !m.clip ? '' : ICON.check}<span>${what}</span></span>${shortNote}` : (ui.sourcingOn && ui.sourcingOn() ? '' : '<span class="rm-meta">Not checked yet</span>')) : (beat.module && beat.module.type ? `<span class="rm-meta">No clip or photo: the ${esc((ui.moduleLabel && ui.moduleLabel[beat.module.type]) || beat.module.type)} carries this scene.</span>` : (ES && !(ui.v4Beat && ui.v4Beat(beat)) && ['number', 'dots', 'compare', 'statTiles', 'dotGrid', 'streak', 'rankTile'].includes(ES.blockOf(beat).type) ? '<span class="rm-meta">No clip or photo: the data block carries this scene.</span>' : '<span class="rm-meta">Nothing moves here yet: find a clip, add a photo, or pick a module.</span>'));
+        // A sourced clip says exactly what was checked (2026-11-30 live: generic
+        // team posts read "Checked: right subject and moment" under a coach's name).
+        const clipNote = m.clip && m.asset ? clipStatusHtml(m.asset) : '';
+        const status = clipNote || (m.asset ? (m.verified ? `<span class="rm-verified${by === 'caption' && !m.clip ? ' is-caption' : ''}">${by === 'caption' && !m.clip ? '' : ICON.check}<span>${what}</span></span>${shortNote}` : (ui.sourcingOn && ui.sourcingOn() ? '' : '<span class="rm-meta">Not checked yet</span>')) : (beat.module && beat.module.type ? `<span class="rm-meta">No clip or photo: the ${esc((ui.moduleLabel && ui.moduleLabel[beat.module.type]) || beat.module.type)} carries this scene.</span>` : (ES && !(ui.v4Beat && ui.v4Beat(beat)) && ['number', 'dots', 'compare', 'statTiles', 'dotGrid', 'streak', 'rankTile'].includes(ES.blockOf(beat).type) ? '<span class="rm-meta">No clip or photo: the data block carries this scene.</span>' : '<span class="rm-meta">Nothing moves here yet: find a clip, add a photo, or pick a module.</span>')));
         return `<div class="rm-scene__media">
           <div class="rm-scene__mediarow">
             <span class="rm-scene__thumb${m.img ? '' : ' is-empty'}" aria-hidden="true">${m.img ? (m.img.tagName === 'CANVAS' ? '<span data-sb-poster></span>' : `<img src="${esc(m.img.src)}" alt="">`) : ICON.image}</span>

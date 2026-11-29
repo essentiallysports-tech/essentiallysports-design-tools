@@ -253,15 +253,32 @@
     if (status === 401) return 'Your sign-in expired. Refresh the page and try again.';
     return data?.error || `Something went wrong (${status}). Try again.`;
   }
+  // Every call has a deadline (2026-11-30 live: Find clips sat on
+  // "Finding clips…" for 5+ minutes). The server's own limit is 300 s
+  // (vercel.json); a step that runs past its deadline fails with a clear
+  // message and the page offers Retry, never an endless spinner.
+  const API_TIMEOUT_MS = { plan: 295000, revise: 295000, critique: 150000, review: 120000, 'scene-media': 160000, 'clip-judge': 100000, voice: 90000, 'voice-align': 120000, 'script-draft': 90000 };
+  const apiTimeoutFor = mode => API_TIMEOUT_MS[mode] || 60000;
+  // A promise with a deadline: rejects with { timeout: true } after ms.
+  function timeLimit(promise, ms, what = 'That step') {
+    let t;
+    return Promise.race([Promise.resolve(promise), new Promise((_, reject) => { t = setTimeout(() => reject(Object.assign(new Error(`${what} took too long.`), { timeout: true })), ms); })]).finally(() => clearTimeout(t));
+  }
   async function api(body) {
     if (!window.ESAuth?.fetchWithAuth) throw Object.assign(new Error('Sign-in is still loading. Try again in a moment.'), { offline: true });
     let response;
+    const ms = apiTimeoutFor(body && body.mode);
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), ms) : 0;
     try {
-      response = await window.ESAuth.fetchWithAuth('/api/reel-maker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      response = await window.ESAuth.fetchWithAuth('/api/reel-maker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(ctl ? { signal: ctl.signal } : {}) });
     } catch (error) {
+      clearTimeout(timer);
+      if (ctl && ctl.signal.aborted) throw Object.assign(new Error('That step took too long and was stopped. Try again.'), { timeout: true, status: 504 });
       throw Object.assign(new Error('Reels Studio’s server is not reachable.'), { offline: true });
     }
     const data = await response.json().catch(() => null);
+    clearTimeout(timer);
     if (response.status === 404 && !data) throw Object.assign(new Error('Reels Studio’s server is not reachable.'), { offline: true, status: 404 });
     if (!response.ok || data?.ok === false) throw Object.assign(new Error(friendlyError(response.status, data)), { status: response.status, reason: data?.reason, data });
     return data;
@@ -1321,6 +1338,7 @@
         if (beat) { await applyPick(beat, pick, state.cands[beatId]?.subject); fixed += 1; }
       }
       state.review = { ok: out.ok !== false, ready: out.ready !== false, issues, fixed, at: Date.now() };
+      markReviewFlags();
       rebuild();
       const open = issues.filter(i => !i.fixed).length;
       return { note: fixed ? `${fixed} fix${fixed > 1 ? 'es' : ''} made${open ? ` · ${open} to look at` : ''}` : (open ? `${open} to look at` : 'Every scene checks out') };
@@ -1330,7 +1348,15 @@
     }
   }
 
-  // The critic (AI lane, mode 'critique', Haiku): hook, one idea per chapter,
+  // A clip the AI review says shows the wrong subject (an open 'media' issue)
+  // is flagged on its asset: it never counts as a confirmed clip, and its
+  // scene says why (2026-11-30: "Ready" next to "scene 1 shows Jalen Ramsey").
+  function markReviewFlags() {
+    if (!state.plan) return;
+    const open = new Map(((state.review && state.review.issues) || []).filter(i => i && !i.fixed && i.kind === 'media' && i.beatId).map(i => [i.beatId, i.message || i.problem || 'The AI review says this picture does not match the words.']));
+    state.plan.beats.forEach(b => { const a = clipAsset(b); if (a) a.reviewFlag = open.get(b.id) || ''; });
+  }
+  // The critic (AI lane, mode 'critique', Opus): hook, one idea per chapter,
   // media ↔ words, module ↔ claim, pacing, close. Safe fixes come back as a
   // plan and are applied only when every word of the script is unchanged.
   async function runCritic() {
@@ -1343,6 +1369,9 @@
     try {
       const out = await api({ mode: 'critique', plan, esStyle: curStyle(), length: state.length, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n') });
       if (state.plan !== plan || !out || typeof out.pass !== 'boolean') return { skipped: true, note: '' };
+      // aiChecked false: AI paused / capped, only the code checks ran. That is
+      // not a pass: Ready to post waits for the AI critic (2026-11-30 live:
+      // "passed (4.83/10)" on a free-mode reel).
       state.spent.review = (Number(state.spent.review) || 0) + (Number(out.cost) || 0);
       let fixed = 0;
       if (out.plan && SBC) {
@@ -1355,9 +1384,9 @@
           if (out.plan.close && JSON.stringify(out.plan.close) !== JSON.stringify(sentPlan && sentPlan.close)) plan.close = snapCopy(out.plan.close);
         }
       }
-      state.critic = { pass: out.pass, score: out.score ?? null, notes: Array.isArray(out.issues) ? out.issues : (Array.isArray(out.fixes) ? out.fixes : []), fixed };
+      state.critic = { pass: out.pass, aiChecked: out.aiChecked !== false && !out.aiPaused, aiPaused: out.aiPaused || '', score: out.score ?? null, notes: Array.isArray(out.issues) ? out.issues : (Array.isArray(out.fixes) ? out.fixes : []), fixed };
       if (fixed) rebuild();
-      return { note: out.pass ? `critic passed${fixed ? ` (${fixed} fixed)` : ''}` : 'critic flagged the story' };
+      return { note: (out.aiChecked === false || out.aiPaused) ? 'AI critic paused: code checks only' : (out.pass ? `critic passed${fixed ? ` (${fixed} fixed)` : ''}` : 'critic flagged the story') };
     } catch {
       return { skipped: true, note: '' };
     }
@@ -1551,7 +1580,8 @@
     const durationMs = Math.round((video.duration || 6) * 1000);
     state.videos[id] = video;
     // A poster for the strip and thumbnails.
-    try { video.currentTime = Math.min(0.5, (video.duration || 1) / 3); await new Promise(r => video.addEventListener('seeked', r, { once: true })); } catch { /* keep going */ }
+    // The poster frame: 'seeked' may never fire (a clip that cannot seek), so 3 s at most.
+    try { await new Promise(r => { const t = setTimeout(r, 3000); video.addEventListener('seeked', () => { clearTimeout(t); r(); }, { once: true }); video.currentTime = Math.min(0.5, (video.duration || 1) / 3); }); } catch { /* keep going */ }
     const poster = document.createElement('canvas');
     poster.width = 160; poster.height = Math.round(160 * (video.videoHeight || 9) / (video.videoWidth || 16));
     try { poster.getContext('2d').drawImage(video, 0, 0, poster.width, poster.height); state.images[id] = poster; } catch { /* no poster */ }
@@ -1583,11 +1613,11 @@
       let blob = clipBlobs.get(variant.url);
       if (!blob) {
         // Direct first, then the same-origin proxy (ReelSourcing.fetchClip) when the CDN refuses CORS.
-        const viaSrc = SRC() && typeof SRC().fetchClip === 'function' ? await SRC().fetchClip(variant.url).catch(() => null) : null;
+        const viaSrc = SRC() && typeof SRC().fetchClip === 'function' ? await timeLimit(SRC().fetchClip(variant.url), 60000, 'Loading a clip').catch(() => null) : null;
         if (viaSrc && viaSrc.blob) blob = viaSrc.blob;
         else if (!viaSrc) {
           try {
-            const response = await fetch(variant.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+            const response = await fetch(variant.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(45000) } : {}) });
             if (!response.ok) return '';
             blob = await response.blob();
           } catch { return ''; }
@@ -1740,9 +1770,13 @@
         if (await useXClip(beat.id, pick.clip, pick.segment || null)) {
           usedClips.add(pick.clip.url);
           state.visualSrc[beat.id] = 'x-clip';
-          // A team clip on a player's scene says so on its label (honest window tag).
-          if (pick.gate === 'team' && pick.label && beat.media && typeof beat.media === 'object') beat.media = { ...beat.media, label: pick.label };
-          markAsset(beat.id, { verified: pick.gate === 'judge' || pick.gate === 'text' || pick.gate === 'library' || pick.gate === 'team' || pick.clip.judged === true, gate: pick.gate || '', relevance: pick.relevance ?? null, subject: subject || null, presser: pick.kind === 'presser', rung: pick.rung || '', short: Boolean(pick.segment && pick.segment.short) });
+          // A team clip on a player's scene says so on its label (honest window
+          // tag, owner rule: "Team clip, not <person>"), never the person's name.
+          const teamName = pick.gate === 'team' ? (pick.team || (subject && subject.team) || '') : '';
+          if (teamName && beat.media && typeof beat.media === 'object') beat.media = { ...beat.media, label: String(pick.label || teamName).toUpperCase().slice(0, 22) };
+          // confirmed: the AI judge checked it shows the scene's own subject (now or via the library).
+          const confirmed = CLIPS && typeof CLIPS.isConfirmedPick === 'function' ? CLIPS.isConfirmedPick(pick) : ['judge', 'library'].includes(pick.gate);
+          markAsset(beat.id, { verified: Boolean(pick.gate) || pick.clip.judged === true, confirmed, aiChecked: pick.aiChecked != null ? Boolean(pick.aiChecked) : confirmed, gate: pick.gate || '', team: teamName, teamFootage: Boolean(teamName), reviewFlag: '', relevance: pick.relevance ?? null, subject: subject || null, presser: pick.kind === 'presser', rung: pick.rung || '', short: Boolean(pick.segment && pick.segment.short) });
           return 'clip';
         }
       }
@@ -1819,17 +1853,21 @@
   }
   async function fillFromSourcing(plan, beats, { force = false, broaden = false } = {}) {
     broadenRun = Boolean(broaden);
-    try { return await fillFromSourcingRun(plan, beats, { force, broaden }); } finally { broadenRun = false; }
+    const run = (state.srcRun = (Number(state.srcRun) || 0) + 1);
+    try { return await fillFromSourcingRun(plan, beats, { force, broaden, run }); } finally { if (state.srcRun === run) broadenRun = false; }
   }
-  async function fillFromSourcingRun(plan, beats, { force = false, broaden = false } = {}) {
-    for (const beat of beats) { if (state.plan !== plan) return { note: '' }; await componentVisuals(beat).catch(() => {}); }
+  // Each step has a deadline; a run that was stopped (Find clips timed out, a
+  // new run started) stops applying anything (state.srcRun moved on).
+  async function fillFromSourcingRun(plan, beats, { force = false, broaden = false, run = state.srcRun } = {}) {
+    const live = () => state.plan === plan && state.srcRun === run;
+    for (const beat of beats) { if (!live()) return { note: '' }; await timeLimit(componentVisuals(beat), 20000, 'Loading logos').catch(() => {}); }
     const todo = beats.filter(b => b.kind !== 'cta' && (force || !state.photos[b.id]?.length));
     if (!todo.length) return { note: 'Nothing new needed' };
     const durations = {};
     (state.timeline ? state.timeline.beats : []).forEach(b => { durations[b.id] = b.outMs - b.inMs; });
     const usedList = plan.beats.filter(b => !todo.includes(b)).flatMap(b => state.photos[b.id] || []).map(id => state.assets[id]?.post).filter(Boolean);
-    const out = await SRC().mediaFor(plan, curStyle(), { loadVideo: sourcingVideo, durations, usedClips: usedList, ai: aiOn(), api: sourcingApi, ...(broaden ? { broaden: true, ladder: 'broad' } : {}), onProgress: text => { if (text && els.makingLive) els.makingLive.textContent = text; } }).catch(() => null);
-    if (state.plan !== plan) return { note: '' };
+    const out = await timeLimit(SRC().mediaFor(plan, curStyle(), { loadVideo: sourcingVideo, durations, usedClips: usedList, ai: aiOn(), api: sourcingApi, ...(broaden ? { broaden: true, ladder: 'broad' } : {}), onProgress: text => { if (text && els.makingLive) els.makingLive.textContent = text; } }), 200000, 'Finding clips and photos').catch(() => null);
+    if (!live()) return { note: '' };
     if (out && Number(out.cost)) state.spent.clips += Number(out.cost);
     const rows = (out && out.beats) || {};
     // v4 sourcing: per scene motionOk (clip, Ken Burns photo, or a module that animates) and the reel's clip count.
@@ -1838,17 +1876,18 @@
     const usedClips = new Set(usedList);
     const n = { clip: 0, photo: 0, none: 0 };
     for (const [i, beat] of todo.entries()) {
-      if (state.plan !== plan) return { note: '' };
+      if (!live()) return { note: '' };
       const row = rows[beat.id];
       if (row) state.cands[beat.id] = { subject: row.subject || null };
-      n[await applyPick(beat, row ? stillPick(beat, row) : null, row && row.subject, usedClips)] += 1;
+      n[(await timeLimit(applyPick(beat, row ? stillPick(beat, row) : null, row && row.subject, usedClips), 90000, 'Loading a clip').catch(() => 'none')) || 'none'] += 1;
       if (i % 2 === 1) { rebuild(); renderBeats(); }
     }
     rebuild();
     renderBeats();
     if (out && (out.notes || []).length) state.sourcingNotes = out.notes.slice(0, 3);
     const bits = [n.clip ? `${n.clip} clip${n.clip > 1 ? 's' : ''}` : '', n.photo ? `${n.photo} photo${n.photo > 1 ? 's' : ''}` : '', n.none ? `${n.none} infographic${n.none > 1 ? 's' : ''}` : ''].filter(Boolean);
-    return { note: bits.length ? `${bits.join(' · ')}, all checked` : 'Nothing new needed', share: clipShare().share };
+    const confirmedN = clipCount();
+    return { note: bits.length ? `${bits.join(' · ')}${n.clip ? ` · ${confirmedN} confirmed by the AI` : ''}` : 'Nothing new needed', share: clipShare().share };
   }
 
   // Swap: the other verified picks for a scene (clips and photos).
@@ -1856,7 +1895,7 @@
   function candList(out) {
     const rows = Array.isArray(out) ? out : [...((out && out.clips) || []).map(c => ({ kind: 'clip', clip: c })), ...((out && out.photos) || []).map(p => ({ kind: 'photo', photo: p }))];
     return rows.filter(Boolean).map(c => {
-      if (c.kind === 'clip' && c.clip) { const k = c.clip; return { kind: 'clip', key: k.url, thumb: k.thumb || k.thumbnail || '', label: k.text || (k.handle ? `@${k.handle}` : 'Official clip'), by: k.handle ? `@${k.handle}` : '', verified: c.gate === 'judge' || c.gate === 'text' || k.judged === true, data: c }; }
+      if (c.kind === 'clip' && c.clip) { const k = c.clip; return { kind: 'clip', key: k.url, thumb: k.thumb || k.thumbnail || '', label: k.text || (k.handle ? `@${k.handle}` : 'Official clip'), by: k.handle ? `@${k.handle}` : '', verified: c.gate === 'judge' || c.gate === 'library', data: c }; }
       const ph = c.photo || c;
       const url = ph.proxyUrl || ph.url || ph.src || '';
       return { kind: 'photo', key: url, thumb: url, label: ph.title || 'ES photo', by: ph.credit || '', verified: ph.verified === true, data: { kind: 'photo', photo: ph } };
@@ -1896,7 +1935,7 @@
     try {
       const subject = state.cands[beatId]?.subject || null;
       const beat = state.plan.beats.find(x => x.id === beatId);
-      const pick = cand.kind === 'clip' ? { kind: 'clip', clip: cand.data.clip, segment: cand.data.segment || null, relevance: cand.data.relevance, gate: cand.data.gate || (cand.verified ? 'judge' : '') } : { kind: 'photo', photo: { ...cand.data.photo, verified: cand.verified } };
+      const pick = cand.kind === 'clip' ? { kind: 'clip', clip: cand.data.clip, segment: cand.data.segment || null, relevance: cand.data.relevance, gate: cand.data.gate || (cand.verified ? 'judge' : ''), aiChecked: cand.data.aiChecked, label: cand.data.label, team: cand.data.team } : { kind: 'photo', photo: { ...cand.data.photo, verified: cand.verified } };
       ok = Boolean(beat) && (await applyPick(beat, pick, subject)) !== 'none';
       if (ok) { SRC()?.choose?.(beatId, cand.data); feedback('swap_media', { beatId, before: { key: was }, after: { key: cand.key, kind: cand.kind } }); }
       if (!ok) toast(cand.kind === 'clip' ? 'That clip did not load. Try another.' : 'That photo did not load. Try another.', { tone: 'error' });
@@ -2267,12 +2306,22 @@
       if (mc && mc.beats) state.motion = Object.fromEntries(Object.entries(mc.beats).map(([id, m]) => [id, { motionOk: Boolean(m && m.motionOk) }]));
     } catch { /* the page's own check stands */ }
   }
-  const clipCount = () => (state.plan ? state.plan.beats.filter(b => { const a = state.assets[(state.photos[b.id] || [])[0]]; return a && a.kind === 'clip'; }).length : 0);
+  // Confirmed clips only (2026-11-30): the AI judge checked the scene's own
+  // subject, and the AI review did not flag it. Team footage and caption-only
+  // matches play but never count; a clip the person added counts.
+  const clipAsset = b => { const a = state.assets[(state.photos[b.id] || [])[0]]; return a && a.kind === 'clip' ? a : null; };
+  const clipCount = () => (state.plan ? state.plan.beats.filter(b => { const a = clipAsset(b); return a && a.confirmed !== false && !a.reviewFlag; }).length : 0);
+  const flaggedCount = () => (state.plan ? state.plan.beats.filter(b => { const a = clipAsset(b); return a && a.reviewFlag; }).length : 0);
+  // Laid out by code (the server's free / AI-off plan, the page's own builder, a draft): not AI-built.
+  const CODE_SOURCES = ['code', 'script', 'draft', 'free'];
+  const aiBuilt = () => !CODE_SOURCES.includes(String(state.planSource || ''));
+  const voiceFailed = () => Boolean(state.voiceOn && state.config.voice && state.config.voice.ready && state.voiceError);
   function readyNow(critical, warnings) {
     const SB = window.ReelStoryboardCore;
     const gated = esOn() && Boolean(SB);
     if (!SB) return null;
-    return SB.readiness({ draft: state.planSource === 'draft', beats: (state.plan ? state.plan.beats : []).map(b => ({ id: b.id, ...beatMotion(b) })), clipCount: clipCount(), critic: state.critic || null, critical, warnings, gated });
+    const rvOpen = state.review ? (state.review.issues || []).filter(i => i && !i.fixed).length : 0;
+    return SB.readiness({ draft: state.planSource === 'draft', beats: (state.plan ? state.plan.beats : []).map(b => ({ id: b.id, ...beatMotion(b) })), clipCount: clipCount(), flagged: flaggedCount(), critic: state.critic || null, critical, warnings, gated, aiBuilt: aiBuilt(), requireAi: Boolean(aiOn() && !state.config.offline), voiceFailed: voiceFailed(), reviewOpen: rvOpen });
   }
   // The sourcing's next steps under the checklist: Find clips (the broader ladder),
   // Swap media for a static scene, and AI b-roll with its price (offered, never run by itself).
@@ -2283,7 +2332,11 @@
     const n = id => (state.plan ? state.plan.beats.findIndex(b => b.id === id) + 1 : 0);
     const still = state.plan ? state.plan.beats.filter(b => !beatMotion(b).ok) : [];
     const list = [];
-    if (rd && rd.needsClips) list.push(`<button class="es-btn es-btn--sm" type="button" data-find-clips>${ICON.film}<span>Find clips</span></button>`);
+    if (rd && (rd.actions || []).includes('rebuild-ai')) list.push(`<button class="es-btn es-btn--sm" type="button" data-rebuild-ai>${ICON.sparkles}<span>Rebuild with AI</span></button>`);
+    if (rd && (rd.actions || []).includes('recheck')) list.push(`<button class="es-btn es-btn--sm" type="button" data-recheck-ai>${ICON.refresh}<span>Check again with AI</span></button>`);
+    if (rd && (rd.actions || []).includes('retry-voice')) list.push(`<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-voice-retry>${ICON.refresh}<span>Retry the voice</span></button>`);
+    if (rd && rd.needsClips) list.push(`<button class="es-btn es-btn--sm" type="button" data-find-clips>${ICON.film}<span>${findClipsLabel()}</span></button>`);
+    if (state.clipsRun && state.clipsRun.state === 'failed' && state.clipsRun.note) list.push(`<span class="rm-meta" role="status">${esc(state.clipsRun.note)}</span>`);
     const swaps = new Set([...acts.filter(a => a.action === 'swap-media').map(a => a.beatId), ...still.map(b => b.id)]);
     [...swaps].filter(id => n(id) > 0).slice(0, 4).forEach(id => list.push(`<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-goto-swap="${esc(id)}">${ICON.refresh}<span>Swap media · scene ${n(id)}</span></button>`));
     if (state.config.aiClips?.ready) acts.filter(a => a.action === 'ai-broll' && n(a.beatId) > 0).slice(0, 2).forEach(a => list.push(`<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-broll="${esc(a.beatId)}">${ICON.sparkles}<span>AI b-roll · scene ${n(a.beatId)}${Number(a.costUsd) ? ` · $${Number(a.costUsd).toFixed(2)}` : ''}</span></button>`));
@@ -2291,29 +2344,79 @@
     host.innerHTML = list.length ? `<span class="rm-bf__label">Next steps</span><div class="rm-actions__row">${list.join('')}</div>` : '';
   }
   els.lint.addEventListener('click', event => {
+    if (event.target.closest('[data-rebuild-ai]')) { rebuildWithAi(); return; }
+    const re = event.target.closest('[data-recheck-ai]');
+    if (re) { recheckWithAi(re); return; }
+    if (event.target.closest('[data-voice-retry]')) { state.voiceError = ''; makeVoice({ auto: false }); return; }
     const br = event.target.closest('[data-broll]');
     if (br) { visualAction(br.dataset.broll, 'ai-clip'); return; }
     const sw = event.target.closest('[data-goto-swap]');
     if (sw) visualAction(sw.dataset.gotoSwap, 'swap');
   });
-  // "Find clips": the sourcing again for every scene without a clip, on the broader ladder (player → game → team).
+  // "Find clips": the sourcing again for every scene without a confirmed clip,
+  // on the broader ladder (player → game → team). One state the buttons
+  // always reflect (idle / running / done / failed), a deadline for the whole
+  // run, Retry on failure, and the AI review re-checks the new pictures so
+  // Ready to post never trusts a clip the review would flag (2026-11-30).
+  const FIND_CLIPS_MS = 4 * 60 * 1000;
+  state.clipsRun = { state: 'idle' };
+  function findClipsLabel() { const r = state.clipsRun || {}; return r.state === 'running' ? 'Finding clips…' : (r.state === 'failed' ? 'Retry Find clips' : 'Find clips'); }
+  function paintFindClips() {
+    const running = Boolean(state.clipsRun && state.clipsRun.state === 'running');
+    document.querySelectorAll('[data-find-clips]').forEach(b => {
+      b.disabled = running;
+      b.setAttribute('aria-busy', String(running));
+      const label = b.querySelector('span');
+      if (label) label.textContent = findClipsLabel();
+    });
+  }
   async function findClips() {
-    if (!state.plan || state.busy) return;
+    if (!state.plan) return;
+    if (state.clipsRun && state.clipsRun.state === 'running') return;
+    if (state.busy && state.busy !== 'clips') { toast('Wait for the current step to finish, then Find clips.'); return; }
+    const plan = state.plan;
     state.busy = 'clips';
-    const btns = [...document.querySelectorAll('[data-find-clips]')];
-    btns.forEach(b => { b.disabled = true; b.querySelector('span') && (b.querySelector('span').textContent = 'Finding clips…'); });
+    state.clipsRun = { state: 'running', at: Date.now() };
+    paintFindClips();
     const before = clipCount();
+    let failed = '';
     try {
-      const only = state.plan.beats.filter(b => { const a = state.assets[(state.photos[b.id] || [])[0]]; return !(a && a.kind === 'clip') && takesMediaOf(b); }).map(b => b.id);
-      await fillVisuals({ only, force: true, broaden: true });
+      const only = plan.beats.filter(b => { const a = clipAsset(b); return !(a && a.confirmed !== false && !a.reviewFlag) && takesMediaOf(b); }).map(b => b.id);
+      await timeLimit(fillVisuals({ only, force: true, broaden: true }), FIND_CLIPS_MS, 'Finding clips');
+      if (state.plan !== plan) return;
+      // New pictures: the AI review checks them before anything counts.
+      const added = plan.beats.some(b => only.includes(b.id) && clipAsset(b));
+      if (added && aiOn() && window.ReelSourcing) await timeLimit(runReview(), 150000, 'The AI review').catch(() => null);
       const found = clipCount() - before;
-      toast(found > 0 ? `${found} clip${found > 1 ? 's' : ''} found and checked.` : 'No confirmed clip yet. Try a different angle in your words, or upload a clip.', { tone: found > 0 ? '' : 'error' });
+      toast(found > 0 ? `${found} clip${found > 1 ? 's' : ''} found and confirmed by the AI.` : (flaggedCount() ? 'Clips were found, but the AI review says they show the wrong subject. Swap them or upload a clip.' : 'No confirmed clip yet. Try a different angle in your words, or upload a clip.'), { tone: found > 0 ? '' : 'error' });
       feedback('find_clips', { before: { clips: before }, after: { clips: clipCount() } });
+    } catch (error) {
+      // Stop the run that is still going, so nothing lands after this.
+      state.srcRun = (Number(state.srcRun) || 0) + 1;
+      failed = error && error.timeout ? 'Finding clips took too long and was stopped.' : 'Finding clips did not finish.';
+      toast(`${failed} Try again, or upload a clip.`, { tone: 'error', action: { label: 'Retry', run: () => findClips() } });
     } finally {
       state.busy = '';
+      state.clipsRun = failed ? { state: 'failed', note: `${failed} Retry, or upload a clip.`, at: Date.now() } : { state: 'done', at: Date.now() };
       rebuild();
       renderBeats();
+      paintFindClips();
     }
+  }
+  // Check again with AI: the review and the critic again (an AI-built reel
+  // whose critic did not answer the first time).
+  async function recheckWithAi(btn) {
+    if (!state.plan || state.busy) return;
+    state.busy = 'recheck';
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    try { await timeLimit(Promise.all([runReview(), runCritic()]), 200000, 'The AI check'); } catch { toast('The AI check did not finish. Try again in a moment.', { tone: 'error' }); } finally { state.busy = ''; rebuild(); renderBeats(); }
+  }
+  // Rebuild with AI: the same script planned again by the AI director (free
+  // mode, AI paused or a code layout cannot be Ready to post).
+  function rebuildWithAi() {
+    if (state.flow.making) return;
+    if (!els.prompt.value.trim() && state.plan && state.plan.script && state.plan.script.text) els.prompt.value = state.plan.script.text;
+    makeReel();
   }
   document.addEventListener('click', event => { if (event.target.closest('[data-find-clips]')) findClips(); });
   // ── Reels Studio v3 (UI) ── the checks are one "Ready to post" badge that
@@ -2331,18 +2434,18 @@
     const rvCritical = rvOpen.filter(i => i.severity === 'critical').length;
     const GATED = ['needs-clips', 'static-beat'];
     const gatedN = window.ReelStoryboardCore && esOn() ? lint.issues.filter(i => i.severity === 'critical' && GATED.includes(i.id)).length : 0;
+    const rd = readyNow(Math.max(0, lint.critical - gatedN), lint.warnings);
     const critical = Math.max(0, lint.critical - gatedN) + rvCritical;
     const warnings = lint.warnings + rvOpen.length - rvCritical;
-    const rd = readyNow(critical, warnings);
     state.ready = rd;
     const tone = rd ? rd.tone : (critical ? 'bad' : (warnings ? 'warn' : 'good'));
     els.ready.dataset.tone = tone;
     els.ready.dataset.state = rd ? rd.state : '';
     els.readyText.textContent = rd ? rd.label : (critical ? `${critical} to fix before posting` : (warnings ? `Ready to post · ${warnings} to review` : 'Ready to post'));
-    if (els.findClips) { els.findClips.hidden = !(rd && (rd.needsClips || rd.still)); els.findClips.classList.toggle('is-go', Boolean(rd && rd.needsClips)); }
+    if (els.findClips) { els.findClips.hidden = !(rd && (rd.needsClips || rd.still)) && !(state.clipsRun && state.clipsRun.state === 'running'); els.findClips.classList.toggle('is-go', Boolean(rd && rd.needsClips)); }
     // ES: the kit's "Check" result, "Safe frame ✓" when every word is inside it.
     const safeOk = esOn() && !lint.issues.some(i => i.id === 'safe-frame' || i.id === 'safe-zone');
-    els.statuslineText.textContent = FLOW.statusLine({ critical: lint.critical, warnings: lint.warnings, seconds: tl ? tl.durationMs / 1000 : 0, usd: totalSpent(), money: isAdmin() ? F.money : (() => '') }).replace(/\s*·\s*$/, '') + (esOn() ? (safeOk ? ' · Safe frame ✓' : ' · Safe frame ✗') : '') + (state.voiceError && state.voiceOn ? ' · voice failed, captions only' : '');
+    els.statuslineText.textContent = FLOW.statusLine({ critical: lint.critical, warnings: lint.warnings, seconds: tl ? tl.durationMs / 1000 : 0, usd: totalSpent(), money: isAdmin() ? F.money : (() => ''), ...(rd ? { label: rd.ready ? '' : rd.label, ready: rd.ready } : {}) }).replace(/\s*·\s*$/, '') + (esOn() ? (safeOk ? ' · Safe frame ✓' : ' · Safe frame ✗') : '') + (state.voiceError && state.voiceOn ? ' · voice failed, captions only' : '');
     const row = (ok, label, severity = 'warning', n = 0) => `<li class="rm-check-row${ok ? ' is-ok' : ` is-${severity}`}"><span class="rm-check-row__mark" aria-hidden="true">${ok ? ICON.check : (severity === 'critical' ? ICON.alert : ICON.warn)}</span><span>${esc(label)}${!ok && n > 1 ? ` (${n})` : ''}</span><span class="es-sr-only">${ok ? ', passes' : ', needs a look'}</span></li>`;
     const rows = rd ? rd.checks.map(c => row(c.ok, c.label, c.severity)) : [];
     if (esOn()) rows.push(...ES.checklist(lint.issues).map(r => row(r.ok, r.label, r.severity, r.n)));
@@ -2350,6 +2453,7 @@
       : row(true, window.ReelSourcing ? 'AI review did not run (AI is off or capped); the code checks above did' : 'Code checks: words, safe frame, captions, rights'));
     els.checklist.innerHTML = rows.join('');
     renderActions(rd);
+    paintFindClips();
     const beatN = id => (state.plan ? state.plan.beats.findIndex(b => b.id === id) : -1);
     const go = (id, n) => (n >= 0 ? `<button class="es-btn es-btn--tertiary es-btn--sm" type="button" data-goto="${esc(id)}">Scene ${n + 1}</button>` : '');
     const items = [
@@ -4238,7 +4342,7 @@
         id = `clip:replay-${slugOf(clip.url).slice(-24)}`;
         if (!state.assets[id]) {
           try {
-            const response = await fetch(variant.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+            const response = await fetch(variant.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(45000) } : {}) });
             const blob = response.ok ? await response.blob() : null;
             const ok = blob && await addClipAsset(id, { blob, remote: variant.url, post: clip.url, label: `Clip from @${clip.handle || 'x'}`, rights: { source: `X post (${clip.url})`, licence: 'Clip from an X post. Allowed for organic posts; a paid ad with league footage needs a rights check. Keep the source link.', organic: true, paid: true, x: true, credit: clip.handle ? `@${clip.handle}` : '' } });
             if (!ok) id = '';

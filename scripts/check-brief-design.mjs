@@ -12,6 +12,14 @@
 //   Try again; the learning rows are queued (brief-design on open,
 //   brief-export with kept / changed on export) and the export record carries
 //   metadata.generated.source = 'brief'.
+// Edit with AI (frameup-brief-edit.js): the box shows under the ready design
+//   with chips; a simple ask ("move the text to the top") applies with no
+//   server call; an AI ask ("shorten the headline") sends the design and
+//   applies the patch; a patch that would change the person's words on a
+//   style ask is refused in the page; an offer ("can't hold it, switch?")
+//   applies in one click; every edit is listed with Undo, and Undo puts the
+//   design back; the strip's "Edit with AI" works on a design that was not
+//   made from a brief.
 // Layout (brief UI v2): the strip at the top of the canvas column is 48 px in
 //   every state and the canvas never moves (panel open, working, ready, a
 //   2,000-character brief); the panel (desktop: over the settings column;
@@ -70,6 +78,14 @@ let calls = [];
 const api = async (req, url, body) => {
   if (url.pathname !== '/api/brief-design') return null;
   calls.push(body);
+  if (body?.mode === 'edit') {
+    const said = String(body.instruction || '');
+    if (/shorten/i.test(said)) return { status: 200, delay: 300, body: { ok: true, reply: 'Shortened the headline.', ops: [{ op: 'text', fields: { pills: ['LeBron 41'] }, lines: ['LeBron 41'], listicle: null }], kind: 'copy', engine: 'ai', tier: 'fast', copy: 'edit', costUsd: 0.004, ms: 300 } };
+    // A misbehaving server: a style ask that rewrites the words. The page refuses it.
+    if (/pop/i.test(said)) return { status: 200, delay: 200, body: { ok: true, reply: 'More punch.', ops: [{ op: 'text', fields: { pills: ['Huge Night'] }, lines: ['Huge Night'], listicle: null }], kind: 'copy', engine: 'ai', tier: 'fast', costUsd: 0.004, ms: 200 } };
+    if (/score/i.test(said)) return { status: 200, delay: 200, body: { ok: false, reply: "The Cover can't hold the final score. Team Record / Score can: switch?", ops: [], kind: 'none', offer: { label: 'Switch to Team Record / Score', why: "The Cover can't hold the final score. Team Record / Score can: switch?", ops: [{ op: 'template', template: 'team-record', label: 'Team Record / Score', fields: { record: '120-112', subline: 'LAKERS BEAT THE SUNS' }, lines: ['120-112', 'LAKERS BEAT THE SUNS'], listicle: null, layout: 'default' }] }, engine: 'ai', tier: 'reason', costUsd: 0.02, ms: 200 } };
+    return { status: 200, delay: 200, body: { ok: false, reply: 'Nothing changed.', ops: [], kind: 'none', engine: 'ai', tier: 'fast', costUsd: 0.003, ms: 200 } };
+  }
   if (body?.mode === 'rewrite') {
     const option = body.option || {};
     if (option.template === 'cover') {
@@ -289,6 +305,31 @@ try {
   await sleep(1300);
   expect(await evaluate(`JSON.stringify(state.lines) === '["OLD HEADLINE"]'`), 'setup: the old design is on the canvas');
 
+  // ── Edit with AI on a design not made from a brief (the strip's entry).
+  await evaluate(`document.querySelector('.fu-brief-dock [data-brief="close"]').click(), true`);
+  await sleep(200);
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit-launch').hidden`, 4000), 'canvas edit: the strip shows "Edit with AI" for a design on the canvas');
+  await sweep('canvas-strip', { widths: [1440, 375] });
+  await evaluate(`document.querySelector('.fu-brief__edit-launch').click(), true`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit').hidden && document.querySelector('.fu-brief__opts').hidden && document.querySelector('.fu-brief__composer').hidden`, 4000), 'canvas edit: the panel opens on the edit box, no options, no composer');
+  expect(await evaluate(`window.FrameUpBrief.session()?.fromCanvas === true && window.FrameUpBrief.session().options[0].template === 'cover'`), 'canvas edit: the design on the canvas is read as a Cover');
+  calls = [];
+  // A short headline already prints at the full pill size: said plainly, nothing changes.
+  await evaluate(`window.FrameUpBriefEdit.run('make the headline bigger'), true`);
+  expect(await waitFor(`/already at the biggest/.test(document.querySelector('.fu-brief__edit-status').textContent)`, 6000) && await evaluate(`JSON.stringify(state.lines) === '["OLD HEADLINE"]'`), 'canvas edit: "bigger headline" on a full-size headline says so and changes nothing');
+  const photoBefore = await evaluate(`state.photo ? state.photo.src : ''`);
+  await evaluate(`window.FrameUpBriefEdit.run('move the text to the top'), true`);
+  expect(await waitFor(`state.textBlockY != null && state.textBlockY < 300 && document.querySelectorAll('.fu-brief__edit-item').length === 1`, 6000), 'canvas edit: "move the text to the top" moves the text, one edit listed');
+  expect(await evaluate(`JSON.stringify(state.lines) === '["OLD HEADLINE"]' && (state.photo ? state.photo.src : '') === ${JSON.stringify(photoBefore)}`), 'canvas edit: in place: the words and the photo slot are as they were');
+  expect(!calls.some(c => c.mode === 'edit'), 'canvas edit: a simple ask needs no server call');
+  await sweep('canvas-edit', { widths: [1440, 1024, 375] });
+  await evaluate(`document.querySelector('.fu-brief__edit-undo').click(), true`);
+  expect(await waitFor(`(state.textBlockY == null || state.textBlockY > 600) && !document.querySelector('.fu-brief__edit-undo')`, 6000), 'canvas edit: Undo puts the text back and empties the list');
+  await evaluate(`document.querySelector('.fu-brief-dock [data-brief="close"]').click(), true`);
+  await sleep(200);
+  await evaluate(`window.FrameUpBrief.focus(), true`);
+  await sleep(200);
+
   // ── Working (slow server: the steps show), then ready.
   mode = 'slow';
   calls = [];
@@ -346,6 +387,44 @@ try {
   const before = await evaluate(`state.photo?.src || ''`);
   await evaluate(`document.querySelector('[data-brief="swap"]').click(), true`);
   expect(await waitFor(`(state.photo?.src || '') !== ${JSON.stringify(before)} && /lebron-2/.test(state.photo?.src || '')`, 6000), 'swap photo: the next checked photo');
+  await waitFor(idle, 8000);
+
+  // ── Edit with AI on the brief design (the Cover with the rewritten text).
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit').hidden && document.querySelectorAll('.fu-brief__chip-btn').length >= 3`, 4000), 'edit: the box shows under the design with suggestion chips');
+  expect(await evaluate(`[...document.querySelectorAll('.fu-brief__chip-btn')].some(b => /Bigger headline/.test(b.textContent))`), 'edit: the Cover suggests "Bigger headline"');
+  calls = [];
+  // A simple ask: done in the page, no server call.
+  await evaluate(`(() => { const i = document.getElementById('fu-brief-edit-input'); i.value = 'move the text to the top'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()`);
+  expect(await waitFor(`state.textBlockY != null && state.textBlockY < 300 && document.querySelectorAll('.fu-brief__edit-item').length === 1`, 6000), 'edit: "move the text to the top" moves the pills up, one edit listed');
+  expect(!calls.some(c => c.mode === 'edit'), 'edit: the simple ask made no server call');
+  expect(await evaluate(`JSON.stringify(state.lines) === '["LeBron 41","Vs Suns"]'`), 'edit: a position change never touches the words');
+  // An AI ask: the design goes to the server, the patch comes back.
+  await evaluate(`window.FrameUpBriefEdit.run('shorten the headline'), true`);
+  expect(await waitFor(`JSON.stringify(state.lines) === '["LeBron 41"]'`, 8000), 'edit: "shorten the headline" applies the server patch');
+  const editCall = calls.find(c => c.mode === 'edit');
+  expect(editCall && editCall.design?.template === 'cover' && editCall.instruction === 'shorten the headline' && editCall.workspace === 'instagram' && /LeBron/.test(editCall.brief) && !String(JSON.stringify(editCall.design)).includes('data:image'), 'edit: the request carries the design (no photo data), the instruction and the brief');
+  await waitFor(`document.querySelectorAll('.fu-brief__edit-item').length === 2`, 4000);
+  expect(await evaluate(`state.textBlockY != null && state.textBlockY < 300`), 'edit: the earlier position edit stays on');
+  // The copy rule in the page: a style ask may never reword.
+  await evaluate(`window.FrameUpBriefEdit.run('make it pop'), true`);
+  expect(await waitFor(`/would change your words/.test(document.querySelector('.fu-brief__edit-status').textContent)`, 6000), 'copy rule: a patch that rewords on a style ask is refused, with a plain message');
+  expect(await evaluate(`JSON.stringify(state.lines) === '["LeBron 41"]' && document.querySelectorAll('.fu-brief__edit-item').length === 2`), 'copy rule: the words are untouched and nothing is listed');
+  await sweep('edit', { widths: [1440, 1024, 375] });
+  // Undo the newest edit (the shorter headline): the text comes back, the position stays.
+  await evaluate(`document.querySelector('.fu-brief__edit-item .fu-brief__edit-undo').click(), true`);
+  expect(await waitFor(`JSON.stringify(state.lines) === '["LeBron 41","Vs Suns"]' && document.querySelectorAll('.fu-brief__edit-item').length === 1`, 6000), 'undo: the newest edit is undone (the headline is back)');
+  expect(await evaluate(`state.textBlockY != null && state.textBlockY < 300`), 'undo: the older edit stays');
+  // Undo the older one too.
+  await evaluate(`document.querySelector('.fu-brief__edit-item .fu-brief__edit-undo').click(), true`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit-item') && (state.textBlockY == null || state.textBlockY > 600)`, 6000), 'undo: the position edit is undone too');
+  // An offer: the template that can hold it, one click.
+  await evaluate(`window.FrameUpBriefEdit.run('add the final score'), true`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit-offer').hidden && /Team Record/.test(document.querySelector('.fu-brief__edit-offer').textContent)`, 6000), 'offer: "can\'t hold it, switch?" shows with a button');
+  await evaluate(`document.querySelector('[data-edit="offer"]').click(), true`);
+  expect(await waitFor(`state.postType === 'team-record' && state.teamRecordData.record === '120-112'`, 8000), 'offer: one click switches the template');
+  await waitFor(idle, 8000);
+  await evaluate(`document.querySelector('.fu-brief__edit-item .fu-brief__edit-undo').click(), true`);
+  expect(await waitFor(`state.postType === 'cover' && JSON.stringify(state.lines) === '["LeBron 41","Vs Suns"]'`, 8000), 'offer: Undo goes back to the Cover');
   await waitFor(idle, 8000);
 
   // Pick option 3 by its thumbnail.

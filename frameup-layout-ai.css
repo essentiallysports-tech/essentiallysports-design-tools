@@ -1,0 +1,59 @@
+/* FrameUp Layout AI: the AI Layout post type's panel section, the brief
+   option badge and status line (frameup-layout-ai.js). Tokens only; light and
+   dark. The panel section reuses the editor's .listicle-fields / .pill-entry
+   classes, so it sits in any panel layout. */
+
+/* AI layouts carry their own words and photos: the editor's generic text box,
+   colour card, photo cards and pill controls don't apply to them. */
+body[data-instagram-post-type="ai-layout"] .text-card > .tod-row,
+body[data-instagram-post-type="ai-layout"] .text-card > .input-wrap,
+body[data-instagram-post-type="ai-layout"] .color-card,
+body[data-instagram-post-type="ai-layout"] #pill-position-card,
+body[data-instagram-post-type="ai-layout"] .advanced-card,
+body[data-instagram-post-type="ai-layout"] .image-tool-rail { display: none !important; }
+
+.fu-layout-fields .fu-layout-head { margin: 0 0 var(--es-space-2, 8px); }
+.fu-layout-fields .fu-layout-head strong { color: var(--es-text-primary, inherit); font-weight: 600; }
+.fu-layout-fields .fu-layout-sub { color: var(--es-text-secondary); font-weight: 400; }
+.fu-layout-fields textarea.pill-entry { resize: vertical; min-height: 56px; }
+.fu-layout-photo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--es-space-2, 8px); }
+.fu-layout-photo__actions { display: inline-flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
+.fu-layout-upload { cursor: pointer; }
+.fu-layout-upload:focus-within { outline: 2px solid var(--es-blue-500); outline-offset: 2px; }
+.fu-layout-save { display: grid; gap: var(--es-space-2, 8px); margin-top: var(--es-space-3, 12px); padding-top: var(--es-space-3, 12px); border-top: 1px solid var(--es-line); }
+.fu-layout-save .es-btn { justify-self: start; min-height: 40px; }
+.fu-layout-save .listicle-note { margin: 0; }
+
+/* Design from a brief: the option badge and the status line. */
+.fu-layout-badge {
+  display: inline-block;
+  margin-left: var(--es-space-1, 4px);
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--es-blue-100);
+  color: var(--es-blue-700);
+  font: 600 11px/16px var(--es-font-ui, "Roboto", sans-serif);
+  vertical-align: 1px;
+}
+.fu-layout-status {
+  margin: var(--es-space-2, 8px) 0 0;
+  color: var(--es-text-secondary);
+  font: 400 13px/18px var(--es-font-ui, "Roboto", sans-serif);
+}
+.fu-layout-status[data-state="busy"]::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--es-blue-500);
+  animation: fu-layout-pulse 1.2s ease-in-out infinite;
+  vertical-align: 1px;
+}
+.fu-layout-status[data-state="error"] { color: var(--es-warn); }
+@keyframes fu-layout-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .fu-layout-status[data-state="busy"]::before { animation: none; } }
+
+html[data-theme="dark"] .fu-layout-badge { background: color-mix(in srgb, var(--es-blue-300) 16%, transparent); color: var(--es-blue-300); }
+html[data-theme="dark"] .fu-layout-status { color: var(--es-text-secondary); }

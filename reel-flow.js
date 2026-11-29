@@ -142,9 +142,12 @@
     return n / state.stages.length;
   };
   // "Ready · 52 s · $0.48 · 2 checks" (the compact status line).
-  function statusLine({ critical = 0, warnings = 0, seconds = 0, usd = 0, money = v => `$${v.toFixed(2)}` } = {}) {
-    const head = critical ? `${critical} to fix` : 'Ready';
-    const checks = critical ? '' : (warnings ? ` · ${warnings} check${warnings > 1 ? 's' : ''}` : ' · all checks pass');
+  // label / ready: the page's one readiness verdict (ReelStoryboardCore.readiness).
+  // When it says not ready, the line says why and never "Ready" or "all checks pass".
+  function statusLine({ critical = 0, warnings = 0, seconds = 0, usd = 0, money = v => `$${v.toFixed(2)}`, label = '', ready } = {}) {
+    const notReady = ready === false || Boolean(label);
+    const head = notReady ? (label || 'Not ready') : (critical ? `${critical} to fix` : 'Ready');
+    const checks = critical || notReady ? '' : (warnings ? ` · ${warnings} check${warnings > 1 ? 's' : ''}` : ' · all checks pass');
     return `${head} · ${Math.round(seconds)} s · ${money(usd)}${checks}`;
   }
 
