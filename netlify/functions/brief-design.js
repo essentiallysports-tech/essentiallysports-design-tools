@@ -545,6 +545,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
         // The person's words as written (headline, bullets, quotes): a design
         // that can't hold them whole is left out, never shortened.
         if (workspace === 'instagram' && item?.fields && !INTENT.keepUserText(item.template, item.fields, intent)) { unfit.add(item.template); return; }
+        if (workspace === 'instagram' && item?.fields && !INTENT.deEcho(item.template, item.fields, intent, facts.listed)) return;
         // A second Cover / card that now says the same headline is the same
         // design: skipped here, not sent to a repair round.
         if (workspace === 'instagram' && intent.headline && ['cover', 'asap-template-1'].includes(item?.template)) {
@@ -629,6 +630,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     [...fromBrief, ...rulesOptions(workspace, brief, shortlist, ctx)].forEach((item, index) => {
       if (options.length >= OPTION_COUNT || !familyOk(item.template)) return;
       if (workspace === 'instagram' && item.fields && !INTENT.keepUserText(item.template, item.fields = { ...item.fields }, intent)) { unfit.add(item.template); return; }
+      if (workspace === 'instagram' && item.fields && !INTENT.deEcho(item.template, item.fields, intent, facts.listed)) return;
       const result = checkOption(workspace, item, ctx, options.length + index);
       if (!result.option) return;
       const key = optionKey(result.option);

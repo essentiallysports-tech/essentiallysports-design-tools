@@ -1915,6 +1915,8 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
         if (headlineHere && intent.headline) headlineUsed = true;
         const fits = headlineHere ? INTENT.keepUserText(raw.postType, raw.fields, intent) : INTENT.keepQuotes(raw.postType, raw.fields, intent) !== 'unfit';
         if (!fits) return;
+        // A vague ask's words are not copy: the latest ES headline on the subject, else left out.
+        if (!INTENT.deEcho(raw.postType, raw.fields, intent, found?.articles || [])) return;
       }
       const checked = checkSpec(raw, index + offset, allowedTypes, researchUrls);
       if (checked.error) return problems.push({ error: checked.error, raw });
@@ -2325,8 +2327,12 @@ async function creative({ brief, steer = {}, token, email, count = 4, trend = nu
   const runId = newRunId();
   const notes = [];
   const { mcp, tools } = await discover(notes);
+  // ES search looks for the subject (a vague ask "something on the Aaron
+  // Rodgers situation" -> "Aaron Rodgers"), never the instruction words.
+  let esQuery = '';
+  try { esQuery = INTENT.readIntent(brief, { now: new Date(clock.now()) }).esQuery || ''; } catch (error) { esQuery = ''; }
   const [found, logged] = await Promise.all([
-    research(brief, mcp, tools, notes, trend),
+    research(brief, mcp, tools, notes, trend, esQuery),
     directionMemory.recentFor({ token, email }).catch(() => directionMemory.EMPTY_RECENT),
   ]);
   const history = mergeRecent(recentFromBody(recent), logged?.creative || []);

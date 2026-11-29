@@ -295,7 +295,13 @@ function splitStories(brief) {
   // number on one line never takes its label from the next ("2027 season" + "Why fans care").
   const body = stripCoverage(brief).split('\n').filter(line => !/^\s*(?:sport|headline|team)\s*:/i.test(line)).map(stripLabels)
     .map(line => line.trim()).filter(Boolean).map(line => (/[.!?;:"”]$/.test(line) ? line : `${line}.`)).join(' ');
-  let sentences = clean(body).split(/(?<=[.!?]["”]?)\s+(?=[A-Z“"])/).map(s => s.trim()).filter(Boolean);
+  // A quote is one piece: its own sentences never split it (live: a two-
+  // sentence quote was cut to its first sentence).
+  const held = [];
+  // (\u0003 closes a quote that ends its sentence: the next sentence starts after it.)
+  const guarded = clean(body).replace(/[“"][^”"]{2,400}[”"]/g, m => { held.push(m); return `\u0001${held.length - 1}${/[.!?][”"]$/.test(m) ? '\u0003' : '\u0002'}`; });
+  let sentences = guarded.split(/(?<=[.!?]["”]?|\u0003)\s+(?=[A-Z“"\u0001])/).map(s => s.trim()).filter(Boolean)
+    .map(s => s.replace(/\u0001(\d+)[\u0002\u0003]/g, (m, i) => held[Number(i)]));
   // Talk about the coverage is not a story (kept only when it is all there is).
   const onStory = sentences.filter(sentence => !META_SENTENCE.test(sentence));
   if (onStory.length) sentences = onStory;
@@ -322,14 +328,62 @@ function splitStories(brief) {
 
 // readCreative: everything the composer may say, with ids the director cites.
 // tools: { nameCandidates } from es-generate.js (optional).
+// A vague instruction ("something on the Aaron Rodgers situation", "make a
+// post about the chiefs game") is not copy: its story is the ES research.
+const INSTRUCTION_RE = /^\s*(?:something|anything|make|create|do|design|give|need|want|write|post|can you|could you|please|i need|i want|got anything|what about)\b/i;
+const INSTRUCTION_WORDS = /\b(?:something|anything|make|create|design|give|need|want|write|post|pls|please|situation|stuff|thing)\b/gi;
+function isInstruction(brief) {
+  const text = clean(String(brief || '').replace(/^\s*(?:sport|team)\s*:.*$/gim, ''));
+  if (!text || /["“]/.test(text) || /\d/.test(text)) return false;
+  return INSTRUCTION_RE.test(text) && text.split(' ').length <= 16;
+}
+// A headline that only repeats the request ("SOMETHING ON THE AARON RODGERS SITUATION").
+function echoesInstruction(headline, read) {
+  if (!read?.instruction || !headline) return false;
+  const h = squashText(headline);
+  const b = squashText(read.brief);
+  if (!h.trim()) return false;
+  if (INSTRUCTION_RE.test(headline) || /\b(?:something|anything)\b/i.test(headline)) return true;
+  const words = h.trim().split(' ').filter(w => w.length > 2);
+  return words.length >= 3 && words.filter(w => b.includes(` ${w} `)).length / words.length >= 0.85;
+}
+const squashText = text => ` ${String(text || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+// A pasted ranking ("Top 5 NBA MVP candidates: 1. Jokic 2. ..."): its rows.
+function rankingIn(brief) {
+  let table = null;
+  try { table = require('../../frameup-brief-core.js').readTable(brief); } catch (error) { table = null; }
+  // One line, numbered without commas: "Top 5 MVP candidates: 1. Jokic 2. SGA 3. ...".
+  if (!table) {
+    const flat = clean(brief);
+    const marks = [...flat.matchAll(/(?:^|\s)(\d{1,2})[.)]\s+/g)];
+    if (marks.length >= 3 && marks.every((m, i) => Number(m[1]) === i + 1)) {
+      const rows = marks.map((m, i) => ({ rank: m[1], cells: [clean(flat.slice(m.index + m[0].length, marks[i + 1] ? marks[i + 1].index : flat.length)).replace(/[,;.]+$/, '')] }));
+      table = { title: clean(flat.slice(0, marks[0].index)).replace(/[:\-–\s]+$/, ''), rows };
+    }
+  }
+  if (!table?.rows?.length || table.rows.length < 3) return null;
+  return {
+    title: clean(table.title || ''),
+    rows: table.rows.slice(0, 8).map((row, i) => ({ rank: String(row.rank || i + 1), name: clean(row.cells[0] || ''), value: clean(row.cells.slice(1).filter(c => c && c !== '-').join(' · ')).slice(0, 28) })).filter(r => r.name),
+  };
+}
+
 function readCreative(brief, found = {}, tools = {}) {
-  const text = String(brief || '');
+  let text = String(brief || '');
+  // A vague ask: the story comes from the latest ES research on its topic.
+  const instruction = isInstruction(text);
+  const topArticle = instruction ? (found.articles || []).find(a => a && a.title) : null;
+  if (topArticle) text = `${text.split('\n').filter(line => /^\s*(?:sport|team)\s*:/i.test(line)).join('\n')}\n${clean(topArticle.title)}. ${clean(topArticle.excerpt || '')}`.trim();
   const sportLine = text.split('\n').find(line => /^\s*sport\s*:/i.test(line));
   let sport = sportLine ? findSport(sportLine.replace(/^\s*sport\s*:\s*/i, '')) : '';
-  const stories = splitStories(text);
+  // A pasted ranking is one story (the list); its rank numbers are not stats.
+  const ranking = rankingIn(String(brief || ''));
+  const stories = ranking
+    ? [{ id: 's1', text: `${ranking.title || 'The ranking'}: ${ranking.rows.map(r => r.name).join(', ')}`, subject: '', names: ranking.rows.map(r => r.name) }]
+    : splitStories(text);
   const facts = [];
   stories.forEach(story => {
-    const list = senseFacts(factsIn(story.text, story.id, facts.length + 1));
+    const list = ranking ? [] : senseFacts(factsIn(story.text, story.id, facts.length + 1));
     story.facts = list.map(f => f.id);
     facts.push(...list);
   });
@@ -384,7 +438,7 @@ function readCreative(brief, found = {}, tools = {}) {
   // An editor's (or Trends') "Headline:" line: the first cover-family design may use it.
   const headLine = text.split('\n').find(line => /^\s*headline\s*:/i.test(line));
   const headline = headLine ? clean(stripCoverage(headLine.replace(/^\s*headline\s*:\s*/i, ''))).replace(/[“”"]/g, '') : '';
-  return { brief: text, sport, headline: headline.split(' ').length <= 9 ? headline : '', stories, facts, quotes, teams, people, research: (found.articles || []).slice(0, 8).map((a, i) => ({ id: `A${i + 1}`, title: clean(a.title), url: a.url, excerpt: cut(a.excerpt, 260), image: a.image || '' })) };
+  return { brief: String(brief || ''), instruction, ranking, sport, headline: headline.split(' ').length <= 9 ? headline : '', stories, facts, quotes, teams, people, research: (found.articles || []).slice(0, 8).map((a, i) => ({ id: `A${i + 1}`, title: clean(a.title), url: a.url, excerpt: cut(a.excerpt, 260), image: a.image || '' })) };
 }
 
 // The Trends feed's team for the story ("Los Angeles Rams") when the brief
@@ -735,6 +789,11 @@ function inputsFor(direction, read, assets = {}) {
     input.compare = { title: direction.compareTitle || direction.headline, a: { label: `${left || 'A'} ${unit}`.trim(), value: compareFact.a, display: compareFact.a, factId: compareFact.id }, b: { label: `${right || 'B'} ${unit}`.trim(), value: compareFact.b, display: compareFact.b, factId: compareFact.id }, factId: compareFact.id };
   }
   if (direction.sides) input.sides = direction.sides;
+  // The pasted ranking's rows, as written (names and values), for the list looks.
+  if (read.ranking?.rows?.length >= 3) {
+    input.rows = read.ranking.rows.map(r => ({ rank: r.rank, name: r.name, value: r.value }));
+    if (read.ranking.title && ['ranked-table', 'headshot-grid'].includes(direction.archetype)) input.headline = read.ranking.title;
+  }
   return input;
 }
 
@@ -756,6 +815,7 @@ const PRIORITY = {
   ordinal: ['stat-stack', 'cover-boxes', 'big-number'],
   rank: ['stat-stack', 'cover-boxes', 'big-number'],
   none: ['cover-boxes', 'team-post', 'frame-break', 'split-panel', 'editorial-feature', 'typographic'],
+  list: ['ranked-table', 'headshot-grid'],
 };
 // gen-styles: every archetype lists the story kinds it serves; append the new
 // ones so code plans vary too (the hand-picked order above stays first).
@@ -921,7 +981,9 @@ function directionSkeleton(read, story, archetype, assets, used) {
   const useHeadline = Boolean(read.headline && !used.headline && story.id === (read.stories[0]?.id || 's1') && ['cover', 'lifestyle'].includes(familyOf(archetype)));
   if (useHeadline) text = read.headline;
   const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(archetype)) && !['stat-sheet', 'scoreboard', 'split-versus', 'versus-split'].includes(archetype);
-  const headline = useHeadline ? text : codeHeadline(text, story, read, { fallback: story.people?.[0] || team?.name || '', long, turnMax: tierOf(archetype) === 1 ? 0 : 10 });
+  let headline = useHeadline ? text : codeHeadline(text, story, read, { fallback: story.people?.[0] || team?.name || '', long, turnMax: tierOf(archetype) === 1 ? 0 : 10 });
+  // A vague ask with no research behind it: the subject's name, never the request.
+  if (echoesInstruction(headline, read)) headline = story.people?.[0] || team?.name || read.people?.[0] || '';
   return {
     usedHeadline: useHeadline,
     story: story.id,
@@ -959,6 +1021,8 @@ function heroFact(facts = [], archetype = '') {
 
 function storyKinds(read, story) {
   const kinds = read.facts.filter(f => f.story === story.id && isStat(f, 2)).map(f => f.kind);
+  // A pasted ranking: the ES listicle (ranked table) leads.
+  if (read.ranking && story.id === (read.stories[0]?.id || 's1')) kinds.unshift('list');
   // gen5: three or more real stats: the board's stat column (13 / 9 / 4) leads.
   if (read.facts.filter(f => f.story === story.id && isStat(f, 2) && ['count', 'pct', 'ratio'].includes(f.kind)).length >= 3) kinds.unshift('multi');
   if (read.quotes.some(q => q.story === story.id)) kinds.push('quote');
@@ -1509,6 +1573,8 @@ function directorRequest(read, assets, { steer = {}, want = 4, lessons = [], avo
   const photoList = Object.entries(assets.photos || {}).flatMap(([person, list]) => list.map((p, i) => ({ id: p.id || `${person}#${i + 1}`, person, cutout: Boolean(assets.cutouts?.[p.src]), ...(p.kind ? { kind: p.kind } : {}), ...(p.team ? { team: true } : {}) })));
   return [
     `Brief: ${read.brief.slice(0, 1200)}`,
+    read.instruction ? 'The brief is an instruction, not copy: never use its words ("something on", "make a post") as a headline. Write a real headline from the stories and the ES research below.' : '',
+    read.ranking ? `The brief pastes a ranking (${read.ranking.rows.length} rows): one design is the ranked-table look with exactly these rows, as written: ${JSON.stringify(read.ranking.rows)}` : '',
     `Sport: ${read.sport || 'unknown'}`,
     `Stories: ${JSON.stringify(read.stories.map(s => ({ id: s.id, text: s.text, people: s.people, facts: s.facts })))}`,
     `Facts: ${JSON.stringify(read.facts.map(f => ({ id: f.id, story: f.story, kind: f.kind, text: f.text, label: f.label, stat: isStat(f, 2), weight: f.weight ?? statWeight(f) })))}`,
@@ -1603,6 +1669,7 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
     }
     if (!headline || headline.split(' ').length > 9) { why('headline missing or longer than 9 words'); continue; }
     if (RULES.BANNED.some(rule => rule.re.test(headline))) { why('headline breaks the ES voice rules'); continue; }
+    if (echoesInstruction(headline, read)) { why('headline repeats the request, not the story'); continue; }
     const factIds = [...new Set([raw.numberFact, ...(Array.isArray(raw.factIds) ? raw.factIds : [])].map(id => String(id || '')).filter(id => read.facts.some(f => f.id === id)))];
     // Digits in the headline must be one of this design's facts.
     const allowedDigits = new Set(factIds.flatMap(factDigits));
@@ -1643,6 +1710,7 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
       artConcept: conceptArt,
       palette: paletteChoices(read).includes(raw.palette) ? raw.palette : '',
       note: cut(raw.note, 180),
+      noteFor: archetype,
       critique: critiqueFromModel(raw, { source: 'director' }),
       // Per-fact labels ("f5": "Chase catches"): short words, never numbers.
       labels: Object.fromEntries(Object.entries(raw.labels && typeof raw.labels === 'object' ? raw.labels : {})
@@ -2296,6 +2364,8 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   const artRes = await resolveArt(read, directions, { track });
   directions.forEach(d => { if (artRes.art[d.id]) d.art = artRes.art[d.id]; });
   const finish = d => {
+    // The pasted ranking's own title, as written, on the list looks.
+    if (read.ranking?.title && ['ranked-table', 'headshot-grid'].includes(d.archetype)) d.headline = read.ranking.title;
     if (!d.note) d.note = defaultNote(d, read);
     d.archetypeName = COMPOSE.BY_ID[d.archetype]?.name || d.archetype;
     d.storyText = read.stories.find(s => s.id === d.story)?.text || '';
@@ -2378,7 +2448,7 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   const value = {
     kind: 'creative',
     read: { sport: read.sport, stories: read.stories.map(({ id, text, subject }) => ({ id, text, subject })), facts: read.facts.map(({ id, story, kind, text, display, label }) => ({ id, story, kind, text, display, label })), quotes: read.quotes, people: read.people, teams: read.teams.map(({ name, kind, logo }) => ({ name, kind, logo })) },
-    directions: directions.map(publicDirection),
+    directions: directions.map(d => publicDirection(honestNote(d, read))),
     dropped: ai.dropped,
     director: { source: ai.source, model: ai.model, calls: ai.calls || 0, escalated: Boolean(ai.escalated) },
     review,
@@ -2425,6 +2495,24 @@ function distinctPhotos(directions, read, assets, { finish, review } = {}) {
     seen.add(key);
   });
   return directions;
+}
+
+// The director's note says what it planned; when the design was rebuilt as
+// another look, or the note names parts this design doesn't have (headshots,
+// an inset or second photo, a cut-out, bars), the note describes what is there.
+const NOTE_NEEDS = [
+  [/\bheadshots?\b|\bfour (?:equal )?(?:faces|portraits)\b/i, (d, i) => (i.headshots || []).length >= 2 || ['headshot-grid', 'ranked-table'].includes(d.archetype)],
+  [/\binset\b|\bsecond photo\b|\btwo photos\b|\bstrip of\b|\bmosaic\b|\bfilm strip\b/i, (d, i) => (i.photos || []).length >= 1],
+  [/\bcut[- ]?out\b/i, (d, i) => Boolean(i.cutout || (i.cutouts || []).length)],
+  [/\bbars?\b/i, d => /bar|gauge/.test(d.archetype)],
+  [/\bscoreboard\b|\bticker\b/i, d => /score|ticket|versus/.test(d.archetype)],
+  [/\bquote marks?\b|\bthe quote\b/i, (d, i) => Boolean(i.quote)],
+];
+function honestNote(d, read) {
+  const input = d.input || {};
+  const stale = (d.noteFor && d.noteFor !== d.archetype) || NOTE_NEEDS.some(([re, has]) => re.test(d.note || '') && !has(d, input));
+  if (stale) d.note = defaultNote(d, read);
+  return d;
 }
 
 function publicDirection(d) {
@@ -2603,11 +2691,24 @@ function repairsFrom(verdict = {}) {
   return out.slice(0, 5);
 }
 
+// A headline that only repeats the request ("SOMETHING ON THE AARON RODGERS
+// SITUATION") is not a design: its score is capped at 2 whatever the look.
+function capEchoes(out, sets, brief) {
+  const asked = { instruction: isInstruction(brief), brief: String(brief || '') };
+  (out.directions || []).forEach(d => {
+    const set = sets.find(s => s.direction === d.id);
+    if (!set || !echoesInstruction(set.headline, asked)) return;
+    Object.values(d.scores || {}).forEach(score => { score.total = Math.min(Number(score.total) || 0, 2); score.readability = 1; score.board = 1; });
+    d.issues = [...new Set(['The headline repeats the request, not the story', ...(d.issues || [])])].slice(0, 6);
+    d.echo = true;
+  });
+  return out;
+}
 async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = null, timeoutMs = 20000, recheck = false, spent = 0 } = {}) {
   // Up to 8 designs; the image budget stays at 16 (3 candidates up to 4 designs, then 2).
   const perSet = sets.length > 4 ? 2 : 3;
   const clean = sets.slice(0, 8).map(s => ({
-    direction: String(s.direction || '').slice(0, 8), archetype: String(s.archetype || '').slice(0, 30), tone: TONES.includes(s.tone) ? s.tone : '',
+    direction: String(s.direction || '').slice(0, 8), archetype: String(s.archetype || '').slice(0, 30), tone: TONES.includes(s.tone) ? s.tone : '', headline: String(s.headline || '').slice(0, 120),
     items: (s.items || []).slice(0, perSet).filter(i => /^data:image\/(?:jpeg|png|webp);base64,/.test(String(i.image || '')) && String(i.image).length < 400000).map(i => ({ id: String(i.id).slice(0, 12), image: i.image })),
   })).filter(s => s.items.length);
   const out = { directions: [], cost: 0, model: '', source: 'heuristic' };
@@ -2625,7 +2726,7 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
   const hit = JUDGE_CACHE.get(key);
   if (hit && now() - hit.at < JUDGE_TTL_MS) return { ...hit.value, cost: 0, cached: true };
   const { aiText, gatewayConfigured } = gateway();
-  if (gatewayConfigured && !gatewayConfigured()) return { ...out, directions: addSetFix(fallback(), out.set) };
+  if (gatewayConfigured && !gatewayConfigured()) return capEchoes({ ...out, directions: addSetFix(fallback(), out.set) }, clean, brief);
   const content = [{ type: 'text', text: judgePrompt(clean, brief, lessons, { recheck }) }];
   // gen5: 1-3 real ES posts of the set's kinds (the second look needs fewer).
   const refs = BOARD_REFS.refsFor(clean.map(s => REF_FAMILY[familyOf(s.archetype)] || 'extra'), recheck ? 2 : 3);
@@ -2667,6 +2768,7 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
     out.directions = addSetFix(fallback(), out.set);
     out.error = String(error.message || error).slice(0, 120);
   }
+  capEchoes(out, clean, brief);
   if (out.source === 'vision') {
     if (JUDGE_CACHE.size > 100) JUDGE_CACHE.clear();
     JUDGE_CACHE.set(key, { at: now(), value: out });
@@ -2675,6 +2777,7 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
 }
 
 module.exports = {
+  isInstruction, echoesInstruction, rankingIn, honestNote, capEchoes,
   repairsFrom,
   designTimeFixes, isCreativeIdea, repairFor, topUp,
   TIER, tierOf, showsPerson, rankArchetypes,
