@@ -57,7 +57,7 @@ globalThis.fetch = async (url, options = {}) => {
   if (href.includes('/wp-json/wp/v2/posts')) return reply(200, new URL(href).searchParams.get('tags') ? POSTS : []);
   if (href.includes('/rest/v1/frameup_ai_usage')) { seen.usage.push(JSON.parse(options.body)); return reply(201, {}); }
   if (href.endsWith('/rest/v1/rpc/frameup_my_ai_calls_last_hour')) return reply(200, 0);
-  if (href.endsWith('/rest/v1/rpc/frameup_my_ai_spend')) return reply(200, [{ total_usd: overWeek ? 25 : 0 }]);
+  if (href.endsWith('/rest/v1/rpc/frameup_my_ai_spend')) return reply(200, [{ total_usd: overWeek ? 55 : 0 }]);
   if (href.endsWith('/rest/v1/rpc/list_frameup_generate_corpus')) return reply(200, CORPUS);
   if (href.endsWith('/rest/v1/rpc/frameup_generate_direction_signals')) {
     return reply(200, [

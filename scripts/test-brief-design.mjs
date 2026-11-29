@@ -260,7 +260,7 @@ const reset = () => { aiQueue = []; aiCalls = []; photoCalls = []; fetched.lengt
 {
   // Free mode: over the weekly cap, no AI call, the rules design it.
   reset();
-  mySpend = 25;
+  mySpend = 55;
   const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: BRIEF });
   eq(status, 200, 'free: 200');
   eq(aiCalls.length, 0, 'free: no AI call');
@@ -359,7 +359,7 @@ const reset = () => { aiQueue = []; aiCalls = []; photoCalls = []; fetched.lengt
   eq(res.status, 422, 'rewrite: an invented number is refused');
   res = await call({ mode: 'rewrite', workspace: 'instagram', brief: BRIEF, how: 'louder', option });
   eq(res.status, 400, 'rewrite: unknown kind');
-  mySpend = 25;
+  mySpend = 55;
   res = await call({ mode: 'rewrite', workspace: 'instagram', brief: BRIEF, how: 'shorter', option });
   ok(res.body.mode === 'free' && res.body.skipped === true, 'rewrite: skipped in free mode');
 }

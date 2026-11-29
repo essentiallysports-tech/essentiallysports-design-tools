@@ -8,6 +8,9 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+// This file checks the feature's own flow on its callers' tiers; model routing
+// (best model per feature, _ai-gateway.js) is tested in test-ai-routing.mjs.
+process.env.AI_ROUTING = 'off';
 
 // A tiny JPEG header with a SOF0 frame: 912 x 1136.
 const jpeg = (w = 912, h = 1136) => Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);

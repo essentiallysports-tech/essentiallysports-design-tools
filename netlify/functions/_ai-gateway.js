@@ -1,15 +1,16 @@
 'use strict';
 // FrameUp AI through the Vercel AI Gateway: one key (AI_GATEWAY_API_KEY, set in
-// Vercel / .env.local) for every AI feature. The account has a $50/week budget
-// on Vercel (a hard stop). FrameUp's own budgets sit under it (POLICY: $20 per
-// person, $45 team); over any of them, or when the Gateway reports its budget
-// used up, FrameUp runs in free mode: every tool uses its no-AI path (rules,
+// Vercel / .env.local) for every AI feature. FrameUp's own budgets (POLICY: $50
+// per person, $300 team a week, owner 2026-11-29) sit under the Gateway account's
+// own budget on Vercel (a hard stop the owner sets there). Over any of them, or
+// when the Gateway reports its budget used up (a 402, or a 429/403 with budget
+// words), FrameUp runs in free mode: every tool uses its no-AI path (rules,
 // templates, ES photos, code ranking) and replies { ok: true, mode: 'free' }.
 //
-// Two tiers keep spend low:
-//   light: small, frequent jobs (Trend Design headline ideas). Cheapest model.
-//   main:  bigger jobs (Generate, photo picking). Claude Haiku 5.5.
-// Override with AI_LIGHT_MODEL / AI_MAIN_MODEL.
+// Which model a call runs on: see "Model routing" below. Every feature is
+// mapped to a tier (reason = Claude Opus 5.5, fast = Claude Sonnet 5.5, vision,
+// critic, search, transcribe); the caller's own tier ('light' / 'main' / 'best'
+// ...) is the last fallback. Inventory: project-docs/ai-models.md.
 //
 // Every call's token use and cost is saved to public.frameup_ai_usage (one row
 // per call, written with the signed-in user's own session), which the
@@ -21,7 +22,8 @@
 //                  only lower them), fail open with a warning event, or closed
 //                  with AI_FAIL_CLOSED=1. Over a cap: { free } -> freeModeGate().
 //   withAiMode()   wraps every AI handler: per-request free-mode store + reply shape.
-//   AI_ECONOMY=1   routes the best (Sonnet) tier to main (Haiku).
+//   AI_ECONOMY=1   routes the best (Sonnet) tier to main (Haiku) and turns the
+//                  model-routing upgrades off.
 //   aiText / aiWebResearch / aiImage refuse a switched-off feature before any fetch.
 
 const { AsyncLocalStorage } = require('node:async_hooks');
@@ -29,6 +31,8 @@ const { authConfig } = require('./_supabase-auth.js');
 const { teamThresholdAlert } = require('./_ai-alerts.js');
 
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1';
+// The callers' own tiers (before routing). A routed call ends on the caller's
+// tier model, so these stay as the proven fallback.
 const MODELS = {
   light: process.env.AI_LIGHT_MODEL || 'openai/gpt-oss-20b',
   main: process.env.AI_MAIN_MODEL || 'anthropic/claude-haiku-5.5',
@@ -67,12 +71,18 @@ const IMAGE_PRICES = {
 //               cache read 0.1x = $0.01, 5-minute cache write 1.25x = $0.125.
 //   Sonnet 5.5  $2 / $10, cache read $0.10 (0.05x, was wrongly $0.20 here), cache write $2.50.
 //   Opus 5.5    $4 / $20, cache read $0.20 (0.05x), cache write $5.
-// The OpenAI rows are the Gateway's list prices (2026-11); re-check them in the monthly review.
+// The OpenAI rows are the Gateway's list prices (ai-gateway.vercel.sh/v1/models,
+// checked 2026-11-29); re-check them in the monthly review.
 // Cache writes are priced at the 5-minute TTL (the only TTL FrameUp sends).
+// A model with no row (an env override) is priced at the reason tier (Opus
+// rates), so a usage row over-counts rather than under-counts and caps hold.
 const PRICES = {
   'openai/gpt-oss-20b': { input: 0.03, output: 0.14 },
   'openai/gpt-oss-120b': { input: 0.10, output: 0.50 },
-  'openai/gpt-6-luna': { input: 0.10, output: 0.50 },
+  'openai/gpt-6-luna': { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
+  // critic tier (a second opinion from another model family) and its cheaper sibling.
+  'openai/gpt-6.2-astra': { input: 8, output: 40, cacheRead: 0.40, cacheWrite: 10 },
+  'openai/gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.5 },
   'anthropic/claude-haiku-5.5': { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0.125, longContext: { above: 100000, input: 0.50, output: 2.50, cacheRead: 0.05, cacheWrite: 0.625 } },
   'anthropic/claude-sonnet-5.5': { input: 2, output: 10, cacheRead: 0.10, cacheWrite: 2.5 },
   'anthropic/claude-opus-5.5': { input: 4, output: 20, cacheRead: 0.20, cacheWrite: 5 },
@@ -110,7 +120,7 @@ function gatewayConfigured() {
 }
 
 function costUsd(model, usage = {}) {
-  let price = PRICES[model] || PRICES[MODELS.main] || { input: 0.10, output: 0.50 };
+  let price = PRICES[model] || PRICES[TIER_DEFAULTS.reason] || { input: 4, output: 20 };
   // Haiku 5.5 bills a whole request at the higher rate once the prompt passes 100K tokens.
   const prompt = (usage.input || 0) + (usage.cacheRead || 0) + (usage.cacheWrite || 0);
   if (price.longContext && prompt > price.longContext.above) price = { ...price, ...price.longContext };
@@ -196,16 +206,279 @@ function modelFor(tier, fallback = 'light') {
 }
 function failClosed() { return envFlag('AI_FAIL_CLOSED'); }
 
-// ─── Budget policy (testing phase, owner 2026-11-20). Set here, in code ─────
-// The Vercel AI Gateway account budget is $50/week, a hard stop on Vercel's
-// side. FrameUp stops at $45 for the team (so it degrades before that stop) and
-// $20 per person. Over any of them FrameUp runs in free mode (no AI) instead of
-// erroring. To raise a limit, change POLICY (and the Gateway budget on Vercel).
+// ─── Model routing (AI-core lane, owner 2026-11-29) ─────────────────────────
+// Owner: "wherever we are using AI for intelligence, let's use the best models.
+// If they are costly, not a problem, but our things should actually work."
+// One table (FEATURE_ROUTES) maps every feature to a tier; one table
+// (TIER_DEFAULTS) maps every tier to a model. Inventory and the per-feature
+// cost change: project-docs/ai-models.md.
+//
+// Tiers (ids checked against the Gateway's public list,
+// ai-gateway.vercel.sh/v1/models, 2026-11-29):
+//   reason     anthropic/claude-opus-5.5    planning, choosing, critiquing, writing
+//   fast       anthropic/claude-sonnet-5.5  interactive paths with tight latency
+//   vision     anthropic/claude-opus-5.5    photo checks, frame and design judging
+//   critic     openai/gpt-6.2-astra         a second opinion from another family
+//   search     anthropic/claude-opus-5.5    + Anthropic web search (aiWebResearch)
+//   transcribe elevenlabs/scribe-v2         unchanged (word timings for captions)
+//   image      MODELS.image                 unchanged (aiImage)
+// Fallback between tiers: reason -> fast, vision -> fast, critic -> reason,
+// search -> fast; then the caller's own model (what it ran on before routing).
+//
+// Env (read on every call):
+//   AI_TIER_<TIER>_MODEL=provider/model    replaces a tier's model (AI_TIER_VISION_MODEL=openai/gpt-6.2-astra)
+//   AI_ROUTE_<FEATURE>=<tier>|provider/model|legacy
+//                                          pins one feature or task; FEATURE in
+//                                          UPPER_SNAKE (AI_ROUTE_BRIEF_DESIGN=fast,
+//                                          AI_ROUTE_GENERATE_REVIEW=legacy)
+//   AI_ROUTING=off                         every call runs on its caller's tier, as before
+//   AI_ECONOMY=1                           same as AI_ROUTING=off, plus best/top -> main
+//   AI_ROUTE_OUTPUT_SHARE=0.4              share of maxTokens a reply is expected to use
+//
+// How one aiText / aiWebResearch call runs. The models are tried in order:
+// routed tier, its fallback tier, the caller's own model. An error, timeout,
+// refusal, cut-off or empty reply moves to the next; a budget reply (free mode)
+// or a switched-off feature stops at once. The caller's timeoutMs is the hard
+// limit for the whole call: a model is tried only when its expected time fits
+// in its slice, and enough time is kept back for the caller's own model, so a
+// slower best model never makes a call fail that worked before. Expected time =
+// first-token delay + (maxTokens x OUTPUT_SHARE) at the model's speed
+// (MODEL_SPEED: estimates; usage rows log duration_ms, so calibrate from them).
+// A route's latencyMs caps the first model's slice on interactive paths, so a
+// slow reply falls back to fast instead of keeping someone waiting.
+// To give a feature its best model, give the call the timeout its route says
+// (FEATURE_ROUTES[].timeoutMs): aiCall() (_ai-call.js) does that by default.
+const TIER_DEFAULTS = Object.freeze({
+  reason: 'anthropic/claude-opus-5.5',
+  fast: 'anthropic/claude-sonnet-5.5',
+  vision: 'anthropic/claude-opus-5.5',
+  critic: 'openai/gpt-6.2-astra',
+  search: 'anthropic/claude-opus-5.5',
+});
+const TEXT_TIERS = Object.keys(TIER_DEFAULTS);
+// Tiers that are not text calls: listed so every feature has a tier, not routed by aiText.
+const OTHER_TIERS = ['transcribe', 'image', 'speech', 'video'];
+const TIER_FALLBACK = Object.freeze({ reason: 'fast', vision: 'fast', critic: 'reason', search: 'fast', fast: null });
+function tierModel(tier, env = process.env) {
+  if (tier === 'transcribe') return String(env.AI_TIER_TRANSCRIBE_MODEL || env.AI_TRANSCRIPTION_MODEL || TRANSCRIPTION_MODEL).trim();
+  if (tier === 'image') return MODELS.image;
+  if (!TIER_DEFAULTS[tier]) return null;
+  const override = String(env[`AI_TIER_${tier.toUpperCase()}_MODEL`] || '').trim();
+  return /^[a-z0-9-]+\/[a-z0-9.\-]+$/i.test(override) ? override : TIER_DEFAULTS[tier];
+}
+// Rough speed per model: delay to the first token and output tokens a second.
+// Estimates for the gating rule above (not measured through the Gateway yet).
+const MODEL_SPEED = Object.freeze({
+  'anthropic/claude-opus-5.5': { firstMs: 2500, tps: 55 },
+  'anthropic/claude-sonnet-5.5': { firstMs: 1500, tps: 75 },
+  'anthropic/claude-haiku-5.5': { firstMs: 700, tps: 150 },
+  'openai/gpt-6.2-astra': { firstMs: 3000, tps: 50 },
+  'openai/gpt-6.2-sol': { firstMs: 1500, tps: 80 },
+  'openai/gpt-6-luna': { firstMs: 700, tps: 150 },
+  'openai/gpt-oss-20b': { firstMs: 400, tps: 250 },
+  'openai/gpt-oss-120b': { firstMs: 500, tps: 200 },
+});
+function outputShare(env = process.env) {
+  const value = Number(env.AI_ROUTE_OUTPUT_SHARE);
+  return value > 0 && value <= 1 ? value : 0.4;
+}
+function expectedMs(model, maxTokens = 4000, env = process.env) {
+  const speed = MODEL_SPEED[model] || { firstMs: 2000, tps: 60 };
+  return Math.round(speed.firstMs + (Math.max(256, Number(maxTokens) || 4000) * outputShare(env) / speed.tps) * 1000);
+}
+
+// Every feature (and task) FrameUp logs, with its tier. Matched by the longest
+// prefix of the call's task, then its feature ("generate-rewrite-shorter" ->
+// generate-rewrite). `timeoutMs` is the per-call time the best model needs
+// (aiCall uses it); `latencyMs` caps the first model on interactive paths.
+// `direct: true` = the module calls its provider itself, not through
+// aiText (listed so the tier is decided here; the feature lane wires it).
+// scripts/test-ai-routing.mjs fails when a feature in code has no route.
+const FEATURE_ROUTES = Object.freeze([
+  // Generate (es-generate.js, 180 s function)
+  { feature: 'generate', tier: 'reason', timeoutMs: 75000, why: 'Generate writer: the design copy' },
+  { feature: 'generate-backup', tier: 'legacy', why: 'Generate writer backup model, a different family on purpose' },
+  { feature: 'generate-director', tier: 'reason', timeoutMs: 45000, why: 'Creative director: picks the angles and templates' },
+  { feature: 'generate-creative', tier: 'reason', timeoutMs: 45000, why: 'Creative designs' },
+  { feature: 'generate-creative-director', tier: 'reason', timeoutMs: 45000, why: 'Art director: layouts from the read and assets' },
+  { feature: 'generate-creative-judge', tier: 'vision', timeoutMs: 45000, why: 'Judges rendered designs (images)' },
+  { feature: 'generate-creative-recheck', tier: 'vision', timeoutMs: 40000, why: 'Re-judges fixed designs (images)' },
+  { feature: 'generate-photo-pick', tier: 'vision', timeoutMs: 30000, why: 'Picks / verifies the photo of the right person' },
+  { feature: 'generate-asset-guard', tier: 'vision', timeoutMs: 20000, why: 'Checks AI art for people, logos, text' },
+  { feature: 'generate-review', tier: 'critic', timeoutMs: 30000, why: 'Art-director review from another model family' },
+  { feature: 'generate-escalate', tier: 'reason', timeoutMs: 45000, why: 'Rewrites low-scoring cards' },
+  { feature: 'generate-rewrite', tier: 'reason', timeoutMs: 30000, latencyMs: 25000, why: 'Punchier / shorter / new angle (user click)' },
+  { feature: 'generate-onbrand', tier: 'reason', timeoutMs: 40000, why: 'On-brand check and fixes' },
+  { feature: 'generate-assistant', tier: 'fast', timeoutMs: 25000, latencyMs: 20000, why: 'Design assistant chat in the editor' },
+  { feature: 'generate-scene-image', tier: 'image', why: 'AI scene images (aiImage)' },
+  { feature: 'generate-direction-events', tier: 'legacy', why: 'Not an AI call (direction feedback rows)' },
+  // Design from a brief (brief-design.js)
+  { feature: 'brief-design', tier: 'reason', timeoutMs: 25000, latencyMs: 22000, why: 'Fills the shortlisted templates from the brief: picks the template' },
+  { feature: 'brief-design-repair', tier: 'reason', timeoutMs: 15000, why: 'Repairs a fill that failed the checks' },
+  { feature: 'brief-design-rewrite', tier: 'reason', timeoutMs: 20000, latencyMs: 15000, why: 'Rewrite buttons on a brief design' },
+  { feature: 'brief-design-photo', tier: 'vision', timeoutMs: 20000, why: 'Photo pick for a brief design' },
+  // Generate + brief: the read of the ask, the web fact check, the critic
+  { feature: 'design-research', tier: 'search', timeoutMs: 40000, why: 'Web fact check (current lists, season numbers, quotes)' },
+  { feature: 'design-research-intent', tier: 'fast', timeoutMs: 8000, why: 'Reads an unclear instruction' },
+  { feature: 'design-research-critic', tier: 'reason', timeoutMs: 15000, why: 'Self-check critic on locked asks' },
+  // Trend Design (trend-design.js)
+  { feature: 'trend', tier: 'fast', timeoutMs: 35000, why: 'Headline ideas per trend card (automatic, frequent)' },
+  // Video Ads (video-ads.js, _ad-rating.js)
+  { feature: 'video-ads-find-clips', tier: 'search', timeoutMs: 45000, why: 'Finds the moment and where its clips live' },
+  { feature: 'video-ads-find-clips-grok', tier: 'search', direct: true, why: 'X search through Grok (needs X access, so Grok stays)' },
+  { feature: 'video-ads-clips', tier: 'search', direct: true, why: 'Clip source fetches per source (no LLM, or Grok)' },
+  { feature: 'video-ads-moments-with-clips', tier: 'search', timeoutMs: 45000, why: 'Moments with clips (server mode)' },
+  { feature: 'video-ads-moments-with-clips-titles', tier: 'fast', timeoutMs: 12000, why: 'Short clip titles' },
+  { feature: 'video-ads-copy', tier: 'reason', timeoutMs: 40000, latencyMs: 30000, why: 'Ad copy variants' },
+  { feature: 'video-ads-chat', tier: 'fast', timeoutMs: 25000, latencyMs: 20000, why: 'The Video Ads assistant chat' },
+  { feature: 'video-ads-grammar', tier: 'fast', timeoutMs: 20000, why: 'Grammar check on ad copy' },
+  { feature: 'video-ads-rating', tier: 'vision', timeoutMs: 40000, why: 'Rates ad frames (images)' },
+  { feature: 'meta-ads', tier: 'reason', timeoutMs: 60000, why: 'Competitor ad analysis' },
+  { feature: 'meta-ads-fetch', tier: 'legacy', why: 'Not an AI call (Apify ad library)' },
+  // Merch (merch.js, _merch-brainstorm.js; 300 s function)
+  { feature: 'merch-concepts', tier: 'reason', timeoutMs: 200000, why: 'Merch design concepts' },
+  { feature: 'merch-copy', tier: 'reason', timeoutMs: 60000, why: 'Merch shop copy' },
+  { feature: 'merch-refine', tier: 'reason', timeoutMs: 90000, why: 'The merch design chat' },
+  { feature: 'merch-moments', tier: 'reason', timeoutMs: 90000, why: 'Merch moments from headlines' },
+  { feature: 'merch-brainstorm', tier: 'reason', timeoutMs: 90000, why: 'The merch brainstorm room' },
+  { feature: 'merch-brainstorm-context', tier: 'search', timeoutMs: 45000, why: 'Brainstorm web check' },
+  { feature: 'merch-create', tier: 'legacy', why: 'Not an AI call (Fourthwall create)' },
+  // Reels (reel-maker.js, reel-radar.js, es-video-intelligence.js)
+  { feature: 'reels-transcription', tier: 'transcribe', why: 'Automatic captions (aiTranscribe; Groq Whisper first, free)' },
+  { feature: 'reels-voice-align', tier: 'transcribe', why: 'Voiceover word timings' },
+  { feature: 'reels-voice-sample', tier: 'speech', direct: true, why: 'ES house voice sample (TTS)' },
+  { feature: 'reels-voice-diag', tier: 'speech', direct: true, why: 'Voice diagnostics' },
+  { feature: 'reels-music', tier: 'speech', direct: true, why: 'AI music bed' },
+  { feature: 'reels-ideas', tier: 'reason', timeoutMs: 40000, latencyMs: 30000, why: 'The Reels ideas room' },
+  { feature: 'reels-radar', tier: 'reason', timeoutMs: 45000, why: 'The Reels trend radar briefs' },
+  { feature: 'reels-radar-find', tier: 'legacy', why: 'Not an AI call (radar clip fetch)' },
+  { feature: 'reels-photo-verify', tier: 'vision', timeoutMs: 30000, why: 'Reels photo check' },
+  { feature: 'reels-review', tier: 'reason', timeoutMs: 20000, why: 'The Reels review pass on sourced clips' },
+  { feature: 'reels-director', tier: 'reason', timeoutMs: 90000, why: 'The Reels director: the whole reel plan' },
+  { feature: 'reels-revise', tier: 'reason', timeoutMs: 60000, why: 'Reels AI edits' },
+  { feature: 'reels-critique', tier: 'reason', timeoutMs: 40000, why: 'The Reels critic' },
+  { feature: 'reels-script-draft', tier: 'reason', timeoutMs: 40000, why: 'The "Need a script?" helper' },
+  { feature: 'reels-lessons', tier: 'reason', timeoutMs: 60000, why: 'Daily house lessons (cron)' },
+  { feature: 'reels-factcheck', tier: 'search', timeoutMs: 40000, why: 'Fact check of a reel plan' },
+  { feature: 'reels-scene', tier: 'image', why: 'AI scene stills (aiImage)' },
+  { feature: 'reels-ai-clip', tier: 'video', direct: true, why: 'AI video clips (Veo)' },
+  { feature: 'reels-frame-pick', tier: 'vision', direct: true, why: 'Best frame of a clip (calls Gemini itself; Reels AI lane to wire)' },
+  { feature: 'reels-clip-judge', tier: 'vision', direct: true, why: 'Judges clip frames (calls Gemini itself; Reels AI lane to wire)' },
+  // Clips library (clips-prefetch.js daily, _clip-classify.js)
+  { feature: 'clips-classify', tier: 'vision', timeoutMs: 40000, why: 'Classifies clip thumbnails' },
+  { feature: 'clips-prefetch', tier: 'vision', timeoutMs: 40000, why: 'Daily clip prefetch (classify step)' },
+  // Images and cut-outs (not text calls)
+  { feature: 'remove-bg', tier: 'image', direct: true, why: 'Background removal' },
+  { feature: 'gen-assets', tier: 'image', direct: true, why: 'Generated art (_asset-service.js)' },
+]);
+const ROUTE_TIERS = new Set([...TEXT_TIERS, ...OTHER_TIERS, 'legacy']);
+function routeEnvName(name) { return `AI_ROUTE_${String(name || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`; }
+function matchRoute(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return null;
+  let best = null;
+  for (const route of FEATURE_ROUTES) {
+    if ((key === route.feature || key.startsWith(`${route.feature}-`)) && (!best || route.feature.length > best.feature.length)) best = route;
+  }
+  return best;
+}
+function routingOff(env = process.env) {
+  return /^(0|off|false|no|legacy)$/i.test(String(env.AI_ROUTING || '').trim()) || /^(1|true|yes|on)$/i.test(String(env.AI_ECONOMY || '').trim());
+}
+// The route for one call: { tier, model?, route, source }. tier 'legacy' (or null)
+// means "the caller's own tier only". Never throws.
+function routeFor({ feature, task } = {}, env = process.env) {
+  const legacy = source => ({ tier: 'legacy', model: null, route: null, source });
+  if (routingOff(env)) return legacy('routing-off');
+  const names = [task, feature].map(name => String(name || '').trim().toLowerCase()).filter(Boolean);
+  if (names.some(name => /-backup$/.test(name))) return legacy('backup');
+  // The task's route first, unless it is not a text tier (the 'gen-assets' task
+  // also tags the photo ranking and the art guard, which are text calls).
+  const matches = names.map(matchRoute);
+  const route = matches.find(match => match && TEXT_TIERS.includes(match.tier)) || matches.find(Boolean) || null;
+  // Env pins: the exact task, the exact feature, then the matched route's name.
+  for (const name of [...names, route?.feature].filter(Boolean)) {
+    const pin = String(env[routeEnvName(name)] || '').trim();
+    if (!pin) continue;
+    if (/^[a-z0-9-]+\/[a-z0-9.\-]+$/i.test(pin)) return { tier: 'pinned', model: pin, route, source: 'env' };
+    if (ROUTE_TIERS.has(pin.toLowerCase())) return { tier: pin.toLowerCase(), model: null, route, source: 'env' };
+  }
+  if (!route) return legacy('no-route');
+  return { tier: route.tier, model: null, route, source: 'table' };
+}
+// The models one text call tries, in order (deduped): routed tier, fallback
+// tiers, then the caller's own model.
+function modelChain({ feature, task, legacyModel, env = process.env } = {}) {
+  const routed = routeFor({ feature, task }, env);
+  const chain = [];
+  const add = (model, tier) => { if (model && !chain.some(step => step.model === model)) chain.push({ model, tier }); };
+  if (routed.tier === 'pinned') add(routed.model, 'pinned');
+  else if (TEXT_TIERS.includes(routed.tier)) {
+    for (let tier = routed.tier; tier; tier = TIER_FALLBACK[tier]) add(tierModel(tier, env), tier);
+  }
+  add(legacyModel, 'caller');
+  return { chain, routed };
+}
+// Errors that should not move on to the next model.
+function stopsChain(error) {
+  return error?.code === 'free-mode' || error?.code === 'feature-off' || /AI_GATEWAY_API_KEY is not set/.test(String(error?.message || ''));
+}
+// Runs the chain inside the caller's time limit. attempt(step, sliceMs) does one
+// call; needMs(step) is how long that model is expected to take. Returns
+// { result, step, failures, skipped }; throws the last error when every model fails.
+async function runChain({ chain, timeoutMs, latencyMs, needMs, attempt, onFailure, now = () => Date.now() }) {
+  const started = now();
+  const deadline = started + Math.max(1000, Number(timeoutMs) || 25000);
+  const last = chain[chain.length - 1];
+  const failures = [];
+  const skipped = [];
+  let lastError = null;
+  for (let index = 0; index < chain.length; index += 1) {
+    const step = chain[index];
+    const isLast = index === chain.length - 1;
+    const remaining = deadline - now();
+    if (remaining < 500) break;
+    let slice = remaining;
+    if (!isLast) {
+      const reserve = Math.min(remaining, Math.max(needMs(last), 0.25 * (deadline - started)));
+      slice = remaining - reserve;
+      if (index === 0 && latencyMs > 0) slice = Math.min(slice, latencyMs);
+      if (slice < needMs(step)) { skipped.push(step.model); continue; }
+    }
+    try {
+      const result = await attempt(step, Math.round(slice));
+      return { result, step, failures, skipped };
+    } catch (error) {
+      if (stopsChain(error) || isLast) throw error;
+      lastError = error;
+      failures.push({ model: step.model, error: String(error?.message || error).slice(0, 160) });
+      if (onFailure) await onFailure(step, error);
+    }
+  }
+  throw lastError || Object.assign(new Error('The AI ran out of time.'), { code: 'timeout' });
+}
+// What /api/ai-status may show about routing (no secrets).
+function routingSummary(env = process.env) {
+  return {
+    on: !routingOff(env),
+    tiers: Object.fromEntries([...TEXT_TIERS, 'transcribe', 'image'].map(tier => [tier, tierModel(tier, env)])),
+    pinned: Object.keys(env).filter(name => /^AI_ROUTE_[A-Z0-9_]+$/.test(name) && name !== 'AI_ROUTE_OUTPUT_SHARE').sort(),
+  };
+}
+
+// ─── Budget policy (owner 2026-11-29: $50 a person, $300 the team). Set here, in code
+// (was $20 / $45 from 2026-11-20). Over either FrameUp runs in free mode (no AI)
+// instead of erroring. The Vercel AI Gateway account has its own weekly budget,
+// a hard stop the owner sets on Vercel (gatewayWeeklyUsd records it; it was $50
+// when the caps were raised, so until the owner raises it on Vercel the Gateway
+// stops first and its budget reply also switches FrameUp to free mode, see
+// isGatewayBudgetReply). To change a limit, change POLICY (and the Gateway
+// budget on Vercel).
 // AI_USER_WEEKLY_LIMIT_USD / AI_TEAM_WEEKLY_LIMIT_USD are optional overrides
 // that can only LOWER a limit: a value above the policy (or 0, off, garbage)
 // is ignored with a logged 'limit-env-ignored' event and shows in
 // /api/ai-status as envIgnored, so an old env value never silently raises it.
-const POLICY = Object.freeze({ userWeeklyUsd: 20, teamWeeklyUsd: 45, gatewayWeeklyUsd: 50 });
+const POLICY = Object.freeze({ userWeeklyUsd: 50, teamWeeklyUsd: 300, gatewayWeeklyUsd: 50 });
 // Accepts "50", "$50", "50 USD", "50.00", "1,000". null when unset, NaN when unreadable.
 function parseUsd(raw) {
   const text = String(raw ?? '').trim().replace(/^\$\s*/, '').replace(/\s*(usd|dollars?)$/i, '').replace(/,/g, '').trim();
@@ -307,7 +580,9 @@ function freeModeInfo(reason) {
 // run (429 / 500 / 502 / 503) becomes 200 { ok: true, mode: 'free', skipped: true }.
 // Old-style budget replies (reason weekly-limit / team-limit / budget) from
 // paths that did not enter free mode are converted too.
-const SKIPPABLE = new Set([429, 500, 502, 503]);
+const SKIPPABLE = new Set([402, 429, 500, 502, 503]);
+// The Gateway's (and providers') words for "the account's budget or credit is used up".
+const GATEWAY_BUDGET_TEXT = /spend(ing)? limit|budget (has been |was )?(reached|exceeded|used up|exhausted)|insufficient (credit|funds|balance)|quota (exceeded|reached)|exceeded your (current )?quota|payment required|out of credits?/i;
 function annotateFree(result, store = {}) {
   if (!result || typeof result.body !== 'string' || !result.body) return result;
   let body;
@@ -318,6 +593,12 @@ function annotateFree(result, store = {}) {
     if (body.reason === 'weekly-limit') reason = 'user-limit';
     else if (body.reason === 'team-limit') reason = 'team-limit';
     else if (body.reason === 'budget' && /week|budget is used up|AI budget/i.test(String(body.error || ''))) { reason = 'gateway-budget'; markGatewayBudget(); }
+    // A tool that called the Gateway itself and passed its budget reply on (a
+    // 402, or the Gateway's own budget words): the Vercel hard stop shows as
+    // the calm free-mode note, never as a raw error.
+    // A reply that names its own reason (e.g. meta-ads 'apify-credit') is another
+    // service's budget and is left alone.
+    else if (Number(result.statusCode) >= 400 && (!body.reason || body.reason === 'gateway-budget') && (Number(result.statusCode) === 402 || GATEWAY_BUDGET_TEXT.test(String(body.error || body.detail || body.message || '')))) { reason = 'gateway-budget'; markGatewayBudget(); }
   }
   if (!reason) return result;
   const status = Number(result.statusCode || 200);
@@ -340,7 +621,17 @@ function annotateFree(result, store = {}) {
 function withAiMode(handler) {
   const wrapped = async function aiModeHandler(event, context) {
     const store = { free: null };
-    const result = await aiModeStore.run(store, () => handler(event, context));
+    let result;
+    try {
+      result = await aiModeStore.run(store, () => handler(event, context));
+    } catch (error) {
+      // A handler that let a Gateway budget error escape still answers calmly.
+      const ownReason = error?.reason && !FREE_REASONS.includes(error.reason);
+      if (!(store.free || error?.code === 'free-mode' || (!ownReason && (isGatewayBudgetReply(error?.status, error?.message) || (Number(error?.status) >= 400 && GATEWAY_BUDGET_TEXT.test(String(error?.message || ''))))))) throw error;
+      if (!store.free && error?.code === 'free-mode' && FREE_REASONS.includes(error.reason)) store.free = error.reason;
+      if (!store.free) { markGatewayBudget(); store.free = 'gateway-budget'; }
+      result = { statusCode: 503, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ok: false, error: 'AI is paused.' }) };
+    }
     return annotateFree(result, store);
   };
   wrapped.inner = handler;
@@ -435,7 +726,7 @@ async function userOverHourlyLimit(token, limit = USER_HOURLY_CALL_LIMIT) {
 // Per-person weekly $ cap on AI spend (all features). The week starts Monday
 // 00:00 UTC, the same period the sidebar's "AI usage" card shows. Reads the
 // caller's own spend with frameup_my_ai_spend(p_since) and the caller's own
-// session. The cap is POLICY.userWeeklyUsd ($20); AI_USER_WEEKLY_LIMIT_USD
+// session. The cap is POLICY.userWeeklyUsd ($50); AI_USER_WEEKLY_LIMIT_USD
 // can only lower it (see POLICY above).
 //
 // When spend can't be read (function missing, timeout) the call goes ahead and
@@ -494,7 +785,7 @@ async function checkUserWeekly(token, limit = userWeeklyLimitUsd()) {
   }
   return { over: spend.total >= limit, unknown: false, total: spend.total };
 }
-// Team weekly $ cap (POLICY.teamWeeklyUsd, $45; AI_TEAM_WEEKLY_LIMIT_USD can lower it). Reads
+// Team weekly $ cap (POLICY.teamWeeklyUsd, $300; AI_TEAM_WEEKLY_LIMIT_USD can lower it). Reads
 // frameup_team_ai_spend(p_since), which returns only the team's total.
 async function checkTeamWeekly(token, limit = teamWeeklyLimitUsd()) {
   if (!token || !(limit > 0)) return { over: false, unknown: false };
@@ -598,6 +889,7 @@ function aiGuardConfig() {
     hourlyCallLimit: USER_HOURLY_CALL_LIMIT,
     disabled: disabledFeatures(),
     economy: economyMode(),
+    routing: routingSummary(),
     failClosed: failClosed(),
     alertsConfigured: Boolean(process.env.SLACK_AI_ALERTS_WEBHOOK_URL),
     weekStart: weekStartUtc().toISOString(),
@@ -674,6 +966,20 @@ async function anthropicCall({ model, system, messages, effort, maxTokens, timeo
   };
 }
 
+// Callers write messages in the Anthropic shape. When a route sends one to an
+// OpenAI model (critic tier, or a vision override), image and text blocks are
+// turned into chat-completions parts; plain strings pass through untouched.
+function toOpenAiContent(content) {
+  if (!Array.isArray(content)) return content;
+  return content.map(block => {
+    if (block?.type === 'image' && block.source) {
+      const url = block.source.type === 'base64' ? `data:${block.source.media_type};base64,${block.source.data}` : block.source.url;
+      return { type: 'image_url', image_url: { url } };
+    }
+    if (block?.type === 'text') return { type: 'text', text: block.text };
+    return block;
+  });
+}
 async function openaiCall({ model, system, messages, json, maxTokens, timeoutMs }) {
   const response = await fetch(`${GATEWAY}/chat/completions`, {
     method: 'POST',
@@ -682,7 +988,7 @@ async function openaiCall({ model, system, messages, json, maxTokens, timeoutMs 
       model,
       max_tokens: maxTokens,
       ...(json ? { response_format: { type: 'json_object' } } : {}),
-      messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
+      messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages.map(m => (Array.isArray(m?.content) ? { ...m, content: toOpenAiContent(m.content) } : m))],
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -696,34 +1002,61 @@ async function openaiCall({ model, system, messages, json, maxTokens, timeoutMs 
   };
 }
 
-// tier: 'light' | 'main' | 'review' | 'best'. messages: [{ role: 'user' | 'assistant', content }].
-// track: { feature, email, token } for spend tracking (optional).
-// Returns { text, model, cost }. Throws on any failure.
+// tier: the caller's own tier ('light' | 'main' | 'review' | 'best' | 'top' |
+// 'backup'), used as the last fallback; the model that runs first comes from
+// the feature's route (see "Model routing"). messages: [{ role, content }].
+// track: { feature, task, email, token, runId } for spend tracking and routing.
+// Returns { text, model, cost, usage, truncated, tier, fallbacks }. Throws when
+// every model in the chain fails (the last model's error).
 // allowCutoff: return a reply cut off at maxTokens (truncated: true) instead of
 // throwing, for callers that can use the complete part (e.g. a JSON list).
-async function aiText({ tier = 'light', system, messages, json = false, effort = 'low', maxTokens = 4000, timeoutMs = 25000, track, cacheSystem = false, allowCutoff = false } = {}) {
+// route: optional { tier } or { model } from aiCall(), used instead of the table.
+async function aiText({ tier = 'light', system, messages, json = false, effort = 'low', maxTokens = 4000, timeoutMs = 25000, track, cacheSystem = false, allowCutoff = false, route = null } = {}) {
   if (!process.env.AI_GATEWAY_API_KEY) throw new Error('AI_GATEWAY_API_KEY is not set.');
   if (trackDisabled(track)) throw featureOffError(track.feature || track.task);
   assertAiMode();
-  const model = modelFor(tier, 'light');
-  if (tier === 'image' || model === MODELS.image) throw new Error('Use aiImage for image models.');
+  const legacyModel = modelFor(tier, 'light');
+  if (tier === 'image' || legacyModel === MODELS.image) throw new Error('Use aiImage for image models.');
+  const { chain, routed } = textChain({ track, legacyModel, route });
   const started = Date.now();
-  try {
-    const call = model.startsWith('anthropic/') ? anthropicCall : openaiCall;
-    const result = await call({ model, system, messages, json, effort, maxTokens, timeoutMs, cacheSystem, allowCutoff });
-    if (!result.text.trim()) throw new Error('The AI returned an empty reply.');
-    const cost = costUsd(model, result.usage);
-    await logUsage(track, {
-      model, ok: true,
-      input_tokens: result.usage.input, output_tokens: result.usage.output,
-      cache_read_tokens: result.usage.cacheRead || 0, cache_write_tokens: result.usage.cacheWrite || 0,
-      cost_usd: Number(cost.toFixed(6)), duration_ms: Date.now() - started,
-    });
-    return { text: result.text, model, cost, usage: result.usage, truncated: Boolean(result.truncated) };
-  } catch (error) {
-    await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, cost_usd: 0, duration_ms: Date.now() - started, error: String(error.message || error).slice(0, 200) });
-    throw error;
+  const latencyMs = routed.route?.latencyMs || 0;
+  const attemptOne = async (step, sliceMs) => {
+    const model = step.model;
+    const t0 = Date.now();
+    try {
+      const call = model.startsWith('anthropic/') ? anthropicCall : openaiCall;
+      const result = await call({ model, system, messages, json, effort, maxTokens, timeoutMs: sliceMs, cacheSystem, allowCutoff });
+      if (!result.text.trim()) throw new Error('The AI returned an empty reply.');
+      const cost = costUsd(model, result.usage);
+      await logUsage(track, {
+        model, ok: true,
+        input_tokens: result.usage.input, output_tokens: result.usage.output,
+        cache_read_tokens: result.usage.cacheRead || 0, cache_write_tokens: result.usage.cacheWrite || 0,
+        cost_usd: Number(cost.toFixed(6)), duration_ms: Date.now() - t0,
+      });
+      return { text: result.text, model, cost, usage: result.usage, truncated: Boolean(result.truncated) };
+    } catch (error) {
+      await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, cost_usd: 0, duration_ms: Date.now() - t0, error: String(error.message || error).slice(0, 200) });
+      throw error;
+    }
+  };
+  const out = await runChain({ chain, timeoutMs, latencyMs, needMs: step => expectedMs(step.model, maxTokens), attempt: attemptOne });
+  if (out.failures.length) warnEvent('route-fallback', { feature: track?.feature || '', from: out.failures.map(f => f.model).join(','), to: out.step.model });
+  return { ...out.result, tier: out.step.tier, fallbacks: out.failures, skipped: out.skipped, durationMs: Date.now() - started };
+}
+// The chain for one text call: an explicit route from aiCall wins over the
+// table; an env pin (AI_ROUTE_<FEATURE>) or AI_ROUTING=off wins over both.
+function textChain({ track, legacyModel, route }) {
+  if (route && (route.model || route.tier) && !routingOff() && routeFor(track || {}).source !== 'env') {
+    const chain = [];
+    const add = (model, tier) => { if (model && !chain.some(step => step.model === model)) chain.push({ model, tier }); };
+    if (route.model) add(route.model, 'pinned');
+    for (let tier = TEXT_TIERS.includes(route.tier) ? route.tier : null; tier; tier = TIER_FALLBACK[tier]) add(tierModel(tier), tier);
+    add(legacyModel, 'caller');
+    const table = routeFor(track || {});
+    return { chain, routed: { ...table, tier: route.model ? 'pinned' : route.tier, route: { ...(table.route || {}), ...(route.latencyMs ? { latencyMs: route.latencyMs } : {}) }, source: 'call' } };
   }
+  return modelChain({ feature: track?.feature, task: track?.task, legacyModel });
 }
 
 // Web research: Claude with the built-in web search tool (Video Ads uses it to
@@ -738,12 +1071,34 @@ async function aiText({ tier = 'light', system, messages, json = false, effort =
 // allowedDomains (optional): limits the search tool to those sites (Anthropic
 // web_search `allowed_domains`), e.g. ['x.com', 'twitter.com'] for clip search.
 const WEB_SEARCH_USD = 0.01;
-async function aiWebResearch({ tier = 'main', system, prompt, maxUses = 4, maxTokens = 3000, timeoutMs = 45000, track, maxCostUsd, allowedDomains } = {}) {
+// Routing: the feature's route (search tier = Opus 5.5) first, then fast, then
+// the caller's own tier. A Claude model is tried only when it fits the time
+// (expected time + about 3 s a search) and, for a call with maxCostUsd, when
+// maxUses searches on it are expected to stay under the cap (about 8k input
+// tokens a search): one request can run all its searches, so the cap can't be
+// enforced inside a request. Non-Claude models are skipped (web search is
+// Anthropic's tool here).
+const SEARCH_INPUT_TOKENS = 8000;
+const SEARCH_MS = 3000;
+async function aiWebResearch({ tier = 'main', system, prompt, maxUses = 4, maxTokens = 3000, timeoutMs = 45000, track, maxCostUsd, allowedDomains, route = null } = {}) {
   if (!process.env.AI_GATEWAY_API_KEY) throw new Error('AI_GATEWAY_API_KEY is not set.');
   if (trackDisabled(track)) throw featureOffError(track.feature || track.task);
   assertAiMode();
-  const model = modelFor(tier, 'main');
-  if (!model.startsWith('anthropic/')) throw new Error('Web research needs a Claude model.');
+  const legacyModel = modelFor(tier, 'main');
+  if (!legacyModel.startsWith('anthropic/')) throw new Error('Web research needs a Claude model.');
+  const hasCap = Number.isFinite(maxCostUsd) && maxCostUsd > 0;
+  const { chain: full, routed } = textChain({ track, legacyModel, route });
+  const chain = full.filter(step => step.model.startsWith('anthropic/'))
+    .filter(step => step.model === legacyModel || !hasCap || maxUses * (costUsd(step.model, { input: SEARCH_INPUT_TOKENS, output: 300 }) + WEB_SEARCH_USD) <= maxCostUsd);
+  const out = await runChain({
+    chain, timeoutMs, latencyMs: routed.route?.latencyMs || 0,
+    needMs: step => expectedMs(step.model, maxTokens) + maxUses * SEARCH_MS,
+    attempt: (step, sliceMs) => webResearchOnce({ model: step.model, system, prompt, maxUses, maxTokens, timeoutMs: sliceMs, track, maxCostUsd, allowedDomains }),
+  });
+  if (out.failures.length) warnEvent('route-fallback', { feature: track?.feature || '', from: out.failures.map(f => f.model).join(','), to: out.step.model });
+  return { ...out.result, tier: out.step.tier, fallbacks: out.failures, skipped: out.skipped };
+}
+async function webResearchOnce({ model, system, prompt, maxUses, maxTokens, timeoutMs, track, maxCostUsd, allowedDomains }) {
   const started = Date.now();
   const messages = [{ role: 'user', content: prompt }];
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -765,7 +1120,8 @@ async function aiWebResearch({ tier = 'main', system, prompt, maxUses = 4, maxTo
           messages,
           tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: maxUses, ...(Array.isArray(allowedDomains) && allowedDomains.length ? { allowed_domains: allowedDomains } : {}) }],
         }),
-        signal: AbortSignal.timeout(timeoutMs),
+        // Both rounds share the call's time (a routed call gets a slice of the caller's limit).
+        signal: AbortSignal.timeout(Math.max(1000, started + timeoutMs - Date.now())),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw gatewayError(response.status, data?.error?.message, `AI request failed: ${response.status}`);
@@ -932,6 +1288,9 @@ module.exports = {
   aiSpendGate, aiGuardConfig, featureDisabled, trackDisabled, featureOffMessage, featureOffError, modelFor, economyMode, failClosed, teamWeeklyLimitUsd, warnEvent,
   aiTranscribe, transcriptionPlan, transcriptionWords, TRANSCRIPTION_MODEL,
   MODELS, PRICES, IMAGE_PRICES, AUDIO_PRICES_PER_MIN, ECONOMY_ROUTES, CACHE_MIN_CHARS,
+  // Model routing (see "Model routing" above).
+  TIER_DEFAULTS, TEXT_TIERS, OTHER_TIERS, TIER_FALLBACK, FEATURE_ROUTES, MODEL_SPEED,
+  tierModel, routeFor, modelChain, runChain, expectedMs, routingOff, routingSummary, routeEnvName, matchRoute, toOpenAiContent,
   // Kept for old callers: the per-person limit right now (read on every access).
   get USER_WEEKLY_LIMIT_USD() { return userWeeklyLimitUsd(); },
 };

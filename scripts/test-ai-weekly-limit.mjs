@@ -4,7 +4,7 @@
 //   1. week start is Monday 00:00 UTC
 //   2. userOverWeeklyLimit: under / at / over the cap, the RPC body and headers,
 //      fails open (404, 500, bad JSON, network error), no token, cap turned off
-//   3. AI_USER_WEEKLY_LIMIT_USD can lower the cap (never raise it past the $20 policy)
+//   3. AI_USER_WEEKLY_LIMIT_USD can lower the cap (never raise it past the $50 policy, owner 2026-11-29)
 //   4. every AI caller switches to free mode (200, mode 'free', reason
 //      'user-limit') before any AI call (es-generate generate + rewrite,
 //      es-generate-image, trend-design titles, ad-rating), and goes ahead when
@@ -50,7 +50,7 @@ require.cache[authPath] = { id: authPath, filename: authPath, loaded: true, expo
 } };
 const gw = require(gwPath);
 const { userOverWeeklyLimit, weeklyLimitMessage, weekStartUtc } = gw;
-const MESSAGE = "You've reached this week's $20 AI limit. It resets Monday.";
+const MESSAGE = "You've reached this week's $50 AI limit. It resets Monday.";
 const setSpend = usd => { spend = { status: 200, body: [{ total_usd: usd, by_feature: { generate: usd }, calls: 3 }] }; };
 
 // ── 1. Week start ──────────────────────────────────────────────────────────
@@ -64,13 +64,13 @@ assert.equal(weekStartUtc(new Date('2027-01-01T12:00:00Z')).toISOString(), '2026
 assert.equal(weeklyLimitMessage(), MESSAGE);
 setSpend(0);
 assert.equal(await userOverWeeklyLimit('tok'), false, '$0 is under');
-setSpend(19.99);
-assert.equal(await userOverWeeklyLimit('tok'), false, '$19.99 is under');
-setSpend(20);
-assert.equal(await userOverWeeklyLimit('tok'), true, '$20 is at the cap');
-setSpend('25.123456');
+setSpend(49.99);
+assert.equal(await userOverWeeklyLimit('tok'), false, '$49.99 is under');
+setSpend(50);
+assert.equal(await userOverWeeklyLimit('tok'), true, '$50 is at the cap');
+setSpend('55.123456');
 assert.equal(await userOverWeeklyLimit('tok'), true, 'numeric strings from PostgREST count');
-spend = { status: 200, body: { total_usd: 30 } };
+spend = { status: 200, body: { total_usd: 60 } };
 assert.equal(await userOverWeeklyLimit('tok'), true, 'a single-object reply counts too');
 {
   spendRequests = [];
@@ -115,13 +115,13 @@ assert.equal(spendRequests.length, 0, 'no RPC without a token or with the cap of
   assert.deepEqual(run('10'), { over: true, message: "You've reached this week's $10 AI limit. It resets Monday." }, 'env lowers the cap');
   assert.deepEqual(run('$10'), { over: true, message: "You've reached this week's $10 AI limit. It resets Monday." }, '"$10" parses');
   assert.deepEqual(run('15.5'), { over: false, message: "You've reached this week's $15.50 AI limit. It resets Monday." }, 'cents are shown');
-  assert.equal(run('').over, false, 'empty env keeps the $20 default');
-  assert.deepEqual(run('', 20), { over: true, message: MESSAGE }, '$20 by default');
-  // Policy (owner 2026-11-20): an env value can't raise the person cap past $20.
-  assert.deepEqual(run('50', 22), { over: true, message: MESSAGE }, '"50" is above the policy: the cap stays $20');
-  assert.deepEqual(run('$50 USD', 22), { over: true, message: MESSAGE }, '"$50 USD" is above the policy too');
-  assert.deepEqual(run('0', 22), { over: true, message: MESSAGE }, '0 no longer turns the cap off');
-  assert.deepEqual(run('abc', 22), { over: true, message: MESSAGE }, 'garbage keeps $20');
+  assert.equal(run('').over, false, 'empty env keeps the $50 default');
+  assert.deepEqual(run('', 50), { over: true, message: MESSAGE }, '$50 by default');
+  // Policy (owner 2026-11-29): an env value can't raise the person cap past $50.
+  assert.deepEqual(run('80', 52), { over: true, message: MESSAGE }, '"80" is above the policy: the cap stays $50');
+  assert.deepEqual(run('$80 USD', 52), { over: true, message: MESSAGE }, '"$80 USD" is above the policy too');
+  assert.deepEqual(run('0', 52), { over: true, message: MESSAGE }, '0 no longer turns the cap off');
+  assert.deepEqual(run('abc', 52), { over: true, message: MESSAGE }, 'garbage keeps $50');
 }
 
 // ── 4. Callers ─────────────────────────────────────────────────────────────
@@ -146,7 +146,7 @@ const cases = [
 const quietError = console.error;
 console.error = () => {};
 for (const [name, handler, body] of cases) {
-  setSpend(20.01);
+  setSpend(50.01);
   aiRequests = 0;
   const res = await call(handler, body);
   assert.equal(res.status, 200, `${name}: over the weekly cap → free mode, not an error`);
@@ -181,7 +181,7 @@ assert.match(sql, /revoke all on function public\.frameup_my_ai_spend\(timestamp
 assert.match(sql, /grant execute on function public\.frameup_my_ai_spend\(timestamptz\) to authenticated;/);
 assert.match(sql, /Undo:/);
 const shell = readFileSync('app-shell.js', 'utf8');
-assert.match(shell, /AI_WEEKLY_USER_LIMIT_USD = 20\b/, 'the sidebar card cap is one constant');
+assert.match(shell, /AI_WEEKLY_USER_LIMIT_USD = 50\b/, 'the sidebar card cap is one constant');
 assert.match(shell, /rpc\('frameup_my_ai_spend'/, 'the sidebar card reads the same function');
 
 console.log('test-ai-weekly-limit: all checks passed');
