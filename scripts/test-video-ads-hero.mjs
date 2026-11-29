@@ -112,12 +112,12 @@ assert.equal(res.status, 503);
 assert.match(res.body.error, /migration/);
 upsertStatus = 201;
 
-// 3. Copy: Haiku, the rubric in a cached system prompt, the saved claims in the ask.
+// 3. Copy: Opus (AI-TOOLS), the rubric in a cached system prompt, the saved claims in the ask.
 _test.resetClaims();
 claimRows = [{ brand_id: 'the-huddle', claims: ['Free to sign up', 'One email each morning'], approved: true }];
 res = await post({ mode: 'copy', brandId: 'the-huddle', sport: 'nfl', notes: 'Chiefs win again.' });
 assert.equal(res.status, 200, JSON.stringify(res.body));
-assert.equal(lastMessages.model, 'anthropic/claude-haiku-5.5');
+assert.equal(lastMessages.model, 'anthropic/claude-opus-5.5');
 assert.ok(Array.isArray(lastMessages.system) && lastMessages.system[0].cache_control?.type === 'ephemeral', 'COPY_SYSTEM is marked cacheable');
 assert.ok(_test.COPY_SYSTEM.length >= 1024, 'over the cache minimum');
 assert.match(_test.COPY_SYSTEM, /55\+/);

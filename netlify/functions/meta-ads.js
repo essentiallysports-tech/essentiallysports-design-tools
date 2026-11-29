@@ -40,6 +40,9 @@ const {
   aiText, gatewayConfigured, isBudgetError, userOverHourlyLimit, aiSpendGate, featureDisabled, featureOffMessage,
   freeModeGate, inFreeMode, withAiMode, logUsage, policyLimit, weekStartUtc,
 } = require('./_ai-gateway.js');
+// AI-TOOLS: the FrameUp context block and the JSON check + one repair pass.
+const AIX = require('./_ai-tools-context.js');
+const { frameupContext } = AIX;
 
 const ACTOR = 'igolaizola~facebook-ad-library-scraper';
 const APIFY_BASE = 'https://api.apify.com/v2';
@@ -537,8 +540,12 @@ const ANALYZE_SYSTEM = [
   'You read competitors\' ads from Meta\'s public Ad Library and explain what they are doing. Ads that run a long time usually work (advertisers stop paying for losers); brand-new ads are tests. Never claim to know results: say "likely" and why.',
   'Rules: refer to ads only by their id from the list. Do not write any number (days, counts, percentages, prices, subscriber counts) unless it appears in the ad\'s own text; the page already shows the real numbers. Never invent facts, quotes or results.',
   'The ideas are new ads for OUR newsletters, in the ES Video Ads "highlight" format: headline (max 22 words, plain, calm, says it is free), highlight (2-6 words copied exactly from the headline, shown on a coloured box), body (1-2 short paragraphs, under 60 words in all, sentences of 14 words or fewer, plain words for fans aged 55+), cta (short sign-up button text). No numbers at all in ideas, no emojis, hashtags, links, "Breaking", hype or urgency tricks, no player endorsements, never name a competitor.',
+  // AI-TOOLS: the bar for a useful read, and the self-check.
+  'What makes this useful: name the specific hook, offer, format and visual each ad uses (quote a few words of its copy), say what ES can borrow and what it should avoid, and make every idea feel like a different angle (save time, belonging, stay ahead, the moment) rather than one line reworded. Generic marketing advice ("use strong visuals", "be clear") is useless here.',
+  'Before you answer, check: every id is from the list and in the right bucket; no number appears unless it is in that ad\'s own text; ideas carry no digits at all; each highlight is copied exactly from its headline; exactly 5 ideas cover all three newsletters.',
   'Return JSON only.',
 ].join('\n');
+const ANALYZE_SYSTEM_FULL = [frameupContext('competitor-ads', { brand: false }), ANALYZE_SYSTEM].join('\n\n');
 
 function analyzePrompt(ads, target, groups) {
   const line = a => JSON.stringify({ id: a.id, page: a.pageName, format: a.mediaType, cards: a.cardCount || undefined, active: a.isActive, cta: a.ctaText || undefined, platforms: a.platforms, title: a.title || undefined, body: a.body || undefined, variants: a.variants || undefined, bucket: groups.working.includes(a) ? 'long-running' : groups.testing.includes(a) ? 'new' : groups.stopped.includes(a) ? 'stopped-quickly' : undefined });
@@ -647,7 +654,13 @@ function freeAnalysis(ads, groups) {
   };
 }
 
-const ANALYZE_TIER = 'main'; // Haiku 5.5: the cheapest model that writes usable ad copy and reliable JSON
+// AI-TOOLS: the model tier for the competitor read (one marked constant).
+// Owner directive 2026-11-29: the best models, full FrameUp context. Opus 5.5
+// (_ai-gateway.js MODELS 'top'; AI_ECONOMY=1 routes it to Haiku); medium effort:
+// it is a strategy read, cached 6 h per ad set. Up to 2 calls (one repair) of
+// 50 s each inside api/meta-ads.js's 120 s. Map onto AI-CORE's table when it lands.
+const ANALYZE_TIER = 'top';
+const ANALYZE_TIMEOUT_MS = 50000;
 async function analyzeMode(body, track) {
   const ads = cleanAds(body.ads);
   if (!ads.length) return json(400, { ok: false, reason: 'input', error: 'There are no ads to read yet. Run a check first.' });
@@ -663,18 +676,35 @@ async function analyzeMode(body, track) {
   if (gate) return json(gate.status, { ok: false, reason: gate.reason, error: gate.error });
   if (!gatewayConfigured()) return free('off');
   if (await userOverHourlyLimit(track.token)) return json(429, { ok: false, reason: 'limit', error: "You've used a lot of AI this hour. Take a short break and try again soon." });
-  let result;
+  // AI-TOOLS: a reply that is not the JSON shape (or keeps nothing usable) gets
+  // ONE repair turn with the problems; shapeAnalysis still drops what fails.
+  let run;
   try {
-    result = await aiText({ tier: ANALYZE_TIER, system: ANALYZE_SYSTEM, messages: [{ role: 'user', content: analyzePrompt(ads, target, groups) }], json: true, maxTokens: 3000, timeoutMs: 45000, track: { ...track, feature: FEATURES.analyze } });
+    run = await AIX.jsonCall({
+      ask: messages => aiText({ tier: ANALYZE_TIER, system: ANALYZE_SYSTEM_FULL, cacheSystem: true, messages, json: true, effort: 'medium', maxTokens: 4000, timeoutMs: ANALYZE_TIMEOUT_MS, track: { ...track, feature: FEATURES.analyze } }),
+      messages: [{ role: 'user', content: analyzePrompt(ads, target, groups) }],
+      validate: parsed => {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, errors: ['the reply must be the JSON object asked for'] };
+        const shaped = shapeAnalysis(parsed, ads, groups);
+        const errors = [
+          !shaped.headline ? 'headline is missing or has a number that is not in the ads' : '',
+          shaped.ideas.length < 3 ? `only ${shaped.ideas.length} ideas passed (each needs a known brand, a headline and a body, and no digits)` : '',
+          !shaped.trends.length ? 'trends is empty' : '',
+          shaped.dropped ? `${shaped.dropped} items were dropped for numbers that are not in the ads` : '',
+        ].filter(Boolean);
+        return errors.length && (!shaped.ideas.length || !shaped.trends.length || shaped.ideas.length < 3) ? { ok: false, errors, value: parsed } : { ok: true, value: parsed };
+      },
+      score: v => shapeAnalysis(v, ads, groups).ideas.length + shapeAnalysis(v, ads, groups).trends.length,
+    });
   } catch (error) {
     if (inFreeMode()) return free('free');
     if (isBudgetError(error)) return free('budget');
     console.error('meta-ads analyze failed:', error.message);
     return json(502, { ok: false, reason: 'ai', error: "The AI couldn't read these ads right now. The ads and counts above still work; try again in a moment." });
   }
-  const parsed = parseJson(result.text);
+  const parsed = run.value;
   if (!parsed) return json(502, { ok: false, reason: 'ai', error: "The AI's answer came back garbled. Try again in a moment." });
-  const data = { ok: true, ai: true, analysis: shapeAnalysis(parsed, ads, groups), model: result.model, cost: { usd: Number((result.cost || 0).toFixed(6)), cached: false } };
+  const data = { ok: true, ai: true, analysis: shapeAnalysis(parsed, ads, groups), model: run.result.model, ...(run.repaired ? { repaired: true } : {}), cost: { usd: Number((run.cost || 0).toFixed(6)), cached: false } };
   cacheSet(key, data);
   return json(200, data);
 }
@@ -708,6 +738,6 @@ exports._test = {
   isoDate, text, unwrapRedirect, domainOf, mediaUrl, daysRunning, normalizeAd, normalizeAll, mediaTypeOf,
   parseTarget, actorInput, adLibraryUrl, runActor, ApifyError, weeklyCapUsd, weekSpendUsd, noteSpend, costFor,
   summarize, advertisersFrom, matchPage, cleanAds, buckets, allowedNumbers, inventedNumbers, analyzePrompt,
-  parseJson, fixHighlight, shapeAnalysis, freeAnalysis, ANALYZE_SYSTEM, ANALYZE_TIER, adsMode, advertisersMode, analyzeMode,
+  parseJson, fixHighlight, shapeAnalysis, freeAnalysis, ANALYZE_SYSTEM, ANALYZE_SYSTEM_FULL, ANALYZE_TIER, ANALYZE_TIMEOUT_MS, adsMode, advertisersMode, analyzeMode,
   resetCache() { CACHE.clear(); memSpend.week = ''; memSpend.usd = 0; },
 };

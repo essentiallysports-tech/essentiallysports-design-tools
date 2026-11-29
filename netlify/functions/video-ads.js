@@ -62,6 +62,22 @@ const rest = require('./_supabase-rest.js');
 const BRANDS = require('../../video-ads-brands.js');
 const TEAMS = require('../../video-ads-teams.js');
 const STYLE_RULES = require('../../video-ads-styles.js');
+// AI-TOOLS: the FrameUp context block and the JSON check + one repair pass.
+const AIX = require('./_ai-tools-context.js');
+
+// ─── AI-TOOLS: model tiers for the Video Ads AI calls (one table) ──────────
+// Owner directive 2026-11-29: the best models, full FrameUp context, must work.
+// Tiers are _ai-gateway.js MODELS keys: top = Claude Opus 5.5, best = Claude
+// Sonnet 5.5, search = Claude Haiku 5.5 + web search (AI_ECONOMY=1 still routes
+// top/best to Haiku). Map these onto AI-CORE's routing table when it lands.
+//   copy: the ad copy writer (3 variants, checked + repaired): Opus.
+//   chat / grammar: interactive, so Sonnet.
+//   momentTitles: short grounded titles for the moments rail: Sonnet.
+//   findClips: unchanged on purpose. The model only lists X post URLs it saw;
+//     code verifies every clip, and the per-call $ caps (FIND_CLIPS) assume
+//     Haiku's price for the search results it reads. Also used by Reels sourcing.
+const VIDEO_ADS_TIERS = Object.freeze({ copy: 'top', chat: 'best', grammar: 'best', momentTitles: 'best', findClips: 'search' });
+const VIDEO_ADS_TIMEOUTS = Object.freeze({ copy: 75000, chat: 40000, grammar: 35000, momentTitles: 20000 });
 
 // The learning loop (_ad-learning.js) is optional: without it, copy works as before.
 let learning = { lessonsFor: async () => ({ examples: [], rules: [] }), styleRankingFor: async () => [], recordEvent: async () => false };
@@ -686,7 +702,7 @@ async function searchRound(plan, { sport, track, feature, maxUses, maxCostUsd, t
   }
   const since = new Date(Date.now() - (plan.windowHours || FIND_CLIPS.maxAgeHours) * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
   const result = await aiWebResearch({
-    tier: 'search', system: SEARCH_SYSTEM, prompt: webPrompt(plan, { since, maxUses }),
+    tier: VIDEO_ADS_TIERS.findClips, system: SEARCH_SYSTEM, prompt: webPrompt(plan, { since, maxUses }),
     maxUses, maxTokens: FIND_CLIPS.maxTokens, maxCostUsd, timeoutMs, allowedDomains: X_DOMAINS,
     track: { ...track, feature },
   });
@@ -1315,7 +1331,8 @@ const MOMENT_TITLE_CACHE = new Map(); // clip url -> { title, at }
 const MOMENTS = {
   enough: 12, max: 60, minFresh: 3,
   paidUses: 2, paidCostUsd: 0.03,
-  titleBatch: 12, titleMaxTokens: 420, titleTtlMs: 6 * 3600e3, titleMaxUsd: 0.005,
+  // AI-TOOLS: Sonnet titles (~$0.01 a batch of 12; was ~$0.0005 on gpt-oss-20b).
+  titleBatch: 12, titleMaxTokens: 600, titleTtlMs: 6 * 3600e3, titleMaxUsd: 0.03,
   titleFeature: 'video-ads-moments-with-clips-titles',
 };
 
@@ -1348,7 +1365,13 @@ function momentsOut(moments) {
   });
 }
 
-// One light-tier call titles the moments whose cleaned post text is long or
+// AI-TOOLS: what the titler knows (the moments rail in Video Ads, picked as the ad's subject).
+const MOMENT_TITLE_SYSTEM = [
+  'You title sports video clips for the moments rail in FrameUp Video Ads (EssentiallySports). An ES editor picks a moment from the rail as the subject of a newsletter sign-up ad, so a title must say plainly what happens in the clip.',
+  'Each title: 4-9 words, sentence case, who did what ("Bijan Robinson breaks a 60-yard touchdown run"). Use ONLY names, teams and numbers that appear in that post\'s text; never add a score, opponent, record or result it does not state. No hype words, emoji, hashtags, handles or links. If the post says too little, describe the play plainly with what is there.',
+  'JSON only: {"titles":[{"i":1,"title":"..."}]}',
+].join('\n');
+// One Sonnet call (AI-TOOLS) titles the moments whose cleaned post text is long or
 // had to fall back. Kept only when grounded in the post text. -> cost
 async function titleMoments(moments, track) {
   const need = moments
@@ -1365,7 +1388,7 @@ async function titleMoments(moments, track) {
     ...need.map((m, i) => `${i + 1}. ${clean(m.sourceText, 280)}`),
   ].join('\n');
   try {
-    const result = await aiText({ tier: 'light', system: 'You write short, factual titles for sports clips. JSON only.', messages: [{ role: 'user', content: prompt }], json: true, maxTokens: MOMENTS.titleMaxTokens, timeoutMs: 12000, track: { ...track, feature: MOMENTS.titleFeature } });
+    const result = await aiText({ tier: VIDEO_ADS_TIERS.momentTitles, system: MOMENT_TITLE_SYSTEM, messages: [{ role: 'user', content: prompt }], json: true, maxTokens: MOMENTS.titleMaxTokens, timeoutMs: VIDEO_ADS_TIMEOUTS.momentTitles, track: { ...track, feature: MOMENTS.titleFeature } });
     if (result.cost > MOMENTS.titleMaxUsd) console.warn(`video-ads moment titles cost ${result.cost.toFixed(4)} over ${MOMENTS.titleMaxUsd}`);
     const parsed = extractJson(result.text) || {};
     const got = new Map();
@@ -1898,7 +1921,15 @@ const COPY_SYSTEM = [
   'Headline up to 22 words, 1-3 short paragraphs, under 95 words in all. Never invent stats, scores, quotes, headlines or subscriber counts: use numbers only if they appear in the moment, the clip or the editor\'s notes, and leave a style\'s fields empty when its facts are missing. Never imply a player or coach endorses the newsletter. No emojis, hashtags, links, "Breaking" or hype words.',
   'Angles that work for these ads: the moment (what just happened and why it matters to fans), save time (one email instead of many apps and feeds), belonging (your team, your Saturday or Sunday ritual), stay ahead (know before your friends). Each variant uses a different angle and says which in "why".',
   'The button text is a short call to sign up (e.g. "SIGN UP ES CFB"); it is separate from the copy.',
+  // AI-TOOLS: worked examples and the self-check (static, so the prompt stays cached).
+  'WORKED EXAMPLE (made-up moment, only to show the craft: never reuse its words or facts). Brief: The Huddle (NFL fans); moment "Harbor City Gulls rally from 17 down to beat the Rivals 24-20".',
+  `Great "highlight" variant: ${JSON.stringify({ style: 'highlight', headline: 'Down 17, the Gulls came all the way back.', highlight: 'came all the way back', body: ['The Huddle is a free email for NFL fans.', 'One email with the games that matter, in plain words.'], cta: 'SIGN UP THE HUDDLE', offer: '', listTitle: '', items: [], them: [], us: [], why: 'the moment' })}`,
+  `Great "simple" variant: ${JSON.stringify({ style: 'simple', headline: 'Missed the Gulls comeback? You will not miss the next one.', highlight: '', body: ['Get The Huddle, a free NFL email.', 'The big games and what they mean, in one place.'], cta: 'SIGN UP THE HUDDLE', offer: '', listTitle: '', items: [], them: [], us: [], why: 'stay ahead' })}`,
+  'Rejected by the checks: "You won\'t BELIEVE this comeback!!" (clickbait, hype, repeated !); "Join 2 million fans" (invented subscriber count); "Their quarterback reads The Huddle" (implied endorsement); "down 17 at the half" (the moment does not say when); a highlight phrase that is not copied exactly from the headline.',
+  'Before you answer, check every variant: the free offer is named; each sentence is 14 words or fewer; every number is in the brief; highlight is an exact phrase of its headline; no banned words; the three angles really differ. Fix anything that fails, then answer.',
 ].join('\n');
+// The writer's full system prompt: the FrameUp context (Video Ads, voice and facts) + the copy rules.
+const COPY_SYSTEM_FULL = [AIX.frameupContext('video-ads', { brand: false }), COPY_SYSTEM].join('\n\n');
 
 // Lessons from past ads (never blocks: empties on any problem or after 3s).
 // Examples in the requested style come first.
@@ -2013,8 +2044,9 @@ async function copy(body, track) {
   let allErrors = [];
   let aiPick = '';
   for (let attempt = 0; attempt < 2 && good.length < 2; attempt += 1) {
-    // COPY_SYSTEM is static and over the cache minimum: cached reads cost 10%.
-    const result = await aiText({ tier: 'main', system: COPY_SYSTEM, cacheSystem: true, messages, json: true, maxTokens: 3200, timeoutMs: 30000, track: { ...track, feature: 'video-ads-copy' } });
+    // COPY_SYSTEM_FULL is static and over the cache minimum: cached reads cost 10%.
+    // AI-TOOLS: Opus writes; the existing second attempt is the one repair turn.
+    const result = await aiText({ tier: VIDEO_ADS_TIERS.copy, system: COPY_SYSTEM_FULL, cacheSystem: true, messages, json: true, maxTokens: 3200, timeoutMs: VIDEO_ADS_TIMEOUTS.copy, track: { ...track, feature: 'video-ads-copy' } });
     cost += result.cost;
     const parsed = extractJson(result.text);
     if (parsed?.skip && !Array.isArray(parsed?.variants)) { lastErrors = [`the AI skipped: ${clean(parsed.skip, 80)}`]; allErrors = [...allErrors, ...lastErrors]; break; }
@@ -2153,18 +2185,35 @@ async function chat(body, track) {
     ? [{ ...history[0], content: `About this ad:\n${context}\n\n${history[0].content}` }, ...history.slice(1)]
     : [{ role: 'user', content: `About this ad:\n${context}` }, ...history];
   const system = [
-    COPY_SYSTEM,
-    'You are the Video Ads assistant inside FrameUp: help the editor shape this ad. Be brief and practical.',
-    'When the editor asks for a change to the ad, include "patch" with only the fields to change (style, headline, highlight, body, cta, offer, listTitle, items, them, us). For several options, include "variants" (same shape as the copy variants). Otherwise only reply.',
+    COPY_SYSTEM_FULL,
+    'You are the Video Ads assistant inside FrameUp: help the editor shape this ad. Be brief and practical: one or two sentences, then do the work. If the ask is vague, make the most sensible change and say what you assumed.',
+    'When the editor asks for a change to the ad, include "patch" with only the fields to change (style, headline, highlight, body, cta, offer, listTitle, items, them, us). For several options, include "variants" (same shape as the copy variants). Otherwise only reply. Every patch and variant must pass the same rules as the copy above (the checks reject it otherwise).',
     'Reply with JSON only: {"reply": "...", "patch": {...} or null, "variants": [...] or null}',
   ].join('\n');
-  const result = await aiText({ tier: 'main', system, cacheSystem: true, messages: turns, json: true, maxTokens: 1800, timeoutMs: 25000, track: { ...track, feature: 'video-ads-chat' } });
-  const parsed = extractJson(result.text) || { reply: clean(result.text, 1500) };
-  const out = { ok: true, reply: clean(parsed.reply, 1500) || 'Done.', cost: money(result.cost) };
+  const facts = { ...ctx.facts, text: factsText, sources: [...ctx.facts.sources, ...history.filter(m => m.role === 'user').map(m => m.content)] };
+  const mergedOf = patch => ({ ...styleFieldsOf(layout), style: layout.style, headline: layout.headline, highlight: layout.highlight, body: layout.body, cta: layout.cta, ...patch });
+  // AI-TOOLS: Sonnet; a reply that is not JSON, or a patch the checks reject,
+  // gets ONE repair turn with the exact problems before the editor sees it.
+  const run = await AIX.jsonCall({
+    ask: messages => aiText({ tier: VIDEO_ADS_TIERS.chat, system, cacheSystem: true, messages, json: true, maxTokens: 1800, timeoutMs: VIDEO_ADS_TIMEOUTS.chat, track: { ...track, feature: 'video-ads-chat' } }),
+    messages: turns,
+    validate: parsed => {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !clean(parsed.reply, 1500)) return { ok: false, errors: ['the reply needs {"reply": "...", "patch": {...} or null, "variants": [...] or null}'] };
+      if (parsed.patch && typeof parsed.patch === 'object') {
+        const merged = mergedOf(parsed.patch);
+        const { errors } = checkVariant(merged, brand, facts, merged.style);
+        if (errors.length) return { ok: false, value: { ...parsed, patch: null, patchErrors: errors }, errors: errors.slice(0, 6).map(e => `patch: ${e}`) };
+      }
+      return { ok: true, value: parsed };
+    },
+  });
+  const parsed = run.value || { reply: clean(run.result?.text, 1500) };
+  const out = { ok: true, reply: clean(parsed.reply, 1500) || 'Done.', cost: money(run.cost), ...(run.repaired ? { repaired: true } : {}) };
   // A change to the ad passes the same checks as AI copy; fields that fail are dropped and said so.
+  if (parsed.patchErrors) out.reply += ` (I couldn't apply that change: ${parsed.patchErrors.slice(0, 2).join('; ')}.)`;
   if (parsed.patch && typeof parsed.patch === 'object') {
-    const merged = { ...styleFieldsOf(layout), style: layout.style, headline: layout.headline, highlight: layout.highlight, body: layout.body, cta: layout.cta, ...parsed.patch };
-    const { variant, errors } = checkVariant(merged, brand, { ...ctx.facts, text: factsText, sources: [...ctx.facts.sources, ...history.filter(m => m.role === 'user').map(m => m.content)] }, merged.style);
+    const merged = mergedOf(parsed.patch);
+    const { variant, errors } = checkVariant(merged, brand, facts, merged.style);
     if (errors.length) out.reply += ` (I couldn't apply that change: ${errors.slice(0, 2).join('; ')}.)`;
     else out.patch = Object.fromEntries(Object.keys(parsed.patch).filter(k => k in variant).map(k => [k, variant[k]]));
   }
@@ -2254,7 +2303,10 @@ const GRAMMAR_SYSTEM = [
   'ALL-CAPS headlines and the ALL-CAPS button (cta) are intentional: never change their casing.',
   'Return at most 8 issues. Each issue: {"field": "headline" | "highlight" | "body" | "cta", "index": paragraph number from 0 (body only), "original": the shortest snippet containing the mistake, copied EXACTLY from that field, "suggestion": the corrected snippet, "reason": 3-6 words}.',
   'If there are no mistakes, return an empty list. Reply with JSON only: {"issues": [...]}',
+  // AI-TOOLS: one example, so "original" is always an exact, minimal snippet.
+  'Example: body[0] "Its free and it take one minute." -> {"issues":[{"field":"body","index":0,"original":"Its free","suggestion":"It\'s free","reason":"Missing apostrophe"},{"field":"body","index":0,"original":"it take","suggestion":"it takes","reason":"Subject-verb agreement"}]}. Not issues: "SIGN UP THE HUDDLE" (intentional caps), a sentence fragment like "Your team. Your Sunday." (house style), team or newsletter names.',
 ].join('\n');
+const GRAMMAR_SYSTEM_FULL = [AIX.frameupContext('video-ads', { brand: false, facts: false }), GRAMMAR_SYSTEM].join('\n\n');
 
 const grammarKey = (brandId, copyIn) => JSON.stringify([String(brandId || ''), copyIn]);
 function grammarCached(body) {
@@ -2274,10 +2326,18 @@ async function grammar(body, track) {
     `Newsletter: ${brand.label}.`,
     `Ad copy: ${JSON.stringify({ headline: copyIn.headline, highlight: copyIn.highlight, body: copyIn.body, cta: copyIn.cta })}`,
   ].join('\n');
-  const result = await aiText({ tier: 'main', system: GRAMMAR_SYSTEM, messages: [{ role: 'user', content: ask }], json: true, maxTokens: GRAMMAR.maxTokens, timeoutMs: 20000, track: { ...track, feature: 'video-ads-grammar' } });
-  const parsed = extractJson(result.text);
-  const list = Array.isArray(parsed) ? parsed : parsed?.issues;
-  const { issues, dropped } = checkGrammarIssues(list, copyIn);
+  // AI-TOOLS: Sonnet; a reply that is not {"issues": [...]} gets one repair turn
+  // (unsafe suggestions are still dropped in code, never sent back).
+  const run = await AIX.jsonCall({
+    ask: messages => aiText({ tier: VIDEO_ADS_TIERS.grammar, system: GRAMMAR_SYSTEM_FULL, cacheSystem: true, messages, json: true, maxTokens: GRAMMAR.maxTokens, timeoutMs: VIDEO_ADS_TIMEOUTS.grammar, track: { ...track, feature: 'video-ads-grammar' } }),
+    messages: [{ role: 'user', content: ask }],
+    validate: parsed => {
+      const list = Array.isArray(parsed) ? parsed : parsed?.issues;
+      return Array.isArray(list) ? { ok: true, value: list } : { ok: false, errors: ['the reply needs {"issues": [...]} (an empty list when there are no mistakes)'] };
+    },
+  });
+  const result = { ...run.result, cost: run.cost };
+  const { issues, dropped } = checkGrammarIssues(run.value || [], copyIn);
   const value = { ok: true, issues };
   if (GRAMMAR_CACHE.size > 200) GRAMMAR_CACHE.delete(GRAMMAR_CACHE.keys().next().value);
   GRAMMAR_CACHE.set(grammarKey(body.brandId, copyIn), { at: Date.now(), value });
@@ -2466,7 +2526,7 @@ exports.handler = withAiMode(async function handler(event) {
 exports._test = {
   variantsFrom, isVideoUrl, sizeFromUrl, clipFromPost, trends, checkVariant, autoFix, trimToWords, swapBanned, closestPhrase, copyContext, suggestStyle, skipReason, styleFieldsOf,
   freeCopy, freeTemplates, freeModeRun, readClipSubject, subjectHit, findClipsCore, isPresser, PRESSER_RE,
-  MODE_FEATURES, COPY_SYSTEM, COPY_CACHE, copyKey, rankVariants, claimsFor, checkClaims, saveClaims, claimsMode, resetClaims() { claimsCache = { at: 0, rows: null }; }, findClips, momentsWithClips, teamInTitle, MOMENT_CACHE, MOMENTS, looksOld, ageHoursOf, copy, chat, CLIP_CACHE, FIND_CLIPS, grammar, checkGrammarIssues, GRAMMAR_CACHE,
+  MODE_FEATURES, COPY_SYSTEM, COPY_SYSTEM_FULL, GRAMMAR_SYSTEM_FULL, MOMENT_TITLE_SYSTEM, VIDEO_ADS_TIERS, VIDEO_ADS_TIMEOUTS, COPY_CACHE, copyKey, rankVariants, claimsFor, checkClaims, saveClaims, claimsMode, resetClaims() { claimsCache = { at: 0, rows: null }; }, findClips, momentsWithClips, teamInTitle, MOMENT_CACHE, MOMENTS, looksOld, ageHoursOf, copy, chat, CLIP_CACHE, FIND_CLIPS, grammar, checkGrammarIssues, GRAMMAR_CACHE,
   MOMENT_TITLE_CACHE, MOMENTS_LIB, CLASSIFY, assembleMoments, searchPlan, webPrompt, xQueryFor, xApiSearch, assessClip, freshClip, scoreClip, rankClips, mediaKey, qualityLabel, CLIP_TTL_MS, SOURCES,
   TRUST, windowFor, windowInfo, mlbOffseason, mp4Dims, LAST_GAMES_HOURS,
   LIBRARY, CLIP_LIBRARY, libraryMode, PICK_MAX, pickedTeams, pickedColors, teamsForColors, matchedTeams, clipKey, libraryClips, nearestFallback, runSources, verifyCandidate, checkMedia, mediaHostAllowed, teamsInText, clipTeams, softKey,

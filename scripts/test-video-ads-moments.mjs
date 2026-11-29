@@ -211,7 +211,7 @@ const stored = (await LIB.read({ sport: 'nfl' }))[0];
 assert.equal(stored.ai.isGameAction, false, 'the verdict comes back with the row');
 assert.equal((await T.libraryClips({ sport: 'nfl' })).fresh.length, 0, 'an AI "not game action" clip is hidden from every list');
 
-// ── 8. moments-with-clips: AI titles (light tier, grounded, cached, capped) ──
+// ── 8. moments-with-clips: AI titles (Sonnet, grounded, cached, capped) ──
 LIB._test.reset();
 T.MOMENT_CACHE.clear();
 T.MOMENT_TITLE_CACHE.clear();
@@ -222,17 +222,23 @@ await LIB.write(Array.from({ length: 14 }, (_, i) => ({
   clip: { url: `https://x.com/MLB/status/${600 + i}`, handle: 'MLB', text: i < 2 ? longText(i) : `Team ${i} walk-off home run highlight number ${i} for the night`, postedAt: hAgo(2 + i), durationMs: 20000, variants: VID(600 + i), sourceKind: 'league', views: 1000 * (i + 1) },
   sport: 'mlb', teams: [],
 })));
-chatHandler = body => {
-  assert.equal(body.model, 'openai/gpt-oss-20b', 'the light tier');
-  const lines = body.messages.at(-1).content.split('\n').filter(l => /^\d+\. /.test(l));
+// AI-TOOLS: titles moved from the light tier (gpt-oss-20b) to Sonnet 5.5 (Anthropic /messages).
+const titleCalls = [];
+const classifyHandler = messagesHandler;
+messagesHandler = body => {
+  if (!/moments rail/.test(String(body.system || ''))) return classifyHandler(body);
+  titleCalls.push(body);
+  assert.equal(body.model, 'anthropic/claude-sonnet-5.5', 'Sonnet titles');
+  const lines = String(body.messages.at(-1).content).split('\n').filter(l => /^\d+\. /.test(l));
   const titles = lines.map((l, k) => ({ i: k + 1, title: /Ohtani/.test(l) ? 'Ohtani walks it off with 450-foot homer' : 'Judge hits 3 homers' }));
-  return reply(200, { choices: [{ message: { content: JSON.stringify({ titles }) } }], usage: { prompt_tokens: 900, completion_tokens: 60 } });
+  return reply(200, { stop_reason: 'end_turn', usage: { input_tokens: 900, output_tokens: 60 }, content: [{ type: 'text', text: JSON.stringify({ titles }) }] });
 };
 let res = await post({ mode: 'moments-with-clips', sport: 'mlb' });
 assert.equal(res.status, 200, JSON.stringify(res.body));
 assert.equal(res.body.strategy, 'library');
-assert.equal(chatCalls.length, 1, 'one light-tier call titles the batch');
-assert.ok(res.body.cost <= 0.005, `title cost ${res.body.cost}`);
+assert.equal(titleCalls.length, 1, 'one Sonnet call titles the batch');
+assert.equal(chatCalls.length, 0, 'no light-tier call');
+assert.ok(res.body.cost <= 0.03, `title cost ${res.body.cost}`);
 const titled = res.body.moments.filter(m => m.titleBy === 'ai');
 assert.equal(titled.length, 1, 'the grounded title is kept; one with invented facts is dropped');
 assert.equal(titled[0].title, 'Ohtani walks it off with 450-foot homer');
@@ -240,7 +246,7 @@ assert.ok(res.body.moments.some(m => m.titleBy === 'post' && m.title.endsWith('�
 assert.ok(!('sourceText' in res.body.moments[0]), 'raw post text is not sent twice');
 T.MOMENT_CACHE.clear();
 res = await post({ mode: 'moments-with-clips', sport: 'mlb' });
-assert.equal(chatCalls.length, 1, 'titles cached 6 h');
+assert.equal(titleCalls.length, 1, 'titles cached 6 h');
 assert.equal(res.body.moments.filter(m => m.titleBy === 'ai').length, 1);
 // Over the weekly limit: no title call, cleaned post text instead.
 T.MOMENT_CACHE.clear();
@@ -248,7 +254,7 @@ T.MOMENT_TITLE_CACHE.clear();
 weeklySpend = 999;
 res = await post({ mode: 'moments-with-clips', sport: 'mlb' });
 assert.equal(res.status, 200, 'the library still answers');
-assert.equal(chatCalls.length, 1, 'the spend gate stops the title call');
+assert.equal(titleCalls.length, 1, 'the spend gate stops the title call');
 assert.equal(res.body.moments.filter(m => m.titleBy === 'ai').length, 0);
 weeklySpend = 0;
 

@@ -565,7 +565,7 @@ res = await post({ mode: 'copy', brandId: 'es-dugout', trend });
 assert.equal(res.status, 429);
 callsThisHour = 0;
 
-// 16. Grammar: Haiku (the main tier, "Haiku only"), strict checks on every suggestion, a 10-minute cache.
+// 16. Grammar: Sonnet (AI-TOOLS, was Haiku), strict checks on every suggestion, a 10-minute cache.
 let grammarCalls = 0;
 let grammarReply = [];
 let grammarRequest = null;
@@ -593,12 +593,12 @@ grammarReply = [
 res = await post({ mode: 'grammar', brandId: 'es-dugout', copy: gCopy });
 assert.equal(res.status, 200, JSON.stringify(res.body));
 assert.equal(grammarCalls, 1);
-assert.equal(grammarRequest.model, 'anthropic/claude-haiku-5.5', 'Haiku (main tier)');
-assert.match(String(grammarRequest.system), /grammar, spelling and punctuation ONLY/);
+assert.equal(grammarRequest.model, 'anthropic/claude-sonnet-5.5', 'Sonnet (AI-TOOLS grammar tier)');
+assert.match(JSON.stringify(grammarRequest.system), /grammar, spelling and punctuation ONLY/);
 assert.deepEqual(res.body.issues.map(i => i.original), ['Their back', 'the the', 'story , free']);
 assert.equal(res.body.issues[2].index, 0);
 assert.equal(res.body.dropped, 5);
-assert.ok(res.body.cost > 0 && res.body.cost < 0.001, `a grammar check costs well under a tenth of a cent (${res.body.cost})`);
+assert.ok(res.body.cost > 0 && res.body.cost < 0.01, `a Sonnet grammar check costs under a cent (${res.body.cost})`);
 // Identical request: served from the cache, no AI call, no cost.
 res = await post({ mode: 'grammar', brandId: 'es-dugout', copy: gCopy });
 assert.equal(res.status, 200);

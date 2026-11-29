@@ -10,10 +10,21 @@
 // rounding and rubric version. Change WEIGHTS or the caps only together with
 // a new RUBRIC_VERSION, so stored ratings stay comparable.
 //
-// Cost: the main tier (Claude Haiku, vision) with about 3 JPEG frames at
-// 540px wide is roughly $0.001 per rating (about $0.002 if the one retry runs).
+// Cost (AI-TOOLS, Opus 5.5 vision): about 3 JPEG frames at 540px wide plus the
+// cached rubric is roughly $0.03-0.05 per rating (about double if the one retry
+// runs); it was ~$0.001 on Haiku.
 
 const { aiText } = require('./_ai-gateway.js');
+const { frameupContext } = require('./_ai-tools-context.js');
+
+// ─── AI-TOOLS: the model tier for ad ratings (one marked constant) ──────────
+// Owner directive 2026-11-29: the best models, full FrameUp context. Opus 5.5
+// (vision) reads the frames; _ai-gateway.js MODELS key 'top' (AI_ECONOMY=1
+// routes it to Haiku). Map onto AI-CORE's routing table when it lands.
+// Two attempts at most (the second is the repair turn), each up to 50 s:
+// api/ad-rating.js has 120 s.
+const AD_RATING_TIER = 'top';
+const AD_RATING_TIMEOUT_MS = 50000;
 const { AD_BRANDS, SIZES, STYLES } = require('../../video-ads-brands.js');
 
 const RUBRIC_VERSION = 'frameup-newsletter-v1.0.0';
@@ -24,7 +35,9 @@ const RUBRIC_VERSION = 'frameup-newsletter-v1.0.0';
 // stays and scores remain comparable with v1.0.0 ratings.
 // v1.2.0: Stat Card and Quote Card were removed from Video Ads (owner, 2026-11-18);
 // the style list below no longer describes them. Rubric unchanged.
-const PROMPT_VERSION = 'frameup-video-ads-review-v1.2.0';
+// v1.3.0 (AI-TOOLS): the FrameUp context block (what FrameUp and Video Ads are,
+// the ES voice and facts rules) is sent ahead of the rubric. Rubric unchanged.
+const PROMPT_VERSION = 'frameup-video-ads-review-v1.3.0';
 const PERFORMANCE_CLAIM = 'Hypothesis only; no CTR, conversion rate, or CAC is predicted.';
 
 const FACTORS = Object.freeze([
@@ -486,13 +499,15 @@ function toPublicResult(scored, review, ctx, meta) {
 }
 
 const MAX_TOKENS = 2500;
+// What the reviewer is sent: the FrameUp context, then the rubric (static, cached).
+const SYSTEM_FULL = `${frameupContext('ad-rating', { brand: false })}\n\n${SYSTEM_PROMPT}`;
 
 /**
  * Rates one video ad from its frames. Throws on gateway errors (callers check
  * isBudgetError) and, after one retry, on a reply that still fails validation
  * (error.code === 'invalid_review', error.cost = spend so far).
  */
-async function rateCreative({ frames, context, track, tier = 'main', timeoutMs = 25000 } = {}) {
+async function rateCreative({ frames, context, track, tier = AD_RATING_TIER, timeoutMs = AD_RATING_TIMEOUT_MS } = {}) {
   const list = Array.isArray(frames) ? frames.filter(Boolean) : [];
   if (!list.length) throw Object.assign(new Error('At least one frame is needed to rate an ad.'), { code: 'bad_frame' });
   const ctx = buildContext(context, list.length);
@@ -506,7 +521,7 @@ async function rateCreative({ frames, context, track, tier = 'main', timeoutMs =
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     let text = '';
     try {
-      const reply = await aiText({ tier, system: SYSTEM_PROMPT, cacheSystem: true, messages, effort: 'low', maxTokens: MAX_TOKENS, timeoutMs, track: trackInfo });
+      const reply = await aiText({ tier, system: SYSTEM_FULL, cacheSystem: true, messages, effort: 'low', maxTokens: MAX_TOKENS, timeoutMs, track: trackInfo });
       text = reply.text;
       cost += reply.cost || 0;
       model = reply.model;
@@ -557,6 +572,9 @@ module.exports = {
   FLAG_ENUMS,
   VERDICTS,
   SYSTEM_PROMPT,
+  SYSTEM_FULL,
+  AD_RATING_TIER,
+  AD_RATING_TIMEOUT_MS,
   scoreCreative,
   compareCreativeScores,
   validateReview,

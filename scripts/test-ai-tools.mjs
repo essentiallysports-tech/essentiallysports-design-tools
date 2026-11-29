@@ -223,4 +223,106 @@ await test('context: jsonCall passes, repairs once with the exact problems, keep
   });
 }
 
+// ─── Video Ads ─────────────────────────────────────────────────────────────
+{
+  process.env.CLIPS_LIBRARY = 'off';
+  process.env.CLIPS_EXTRA_SOURCES = 'off';
+  [p('video-ads.js'), p('_ai-gateway.js')].forEach(f => delete require.cache[f]);
+  const { handler, _test: V } = require(p('video-ads.js'));
+  V.useLearning({});
+  const post = body => handler({ httpMethod: 'POST', headers: { authorization: 'Bearer tok' }, body: JSON.stringify(body) }).then(r => ({ status: r.statusCode, body: JSON.parse(r.body) }));
+  const goodVariant = style => ({ style, headline: style === 'highlight' ? 'THE GULLS CAME ALL THE WAY BACK' : 'The Gulls came all the way back.', highlight: style === 'highlight' ? 'CAME ALL THE WAY BACK' : '', body: ['The Huddle is a free email for NFL fans.', 'One email with the games that matter.'], cta: 'SIGN UP THE HUDDLE', why: 'the moment' });
+  await test('video ads: one marked tier table (Opus copy, Sonnet chat / grammar / titles, find-clips unchanged)', () => {
+    assert.deepEqual({ ...V.VIDEO_ADS_TIERS }, { copy: 'top', chat: 'best', grammar: 'best', momentTitles: 'best', findClips: 'search' });
+    const vercel = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
+    assert.ok(vercel.functions['api/video-ads.js'].maxDuration >= 2 * V.VIDEO_ADS_TIMEOUTS.copy / 1000, 'two Opus copy attempts fit the function');
+  });
+  await test('video ads copy: Opus, the FrameUp context + worked examples in the cached system prompt; one repair turn names the broken rules', async () => {
+    fresh(); V.COPY_CACHE.clear();
+    const broken = { style: 'simple', headline: 'The Gulls won by 99 points.', body: ['The Huddle is free.'], cta: 'SIGN UP THE HUDDLE', why: 'x' };
+    messagesHandler = sequence([{ variants: [broken, broken, broken] }, { variants: ['simple', 'condensed', 'highlight'].map(goodVariant) }]);
+    const r = await post({ mode: 'copy', brandId: 'the-huddle', sport: 'nfl', trend: { title: 'Harbor City Gulls rally from 17 down', sport: 'nfl' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(aiCalls[0].model, /opus/);
+    const sys = sysText(aiCalls[0]);
+    for (const re of [/FRAMEUP CONTEXT/, /This tool: Video Ads/, /newsletter sign-up video ads/, /WORKED EXAMPLE/, /Rejected by the checks/, /Before you answer, check every variant/]) assert.match(sys, re);
+    assert.ok(!/ES BRAND/.test(sys), 'ad copy gets voice + facts, not the pill rules');
+    assert.ok(aiCalls[0].system[0].cache_control);
+    assert.equal(aiCalls.length, 2, "one repair turn"); assert.match(lastUser(aiCalls[1]), /broke the rules: the number 99 is not in the moment/);
+    assert.ok(r.body.variants.length >= 2);
+  });
+  await test('video ads chat: Sonnet; a patch the checks reject gets one repair turn with the exact problem', async () => {
+    fresh();
+    const layout = { style: 'condensed', headline: 'The offseason moves fast.', highlight: '', body: ['One free email.'], cta: 'SIGN UP ES DUGOUT' };
+    const trend = { id: 't1', title: 'Skubal hits free agency', sport: 'mlb', related: [] };
+    messagesHandler = sequence([{ reply: 'Added a stat.', patch: { headline: 'Skubal threw 99 mph.' } }, { reply: 'No stat in the story, so I made it sharper instead.', patch: { headline: 'Skubal is a free agent.' } }]);
+    const r = await post({ mode: 'chat', brandId: 'es-dugout', trend, layout, messages: [{ role: 'user', content: 'Add a stat' }] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(aiCalls.length, 2);
+    assert.match(aiCalls[0].model, /sonnet/);
+    assert.match(lastUser(aiCalls[1]), /patch: .*99/);
+    assert.deepEqual(r.body.patch, { headline: 'Skubal is a free agent.' });
+    assert.equal(r.body.repaired, true);
+    // Not JSON at all: one repair, then the text stands as the reply.
+    fresh();
+    messagesHandler = aiJson('plain words, no JSON');
+    messagesHandler = () => textReply('plain words, no JSON');
+    const t = await post({ mode: 'chat', brandId: 'es-dugout', trend, layout, messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(aiCalls.length, 2); assert.equal(t.body.reply, 'plain words, no JSON');
+  });
+  await test('video ads grammar: Sonnet, context + example in the prompt; a non-JSON reply gets one repair', async () => {
+    fresh();
+    messagesHandler = sequence(['Looks fine to me!', { issues: [{ field: 'body', index: 0, original: 'Its free', suggestion: "It's free", reason: 'Missing apostrophe' }] }]);
+    const r = await post({ mode: 'grammar', brandId: 'the-huddle', copy: { headline: 'GULLS ARE BACK', body: ['Its free for fans.'], cta: 'SIGN UP THE HUDDLE' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(aiCalls.length, 2);
+    assert.match(aiCalls[0].model, /sonnet/);
+    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT/); assert.match(sysText(aiCalls[0]), /Subject-verb agreement/);
+    assert.deepEqual(r.body.issues.map(i => i.suggestion), ["It's free"]);
+  });
+  await test('video ads moment titles: the titler knows the moments rail and the grounding rule', () => {
+    assert.match(V.MOMENT_TITLE_SYSTEM, /moments rail in FrameUp Video Ads/);
+    assert.match(V.MOMENT_TITLE_SYSTEM, /ONLY names, teams and numbers that appear/);
+    assert.match(V.MOMENT_TITLE_SYSTEM, /"titles":\[\{"i":1,"title":"\.\.\."\}\]/);
+  });
+}
+
+// ─── Ad rating ─────────────────────────────────────────────────────────────
+{
+  delete require.cache[p('_ad-rating.js')];
+  const R = require(p('_ad-rating.js'));
+  await test('ad rating: Opus vision from one marked constant, FrameUp context ahead of the unchanged rubric', () => {
+    assert.equal(R.AD_RATING_TIER, 'top');
+    assert.ok(R.SYSTEM_FULL.startsWith('FRAMEUP CONTEXT') && R.SYSTEM_FULL.endsWith(R.SYSTEM_PROMPT));
+    assert.match(R.SYSTEM_FULL, /This tool: Ad rating/);
+    assert.equal(R.RUBRIC_VERSION, 'frameup-newsletter-v1.0.0', 'scores stay comparable');
+    const vercel = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
+    assert.ok(vercel.functions['api/ad-rating.js'].maxDuration * 1000 >= 2 * R.AD_RATING_TIMEOUT_MS, 'two attempts fit');
+  });
+}
+
+// ─── Competitor ads (meta-ads analyze) ─────────────────────────────────────
+{
+  [p('meta-ads.js'), p('_ai-gateway.js')].forEach(f => delete require.cache[f]);
+  const { handler, _test: MA } = require(p('meta-ads.js'));
+  const post = body => handler({ httpMethod: 'POST', headers: { authorization: 'Bearer tok' }, body: JSON.stringify(body) }).then(r => ({ status: r.statusCode, body: JSON.parse(r.body) }));
+  const day = 86400e3;
+  const ad = (id, days, body) => ({ id, pageName: 'Sample Daily', body, title: '', ctaText: 'Sign Up', mediaType: 'video', isActive: true, platforms: ['facebook'], startDate: new Date(Date.now() - days * day).toISOString().slice(0, 10), daysRunning: days });
+  const ads = [ad('101', 60, 'The 5 stories fans need, free every morning.'), ad('102', 3, 'Join the smartest fans. Free.')];
+  const ideas = brand => ({ brand, angle: 'Save time', headline: 'Every story you need, in one short email. Free.', highlight: 'in one short email.', body: ['Skip the endless scroll.'], cta: '' });
+  const full = { headline: 'They sell time saved, in short video.', working: [{ id: '101', why: 'Leads with "5 stories" and free.' }], testing: [{ id: '102', what: 'Social proof.' }], trends: [{ label: 'Offers', detail: 'Free in the first line.' }], notWorking: [], ideas: ['the-huddle', 'es-dugout', 'essentially-cfb', 'the-huddle', 'es-dugout'].map(ideas) };
+  await test('competitor ads: Opus, medium effort, FrameUp context; too few usable ideas -> one repair turn', async () => {
+    fresh(); MA.resetCache();
+    assert.equal(MA.ANALYZE_TIER, 'top');
+    messagesHandler = sequence([{ ...full, ideas: [{ ...ideas('the-huddle'), headline: 'Join 2 million fans.' }] }, full]);
+    const r = await post({ mode: 'analyze', target: 'Sample Daily', ads: MA.cleanAds(ads) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(aiCalls.length, 2);
+    assert.match(aiCalls[0].model, /opus/); assert.equal(aiCalls[0].output_config.effort, 'medium');
+    assert.match(sysText(aiCalls[0]), /FRAMEUP CONTEXT[\s\S]*This tool: Competitor ads[\s\S]*performance-ad strategist/);
+    assert.match(lastUser(aiCalls[1]), /only 0 ideas passed/);
+    assert.equal(r.body.analysis.ideas.length, 5); assert.equal(r.body.repaired, true);
+  });
+}
+
 process.stdout.write(`test-ai-tools: ${passed} passed\n`);

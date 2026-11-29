@@ -244,7 +244,7 @@ assert.equal(res.status, 429);
 assert.equal(res.body.reason, 'limit');
 assert.equal(gatewayRequests.length, 0);
 
-// 200: happy path. Haiku vision, cached rubric, base64 frames, server-side score, cost.
+// 200: happy path. Opus vision (AI-TOOLS), cached rubric, base64 frames, server-side score, cost.
 reset();
 gatewayReplies.push({ text: JSON.stringify({ ...SAMPLE, overallScore: 3.0, verdict: 'Redesign' }) });
 res = await post({ frames: [JPEG, PNG, JPEG], context: CONTEXT });
@@ -259,9 +259,9 @@ assert.match(res.body.factors.cta.evidence[0], /SIGN UP ES CFB/);
 assert.equal(res.body.fixes.length, 3);
 assert.equal(res.body.confidence, 'medium');
 assert.equal(res.body.flags.landingPageMatch, 'unknown');
-assert.equal(res.body.model, 'anthropic/claude-haiku-5.5');
-assert.equal(res.body.cost, 0.0009, '4000 in + 1000 out on Haiku');
-assert.ok(res.body.cost < 0.01);
+assert.equal(res.body.model, 'anthropic/claude-opus-5.5', 'AI-TOOLS: Opus reads the frames');
+assert.equal(res.body.cost, 0.036, '4000 in + 1000 out on Opus');
+assert.ok(res.body.cost < 0.1);
 assert.equal(res.body.attempts, 1);
 assert.equal(res.body.rubricVersion, RUBRIC_VERSION);
 assert.equal(res.body.context.headline, 'Never miss a CFB upset', 'tags stripped from context');
@@ -269,8 +269,9 @@ assert.equal(res.body.context.league, 'College Football');
 {
   assert.equal(gatewayRequests.length, 1);
   const sent = gatewayRequests[0];
-  assert.equal(sent.model, 'anthropic/claude-haiku-5.5');
+  assert.equal(sent.model, 'anthropic/claude-opus-5.5');
   assert.equal(sent.max_tokens, 2500);
+  assert.match(sent.system[0].text, /^FRAMEUP CONTEXT[\s\S]*This tool: Ad rating[\s\S]*senior Meta performance creative reviewer/, 'FrameUp context ahead of the rubric');
   assert.ok(Array.isArray(sent.system) && sent.system[0].cache_control?.type === 'ephemeral', 'rubric prompt is cacheable');
   assert.match(sent.system[0].text, /never output an overall score/i);
   const content = sent.messages[0].content;
@@ -302,7 +303,7 @@ res = await post({ frames: [JPEG, JPEG], context: CONTEXT });
 assert.equal(res.status, 200);
 assert.equal(res.body.attempts, 2);
 assert.equal(res.body.score, 8.9);
-assert.equal(res.body.cost, 0.0018);
+assert.equal(res.body.cost, 0.072, 'two Opus attempts');
 {
   const retry = gatewayRequests[1].messages;
   assert.equal(retry.length, 3);
@@ -354,7 +355,7 @@ assert.equal(res.body.attempts, 2);
   assert.match(html, /va-rate-verdict--good/);
   assert.match(html, /max 7\.5/);
   assert.match(html, /not a performance forecast/);
-  assert.match(html, /Cost \$0\.0009/, 'the cut-off attempt is not billed by the gateway helper');
+  assert.match(html, /Cost \$0\.04/, 'the cut-off attempt is not billed by the gateway helper');
   assert.equal((html.match(/class="va-rate-factor"/g) || []).length, 8, 'all eight factors');
   assert.match(html, /role="meter"[^>]*aria-valuenow="9.5"/);
   assert.match(client.ratingPanelHtml({ loading: true }), /Rating the ad/);
@@ -378,7 +379,7 @@ assert.equal(res.body.attempts, 2);
 
 // ── No-footage styles: the reviewer is told, the context carries the style ──
 {
-  assert.equal(rating.PROMPT_VERSION, 'frameup-video-ads-review-v1.2.0', 'prompt version bumped');
+  assert.equal(rating.PROMPT_VERSION, 'frameup-video-ads-review-v1.3.0', 'prompt version bumped');
   assert.equal(rating.RUBRIC_VERSION, 'frameup-newsletter-v1.0.0', 'rubric unchanged: scores stay comparable');
   assert.deepEqual(rating.WEIGHTS, { headlineOffer: 20, cta: 20, readability55Plus: 15, trust: 15, stopScroll: 10, audienceFit: 10, simplicity: 5, placementFit: 5 }, 'weights unchanged');
   const p = rating.SYSTEM_PROMPT;
