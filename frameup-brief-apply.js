@@ -90,11 +90,12 @@
       listicle: option.listicle || null,
       sport: option.sport || '',
       team: option.team || '',
-      teamLocked: Boolean(ctx.teamLocked),
+      // A team chosen in Edit with AI ("switch to the Chiefs colours") wins over the brief.
+      teamLocked: Boolean(ctx.teamLocked || option.teamLocked),
       brief: String(ctx.brief || '').slice(0, 600),
       hints: { person: ctx.subject || '', sport: option.sport || '', text: ctx.factsText || '' },
       photo: ctx.photo || null,
-      photoFallback: true,
+      photoFallback: ctx.photoFallback !== false,
     };
     if (api.SUPPORTED.includes(option.template)) {
       await api.apply(spec);
@@ -149,8 +150,95 @@
       const select = document.getElementById('quote-logo-placement');
       if (select) select.value = state.quoteLogoPlacement || 'bottom';
     }
+    // Edit with AI: "darker" / "lighter" / "next" is picked from the team's
+    // colours now on the design, then kept on the option as an index.
+    if (option.palettePick) {
+      const picked = pickPalette(option.palettePick);
+      delete option.palettePick;
+      if (Number.isInteger(picked)) { option.palette = picked; ctx = { ...ctx, palette: picked }; }
+    }
     if (Number.isInteger(ctx.palette)) setPalette(ctx.palette);
     call('syncAllCustomSelects');
+  }
+
+  // ─── Edit with AI: colour picks and the text position ────────────────────
+  const luminance = hex => {
+    const m = String(hex || '').replace('#', '').match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    if (!m) return 0.5;
+    const f = v => { const c = parseInt(v, 16) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(m[1]) + 0.7152 * f(m[2]) + 0.0722 * f(m[3]);
+  };
+  // -> a palette index for darker | lighter | next | contrast (null: no team colours).
+  function pickPalette(pick) {
+    const { entry, palette } = brandPalette();
+    if (!entry || !palette.length) return null;
+    const now = Math.max(0, state.pillPaletteIdx || 0);
+    const tint = pair => luminance(typeof getMistColorForPair === 'function' ? getMistColorForPair(pair, entry) : pair.mist) * 2 + luminance(pair.background);
+    const score = {
+      darker: pair => -tint(pair),
+      lighter: pair => tint(pair),
+      contrast: pair => (typeof contrastRatio === 'function' && typeof getTextColorForPair === 'function' ? contrastRatio(pair.background, getTextColorForPair(pair, entry)) : 0),
+    }[pick];
+    if (!score) return palette.length > 1 ? (now + 1) % palette.length : now;
+    let best = now;
+    palette.forEach((pair, i) => { if (score(pair) > score(palette[best]) + 1e-6) best = i; });
+    return best;
+  }
+  const MOVABLE = template => template === 'cover' || /^variation-[123]$/.test(template);
+  // top: under the ES logo; middle: centred; bottom: the template's default.
+  function applyPosition(workspace, option) {
+    const at = option.style?.position;
+    if (!at || !MOVABLE(option.template) || !['instagram', 'youtube'].includes(workspace)) return false;
+    const H = typeof getWorkspace === 'function' ? getWorkspace().height : 1350;
+    const bounds = state.lastTextBounds;
+    if (at === 'bottom') { state.textBlockY = null; state.textBlockUserMoved = false; return true; }
+    if (at === 'top') state.textBlockY = workspace === 'instagram' ? 180 : 40;
+    else if (bounds && bounds.h > 0) state.textBlockY = Math.round((H - bounds.h) / 2);
+    else return false;
+    state.textBlockUserMoved = true;
+    return true;
+  }
+
+  // ─── Edit with AI: style edits in place ──────────────────────────────────
+  // Line breaks, the text position, colours, the team, a layout or a photo
+  // change only what they name on the design on screen (photo offsets, the
+  // swipe button and other hand-made settings stay). Text and template edits
+  // go through apply() like an option.
+  const IN_PLACE = new Set(['reflow', 'position', 'palette', 'team', 'layout', 'photo']);
+  const canApplyInPlace = ops => Array.isArray(ops) && ops.length > 0 && ops.every(op => IN_PLACE.has(op.op));
+  async function applyInPlace(workspace, option, ops, ctx = {}) {
+    if (!canApplyInPlace(ops)) return false;
+    for (const op of ops) {
+      if (op.op === 'reflow') {
+        setLines(op.lines);
+        const fx = LAYOUTS[workspace]?.[option.template]?.[option.layout || 'stagger'];
+        if (fx) fx();
+        call('renderPillPositionControls');
+      } else if (op.op === 'team') {
+        window.FrameUpSpec?.brand?.({ sport: op.sport || option.sport || '', team: op.team, teamLocked: true });
+        setPalette(0);
+      } else if (op.op === 'palette') {
+        const index = Number.isInteger(op.index) ? op.index : pickPalette(op.pick);
+        if (Number.isInteger(index)) { setPalette(index); option.palette = index; delete option.palettePick; }
+      } else if (op.op === 'layout') {
+        const fx = LAYOUTS[workspace]?.[option.template]?.[op.layout];
+        if (fx) fx();
+        if (workspace === 'instagram' && option.template === 'quote') {
+          const select = document.getElementById('quote-logo-placement');
+          if (select) select.value = state.quoteLogoPlacement || 'bottom';
+        }
+        call('renderPillPositionControls');
+      } else if (op.op === 'photo' && ctx.photo?.url) {
+        await swapPhoto(workspace, option, ctx.photo);
+      }
+    }
+    call('syncAllCustomSelects');
+    call('saveTextContext');
+    render();
+    call('flushPendingRender');
+    if (ops.some(op => op.op === 'position') && applyPosition(workspace, option)) { call('saveTextContext'); render(); call('flushPendingRender'); }
+    await nextFrame();
+    return true;
   }
 
   // ─── Apply ────────────────────────────────────────────────────────────────
@@ -168,6 +256,8 @@
     call('saveTextContext');
     render();
     call('flushPendingRender');
+    // The text position needs the drawn block (its height): a second render.
+    if (applyPosition(workspace, option)) { call('saveTextContext'); render(); call('flushPendingRender'); }
     await nextFrame();
   }
   const apply = (option, ctx) => serial(() => applyNow(option, ctx));
@@ -486,7 +576,7 @@
     switchYoutubeVariation(variation);
     const wantQuote = option.template === 'quote';
     if (Boolean(state.youtubeQuote) !== wantQuote) call('toggleYoutubeQuoteMode');
-    window.FrameUpSpec?.brand?.({ sport: option.sport || '', team: option.team || '', brief: String(ctx.brief || '').slice(0, 600), hints: { person: ctx.subject || '', sport: option.sport || '' } });
+    window.FrameUpSpec?.brand?.({ sport: option.sport || '', team: option.team || '', teamLocked: Boolean(ctx.teamLocked || option.teamLocked), brief: String(ctx.brief || '').slice(0, 600), hints: { person: ctx.subject || '', sport: option.sport || '' } });
     const f = option.fields || {};
     setLines(wantQuote ? (f.lines || []) : (f.pills || []));
     await setPhoto(ctx.photo);
@@ -535,7 +625,7 @@
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 
   window.FrameUpBriefApply = Object.freeze({
-    APPLIERS, LAYOUTS, apply, applyNow, applySlides, thumb, serial, setPhoto, setPalette, brandPalette, swapPhoto, isHtml, widgetSnapshot, editorReady,
+    APPLIERS, LAYOUTS, apply, applyNow, applySlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
     currentText, placeKey, currentTemplate, checks, repair, rechunk, has, call, wait, nextFrame,
   });
 })();
