@@ -36,7 +36,8 @@ let KIT = [];
 try { KIT = require('../../brand-kit.js'); } catch (error) { KIT = []; }
 const TEAMS = (Array.isArray(KIT) ? KIT : []).filter(e => e && e.team && e.sport && !/^(?:neutral|tennis|golf)$/i.test(e.sport)).map(e => ({ sport: e.sport, team: e.team }));
 
-const EDIT_LIMITS = { fastMs: 9000, reasonMs: 18000, repairMs: 8000, factsMs: 2500, photoMs: 7000, photoFastMs: 4500, doneBy: 26000 };
+// Inside brief-design's 60 s function (vercel.json maxDuration 60).
+const EDIT_LIMITS = { fastMs: 9000, reasonMs: 18000, slidesMs: 24000, repairMs: 8000, factsMs: 2500, photoMs: 7000, photoFastMs: 4500, doneBy: 40000 };
 const EDIT_TOKENS = { fast: 700, reason: 1400, slides: 2400 };
 const clock = { now: () => Date.now() };
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -281,7 +282,7 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
       tier, workspace, system: systemPrompt(workspace), json: true,
       messages: [{ role: 'user', content: userPrompt({ design, brief, instruction: said, mode, facts, history: turns, problems }) }],
       effort: tier === 'reason' ? 'medium' : 'low', maxTokens,
-      timeoutMs: problems ? Math.min(EDIT_LIMITS.repairMs, EDIT_LIMITS.doneBy - elapsed() - 1500) : (tier === 'reason' ? EDIT_LIMITS.reasonMs : EDIT_LIMITS.fastMs),
+      timeoutMs: problems ? Math.min(EDIT_LIMITS.repairMs, EDIT_LIMITS.doneBy - elapsed() - 1500) : (wantsSlides ? EDIT_LIMITS.slidesMs : tier === 'reason' ? EDIT_LIMITS.reasonMs : EDIT_LIMITS.fastMs),
       track: { ...track, feature: 'brief-design-edit' },
     });
     cost += Number(reply.cost) || 0;
