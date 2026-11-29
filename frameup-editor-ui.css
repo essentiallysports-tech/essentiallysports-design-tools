@@ -738,7 +738,7 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(
 }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-clear, .fu-slide-menu__btn) svg { width: 16px; height: 16px; }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-clear span {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  display: none !important; /* name kept in the button's aria-label + title */
 }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(.fu-slide-dup, .fu-slide-menu__btn):hover:not(:disabled) { background: var(--es-sunk) !important; color: var(--es-ink) !important; }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .fu-slide-clear:hover:not(:disabled) { background: rgb(198 40 40 / .08) !important; color: var(--es-bad, #C62828) !important; }
@@ -769,7 +769,6 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(
     height: 32px;
     border: 1px solid var(--es-line-2) !important;
     border-radius: 10px !important;
-    overflow: hidden;
   }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button {
     height: 30px !important; min-height: 0 !important;
@@ -781,20 +780,22 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) :is(
     gap: 6px !important;
   }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button + .canvas-upload-button { border-left: 1px solid var(--es-line-2) !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button:first-child { border-radius: 9px 0 0 9px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button:nth-child(2) { border-radius: 0 9px 9px 0 !important; }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):not(.is-ai-search-expanded) .canvas-primary-actions > .canvas-upload-button:hover { background: var(--es-sunk) !important; color: var(--es-ink) !important; }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button svg { width: 16px !important; height: 16px !important; }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button:focus-visible { outline-offset: -2px !important; }
   /* Next to a slide pager the image actions are icons (names in tooltips and labels). */
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):has(> .carousel-workspace-nav:not(.view-hidden)) .canvas-primary-actions > .canvas-upload-button { width: 36px !important; padding: 0 !important; justify-content: center !important; }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2):has(> .carousel-workspace-nav:not(.view-hidden)) .canvas-primary-actions > .canvas-upload-button > span {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    display: none !important; /* name kept in the button's aria-label + title */
   }
 
   /* Narrow laptops: icons only there too, so the bar stays one row. */
   @media (max-width: 1279px) {
     html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button { width: 36px !important; padding: 0 !important; justify-content: center !important; }
     html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(#fu-bar2) .canvas-primary-actions > .canvas-upload-button > span {
-      position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+      display: none !important; /* name kept in the button's aria-label + title */
     }
   }
   /* Zoom: quiet and compact. */
