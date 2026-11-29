@@ -1,7 +1,7 @@
 :root {
-  --reels-bg: #ffffff;
-  --reels-surface: #ffffff;
-  --reels-panel: #ffffff;
+  --reels-bg: var(--es-white);
+  --reels-surface: var(--es-white);
+  --reels-panel: var(--es-white);
   --reels-canvas-soft: var(--es-sunk);
   --reels-ink: var(--es-ink);
   --reels-muted: var(--es-ink-3);
@@ -20,7 +20,7 @@
   --reels-radius-md: var(--es-radius-container);
   --reels-font-ui:  var(--es-font-ui);
   --reels-font-heading:  var(--es-font-display);
-  --reels-font-display: "Acumin Post", "Acumin Pro Condensed Local", "Roboto Condensed", sans-serif;
+  --reels-font-display: var(--es-font-display);
 }
 
 @font-face {
@@ -183,7 +183,7 @@ body.reels-page .site-footer {
   padding: 4px 8px;
   border: 1px solid var(--reels-line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--es-surface);
   color: var(--reels-blue) !important;
   font-family: var(--reels-font-heading);
   font-weight: 700;
@@ -221,7 +221,7 @@ body.reels-page .site-footer {
 }
 
 .reels-stage-empty strong {
-  color: #fff;
+  color: var(--es-white);
   font-family: var(--reels-font-display);
   font-size: 22px;
   line-height: 1.05;
@@ -302,7 +302,7 @@ body.reels-page .site-footer {
 }
 
 .reels-icon-btn {
-  background: #fff;
+  background: var(--es-surface);
   color: var(--reels-ink);
 }
 
@@ -375,7 +375,7 @@ body.reels-page .site-footer {
 
 body.reels-page:not(.reels-has-captions) .reels-workbench {
   grid-template-columns: 1fr;
-  background: linear-gradient(180deg, #ffffff 0%, var(--es-brand-soft) 100%);
+  background: linear-gradient(180deg, var(--es-white) 0%, var(--es-brand-soft) 100%);
 }
 
 .reels-editor-lane {
@@ -399,7 +399,7 @@ body.reels-page:not(.reels-has-captions) .reels-editor-lane::after {
   padding: 14px;
   border: 1px dashed var(--es-brand-tint);
   border-radius: var(--reels-radius-md);
-  background: #fff;
+  background: var(--es-surface);
   color: var(--reels-muted);
   font-family: var(--es-font-ui);
   font-size: 15px;
@@ -461,7 +461,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
 
 .reels-step:not(.is-active):not(.is-done) {
   opacity: .5;
-  background: #fff;
+  background: var(--es-surface);
 }
 
 .reels-step span {
@@ -485,12 +485,12 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
 
 .reels-step.is-active span {
   background: var(--reels-blue);
-  color: #fff;
+  color: var(--es-white);
 }
 
 .reels-step.is-done span {
   background: var(--reels-green);
-  color: #fff;
+  color: var(--es-white);
 }
 
 .reels-command-bar {
@@ -557,7 +557,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   padding: 9px;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
 }
 
 .reels-caption-row.is-selected {
@@ -588,7 +588,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   width: 100%;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
   color: var(--reels-ink);
   font-family: var(--es-font-ui);
   font-size: 15px;
@@ -613,7 +613,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   height: 30px;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
   color: var(--es-ink-2);
   cursor: pointer;
   font-weight: 800;
@@ -659,7 +659,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   padding: 12px;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-md);
-  background: #fff;
+  background: var(--es-surface);
 }
 
 .reels-intel-box,
@@ -679,7 +679,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   padding: 9px;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -800,7 +800,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   padding: 8px 12px;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
   color: var(--reels-ink);
   cursor: pointer;
   font-family: var(--reels-font-heading);
@@ -848,7 +848,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   padding: 6px;
   border: 1px solid var(--reels-line-strong);
   border-radius: var(--reels-radius-md);
-  background: #fff;
+  background: var(--es-surface);
   box-shadow: 0 15px 27px rgba(0, 0, 0, .1);
 }
 
@@ -885,7 +885,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
 
 .reels-choice-option.is-selected {
   background: var(--reels-blue);
-  color: #fff;
+  color: var(--es-white);
 }
 
 .reels-palette-row {
@@ -900,14 +900,14 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   height: 32px;
   border: 2px solid transparent;
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
   padding: 2px;
   cursor: pointer;
 }
 
 .reels-swatch.is-active {
   border-color: var(--reels-ink);
-  box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--reels-ink);
+  box-shadow: 0 0 0 2px var(--es-white), 0 0 0 3px var(--reels-ink);
 }
 
 .reels-swatch-inner {
@@ -987,7 +987,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   border-radius: var(--reels-radius-sm);
   background:
     linear-gradient(90deg, var(--reels-blue) 0 4px, transparent 4px),
-    #fff;
+    var(--es-white);
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -1014,7 +1014,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   padding: 9px;
   border: 1px solid var(--reels-line);
   border-radius: var(--reels-radius-sm);
-  background: #fff;
+  background: var(--es-surface);
   font-size: 13px;
 }
 
@@ -1265,8 +1265,8 @@ html[data-theme="dark"] body.reels-page :is(.reels-flowbar, .reels-timeline, .re
 html[data-theme="dark"] body.reels-page,
 body.reels-page {
   --reels-bg: var(--es-brand-soft);
-  --reels-surface: #ffffff;
-  --reels-panel: #ffffff;
+  --reels-surface: var(--es-white);
+  --reels-panel: var(--es-white);
   --reels-ink: var(--es-ink);
   --reels-muted: var(--es-ink-3);
   --reels-soft: var(--es-brand-soft);
@@ -1359,19 +1359,19 @@ body.reels-page:not(.reels-has-captions) .reels-shell {
   outline: 0;
   border-color: rgba(148, 198, 251, .42);
   background: rgba(255,255,255,.07);
-  color: #fff;
+  color: var(--es-white);
 }
 
 .reels-tool-btn.is-active {
   border-color: rgba(10, 125, 250, .72);
   background: var(--es-brand-fill);
-  color: #fff;
+  color: var(--es-white);
   box-shadow: 0 12px 28px rgba(14, 16, 20, .24);
 }
 
 .reels-tool-btn.is-active span {
   background: rgba(255,255,255,.18);
-  color: #fff;
+  color: var(--es-white);
 }
 
 .reels-tool-btn.is-locked {
@@ -1426,28 +1426,8 @@ body.reels-page:not(.reels-has-captions) .reels-task-section:not([data-reels-pan
   border-radius: var(--es-radius-container);
   background:
     linear-gradient(135deg, rgba(10, 125, 250, .10), rgba(255,255,255,0) 52%),
-    #ffffff;
+    var(--es-white);
   box-shadow: 0 12px 28px rgba(14, 16, 20, .06);
-}
-
-.reels-helper-card {
-  display: grid;
-  gap: 7px;
-  padding: 14px;
-  border: 1px solid var(--es-brand-tint);
-  border-radius: var(--es-radius-container);
-  background: var(--es-sunk);
-  color: var(--reels-muted);
-  font-family: var(--es-font-ui);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.reels-helper-card strong {
-  color: var(--reels-ink);
-  font-size: 16px;
-  line-height: 1;
 }
 
 .reels-setup-head {
@@ -1486,7 +1466,7 @@ body.reels-page:not(.reels-has-captions) .reels-task-section:not([data-reels-pan
   height: 38px;
   border: 1px solid var(--es-brand-tint);
   border-radius: var(--es-radius-container);
-  background: #fff;
+  background: var(--es-surface);
   color: var(--reels-ink);
   padding: 0 10px;
   font-family: var(--es-font-ui);
@@ -1811,6 +1791,7 @@ body.reels-page:not(.reels-has-captions) .reels-timeline-viewport {
 
 .reels-tick {
   position: absolute;
+  font-style: normal;
   top: 4px;
   pointer-events: none;
 }
@@ -1858,7 +1839,7 @@ body.reels-page:not(.reels-has-captions) .reels-timeline-viewport {
   border-radius: var(--es-radius-container);
   background:
     linear-gradient(90deg, rgba(10, 125, 250, .10) 1px, transparent 1px) 0 0 / var(--reels-tick-px, 42px) 100%,
-    linear-gradient(180deg, #ffffff 0%, var(--es-brand-soft) 100%);
+    linear-gradient(180deg, var(--es-white) 0%, var(--es-brand-soft) 100%);
 }
 
 .reels-timeline-seg {
@@ -1872,7 +1853,7 @@ body.reels-page:not(.reels-has-captions) .reels-timeline-viewport {
   border-radius: var(--reels-radius-sm);
   background: linear-gradient(180deg, var(--es-brand-fill) 0%, var(--reels-blue) 100%);
   box-shadow: 0 1px 2px rgba(14, 16, 20,.28), inset 0 1px 0 rgba(255,255,255,.28), inset -1px 0 0 rgba(255,255,255,.55);
-  color: #fff;
+  color: var(--es-white);
   cursor: pointer;
   overflow: hidden;
   transition: filter .16s var(--es-ease), transform .16s var(--es-ease), box-shadow .16s var(--es-ease);
@@ -1902,7 +1883,7 @@ body.reels-page:not(.reels-has-captions) .reels-timeline-viewport {
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 2px;
-  background: #ffffff;
+  background: var(--es-surface);
 }
 
 .reels-timeline-seg span {
@@ -2090,7 +2071,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   overflow: hidden;
   border: 1px solid var(--es-line);
   border-radius: var(--es-radius-container);
-  background: #fff;
+  background: var(--es-surface);
   box-shadow: 0 7px 20px rgba(14, 16, 20, .045);
 }
 
@@ -2103,7 +2084,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   gap: 14px;
   padding: 0 16px;
   border: 0;
-  background: #fff;
+  background: var(--es-surface);
   color: var(--es-ink);
   cursor: pointer;
   font-family: var(--es-font-ui);
@@ -2144,7 +2125,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   display: block;
   padding: 18px;
   border-top: 1px solid var(--es-line);
-  background: #fff;
+  background: var(--es-surface);
 }
 
 .reels-brand-body .field-row {
@@ -2225,7 +2206,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   min-height: 38px;
   border-color: var(--es-brand-tint);
   border-radius: 14px;
-  background: #fff;
+  background: var(--es-surface);
 }
 
 .reels-choice-menu {
@@ -2582,7 +2563,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     padding: 12px;
     overflow: auto;
     border: 0;
-    background: #ffffff;
+    background: var(--es-surface);
     box-sizing: border-box;
   }
 
@@ -2647,7 +2628,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     border: 1px solid var(--reels-line);
     border-bottom: 0;
     border-radius: 14px 14px 0 0;
-    background: #ffffff;
+    background: var(--es-surface);
     box-shadow: 0 -20px 50px rgba(14, 16, 20, .16);
     transform: translateY(calc(100% + 18px));
     transition: transform .16s var(--es-ease);
@@ -2673,7 +2654,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     gap: 12px;
     padding: 10px 14px 8px;
     border-bottom: 1px solid var(--es-line);
-    background: #ffffff;
+    background: var(--es-surface);
   }
 
   .reels-mobile-sheet-grip {
@@ -2699,7 +2680,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   .reels-mobile-sheet-head button {
     margin-top: 8px;
     border: 1px solid var(--reels-line);
-    background: #ffffff;
+    background: var(--es-surface);
     color: var(--reels-blue);
     padding: 0 14px;
   }
@@ -2803,7 +2784,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   .reels-bottom-panel {
     padding: 8px;
     border: 1px solid var(--es-line);
-    background: #FFFFFF;
+    background: var(--es-surface);
   }
 
   .reels-timeline-card {
@@ -2919,7 +2900,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     margin: 0;
     border: 0;
     border-radius: 0;
-    background: #FFFFFF;
+    background: var(--es-surface);
     box-shadow: none;
   }
 
@@ -2958,7 +2939,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   .reels-lower-thirds {
     border: 0;
     border-radius: 0;
-    background: #FFFFFF;
+    background: var(--es-surface);
   }
 
   .reels-lower-thirds > summary {
@@ -2967,7 +2948,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     z-index: 2;
     min-height: 44px;
     padding: 8px 0;
-    background: #FFFFFF;
+    background: var(--es-surface);
   }
 
   .reels-task-section[data-reels-panel="rewrite"] textarea {
@@ -3045,7 +3026,7 @@ body.reels-page.reels-has-clip .reels-first-step {
 }
 
 html[data-theme="dark"] .reels-first-step {
-  color: #BFC8D9;
+  color: var(--es-ink-2);
 }
 
 /* Mobile web, Phase 1: 44px touch targets on phones (Export, Play, Fit). */
@@ -3099,66 +3080,66 @@ html[data-theme="dark"] .reels-first-step {
 body.reels-page .reels-status:empty { display: none; }
 
 body.reels-page .reels-task-section {
-  gap: var(--es-space-3, 12px);
-  padding: var(--es-space-5, 20px);
+  gap: var(--es-space-3);
+  padding: var(--es-space-5);
 }
 body.reels-page .reels-first-step { margin: 0; }
 body.reels-page .reels-panel-head { margin-bottom: 0; }
-body.reels-page .reels-panel-head p { margin: var(--es-space-1, 4px) 0 0; }
-body.reels-page .reels-command-bar { gap: var(--es-space-2, 8px); }
-body.reels-page .reels-transcript-list { gap: var(--es-space-2, 8px); }
-body.reels-page .reels-caption-row { padding: var(--es-space-3, 12px); gap: var(--es-space-2, 8px); }
+body.reels-page .reels-panel-head p { margin: var(--es-space-1) 0 0; }
+body.reels-page .reels-command-bar { gap: var(--es-space-2); }
+body.reels-page .reels-transcript-list { gap: var(--es-space-2); }
+body.reels-page .reels-caption-row { padding: var(--es-space-3); gap: var(--es-space-2); }
 
 body.reels-page .reels-stage-workspace {
-  gap: var(--es-space-4, 16px);
-  padding: var(--es-space-4, 16px);
+  gap: var(--es-space-4);
+  padding: var(--es-space-4);
 }
 body.reels-page .reels-stage-frame { margin: 0; }
-body.reels-page .reels-stage-empty { gap: var(--es-space-2, 8px); padding: var(--es-space-8, 32px) var(--es-space-6, 24px); }
-body.reels-page .reels-stage-empty .reels-stage-upload { margin-top: var(--es-space-3, 12px); }
+body.reels-page .reels-stage-empty { gap: var(--es-space-2); padding: var(--es-space-8) var(--es-space-6); }
+body.reels-page .reels-stage-empty .reels-stage-upload { margin-top: var(--es-space-3); }
 body.reels-page .reels-bottom-panel {
-  gap: var(--es-space-3, 12px);
-  padding: var(--es-space-4, 16px);
+  gap: var(--es-space-3);
+  padding: var(--es-space-4);
 }
-body.reels-page .reels-stage-controls { gap: var(--es-space-2, 8px); }
+body.reels-page .reels-stage-controls { gap: var(--es-space-2); }
 body.reels-page .reels-timeline-card {
-  gap: var(--es-space-3, 12px);
-  padding: var(--es-space-3, 12px);
+  gap: var(--es-space-3);
+  padding: var(--es-space-3);
 }
-body.reels-page .reels-timeline-head { gap: var(--es-space-2, 8px); }
-body.reels-page .reels-timeline-tools { gap: var(--es-space-2, 8px); }
+body.reels-page .reels-timeline-head { gap: var(--es-space-2); }
+body.reels-page .reels-timeline-tools { gap: var(--es-space-2); }
 
 body.reels-page .reels-tool-section {
-  gap: var(--es-space-3, 12px);
-  padding: var(--es-space-5, 20px);
+  gap: var(--es-space-3);
+  padding: var(--es-space-5);
 }
-body.reels-page .reels-inspector-actions { gap: var(--es-space-2, 8px); }
-body.reels-page .reels-field { gap: var(--es-space-3, 12px); }
+body.reels-page .reels-inspector-actions { gap: var(--es-space-2); }
+body.reels-page .reels-field { gap: var(--es-space-3); }
 body.reels-page .reels-field select,
 body.reels-page .reels-choice-trigger {
   min-height: 40px;
-  padding: 0 var(--es-space-3, 12px);
-  gap: var(--es-space-2, 8px);
+  padding: 0 var(--es-space-3);
+  gap: var(--es-space-2);
 }
-body.reels-page .reels-tool-section .reels-brand-card { margin-top: var(--es-space-2, 8px); }
-body.reels-page .reels-brand-card > summary { padding: 0 var(--es-space-4, 16px); gap: var(--es-space-3, 12px); min-height: 48px; }
+body.reels-page .reels-tool-section .reels-brand-card { margin-top: var(--es-space-2); }
+body.reels-page .reels-brand-card > summary { padding: 0 var(--es-space-4); gap: var(--es-space-3); min-height: 48px; }
 body.reels-page .reels-brand-body {
   display: flex;
   flex-direction: column;
-  gap: var(--es-space-5, 20px);
-  padding: var(--es-space-4, 16px);
+  gap: var(--es-space-5);
+  padding: var(--es-space-4);
 }
-body.reels-page .reels-brand-body .field-row { gap: var(--es-space-3, 12px); margin: 0; }
-body.reels-page .reels-brand-body .section-label { margin-bottom: var(--es-space-2, 8px); }
-body.reels-page .reels-brand-body .color-group-label { margin: 0 0 var(--es-space-3, 12px); }
+body.reels-page .reels-brand-body .field-row { gap: var(--es-space-3); margin: 0; }
+body.reels-page .reels-brand-body .section-label { margin-bottom: var(--es-space-2); }
+body.reels-page .reels-brand-body .color-group-label { margin: 0 0 var(--es-space-3); }
 body.reels-page .reels-brand-body .reels-choice-trigger {
   min-width: 0;
   width: 100%;
   min-height: 40px;
-  padding: 0 40px 0 var(--es-space-3, 12px);
+  padding: 0 40px 0 var(--es-space-3);
 }
-body.reels-page .reels-brand-body .reels-choice-trigger::after { right: var(--es-space-4, 16px); }
-body.reels-page .reels-palette-row { gap: var(--es-space-2, 8px); }
+body.reels-page .reels-brand-body .reels-choice-trigger::after { right: var(--es-space-4); }
+body.reels-page .reels-palette-row { gap: var(--es-space-2); }
 
 /* 901–1180px: the inspector used to drop under the task panel at ~96px wide
    and the stage got half the height. Now: one left column (task panel, then
@@ -3206,8 +3187,8 @@ body.reels-page .reels-palette-row { gap: var(--es-space-2, 8px); }
 @media (max-width: 900px) {
   body.reels-page .reels-stage-workspace {
     grid-template-rows: minmax(0, 1fr) auto;
-    gap: var(--es-space-3, 12px);
-    padding: var(--es-space-4, 16px);
+    gap: var(--es-space-3);
+    padding: var(--es-space-4);
   }
   body.reels-page .reels-stage-frame,
   body.reels-page.reels-has-captions .reels-stage-frame {
@@ -3218,19 +3199,19 @@ body.reels-page .reels-palette-row { gap: var(--es-space-2, 8px); }
     aspect-ratio: 9 / 16;
   }
   body.reels-page .reels-bottom-panel {
-    gap: var(--es-space-3, 12px);
-    padding: var(--es-space-3, 12px);
+    gap: var(--es-space-3);
+    padding: var(--es-space-3);
   }
-  body.reels-page .reels-timeline-card { padding: var(--es-space-3, 12px); }
+  body.reels-page .reels-timeline-card { padding: var(--es-space-3); }
   body.reels-page .reels-task-section,
   body.reels-page .reels-tool-section {
-    padding: var(--es-space-4, 16px);
+    padding: var(--es-space-4);
   }
   body.reels-page .reels-field {
-    padding: var(--es-space-3, 12px) 0;
+    padding: var(--es-space-3) 0;
   }
-  body.reels-page .reels-mobile-topbar { padding: var(--es-space-1, 4px) var(--es-space-3, 12px); }
-  body.reels-page .reels-mobile-sheet-head { padding: var(--es-space-4, 16px) var(--es-space-2, 8px) var(--es-space-1, 4px) var(--es-space-4, 16px); }
+  body.reels-page .reels-mobile-topbar { padding: var(--es-space-1) var(--es-space-3); }
+  body.reels-page .reels-mobile-sheet-head { padding: var(--es-space-4) var(--es-space-2) var(--es-space-1) var(--es-space-4); }
 }
 body.reels-page .reels-stage-controls .reels-time-row { min-width: 0; }
 body.reels-page .reels-stage-controls .reels-scrub { margin: 0; }
@@ -3241,42 +3222,42 @@ body.reels-page .reels-stage-controls .reels-scrub { margin: 0; }
   body.reels-page .reels-stage-controls { grid-template-columns: 44px minmax(0, 1fr) auto; }
 }
 @media (max-width: 900px) {
-  body.reels-page .reels-stage-controls { grid-template-columns: 44px minmax(0, 1fr) auto; gap: var(--es-space-2, 8px); }
+  body.reels-page .reels-stage-controls { grid-template-columns: 44px minmax(0, 1fr) auto; gap: var(--es-space-2); }
   body.reels-page .reels-stage-controls .reels-time-row { grid-column: auto; justify-content: end; }
   body.reels-page .reels-timeline-head strong { white-space: nowrap; }
-  body.reels-page .reels-mobile-nav { gap: var(--es-space-1, 4px); padding: var(--es-space-1, 4px) var(--es-space-2, 8px); }
+  body.reels-page .reels-mobile-nav { gap: var(--es-space-1); padding: var(--es-space-1) var(--es-space-2); }
 }
 /* Phone inspector sheet: rows carry their own 12px padding + divider, so the
    section adds no extra gap; "Brand & Colors" is a plain label over its body. */
 @media (max-width: 900px) {
   body.reels-page .reels-tool-section { gap: 0; }
   body.reels-page .reels-tool-section .reels-brand-card { margin: 0; }
-  body.reels-page .reels-brand-card > summary { min-height: 0; padding: var(--es-space-5, 20px) 0 0; }
+  body.reels-page .reels-brand-card > summary { min-height: 0; padding: var(--es-space-5) 0 0; }
   body.reels-page .reels-brand-body {
-    gap: var(--es-space-5, 20px);
-    padding: var(--es-space-3, 12px) 0 0 !important;
+    gap: var(--es-space-5);
+    padding: var(--es-space-3) 0 0 !important;
     border-top: 0;
   }
-  body.reels-page .reels-brand-body .field-row { gap: var(--es-space-2, 8px); }
+  body.reels-page .reels-brand-body .field-row { gap: var(--es-space-2); }
 }
 @media (max-width: 900px) {
   /* first row already has 12px of its own padding: 4 + 12 = 16 under the sheet head's divider */
-  body.reels-page .reels-tool-section { padding-top: var(--es-space-1, 4px); }
+  body.reels-page .reels-tool-section { padding-top: var(--es-space-1); }
 }
 
 /* UX audit P2 (2026-11-28) */
 /* Pill / Text swatches carry a visible caption. */
 .reels-swatch-item { display: inline-grid; justify-items: center; gap: 4px; }
-.reels-swatch-label { color: var(--es-ink-3, #565c67); font: 500 12px/16px var(--es-font-ui, Roboto, sans-serif); }
+.reels-swatch-label { color: var(--es-ink-3); font: 500 12px/16px var(--es-font-ui); }
 /* "0 segments": the badge blue passes 4.5:1 on its pale pill (was 4.28). */
-html:not([data-theme="dark"]) #reels-caption-count { color: #0A62C7; }
+html:not([data-theme="dark"]) #reels-caption-count { color: var(--es-brand-text); }
 /* Desktop: the stage's Upload Clip is always in view, so the rail does not
    offer a second one (two identical buttons side by side). */
 @media (min-width: 901px) {
   .reels-transcript-list:has(> .reels-empty-upload:only-child) { display: none; }
 }
 /* With a clip in and no captions yet: the next step, in words. */
-.reels-empty-hint { margin: 0 0 var(--es-space-3, 12px); color: var(--es-ink-2, #3a3f48); font-size: 14px; line-height: 20px; }
+.reels-empty-hint { margin: 0 0 var(--es-space-3); color: var(--es-ink-2); font-size: 14px; line-height: 20px; }
 /* The first ruler label starts clear of the playhead handle (14px wide at
    0:00), which covered it (":00"). */
 .reels-timeline-ruler > .reels-tick--major:first-child span { left: 12px; }

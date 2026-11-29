@@ -325,7 +325,7 @@
     var labels = {
       captions: 'Captions',
       style: 'Style',
-      'lower-thirds': 'Lower Thirds',
+      'lower-thirds': 'Lower thirds',
       rewrite: 'Rewrite',
     };
     document.querySelectorAll('[data-reels-mobile-sheet-title]').forEach(function (title) {
@@ -502,7 +502,7 @@
     els.video.load();
     syncWorkspaceState();
     setStep('upload');
-    setStatus(els.transcribeStatus, 'Clip selected. Generate captions when ready.');
+    setStatus(els.transcribeStatus, 'Clip selected.');
     renderTranscript();
     renderTimeline();
     renderLowerThirdList();
@@ -526,7 +526,7 @@
     state.videoLoaded = true;
     els.stageEmpty.style.display = 'none';
     els.uploadBtn.disabled = false;
-    els.uploadBtn.textContent = 'Change Clip';
+    els.uploadBtn.textContent = 'Change clip';
     els.playBtn.disabled = false;
     els.scrub.disabled = false;
     els.exportBtn.disabled = false;
@@ -591,7 +591,7 @@
 
     setStep('transcribe');
     els.transcribeBtn.disabled = true;
-    setStatus(els.transcribeStatus, 'Generating captions...');
+    setStatus(els.transcribeStatus, 'Making captions…');
     try {
       var result = await transcribeUploadedClip(state.videoFile);
       state.captions = normalizeSegments(formatCaptionBeats(result.segments || []));
@@ -622,11 +622,11 @@
         decoded = await decodeClipAudio(file);
       } catch (error) {
         try {
-          setStatus(els.transcribeStatus, 'Audio decode was unavailable, recording the clip audio track for speech recognition...');
+          setStatus(els.transcribeStatus, 'Reading the clip audio…');
           return await transcribeCapturedAudio(file);
         } catch (captureError) {
           if (file.size <= MAX_INLINE_UPLOAD_BYTES) {
-            setStatus(els.transcribeStatus, 'Audio extraction was unavailable, sending the original clip instead...');
+            setStatus(els.transcribeStatus, 'Sending the clip…');
           } else {
             throw new Error('The browser could not extract audio from this clip. Try exporting MP4/WebM with one standard audio track.');
           }
@@ -661,7 +661,7 @@
     try {
       var serverResult = await transcribeServerAudioChunks(file, chunks);
       if (serverResult.segments.length) return serverResult;
-      setStatus(els.transcribeStatus, 'Cloud speech returned no captions. Loading on-device Whisper...');
+      setStatus(els.transcribeStatus, 'No captions from the server. Trying on this device…');
     } catch (error) {
       // Switched off or over the weekly AI limit: say so, then caption on this device.
       setStatus(els.transcribeStatus, error.reason === 'feature-off'
@@ -688,7 +688,7 @@
 
     for (var i = 0; i < chunks.length; i++) {
       var chunk = chunks[i];
-      setStatus(els.transcribeStatus, 'Speech recognition chunk ' + (i + 1) + ' of ' + chunks.length + '...');
+      setStatus(els.transcribeStatus, 'Captioning part ' + (i + 1) + ' of ' + chunks.length + '…');
       var wav = encodeWav(chunk.samples, TRANSCRIBE_SAMPLE_RATE);
       var result = await postJson(videoIntelligenceUrl(), {
         action: 'transcribe',
@@ -719,7 +719,7 @@
 
     for (var i = 0; i < chunks.length; i++) {
       var chunk = chunks[i];
-      setStatus(els.transcribeStatus, 'On-device Whisper chunk ' + (i + 1) + ' of ' + chunks.length + '...');
+      setStatus(els.transcribeStatus, 'Captioning on this device, part ' + (i + 1) + ' of ' + chunks.length + '…');
       var result = await runLocalWhisperInWorker(chunk.samples);
       merged.text = [merged.text, result.text || ''].filter(Boolean).join(' ').trim();
       normalizeLocalWhisperSegments(result, chunk.start, chunk.samples.length / TRANSCRIBE_SAMPLE_RATE).forEach(function (segment) {
@@ -741,7 +741,7 @@
         var job = state.localWhisperWorkerJobs.get(data.id);
         if (!job) return;
         if (data.type === 'progress') {
-          setStatus(els.transcribeStatus, 'Loading on-device Whisper model ' + Math.round(data.progress) + '%...');
+          setStatus(els.transcribeStatus, 'Loading the on-device captioner ' + Math.round(data.progress) + '%…');
           return;
         }
         state.localWhisperWorkerJobs.delete(data.id);
@@ -816,9 +816,9 @@
     try {
       var serverResult = await transcribeCapturedAudioWithServer(file, blobs);
       if (serverResult.segments.length) return serverResult;
-      setStatus(els.transcribeStatus, 'Cloud speech returned no captured captions. Loading on-device Whisper...');
+      setStatus(els.transcribeStatus, 'No captions from the server. Trying on this device…');
     } catch (error) {
-      setStatus(els.transcribeStatus, 'Cloud speech failed for captured audio. Loading on-device Whisper captions...');
+      setStatus(els.transcribeStatus, 'The server could not caption this. Trying on this device…');
     }
 
     return transcribeCapturedAudioLocally(blobs);
@@ -834,7 +834,7 @@
 
     for (var i = 0; i < blobs.length; i++) {
       var item = blobs[i];
-      setStatus(els.transcribeStatus, 'Speech recognition captured audio chunk ' + (i + 1) + ' of ' + blobs.length + '...');
+      setStatus(els.transcribeStatus, 'Captioning part ' + (i + 1) + ' of ' + blobs.length + '…');
       var result = await postJson(videoIntelligenceUrl(), {
         action: 'transcribe',
         fileName: chunkFileName(file.name, i).replace(/\.wav$/, '.webm'),
@@ -858,7 +858,7 @@
     var chunks = [];
     for (var i = 0; i < blobs.length; i++) {
       var item = blobs[i];
-      setStatus(els.transcribeStatus, 'Preparing captured audio for on-device Whisper ' + (i + 1) + ' of ' + blobs.length + '...');
+      setStatus(els.transcribeStatus, 'Preparing audio, part ' + (i + 1) + ' of ' + blobs.length + '…');
       var decoded = await decodeClipAudio(item.blob);
       sliceAudioSamples(decoded.samples, TRANSCRIBE_SAMPLE_RATE, TRANSCRIBE_CHUNK_SECONDS).forEach(function (chunk) {
         chunks.push({
@@ -1145,8 +1145,8 @@
     if (!state.captions.length) {
       // With a clip in, say what to do next instead of an empty rail (and the
       // button reads Change Clip); before a clip, the upload button only.
-      els.transcriptList.innerHTML = (state.videoLoaded ? '<p class="reels-empty-hint">No captions yet. Press Auto-caption, or Add Caption to write your own.</p>' : '') +
-        '<button type="button" class="reels-btn is-secondary reels-empty-upload" id="reels-upload-btn" data-reels-upload-trigger>' + (state.videoLoaded ? 'Change Clip' : 'Upload Clip') + '</button>';
+      els.transcriptList.innerHTML = (state.videoLoaded ? '<p class="reels-empty-hint">No captions yet. Press Auto-caption, or Add caption to write your own.</p>' : '') +
+        '<button type="button" class="reels-btn is-secondary reels-empty-upload" id="reels-upload-btn" data-reels-upload-trigger>' + (state.videoLoaded ? 'Change clip' : 'Upload clip') + '</button>';
       els.uploadBtn = els.transcriptList.querySelector('[data-reels-upload-trigger]');
       els.uploadBtn?.addEventListener('click', function () { els.fileInput.click(); });
       els.captionCount.textContent = '0 segments';
@@ -1810,7 +1810,7 @@
     var prompt = els.intelPrompt.value.trim();
     if (!caption || !prompt) return;
     els.intelBtn.disabled = true;
-    setStatus(els.intelStatus, 'Applying suggestion...');
+    setStatus(els.intelStatus, 'Rewriting…');
     try {
       var result = await postJson(videoIntelligenceUrl(), {
         action: 'style',
@@ -2231,7 +2231,7 @@
     state.recorder.onstop = onExportStopped;
     state.recorder.start();
     state.recording = true;
-    els.exportBtn.textContent = 'Stop & Download';
+    els.exportBtn.textContent = 'Stop and download';
     setStatus(els.exportStatus, stream.getAudioTracks().length
       ? 'Recording captioned reel with original audio. The clip will play from the start.'
       : 'Recording captioned reel. This browser did not expose the original audio track.');
@@ -2259,7 +2259,7 @@
     if (state.recorder && state.recorder.state !== 'inactive') state.recorder.stop();
     els.video.pause();
     state.recording = false;
-    els.exportBtn.textContent = 'Export Captioned Reel';
+    els.exportBtn.textContent = 'Export';
   }
 
   function onExportStopped() {

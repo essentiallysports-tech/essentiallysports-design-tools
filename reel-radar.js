@@ -122,7 +122,7 @@
           </div>
           ${dialog ? `<button class="rb__close" type="button" id="rb-radar-close" aria-label="Close the radar">${X}</button>` : ''}
         </header>
-        <p class="rb__lede">Pick a trending story to see the official X clips fans are watching, then make the ES version. Clips are for style only: facts come from your own sources.</p>
+        <p class="rb__lede">Pick a story to see the official X clips fans are watching. Clips are for style only; facts come from your sources.</p>
         ${demo ? `<div class="rb-demo" role="note">
           <span class="rb-demo__tag">Sample data</span>
           <span class="rb-demo__text">Local preview: made-up trends, accounts and clips. No AI or network calls.</span>
@@ -401,7 +401,7 @@
       els.go.textContent = busy ? 'Finding…' : 'Find clips';
       els.out.setAttribute('aria-busy', String(busy));
       if (state.find === 'idle') {
-        els.out.innerHTML = '<div class="es-empty rb-state"><p class="es-empty__title">Pick a story</p><p class="es-empty__copy">Choose a trend on the left, or type a story, to see the clips that are doing well on it.</p></div>';
+        els.out.innerHTML = '<div class="es-empty rb-state"><p class="es-empty__title">Pick a story</p><p class="es-empty__copy">Choose a trend or type a story.</p></div>';
         return;
       }
       if (busy) {

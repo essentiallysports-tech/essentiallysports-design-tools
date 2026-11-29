@@ -438,7 +438,6 @@
   // closest one (contract legacy map).
   const STYLE_IDS = ['breakdown', 'casefile', 'outlier', 'hotseat'];
   const DEFAULT_STYLE_ID = 'breakdown';
-  const STYLE_HINT = { breakdown: 'hook, 2–4 chapters, payoff, your call', casefile: 'evidence, a 3·2·1 countdown, a checklist close', outlier: 'one player against the data', hotseat: 'a person under pressure, a fan vote close' };
   const STYLE_MEDIA = { breakdown: 'Clips + data', casefile: 'Scrapbook', outlier: 'Dot grid · scatter', hotseat: 'Press clips + vote' };
   const STUB_LOOK = { breakdown: 'paper', casefile: 'paper', outlier: 'data', hotseat: 'paper' };
   const sb = (type, fields, vo) => ({ type, fields, vo });
@@ -540,7 +539,7 @@
       }).join('');
       els.styles4.querySelectorAll('[data-preview]').forEach(cv => drawPreview(cv, cv.dataset.preview, 1500));
     }
-    els.styleWhy.textContent = styleDef(cur).blurb;
+    if (els.styleWhy) els.styleWhy.textContent = '';
     if (refocus) els.styles4.querySelector(`[data-style4="${refocus}"]`)?.focus({ preventScroll: true });
     renderMakeHint();
   }
@@ -603,8 +602,8 @@
   function renderMakeHint() {
     const def = styleDef(state.esStyle);
     const ai = state.config.ai && !state.config.offline;
-    const bits = [def.label, STYLE_HINT[def.id], 'your words, word for word'];
-    if (!ai) bits.push('visuals by code (AI is off)');
+    const bits = [def.label, 'your words as written'];
+    if (!ai) bits.push('AI is off, visuals by code');
     els.makeHint.textContent = bits.join(' · ');
     els.promptHint.textContent = 'Wrap a key word in *asterisks* to make it pop in the captions.';
     renderMeter();
@@ -811,7 +810,7 @@
     }
     const items = state.trends.filter(item => state.league === 'all' || item.sport === state.league).slice(0, 10);
     if (!items.length) {
-      els.trends.innerHTML = '<li class="es-empty rm-trends-state"><p class="es-empty__title">No fresh stories here</p><p class="es-empty__copy">Try another league, or describe the reel above.</p></li>';
+      els.trends.innerHTML = '<li class="es-empty rm-trends-state"><p class="es-empty__title">No fresh stories here</p><p class="es-empty__copy">Try another league.</p></li>';
       return;
     }
     // Roving tabindex: one Tab stop (the picked card, else the first); arrows move.
@@ -1232,7 +1231,7 @@
     plan.style = state.style === 'auto' ? 'es' : state.style;
     applyStyle(plan, state.esStyle, { reshape: true });
     logStart();
-    const made = { plan, source: 'script', notice: 'Your script, word for word: each line is a scene. Change a scene’s block or its on-screen words; your voiceover lines stay as you wrote them.', corpus: script, sources: [{ type: 'script', title: 'Your script' }] };
+    const made = { plan, source: 'script', notice: 'Your script, word for word, one line per scene. Change a scene’s block or on-screen words; the voiceover stays as written.', corpus: script, sources: [{ type: 'script', title: 'Your script' }] };
     applyPlan(made, { brief: script, go: false });
     logEvent('plan', { source: 'script', format: plan.format, style: plan.style, esStyle: plan.esStyle, beats: plan.beats.length, cost: 0 });
     flowEvent({ type: 'stage-done', stage: 'script', note: `${made.plan.beats.length} scenes from your words · $0` });
@@ -2199,7 +2198,7 @@
     if (!tl) return;
     const sec = tl.durationMs / 1000;
     els.beatsMeta.textContent = `${(state.plan && state.plan.beats ? state.plan.beats.length : tl.beats.length)} scenes · ${sec.toFixed(0)} s`;
-    els.stageMeta.textContent = `${F.FORMATS[tl.format].label} · ${sec.toFixed(1)} s · ${(tl.size || [1080, 1920]).join('×')}${tl.timing && tl.timing.estimate ? ' · times estimated' : ''}`;
+    els.stageMeta.textContent = `${tl.format && tl.format !== 'explainer' ? `${F.FORMATS[tl.format].label} · ` : ''}${sec.toFixed(1)} s · ${(tl.size || [1080, 1920]).join('×')}${tl.timing && tl.timing.estimate ? ' · timing estimated' : ''}`;
     els.time.textContent = `${fmtTime(state.t)} / ${fmtTime(tl.durationMs)}`;
     // Review v4: a tick on the scrubber at every chapter (v4) or scene (v3) start.
     if (els.ticks) {
@@ -3007,7 +3006,7 @@
     }
     els.musicPick.innerHTML = `<option value="">No music</option>${state.musicLibrary.map(t => `<option value="${esc(t.id)}">${esc(t.title)}${t.artist ? ` · ${esc(t.artist)}` : ''}</option>`).join('')}${state.music?.source === 'upload' ? `<option value="__upload" selected>${esc(state.music.title)} (uploaded)</option>` : ''}`;
     els.musicPick.disabled = false;
-    if (!state.musicLibrary.length) $('rm-music-hint').textContent = 'The ES music library is empty for now. Upload a track you have the rights to. It sits under the voice, 14 dB down.';
+    if (!state.musicLibrary.length) $('rm-music-hint').textContent = 'No tracks in the ES library yet. Upload one you have the rights to; it plays 14 dB under the voice.';
   }
   async function setMusic({ buffer, title, source, licence = '', paid = false }) {
     state.buffers.music = buffer;
