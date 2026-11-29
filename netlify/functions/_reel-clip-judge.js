@@ -23,16 +23,10 @@ const { logUsage, featureDisabled, gatewayConfigured, PRICES: GATEWAY_PRICES } =
 const C = require('../../reel-clips.js');
 
 // ─── Models: the one place this file picks them ──────────────────────────
-// Owner (2026-11-29): the best vision model. The strongest the Gateway has
-// here is Claude Opus 5.5 (REEL_JUDGE_BEST). It is NOT the default yet: the
-// per-reel judge cap (reel-clips.js JUDGE.maxUsdPerReel, $0.03) covers one
-// Opus call of 4 clips, so Opus by default would judge 4 clips a reel instead
-// of 24 and confirm FEWER clips. Raising that cap to ~$0.40 is an AI-cap
-// change and needs the owner's yes; then set REEL_JUDGE_MODEL to
-// REEL_JUDGE_BEST (or REELS_CLIP_JUDGE_MODEL=anthropic/claude-opus-5.5).
-// Until then: Gemini 3.8 Flash (strong on sports frames, ~$0.004 a call),
-// Claude Haiku 5.5 when it fails. Prices for Claude come from the Gateway's
-// table so a logged cost is never under-counted.
+// Owner (2026-11-30, approved in chat): the judge runs on Claude Opus 5.5
+// (reel-clips.js JUDGE.model) with Gemini 3.8 Flash as the fallback, and the
+// per-reel cap (JUDGE.maxUsdPerReel) is $0.40, enforced here from budgetUsd
+// before any call at the model's real price. REELS_CLIP_JUDGE_MODEL overrides.
 const REEL_JUDGE_BEST = 'anthropic/claude-opus-5.5';
 const REEL_JUDGE_MODEL = C.JUDGE.model;
 const REEL_JUDGE_FALLBACK = C.JUDGE.fallback;

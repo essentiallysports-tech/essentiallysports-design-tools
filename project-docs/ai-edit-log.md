@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Reels clip judge on Claude Opus 5.5 (owner approved in chat)
+
+- `reel-clips.js` JUDGE: model `anthropic/claude-opus-5.5`, fallback `google/gemini-3.8-flash`, `maxUsdPerReel` 0.03 → **0.40** (owner: "approve clip judge", 2026-11-30). Opus price row added; Claude calls count ~1,000 thinking tokens as output in `judgeCost`.
+- `_reel-clip-judge.js` follows `JUDGE.model` (comment updated). `REELS_CLIP_JUDGE_MODEL` still overrides.
+- Estimate: ~$0.047 per 4-clip call, ~$0.18–0.30 to judge 24 clips; inside the cap so the judge still sees all 24.
+- Tests: test-reel-sourcing and test-reel-quality updated for the new model and cap; reels tests and check-reels-ui green. Cache key reel-clips.js → 20261130-judge.
+
 ## 2026-11-29 — Suhail (Claude, AI-TOOLS lane): every non-Generate AI feature on Opus / Sonnet with full FrameUp context and one repair pass (branch feat/ai-tools)
 - Status: committed on feat/ai-tools (base origin/main f616c20; origin/main 99f1e6d with AI-CORE merged in), not pushed. No migration, no env vars required, no cap change from this lane (AI-CORE's $50 per person / $300 team are on main), _ai-gateway.js untouched, every vercel.json maxDuration as on main.
 - AI-CORE wiring (after 99f1e6d): every feature calls AI-CORE's `aiCall` through `AIX.toolCall` (`_ai-tools-context.js`). The marked tier constants are now AI-CORE route tiers (reason = Opus 5.5, fast = Sonnet 5.5, vision = Opus 5.5), the shared `_frameup-context.js` pack is the cached first system block, and the model chain (routed tier, its fallback tier, then Haiku or light) runs inside each call's timeout. `frameupContext()` is now a short tool brief (what the tool is for, facts and rights, how the answer is used) because the pack carries product, brand, voice and templates. Validators and the one repair turn are unchanged. maxTokens and timeouts are set so the routed model fits the router's time estimate (Merch Pro 12k / 170 s, Basic 7k / 90 s, Video Ads copy 3.2k / 75 s, ad rating 2.5k / 50 s, competitor read 4k / 50 s, on-brand 3k / 60 s, Trends 30 s). With AI_ROUTING=off (or AI_ECONOMY=1), calls run on the caller model, Haiku (light for Trends and the moment titles), as AI-CORE intends; the existing feature tests run that way.

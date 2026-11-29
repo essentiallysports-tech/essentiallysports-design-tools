@@ -269,9 +269,11 @@ await test('best segment: the window with the most action for the beat\'s length
   assert.ok(C.bestSegment(s2, 2, 9).inSec < 2.5);
 });
 
-await test('cost: 8 clips x 3 frames on Gemini 3.8 Flash is about a cent, far under the $0.10 cap; the estimate counts cached clips out', () => {
+await test('cost: 8 clips x 3 frames on the Opus judge is under the $0.40 per-reel cap (Gemini about a cent); the estimate counts cached clips out', () => {
   const full = C.judgeCost({ clips: 8 });
-  assert.ok(full > 0.004 && full < 0.03, `${full}`);
+  assert.ok(full > 0.02 && full < C.JUDGE.maxUsdPerReel, `${full}`);
+  const gemini = C.judgeCost({ clips: 8, model: 'google/gemini-3.8-flash' });
+  assert.ok(gemini > 0.004 && gemini < 0.03, `${gemini}`);
   assert.ok(C.reelJudgeEstimate(8) <= C.JUDGE.maxUsdPerReel);
   assert.equal(C.reelJudgeEstimate(8, 8), 0);
   assert.ok(C.judgeCost({ clips: 3, model: 'anthropic/claude-haiku-5.5' }) < C.judgeCost({ clips: 3 }));
@@ -292,7 +294,7 @@ await test('cache: judgements kept per clip URL for 7 days, survive a reload, ex
 });
 
 // ─── Server judge (mocked Gateway) ─────────────────────────────────────────
-await test('server judge: Gemini first, validated, cached per URL; Haiku when Gemini fails; never past the budget', async () => {
+await test('server judge: Opus first (owner 2026-11-30), validated, cached per URL; Gemini when Opus fails; never past the budget', async () => {
   process.env.AI_GATEWAY_API_KEY = 'test-key';
   delete process.env.GENERATE_AI;
   const J = require('../netlify/functions/_reel-clip-judge.js');
@@ -303,19 +305,19 @@ await test('server judge: Gemini first, validated, cached per URL; Haiku when Ge
   const reply = (model, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => (ok ? { choices: [{ message: { content: JSON.stringify({ clips: [{ i: 0, kind: 'game-action', players: ['Patrick Mahomes'], quality: 8, action: [4, 9, 6], relevance: { 'patrick mahomes': 9 } }] }) } }], usage: { prompt_tokens: 1200, completion_tokens: 120 } } : { error: { message: 'boom' } }) });
   const fetchOk = async (url, init) => { const body = JSON.parse(init.body); seen.push(body.model); assert.ok(body.messages[1].content.some(p => p.type === 'image_url')); return reply(body.model); };
   J.CACHE.clear();
-  const r1 = await J.judgeClips({ clips, subjects, budgetUsd: 0.1, fetchImpl: fetchOk });
-  assert.ok(r1.ok && r1.model === 'google/gemini-3.8-flash');
+  const r1 = await J.judgeClips({ clips, subjects, budgetUsd: 0.4, fetchImpl: fetchOk });
+  assert.ok(r1.ok && r1.model === 'anthropic/claude-opus-5.5', r1.model);
   assert.deepEqual(r1.judgements['https://x.com/a'].action, [4, 9, 6]);
-  assert.ok(r1.cost > 0 && r1.cost < 0.01);
-  const r2 = await J.judgeClips({ clips, subjects, budgetUsd: 0.1, fetchImpl: fetchOk });
+  assert.ok(r1.cost > 0 && r1.cost < 0.05, `${r1.cost}`);
+  const r2 = await J.judgeClips({ clips, subjects, budgetUsd: 0.4, fetchImpl: fetchOk });
   assert.equal(seen.length, 1, 'second call served from the cache');
   assert.equal(r2.cached, 1);
   J.CACHE.clear();
   const models = [];
-  const flaky = async (url, init) => { const m = JSON.parse(init.body).model; models.push(m); return reply(m, m !== 'google/gemini-3.8-flash'); };
-  const r3 = await J.judgeClips({ clips, subjects, budgetUsd: 0.1, fetchImpl: flaky });
-  assert.deepEqual(models, ['google/gemini-3.8-flash', 'anthropic/claude-haiku-5.5']);
-  assert.equal(r3.model, 'anthropic/claude-haiku-5.5');
+  const flaky = async (url, init) => { const m = JSON.parse(init.body).model; models.push(m); return reply(m, m !== 'anthropic/claude-opus-5.5'); };
+  const r3 = await J.judgeClips({ clips, subjects, budgetUsd: 0.4, fetchImpl: flaky });
+  assert.deepEqual(models, ['anthropic/claude-opus-5.5', 'google/gemini-3.8-flash']);
+  assert.equal(r3.model, 'google/gemini-3.8-flash');
   J.CACHE.clear();
   let called = 0;
   const r4 = await J.judgeClips({ clips, subjects, budgetUsd: 0.0001, fetchImpl: async () => { called += 1; return reply(''); } });
