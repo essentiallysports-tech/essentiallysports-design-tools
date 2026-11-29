@@ -4,6 +4,17 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-29 — Suhail (Claude, PANEL-UX lane): three right-panel layout prototypes behind ?panel= flags (branch explore/panel-ux)
+- Status: committed on explore/panel-ux (off origin/main f616c20), not pushed. $0, no AI, no env vars, no migration. With no flag the editor is unchanged: index.html gains one inline loader line that returns before touching the page; nothing else loads.
+- Owner: "right now everything is below each other, which sometimes confuses people." Research (NN/g progressive disclosure / accordions / tabs / wizards / contextual menus / bottom sheets; Figma, Webflow, Framer, Canva, Adobe Express, Kittl, VS Code, Linear, CapCut) and the comparison live in the lane report (scratchpad panel-ux/, handed to the coordinator).
+- New `frameup-panel-ux.js` + `frameup-panel-ux.css` (loaded only with `?panel=tabs|focus|steps`, desktop and narrow laptops >= 901px; phones / tablets keep the bottom-nav sheets):
+  - `tabs`: template picker on top, sticky underlined Content · Photo(s) · Style tabs; every section of the tab open; empty tabs hide; one tab = no bar.
+  - `focus`: template + Content first, then a "More settings" list (Photo, Photo layers, Text placement, Brand & colors, ES Image Pool); a row opens that group full-height with "All settings" back.
+  - `steps`: 1 Template -> 2 Text -> 3 Photo -> 4 Style with a one-line instruction, sticky Back / "Next: X" footer; last step presses the real Export (Copy HTML for widgets); steps stay clickable.
+  - All: picking a layer goes to the view holding its settings (reads frameup-inspector.js `[data-fi-active]`); adapters only (blocks outside the view get `[data-pux-off]`, sections opened with their own buttons, `frameup.studioSections.v2` restored so the default panel's memory is untouched); `body[data-studio-inspector]` stays `all` (canvas photo / text drag modes unchanged); "Collapse all" hidden in the prototypes.
+- scripts/check-panel-spacing.mjs: `PANEL_UX=<option>` opens `?panel=<option>` and audits every view on desktop (no change without it). New scripts/test-panel-ux.mjs (helpers, nothing lost per option, flag-only loading, CSS scoped to html[data-panel-ux], adapter never touches canvas / export / brief / generate code).
+- Not touched: frameup-brief*.js / generate code, frameup-editor-ui.js/.css, editor-polish.css, studio-inspector.css, frameup-inspector.js.
+
 ## 2026-11-28 — Suhail (Claude, GENERATE-IQ lane): Generate and Design from a brief read the ask, research the gaps, and check themselves (branch fix/gen-iq)
 - Status: committed on fix/gen-iq (base origin/main 02bab76), not pushed. No migration, no env vars, AI caps unchanged. Cache key frameup-spec.js -> 20261129-geniq2 (index.html; after the swipe change 500caed, merged in). Status: slice 2 committed on fix/gen-iq, not pushed.
 - Owner's report: "make a listicle of 7 people top 7 nfl players currently" in Design from a brief gave a Cover with an empty black photo, pills "NFL'S BEST / 7 RIGHT NOW" and a note "swap in the list once…".
