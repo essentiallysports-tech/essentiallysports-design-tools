@@ -538,77 +538,76 @@ html[data-theme="dark"][data-studio-shell="on"] .layers-panel-collapse:hover { b
   }
 }
 
-/* ── Canvas action dock (2026-11-16) ─────────────────────────────────────────
- * One toolbar under the canvas: zoom segmented control | Upload / ES Image Pool
- * (secondary sm buttons) | slide pager segmented control. Every control is
- * 32px. 8px dock padding, 12px radius; groups 12px apart with a 1px × 20px
- * divider; wraps to two centred rows (8px apart) when the canvas column is
- * narrow: zoom + pager on top, the image buttons below. CSS only. */
+/* ── Canvas bar v2 (2026-11-30, PANEL-UX lane; replaces the 2026-11-16 dock) ─
+ * Owner: "let's rethink this design and make it better". One calm row under
+ * the canvas, in the same language as the guided Steps panel:
+ *   slide pager (primary)  ·  Upload | ES Image Pool (joined)  ·  zoom (quiet)
+ * - Slides are small page tiles: dashed when empty, solid when they have
+ *   content, a blue frame on the current one (Pitch / Canva page strips).
+ * - Duplicate / Clear slide / ⋯ are quiet icon buttons beside the pager
+ *   (frameup-editor-ui.css styles them; Clear shows an Undo toast).
+ * - Next to a pager, and below 1280px, the image actions are icons (names in
+ *   their aria-label and title). Zoom is borderless and the smallest group.
+ * - Wraps to two centred rows only when the canvas column is too narrow.
+ * Guarded by check-panel-spacing (bar buttons whole inside the bar; one row
+ * at 1440+) and check-editor-ui (dock centred, inside its column). */
 @media (min-width: 901px) {
-  /* A grid shrink-wraps its rows, so the card hugs the controls (a wrapped
-     flex row kept the full max-width and left empty space at the sides).
-     Narrow column: stacked zoom / pager / image buttons. */
   html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions {
-    display: grid !important;
-    grid-template-columns: auto !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
     justify-content: center !important;
-    justify-items: center !important;
     align-items: center !important;
     gap: var(--es-space-2) var(--es-space-3) !important;
     width: max-content !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
-    padding: var(--es-space-2) !important;
+    padding: 6px var(--es-space-2) !important;
     border: 1px solid var(--es-line) !important;
-    border-radius: 12px !important;
+    border-radius: var(--es-radius-container) !important;
     background: var(--es-bg) !important;
-    box-shadow: 0 1px 2px rgb(14 16 20 / .04), 0 8px 24px -12px rgb(14 16 20 / .18) !important;
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--es-ink) 4%, transparent), 0 8px 24px -12px color-mix(in srgb, var(--es-ink) 18%, transparent) !important;
     overflow: visible !important;
   }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions > * { margin: 0 !important; }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions > .carousel-workspace-nav { order: 1; }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .canvas-primary-actions { order: 2; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .canvas-primary-actions { order: 2; position: relative; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .studio-zoom-group { order: 3; }
 
-  /* Zoom: one outlined segmented control. */
+  /* Zoom: quiet − 100% +. */
   html[data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) {
     display: inline-flex !important;
-    align-items: stretch !important;
-    gap: 0 !important;
+    align-items: center !important;
+    gap: 2px !important;
     height: 32px !important;
     margin: 0 !important;
     padding: 0 !important;
-    border: 1px solid var(--es-line-2) !important;
-    border-radius: 10px !important;
-    background: var(--es-bg) !important;
-    overflow: hidden;
+    border: 0 !important;
+    background: transparent !important;
   }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn {
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 32px !important;
+    width: 28px !important;
     min-width: 0 !important;
-    height: 30px !important;
+    height: 28px !important;
     min-height: 0 !important;
     padding: 0 !important;
     border: 0 !important;
-    border-radius: 0 !important;
+    border-radius: var(--es-radius-control) !important;
     background: transparent !important;
     box-shadow: none !important;
-    color: var(--es-ink-2) !important;
+    color: var(--es-ink-3) !important;
     transform: none !important;
     transition: background-color 140ms var(--es-ease), color 140ms var(--es-ease);
   }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn + .studio-zoom-btn {
-    border-left: 1px solid var(--es-line-2) !important;
-  }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-value {
     width: auto !important;
-    min-width: 52px !important;
-    padding: 0 var(--es-space-2) !important;
-    color: var(--es-ink) !important;
-    font: 500 13px/1 "Roboto", var(--es-font-ui), sans-serif !important;
+    min-width: 44px !important;
+    padding: 0 var(--es-space-1) !important;
+    color: var(--es-ink-2) !important;
+    font: 500 12px/1 "Roboto", var(--es-font-ui), sans-serif !important;
     font-variant-numeric: tabular-nums;
   }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-btn svg { width: 16px !important; height: 16px !important; stroke: currentColor; }
@@ -621,40 +620,50 @@ html[data-theme="dark"][data-studio-shell="on"] .layers-panel-collapse:hover { b
     outline-offset: var(--es-focus-offset) !important;
   }
 
-  /* Upload Image / ES Image Pool: secondary sm buttons (sizes from the button system). */
+  /* Upload Image / ES Image Pool: small secondary buttons side by side. The
+     button system (design-tokens.css, a layered !important) owns their look,
+     so only its size tokens and the layout are set here. */
   html[data-studio-shell="on"]:root body .canvas-bottom-actions .canvas-primary-actions {
     display: inline-flex !important;
     align-items: center !important;
-    gap: var(--es-space-2) !important;
+    gap: var(--es-space-1) !important;
     padding: 0 !important;
   }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions .canvas-upload-button { min-width: 0 !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .canvas-primary-actions > .canvas-upload-button { --es-btn-h: 32px; --es-btn-icon: 16px; min-width: 0; }
+  /* Icons only next to a pager (names stay in aria-label and title). */
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:has(> .carousel-workspace-nav:not(.view-hidden)) .canvas-primary-actions > .canvas-upload-button { width: var(--es-btn-h); }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions:has(> .carousel-workspace-nav:not(.view-hidden)) .canvas-primary-actions > .canvas-upload-button > span { display: none; }
   /* The collapsed search form is 0px wide but still took a flex gap. */
   html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(.is-ai-search-expanded) .canvas-ai-search-form { display: none !important; }
   html[data-studio-shell="on"]:root body .canvas-bottom-actions.is-ai-search-expanded .canvas-ai-search-form { height: 32px !important; }
-  /* Search open: the field replaces the two buttons (they used to shrink to
-     0px, which the button system's fixed padding no longer allows). */
+  /* Search open: the field replaces the two buttons. */
   html[data-studio-shell="on"]:root body .canvas-bottom-actions.is-ai-search-expanded .canvas-primary-actions > .canvas-upload-button { display: none !important; }
-
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .canvas-primary-actions { position: relative; }
 }
-/* Slide pager (every screen size). */
-/* Slide pager: a segmented control on a grey track. */
+/* Narrow laptops: icons only there too, so the bar stays one row. */
+@media (min-width: 901px) and (max-width: 1279px) {
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .canvas-primary-actions > .canvas-upload-button { width: var(--es-btn-h); }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .canvas-primary-actions > .canvas-upload-button > span { display: none; }
+}
+
+/* Slide pager (every screen size): page tiles on a grey track. */
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-workspace-nav:not(.view-hidden) {
   position: relative;
   display: inline-flex !important;
-  gap: 0 !important;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--es-space-1) !important;
   padding: 0 !important;
 }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 0 !important;
+  gap: 2px !important;
   height: 32px !important;
   max-width: 100%;
   padding: 2px !important;
   border: 0 !important;
-  border-radius: 10px !important;
+  border-radius: var(--es-radius-control) !important;
   background: var(--es-sunk) !important;
   box-shadow: none !important;
   overflow-x: auto;
@@ -662,36 +671,50 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-sw
 }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher::-webkit-scrollbar { display: none; }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button {
+  position: relative;
+  isolation: isolate;
   flex: 0 0 auto;
-  width: 32px !important;
+  width: 28px !important;
   min-width: 0 !important;
   height: 28px !important;
   min-height: 0 !important;
   padding: 0 !important;
   border: 0 !important;
-  border-radius: 8px !important;
+  border-radius: var(--es-radius-chip) !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--es-ink-2) !important;
-  font: 500 13px/1 "Roboto", var(--es-font-ui), sans-serif !important;
+  color: var(--es-ink-3) !important;
+  font: 600 11px/1 "Roboto", var(--es-font-ui), sans-serif !important;
   font-variant-numeric: tabular-nums;
   transform: none !important;
   transition: background-color 140ms var(--es-ease), color 140ms var(--es-ease), box-shadow 140ms var(--es-ease);
 }
-html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button:hover:not(:disabled):not(.is-active) { color: var(--es-ink) !important; background: rgb(14 16 20 / .05) !important; }
+/* The page tile behind the number. */
+html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button[data-carousel-slide]::before {
+  content: "";
+  position: absolute;
+  top: 3px; bottom: 3px; left: 50%;
+  z-index: -1;
+  width: 18px;
+  border: 1.5px dashed var(--es-line-2);
+  border-radius: 3px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button[data-carousel-slide]::after { content: none !important; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.has-content { color: var(--es-ink-2) !important; }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.has-content::before { border-style: solid; border-color: var(--es-ink-3); background: var(--es-bg); }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button[data-carousel-slide]:hover:not(.is-active)::before { border-color: var(--es-ink-2); }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.is-active {
   background: var(--es-bg) !important;
-  color: var(--es-ink) !important;
-  box-shadow: 0 1px 2px rgb(14 16 20 / .12), 0 1px 1px rgb(14 16 20 / .04) !important;
+  color: var(--es-brand-text) !important;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--es-ink) 12%, transparent) !important;
 }
+html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.is-active[data-carousel-slide]::before { border: 2px solid var(--es-brand-fill); background: var(--es-brand-soft); }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button:focus-visible {
   outline: var(--es-focus-outline) !important;
   outline-offset: var(--es-focus-offset) !important;
 }
-html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.has-content::after {
-  top: 4px; right: 4px; width: 5px; height: 5px;
-}
-html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.is-active.has-content::after { background: var(--es-brand); }
 /* Chevrons: 16px currentColor icons; muted but visible at the ends. */
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow::before {
   left: 50% !important;
@@ -710,112 +733,49 @@ html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-ne
 }
 html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow:disabled {
   opacity: 1 !important;
-  color: #7E848E !important; /* >= 3:1 on the grey track */
+  color: var(--es-slate-400) !important; /* >= 3:1 on the grey track */
   cursor: default;
   background: transparent !important;
 }
-
-
-/* Column wide enough for two groups side by side: zoom | pager on top, the
-   image buttons centred below (or zoom | image buttons when there is no pager).
-   Dividers only between groups that share a row. */
-@media (min-width: 1248px) {
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:has(> .carousel-workspace-nav:not(.view-hidden)) {
-    grid-template-columns: auto auto !important;
-  }
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:has(> .carousel-workspace-nav:not(.view-hidden)) > .canvas-primary-actions { grid-column: 1 / -1; }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .carousel-workspace-nav:not(.view-hidden)::before {
-    content: "";
-    position: absolute;
-    left: calc(var(--es-space-3) / -2 - .5px);
-    top: 50%;
-    width: 1px;
-    height: 20px;
-    background: var(--es-line);
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-}
-@media (min-width: 1280px) {
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:not(:has(> .carousel-workspace-nav:not(.view-hidden))) {
-    grid-template-columns: auto auto !important;
-  }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions:not(:has(> .carousel-workspace-nav:not(.view-hidden))) > .canvas-primary-actions::before {
-    content: "";
-    position: absolute;
-    left: calc(var(--es-space-3) / -2 - .5px);
-    top: 50%;
-    width: 1px;
-    height: 20px;
-    background: var(--es-line);
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-}
-/* Wide column: one row, zoom | image buttons | pager. */
-@media (min-width: 1600px) {
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:has(> .carousel-workspace-nav:not(.view-hidden)) {
-    grid-template-columns: auto auto auto !important;
-  }
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions:has(> .carousel-workspace-nav:not(.view-hidden)) > .canvas-primary-actions { grid-column: auto !important; }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .carousel-workspace-nav { order: 3; }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions > .canvas-primary-actions::before {
-    content: "";
-    position: absolute;
-    left: calc(var(--es-space-3) / -2 - .5px);
-    top: 50%;
-    width: 1px;
-    height: 20px;
-    background: var(--es-line);
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-}
-/* Search open: zoom + search side by side once the column has room (1280+);
-   on narrower columns they stack, as the closed dock does (QA 2026-11-21: at
-   1024 the search field overflowed the dock's left edge). With a slide pager
-   the field takes its own full row under zoom | pager. */
-@media (min-width: 1280px) {
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions.is-ai-search-expanded { grid-template-columns: auto auto !important; }
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions.is-ai-search-expanded:has(> .carousel-workspace-nav:not(.view-hidden)) > .canvas-primary-actions { grid-column: 1 / -1 !important; }
-}
+/* Search open: on narrower columns the field takes its own row. */
 @media (min-width: 901px) and (max-width: 1279px) {
-  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions.is-ai-search-expanded { grid-template-columns: auto !important; }
+  html[data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions.is-ai-search-expanded > .canvas-primary-actions { flex-basis: 100%; justify-content: center !important; }
 }
 
 /* Dark */
 @media (min-width: 901px) {
   html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-stack > .canvas-bottom-actions {
-    border-color: #2A2D34 !important;
-    background: #17191D !important;
-    box-shadow: 0 8px 24px -12px rgb(0 0 0 / .6) !important;
+    border-color: var(--es-slate-700) !important;
+    background: var(--es-slate-800) !important;
+    box-shadow: 0 8px 24px -12px color-mix(in srgb, black 60%, transparent) !important;
   }
-  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) {
-    border-color: #3B4049 !important;
-    background: #1F2126 !important;
-  }
-  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn + .studio-zoom-btn { border-left-color: #3B4049 !important; }
-  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn { color: #BFC8D9 !important; }
-  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-value { color: #FFFFFF !important; }
-  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn:hover:not(:disabled) { background: #2A2D34 !important; color: #FFFFFF !important; }
-  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions > :is(.carousel-workspace-nav, .canvas-primary-actions)::before { background: #3B4049 !important; }
+  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn { color: var(--es-slate-100) !important; }
+  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-value { color: var(--es-slate-100) !important; }
+  html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .studio-zoom-group:not(.studio-history-group) .studio-zoom-btn:hover:not(:disabled) { background: var(--es-slate-700) !important; color: var(--es-ink) !important; }
 }
 /* Pager colours, desktop and phone. */
-html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher { background: #1F2126 !important; }
-html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button:not(.carousel-slide-arrow) { background: transparent !important; color: #BFC8D9 !important; box-shadow: none !important; }
-html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow { color: #BFC8D9 !important; }
-html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.is-active { background: #2A2D34 !important; color: #FFFFFF !important; box-shadow: 0 1px 2px rgb(0 0 0 / .4) !important; }
-html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button:hover:not(:disabled):not(.is-active) { background: rgb(255 255 255 / .06) !important; color: #FFFFFF !important; }
-html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow:disabled { color: #6F7785 !important; }
-/* Phones: the pager is the dock's only control; full width, 40px for touch,
-   segments share the track evenly. No card behind it in either theme. */
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher { background: var(--es-slate-700) !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button:not(.carousel-slide-arrow) { background: transparent !important; color: var(--es-slate-100) !important; box-shadow: none !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button[data-carousel-slide]::before { border-color: var(--es-slate-400); }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.has-content::before { border-color: var(--es-slate-100); background: transparent; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow { color: var(--es-slate-100) !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.is-active { background: var(--es-slate-800) !important; color: var(--es-blue-300) !important; box-shadow: none !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button.is-active[data-carousel-slide]::before { border-color: var(--es-blue-400); background: color-mix(in srgb, var(--es-blue-500) 22%, transparent); }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button:hover:not(:disabled):not(.is-active) { background: color-mix(in srgb, white 6%, transparent) !important; color: var(--es-ink) !important; }
+html[data-theme="dark"][data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow:disabled { color: var(--es-slate-500) !important; }
+/* Phones: pager + Clear + ⋯ in the 54px bar, 36px tiles for touch, no card
+   behind it in either theme (Duplicate lives in ⋯ there). */
 @media (max-width: 900px) {
   html[data-studio-shell="on"]:root body.is-mobile-workspace-active .canvas-bottom-actions {
     border-color: transparent !important;
     background: transparent !important;
   }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher { height: 40px !important; width: 100%; }
-  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button { flex: 1 1 0 !important; width: auto !important; height: 36px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-workspace-nav:not(.view-hidden) { flex-direction: row !important; justify-content: center; width: 100% !important; height: auto !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-switcher { flex: 0 1 auto; width: auto !important; min-width: 0; height: 40px !important; gap: 1px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button[data-carousel-slide] { flex: 0 1 34px !important; width: 34px !important; min-width: 28px !important; height: 36px !important; font-size: 12px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-button[data-carousel-slide]::before { width: 22px; top: 4px; bottom: 4px; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .carousel-slide-arrow { width: 32px !important; height: 36px !important; }
+  html[data-studio-shell="on"]:root body .canvas-bottom-actions .fu-slide-menu__btn { width: 40px !important; height: 40px !important; }
 }
 @media (min-width: 901px) {
   /* Section bodies and headers line up with the 16px section sides exactly. */
