@@ -168,7 +168,7 @@
   "important": 2
  },
  "gallery.html": {
-  "colour": 24,
+  "colour": 9,
   "font": 0,
   "radius": 0,
   "important": 1
@@ -198,7 +198,7 @@
   "important": 12
  },
  "image-pool.html": {
-  "colour": 39,
+  "colour": 14,
   "font": 0,
   "radius": 0,
   "important": 1
@@ -222,31 +222,31 @@
   "important": 2
  },
  "merch.css": {
-  "colour": 291,
+  "colour": 116,
   "font": 1,
   "radius": 17,
   "important": 59
  },
  "reel-b-panels.css": {
-  "colour": 30,
+  "colour": 8,
   "font": 0,
   "radius": 0,
   "important": 6
  },
  "reel-inputs.css": {
-  "colour": 32,
+  "colour": 3,
   "font": 0,
   "radius": 0,
   "important": 2
  },
  "reel-maker.css": {
-  "colour": 257,
+  "colour": 95,
   "font": 0,
   "radius": 35,
   "important": 10
  },
  "reels.css": {
-  "colour": 109,
+  "colour": 63,
   "font": 0,
   "radius": 23,
   "important": 14
@@ -294,31 +294,31 @@
   "important": 0
  },
  "trends.css": {
-  "colour": 33,
+  "colour": 16,
   "font": 0,
   "radius": 1,
   "important": 18
  },
  "video-ads-competitors.css": {
-  "colour": 4,
+  "colour": 3,
   "font": 0,
   "radius": 2,
   "important": 0
  },
  "video-ads-findclip.css": {
-  "colour": 22,
+  "colour": 14,
   "font": 0,
   "radius": 0,
   "important": 0
  },
  "video-ads-moments.css": {
-  "colour": 3,
+  "colour": 2,
   "font": 0,
   "radius": 0,
   "important": 0
  },
  "video-ads.css": {
-  "colour": 379,
+  "colour": 216,
   "font": 0,
   "radius": 7,
   "important": 25
