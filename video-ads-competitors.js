@@ -24,7 +24,7 @@
       { label: 'The Athletic' }, { label: 'Front Office Sports' }, { label: 'Bleacher Report' }, { label: 'Barstool Sports' },
       { label: 'ESPN' }, { label: 'Yahoo Sports' }, { label: 'On3' }, { label: '247Sports' },
     ] },
-    { group: 'Best-in-class newsletters', items: [
+    { group: 'Newsletters', items: [
       { label: 'Morning Brew' }, { label: '1440' }, { label: 'The Hustle' },
     ] },
   ];
