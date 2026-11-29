@@ -1,62 +1,66 @@
 {
- "commit": "f616c20",
- "date": "2026-11-29T06:36:16.273Z",
+ "commit": "f64c38f",
+ "date": "2026-11-29T20:53:58.345Z",
  "note": "Mocked eval baseline (scripts/eval-generate.mjs). Refresh with --write-baseline after an intended change.",
  "summary": {
-  "cases": 123,
-  "passed": 123,
+  "cases": 126,
+  "passed": 126,
   "byCheck": {
    "gen.route": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "gen.intent": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "gen.research": {
-    "run": 40,
-    "passed": 40
+    "run": 41,
+    "passed": 41
    },
    "gen.deliver": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "gen.placeholder": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "gen.numbers": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "gen.lazy": {
-    "run": 76,
-    "passed": 76
+    "run": 78,
+    "passed": 78
    },
    "gen.fallback": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "brief.route": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "brief.rules": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "brief.deliver": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "brief.placeholder": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
    },
    "brief.numbers": {
-    "run": 123,
-    "passed": 123
+    "run": 126,
+    "passed": 126
+   },
+   "iq2.quotes": {
+    "run": 18,
+    "passed": 18
    },
    "iq2.subject": {
     "run": 16,
@@ -67,6 +71,10 @@
     "passed": 16
    },
    "iq2.headline": {
+    "run": 15,
+    "passed": 15
+   },
+   "iq2.verbatim": {
     "run": 15,
     "passed": 15
    },
@@ -81,6 +89,14 @@
    "iq2.slides": {
     "run": 5,
     "passed": 5
+   },
+   "iq2.instruction": {
+    "run": 1,
+    "passed": 1
+   },
+   "iq2.keep": {
+    "run": 1,
+    "passed": 1
    }
   }
  },
@@ -789,7 +805,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-long-kerr-curry": {
    "gen.route": true,
@@ -803,7 +820,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-golf-mcilroy": {
    "gen.route": true,
@@ -817,7 +835,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-tennis-djokovic-long": {
    "gen.route": true,
@@ -831,7 +850,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-soccer-guardiola": {
    "gen.route": true,
@@ -845,7 +865,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-f1-verstappen-radio": {
    "gen.route": true,
@@ -859,7 +880,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-research-deion-presser": {
    "gen.route": true,
@@ -888,7 +910,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-cfb-ryan-day": {
    "gen.route": true,
@@ -902,7 +925,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-typo-lebron-sed": {
    "gen.route": true,
@@ -916,7 +940,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "quote-golf-scheffler-long": {
    "gen.route": true,
@@ -930,7 +955,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "two-quote-draymond-jokic": {
    "gen.route": true,
@@ -944,7 +970,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "two-quote-parsons-jones": {
    "gen.route": true,
@@ -958,7 +985,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "two-quote-arteta-slot": {
    "gen.route": true,
@@ -972,7 +1000,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "two-quote-bryson-rory-pipe": {
    "gen.route": true,
@@ -986,7 +1015,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "two-quote-research-kelce-mahomes": {
    "gen.route": true,
@@ -1015,7 +1045,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "stats-nba-sga-line": {
    "gen.route": true,
@@ -1447,7 +1478,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "multi-ranking-plus-cover": {
    "gen.route": true,
@@ -1475,7 +1507,8 @@
    "brief.rules": true,
    "brief.deliver": true,
    "brief.placeholder": true,
-   "brief.numbers": true
+   "brief.numbers": true,
+   "iq2.quotes": true
   },
   "multi-two-posts-wnba-finals": {
    "gen.route": true,
@@ -1607,6 +1640,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1625,6 +1659,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.slides": true,
    "iq2.lazy": true
@@ -1644,6 +1679,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.slides": true,
    "iq2.lazy": true
@@ -1663,6 +1699,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.slides": true,
    "iq2.lazy": true
@@ -1682,6 +1719,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1700,6 +1738,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1718,6 +1757,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1736,6 +1776,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1754,6 +1795,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1772,6 +1814,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1790,6 +1833,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1808,6 +1852,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.slides": true,
    "iq2.lazy": true
@@ -1827,6 +1872,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.slides": true,
    "iq2.lazy": true
@@ -1862,6 +1908,7 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
   },
@@ -1880,8 +1927,54 @@
    "iq2.subject": true,
    "iq2.photo": true,
    "iq2.headline": true,
+   "iq2.verbatim": true,
    "iq2.diverse": true,
    "iq2.lazy": true
+  },
+  "live-vague-rodgers-situation": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.research": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.instruction": true
+  },
+  "live-ranking-inline-mvp": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.lazy": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true
+  },
+  "live-quote-two-sentences-stats": {
+   "gen.route": true,
+   "gen.intent": true,
+   "gen.deliver": true,
+   "gen.placeholder": true,
+   "gen.numbers": true,
+   "gen.lazy": true,
+   "gen.fallback": true,
+   "brief.route": true,
+   "brief.rules": true,
+   "brief.deliver": true,
+   "brief.placeholder": true,
+   "brief.numbers": true,
+   "iq2.keep": true,
+   "iq2.quotes": true
   }
  }
 }

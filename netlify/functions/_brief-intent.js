@@ -831,6 +831,35 @@ function keepQuotes(template, fields, intent) {
   return 'ok';
 }
 
+// A vague ask ("something on the Aaron Rodgers situation") is an instruction,
+// not copy (live QA 2026-11-30: its words came back as the headline). A design
+// whose words only repeat it takes the latest ES headline on the subject (or
+// the subject's name); with neither it is left out. -> false to leave it out.
+const ASK_RE = /^\s*(?:something|anything|make|create|do|design|give|need|want|write|post|can you|could you|please|i need|i want)\b/i;
+function isVagueAsk(intent) {
+  const raw = clean(intent?.ask?.raw || '');
+  return Boolean(raw) && ASK_RE.test(raw) && !/["“\d]/.test(raw) && raw.split(' ').length <= 16 && ['open', 'announcement'].includes(intent.format);
+}
+function echoesAsk(text, intent) {
+  if (!isVagueAsk(intent)) return false;
+  const t = squash(text);
+  if (/ (?:something|anything) /.test(t)) return true;
+  const ask = squash(intent.ask.raw);
+  const words = t.trim().split(' ').filter(w => w.length > 2);
+  return words.length >= 3 && words.filter(w => ask.includes(` ${w} `)).length / words.length >= 0.85;
+}
+function deEcho(template, fields, intent, articles = []) {
+  if (!fields || !isVagueAsk(intent)) return true;
+  if (!echoesAsk(stringsIn(fields).join(' '), intent)) return true;
+  if (template !== 'cover') return false;
+  const who = squash(intent.subject || '').trim().split(' ').pop();
+  const title = (articles || []).map(a => clean(a?.title)).find(t => t && (!who || squash(t).includes(` ${who} `)));
+  const pills = (title && CORE.chunkWords(title, 20, 4)) || [];
+  if (pills.length) { fields.pills = pills; return true; }
+  if (intent.subject && CORE.chunkWords(intent.subject, 20, 2).length) { fields.pills = CORE.chunkWords(intent.subject, 20, 2); return true; }
+  return false;
+}
+
 // Everything the person wrote, kept as written on one design (headline,
 // bullets, quotes). -> false when the design can't hold their words (leave it out).
 function keepUserText(template, fields, intent) {
@@ -1031,7 +1060,7 @@ function hostOf(url) {
 
 module.exports = {
   VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE, PUNT_RE, isPunt, cleanWhy,
-  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, keepQuotes, keepUserText, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
+  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, keepQuotes, keepUserText, isVagueAsk, echoesAsk, deEcho, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
   buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
   checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,

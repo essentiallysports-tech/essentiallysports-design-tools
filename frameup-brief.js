@@ -861,6 +861,8 @@
     let research = false;
     try { research = ws === 'instagram' && Boolean(Core()?.readAsk?.(brief)?.needsResearch); } catch (error) { research = false; }
     setSteps(true, { research });
+    // LAYOUT-AI lane: two new layouts beside the template matches (flag ?layouts=on, frameup-layout-ai.js).
+    const layoutRun = window.FrameUpLayoutAI?.startBrief?.({ ws, brief, signal: controller.signal }) || null;
     announce(research ? 'Designing from your brief. Checking the web for current facts first, which can take up to a minute.' : 'Designing from your brief.');
     // The server may take up to ~55 s when a brief needs a live web check.
     const timeout = setTimeout(() => controller.abort(), 60000);
@@ -894,6 +896,7 @@
       // The brief's own headline (Edit with AI keeps it word for word).
       intent: data.intent ? { headline: data.intent.headline || '' } : null,
     };
+    layoutRun?.reply(data); // LAYOUT-AI lane
     renderOptions();
     // A carousel brief: slide 1 of the carousel gets the options, the next
     // slides get theirs (frameup-brief-apply.js applySlides).
@@ -918,6 +921,9 @@
     paintResult();
     announce(`Ready: ${options[0].label}. ${options.length} options. Undo returns to your previous design.`);
     renderThumbs(controller);
+    // LAYOUT-AI lane: the new layouts join the options when they are ready.
+    const layoutSession = session;
+    layoutRun?.attach({ getSession: () => (session === layoutSession ? session : null), host: () => els.opts?.parentElement || null, refresh: () => { if (session === layoutSession) { renderOptions(); paintResult(); } }, announce });
   }
 
 
@@ -1047,7 +1053,7 @@
       <button type="button" class="fu-brief__opt${html ? ' is-html' : ' is-loading'}" role="radio" aria-checked="false" data-option="${i}" aria-label="${esc(`${option.label}${i === 0 ? ', best match' : ''}: ${option.why}`)}" title="${esc(`${option.label}: ${option.why}`)}">
         <span class="fu-brief__thumb-box">${html ? `<span class="fu-brief__thumb-html" aria-hidden="true">${ICON.code}<span>HTML</span></span>` : '<img class="fu-brief__thumb" alt="">'}</span>
         <span class="fu-brief__opt-text">
-          <span class="fu-brief__opt-meta">${i === 0 ? 'Best match' : `Option ${i + 1}`}</span>
+          <span class="fu-brief__opt-meta">${i === 0 ? 'Best match' : `Option ${i + 1}`}${option.isNewLayout ? ` <span class="fu-layout-badge">${option.isTeamLayout ? 'Team layout' : 'New layout'}</span>` : ''}</span>
           <span class="fu-brief__opt-label">${esc(option.label)}</span>
         </span>
       </button>`;
@@ -1114,6 +1120,8 @@
   async function rewrite(how) {
     if (!session || running) return;
     const option = session.options[session.current];
+    // LAYOUT-AI lane: a new layout keeps the brief's words exactly; edit them in its panel.
+    if (option?.isNewLayout) { window.showToast?.('New layouts keep your words exactly. Edit them in the AI Layout panel.', 'neutral'); return; }
     setBusy(true);
     const label = { shorter: 'Making it shorter', punchier: 'Making it punchier', formal: 'Making it more formal' }[how] || 'Rewriting';
     announce(`${label}…`);

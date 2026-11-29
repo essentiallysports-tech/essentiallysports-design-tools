@@ -125,6 +125,12 @@
   "radius": 0,
   "important": 4
  },
+ "frameup-layout-ai.css": {
+  "colour": 0,
+  "font": 0,
+  "radius": 0,
+  "important": 1
+ },
  "frameup-newsletter-view.css": {
   "colour": 0,
   "font": 0,

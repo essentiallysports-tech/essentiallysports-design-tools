@@ -57,14 +57,24 @@
   // same-origin proxy (mode clip-proxy, <= 3 MB a call) when the direct
   // download fails. -> { blob } | { error: 'cors'|'load-failed'|'timeout'|'dead'|'too-big' }
   const PROXY_MAX_BYTES = 24 * 1024 * 1024;
+  // Deadlines (2026-11-30 live: Find clips hung for 5+ minutes with no
+  // error): a download, a proxy chunk, a video load, a frame sample and each
+  // server call have one; a step past its deadline counts as a failure and
+  // the chain moves on.
+  const LIMIT_MS = { direct: 45000, proxyChunk: 30000, load: 30000, sample: 20000, sceneMedia: 160000, judge: 100000, review: 120000 };
+  function within(promise, ms, what) {
+    let t;
+    return Promise.race([Promise.resolve(promise), new Promise((_, reject) => { t = setTimeout(() => reject(Object.assign(new Error(`${what} took too long.`), { timeout: true, status: 504 })), ms); })]).finally(() => clearTimeout(t));
+  }
   async function fetchClipFile(url, { fetchImpl = typeof fetch === 'function' ? fetch : null, proxy = defaultProxy } = {}) {
     let directError = 'load-failed';
     if (fetchImpl) {
       try {
-        const response = await fetchImpl(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
-        if (response.ok) return { blob: await response.blob(), via: 'direct' };
+        const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+        const response = await within(fetchImpl(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', ...(ctl ? { signal: ctl.signal } : {}) }).then(async r => (r.ok ? { ok: true, blob: await r.blob() } : { ok: false, status: r.status })), LIMIT_MS.direct, 'A clip download').catch(error => { if (ctl) ctl.abort(); throw error; });
+        if (response.ok) return { blob: response.blob, via: 'direct' };
         directError = response.status === 404 || response.status === 410 ? 'dead' : 'load-failed';
-      } catch { directError = 'cors'; } // a TypeError here is a CORS / network refusal
+      } catch (error) { directError = error && error.timeout ? 'timeout' : 'cors'; } // a TypeError here is a CORS / network refusal
     }
     if (directError === 'dead' || typeof proxy !== 'function') return { error: directError };
     try {
@@ -72,7 +82,7 @@
       let start = 0;
       let total = Infinity;
       while (start < total && start < PROXY_MAX_BYTES) {
-        const got = await proxy(url, start);
+        const got = await within(proxy(url, start), LIMIT_MS.proxyChunk, 'A clip download');
         if (!got || !got.bytes || !got.bytes.byteLength) break;
         parts.push(got.bytes);
         total = Number(got.total) || start + got.bytes.byteLength;
@@ -140,7 +150,7 @@
     let media;
     try {
       // broaden ("Find clips"): the server runs every rung, one more live search and a wider window.
-      media = await call({ mode: 'scene-media', plan: slimPlan(plan), esStyle, exclude: opts.exclude || [], ...(opts.broaden ? { broaden: true, ladder: 'broad', findClips: true } : {}) });
+      media = await within(call({ mode: 'scene-media', plan: slimPlan(plan), esStyle, exclude: opts.exclude || [], ...(opts.broaden ? { broaden: true, ladder: 'broad', findClips: true } : {}) }), LIMIT_MS.sceneMedia, 'Finding pictures');
     } catch (error) {
       return { ...empty, esStyle, notes: [error.message || 'Pictures could not be found right now.'] };
     }
@@ -174,9 +184,9 @@
         if (hit) judgements[item.url] = hit;
         if (!allowAi && !hit) return;
         loadFailures.delete(item.url);
-        const video = await Promise.resolve(loadVideo(clip)).catch(() => null);
+        const video = await within(loadVideo(clip), LIMIT_MS.load, 'Loading a clip').catch(error => { if (error && error.timeout) loadFailures.set(item.url, 'timeout'); return null; });
         if (!video || typeof sample !== 'function') { if (!video) loadFailed.set(item.url, loadFailures.get(item.url) || 'load-failed'); return; }
-        const sm = await Promise.resolve(sample(video)).catch(() => null);
+        const sm = await within(sample(video), LIMIT_MS.sample, 'Sampling a clip').catch(() => null);
         if (!sm) return;
         samples[item.url] = sm.samples || [];
         judgeTimes[item.url] = sm.times || [];
@@ -203,10 +213,10 @@
       const size = Math.max(1, Math.min(JUDGE_PARALLEL, Math.floor(left / est) || 1));
       const wave = batches.slice(w, w + size);
       const share = Math.max(0, left - est * (wave.length - 1));
-      const results = await Promise.all(wave.map(batch => call({
+      const results = await Promise.all(wave.map(batch => within(call({
         mode: 'clip-judge', budgetUsd: share, subjects, sport: media.sport || plan.sport || '',
         clips: batch.map(({ clip: c, wantMs }) => ({ url: c.url, text: c.text, handle: c.handle, frames: frames[c.url], times: judgeTimes[c.url], durationMs: c.durationMs, wantMs, meta: metaOf(c) })),
-      }).then(data => ({ data }), error => ({ error }))));
+      }), LIMIT_MS.judge, 'The clip check').then(data => ({ data }), error => ({ error }))));
       w += wave.length;
       results.forEach(({ data, error }) => {
         if (error) {
@@ -381,7 +391,7 @@
       const b = last && last.beats[id];
       if (!b) return;
       const p = b.pick || { kind: 'none' };
-      if (isClipKind(p.kind)) out[id] = { kind: p.kind, ref: p.clip.url, relevance: p.relevance, moment: p.moment == null ? null : p.moment, gate: p.gate, note: noteOf(p.clip, last.judgements) };
+      if (isClipKind(p.kind)) out[id] = { kind: p.kind, ref: p.clip.url, relevance: p.relevance, moment: p.moment == null ? null : p.moment, gate: p.gate, aiChecked: Boolean(p.aiChecked), ...(p.team ? { team: p.team } : {}), note: noteOf(p.clip, last.judgements) };
       else if (p.kind === 'photo' || p.kind === 'cutout') out[id] = { kind: p.kind, ref: p.photo.url, verified: p.photo.verified === true, note: p.photo.caption || p.photo.title || '' };
       else if (p.kind === 'cards') out[id] = { kind: 'cards', ref: '', verified: (p.cards || []).every(x => !x.photo || x.photo.verified === true) };
       else out[id] = { kind: 'none', ref: '' };
@@ -398,7 +408,7 @@
     if (!plan || !Array.isArray(plan.beats) || !plan.beats.length) return { ok: false, ready: false, issues: [], plan, repicks: {} };
     let data;
     try {
-      data = await call({ mode: 'review', plan, picks: opts.picks || picksFor(plan), corpus: opts.corpus || '', esStyle: clips ? clips.styleOf(plan, opts.style || '') : '' });
+      data = await within(call({ mode: 'review', plan, picks: opts.picks || picksFor(plan), corpus: opts.corpus || '', esStyle: clips ? clips.styleOf(plan, opts.style || '') : '' }), LIMIT_MS.review, 'The AI review');
     } catch (error) {
       return { ok: false, ready: false, issues: [{ beatId: '', kind: 'brand', severity: 'warn', problem: error.message || 'The review could not run.', fix: 'none', fixed: false }], plan, repicks: {} };
     }
@@ -428,6 +438,6 @@
     styleOf: (plan, wanted) => { const c = C(); return c ? c.styleOf(plan || {}, wanted) : ''; },
     get last() { return state.last; },
     get spent() { return { ...state.spent }; },
-    _test: { state, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.last = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
+    _test: { state, LIMIT_MS, within, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.last = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
   };
 }));

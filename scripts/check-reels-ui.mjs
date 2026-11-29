@@ -155,7 +155,7 @@ async function reelApi(pathname, body) {
     if (scenario.planFrom === 'fixture' && !free) {
       const style = STYLE_IDS.includes(body.esStyle) ? body.esStyle : 'breakdown';
       const plan = fixturePlan(style, lengthOf(body) || 'full', body.script);
-      return { status: 200, body: { ok: true, plan, source: 'ai', model: 'qa', esStyle: style, style: 'es', sources: plan.sources, corpus: BRIEF, issues: [], lint: { critical: 0, warnings: 0 }, costs: {}, cost: 0 } };
+      return { status: 200, body: { ok: true, plan, source: scenario.planSource || 'ai', model: 'qa', esStyle: style, style: 'es', sources: plan.sources, corpus: BRIEF, issues: [], lint: { critical: 0, warnings: 0 }, costs: {}, cost: 0 } };
     }
     const r = await server_.plan(body, { email: 'qa@essentiallysports.com' }, free ? { free: true } : { off: true });
     if (r.plan && body.esStyle && !r.plan.esStyle) r.plan.esStyle = body.esStyle;
@@ -762,13 +762,34 @@ for (const w of WIDTHS) {
   await audit('review-static-beat', w);
   scenario.motion = 'ok';
 
-  // The critic did not run (an error): that row does not block Ready to post.
+  // The critic did not run (an error): never Ready to post (2026-11-30, owner:
+  // a reel the AI critic did not check is not ready); "Check again with AI"
+  // runs the review and the critic again and the badge turns Ready.
   await load();
   Object.assign(scenario, { clips: 'ok', critic: 'error', motion: 'ok' });
-  await step('Ready gate: a critic that did not run does not block Ready to post', async () => {
+  await step('Ready gate: a critic that did not run is not Ready to post; "Check again with AI" clears it', async () => {
     await makeReel({ style: 'hotseat' });
-    await waitFor(`/^\s*ready to post/i.test((document.querySelector('#rm-ready')?.textContent || '').trim())`, 8000, '"Ready to post" with the critic down').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
+    await waitFor(`/not checked by the ai critic/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Not checked by the AI critic" with the critic down').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
+    const header = await evaluate(`(document.querySelector('#rm-statusline-text')?.textContent || '')`);
+    expect(!/all checks pass/i.test(header) && !/^\s*Ready\b/.test(header), `the header line still says ready: "${header}"`);
+    scenario.critic = 'pass';
+    await evaluate(`document.querySelector('[data-recheck-ai]')?.click()`);
+    await waitFor(`/^\s*ready to post/i.test((document.querySelector('#rm-ready')?.textContent || '').trim())`, 10000, '"Ready to post" after Check again with AI').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
   });
+  scenario.critic = 'pass';
+
+  // Free mode (the server laid the script out by code; AI capped): never
+  // Ready to post; it says "Built without AI" and offers Rebuild with AI.
+  await load();
+  Object.assign(scenario, { clips: 'ok', critic: 'pass', motion: 'ok', planSource: 'code' });
+  await step('Ready gate: a reel laid out by code (free mode) is never Ready to post and offers Rebuild with AI', async () => {
+    await makeReel({ style: 'hotseat' });
+    await waitFor(`/without ai/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Built without AI"').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
+    expect(await evaluate(`Boolean(document.querySelector('[data-rebuild-ai]'))`), 'no Rebuild with AI button');
+    const header = await evaluate(`(document.querySelector('#rm-statusline-text')?.textContent || '')`);
+    expect(!/all checks pass/i.test(header), `the header line says "all checks pass": "${header}"`);
+  });
+  delete scenario.planSource;
   scenario.critic = 'pass';
 
   // Every style makes a reel in its own style; Short makes a short plan (first width only).

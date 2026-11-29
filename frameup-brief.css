@@ -701,7 +701,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 .fu-brief__edit-launch svg { flex: none; }
 @container fubrief (max-width: 420px) {
   .fu-brief__edit-launch { width: 48px; padding: 0; justify-content: center; }
-  .fu-brief__edit-launch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .fu-brief__edit-launch-text { display: none; } /* the button keeps aria-label "Edit with AI" */
 }
 
 /* The edit box, under the ready design. */

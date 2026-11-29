@@ -634,7 +634,7 @@
           heuristics[scene.id] = { score: report.heuristic.score, fix: report.heuristic.fix };
           items.push({ id: scene.id, image: dataUrl });
         }
-        sets.push({ direction: dir.id, archetype: dir.archetype, items });
+        sets.push({ direction: dir.id, archetype: dir.archetype, headline: dir.headline || '', items });
       }
       let judged = { directions: [], cost: 0, source: 'heuristic' };
       try {
@@ -673,7 +673,7 @@
       g.setSummary(`<span class="gen-mode is-ai">Creative</span><span class="gen-mode">${judged.source === 'vision' ? 'Art director · vision' : 'Quick check'}</span><span><strong>${cards.length} design${cards.length === 1 ? '' : 's'}</strong> from ${composed} compositions · ${Math.max(1, Math.round(seconds))}s · ${plan.cached ? 'cached' : money(cost)}${fewer}</span><span class="gen-summary__hint">Click a design to open it</span>`);
       try { renderDropped(plan); } catch (error) { report(error, 'creative-dropped'); }
       try { if (plan.research?.articles) g.showResearch(plan.research.articles); } catch (error) { report(error, 'creative-research'); }
-      try { g.track('generate_run', { runId: plan.runId, payload: { look: 'creative', designs: cards.length, asked: n, cost, judge: judged.source, looks: (plan.looks || []).slice(0, 8) } }); } catch (error) { /* tracking never matters */ }
+      try { g.track('directions_shown', { runId: plan.runId, payload: { look: 'creative', event: 'generate_run', designs: cards.length, asked: n, cost, judge: judged.source, looks: (plan.looks || []).slice(0, 8) } }); } catch (error) { /* tracking never matters */ }
     } catch (error) {
       progress.stop();
       // A limit or switched-off reply is the person's own state, not a bug:
@@ -800,7 +800,7 @@
       const sets = [];
       for (const p of fixed) {
         const { dataUrl } = await small(p.scene);
-        sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', items: [{ id: p.scene.id, image: dataUrl }] });
+        sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', headline: p.dir.headline || '', items: [{ id: p.scene.id, image: dataUrl }] });
       }
       const again = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0) });
       judged.cost = Number(((judged.cost || 0) + (Number(again?.cost) || 0)).toFixed(5));
@@ -863,7 +863,7 @@
       });
     } catch (error) { /* the download still happened */ }
     window.FrameUpPosted?.exported?.({ source: 'generate', title: card._dir.name || scene.archetypeName, template: `Creative · ${scene.archetypeName}`, style: scene.archetype, brand: 'essentiallysports', aiMade: 'generate' });
-    G().track('design_exported', { runId: state.run?.plan?.runId, directionId: card._dir.id, postType: `creative:${scene.archetype}`, payload: { look: 'creative', fix: scene.fixApplied || '', versions: card._history?.entries.length || 1, size: `${scene.size.w}x${scene.size.h}` } });
+    G().track('design_exported', { runId: state.run?.plan?.runId, directionId: card._dir.id, payload: { look: 'creative', archetype: scene.archetype, fix: scene.fixApplied || '', versions: card._history?.entries.length || 1, size: `${scene.size.w}x${scene.size.h}` } });
     // gen4-learning hook: what went final (the diff vs the delivered design) -> the learning model (frameup-learning.js).
     if (window.FrameUpLearning) window.FrameUpLearning.capture({ event: 'download', designId: card._designId, format: type }); else window.FrameUpAssistant?.signal?.('export', card._designId);
   }
@@ -929,7 +929,7 @@
       card._index = (card._index + 1) % (dir.candidates.length + 1);
       const next = card._index < dir.candidates.length ? dir.candidates[card._index] : C().applyFix(dir.candidates[0], 'swap-palette');
       await commit(card, next, { label: card._index < dir.candidates.length ? `Composition ${card._index + 1} of ${dir.candidates.length}` : 'Palette flip', source: 'another' });
-      G().track('direction_more', { runId: state.run?.plan?.runId, directionId: dir.id, payload: { look: 'creative', candidate: card._scene.id || 'palette' } });
+      G().track('more_like_this', { runId: state.run?.plan?.runId, directionId: dir.id, payload: { look: 'creative', on: 'direction', candidate: card._scene.id || 'palette' } });
     } else if (act === 'photos' || act === 'text') {
       const panel = card.querySelector(act === 'photos' ? '.gen-cc__photos' : '.gen-cc__text');
       const open = panel.hidden;
