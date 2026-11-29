@@ -99,11 +99,16 @@
   --es-page-gutter: var(--es-space-8);
   --es-page-gutter-phone: var(--es-space-4);
 
-  /* Radius: chips/crests · controls · containers · pills */
-  --es-radius-chip: 10px;
-  --es-radius-control: 12px;
-  --es-radius-container: 16px;
-  --es-radius-card: var(--es-radius-container); /* one card radius: 16 (was 20 in es-ui.css) */
+  /* Radius (site polish, 2026-11-30): square-ish, one scale for all UI chrome.
+     chip 6 (tags, keyboard hints, small tiles) · control 8 (buttons, chips,
+     fields, menu items)
+     · container 12 (cards, panels, dialogs, menus) · pill 999 (pills, round
+     icon buttons). 1-4px is only for hairline corners (bars, marks). Nothing
+     else: scripts/check-design-lint.mjs fails on new off-scale radii. */
+  --es-radius-chip: 6px;
+  --es-radius-control: 8px;
+  --es-radius-container: 12px;
+  --es-radius-card: var(--es-radius-container);
   --es-radius-pill: 999px;
 
   /* Sizing */
@@ -282,8 +287,10 @@
   --ais-gradient-fill: linear-gradient(120deg, #085ebc 0%, #0a6fde 60%, #0a6fde 100%);
   --ais-gradient-soft: linear-gradient(120deg, rgb(10 125 250 / .08), rgb(84 164 251 / .07) 50%, rgb(0 179 230 / .08));
   --ais-sheen: linear-gradient(100deg, transparent 20%, rgb(84 164 251 / .24) 42%, rgb(0 179 230 / .18) 56%, transparent 78%);
-  --ais-glow: 0 12px 32px -16px rgb(10 125 250 / .6), 0 0 40px -20px rgb(0 179 230 / .5);
-  --ais-glow-strong: 0 22px 44px -22px rgb(10 125 250 / .55), 0 0 48px -20px rgb(0 179 230 / .45);
+  /* AI surfaces lift like any floating card: no blue/cyan halo (site polish
+     2026-11-30, "no stray glows"). The moving rim still marks AI. */
+  --ais-glow: 0 1px 2px rgb(14 16 20 / .04), 0 8px 24px -18px rgb(14 16 20 / .28);
+  --ais-glow-strong: 0 1px 2px rgb(14 16 20 / .05), 0 12px 32px -16px rgb(14 16 20 / .3);
 }
 
 html[data-theme="dark"] {
@@ -305,7 +312,8 @@ html[data-theme="dark"] {
   --es-btn-disabled-bg: #2A2D34;
   --es-btn-disabled-ink: #98A6BF;     /* 5.6:1 on #2A2D34 */
   --ais-gradient-soft: linear-gradient(120deg, rgb(10 125 250 / .18), rgb(84 164 251 / .14) 50%, rgb(0 179 230 / .16));
-  --ais-glow: 0 12px 32px -14px rgb(10 125 250 / .55), 0 0 40px -18px rgb(0 179 230 / .45);
+  --ais-glow: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px -18px rgb(0 0 0 / .7);
+  --ais-glow-strong: 0 1px 2px rgb(0 0 0 / .3), 0 12px 32px -16px rgb(0 0 0 / .75);
 }
 
 /* Surfaces that stay light in dark mode (the editor's white canvas) keep
@@ -3064,7 +3072,7 @@ html[data-theme="dark"] :is(.mobile-menu-account, .profile-menu) .profile-name {
  *   Secondary .es-btn            the default for every other action.
  *   Tertiary  .es-btn--tertiary  (alias .es-btn--ghost) transparent, ink-2.
  *   Danger    .es-btn--danger    secondary shape, red label + red-tinted line.
- *   Sizes     .es-btn--sm 32 / md 40 (default) / .es-btn--lg 48; radius 10.
+ *   Sizes     .es-btn--sm 32 / md 40 (default) / .es-btn--lg 48; radius 8 (--es-radius-control).
  *             Touch screens: sm and md grow to 44.
  *   Icons     16px (sm) / 18px, 8px gap, always currentColor.
  *
@@ -3087,7 +3095,7 @@ html[data-theme="dark"] :is(.mobile-menu-account, .profile-menu) .profile-name {
     max-height: none !important;
     padding: 0 16px !important;
     border: 1px solid var(--es-btn-line) !important;
-    border-radius: 10px !important;
+    border-radius: var(--es-radius-control) !important;
     background: var(--es-btn-bg) !important;
     box-shadow: none !important;
     color: var(--es-btn-ink) !important;

@@ -51,7 +51,7 @@ body.dashboard-page .usage-notice {
   margin: 0;
   padding: var(--es-space-3) var(--es-space-4);
   border: 1px solid var(--dov-line);
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--dov-info-bg);
   color: var(--dov-ink-2);
   font: 400 var(--es-type-meta-size)/1.5 var(--es-font-ui);
@@ -133,7 +133,7 @@ body.dashboard-page .usage-tip {
   min-width: 168px;
   padding: var(--es-space-3);
   border: 1px solid var(--dov-line);
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--dov-surface);
   box-shadow: var(--dov-shadow);
   transform: translateX(-50%);

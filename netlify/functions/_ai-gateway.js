@@ -701,7 +701,9 @@ async function logUsage(track, row) {
 // the frameup_my_ai_calls_last_hour() function. Fails open: if the count can't
 // be read (function missing, timeout) the call goes ahead, so a database hiccup
 // never blocks work. The weekly Gateway cap stays the hard limit.
-const USER_HOURLY_CALL_LIMIT = Number(process.env.AI_USER_HOURLY_LIMIT || 120);
+// Owner (2026-11-30): 400 calls an hour per person (was 120) so a staffer can
+// make ~10 reels an hour on the best models; the weekly $ caps still apply.
+const USER_HOURLY_CALL_LIMIT = Number(process.env.AI_USER_HOURLY_LIMIT || 400);
 async function userOverHourlyLimit(token, limit = USER_HOURLY_CALL_LIMIT) {
   if (!token || !(limit > 0)) return false;
   try {

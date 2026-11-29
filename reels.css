@@ -16,8 +16,8 @@
   --reels-focus: rgba(10, 125, 250, .12);
   --reels-shadow: 0 19px 28px rgba(0, 0, 0, .01);
   --reels-shadow-raised: 0 15px 27px rgba(0, 0, 0, .08);
-  --reels-radius-sm: 10px;
-  --reels-radius-md: 14px;
+  --reels-radius-sm: var(--es-radius-control);
+  --reels-radius-md: var(--es-radius-container);
   --reels-font-ui:  var(--es-font-ui);
   --reels-font-heading:  var(--es-font-display);
   --reels-font-display: "Acumin Post", "Acumin Pro Condensed Local", "Roboto Condensed", sans-serif;
@@ -242,7 +242,7 @@ body.reels-page .site-footer {
 
 .reels-icon-btn {
   min-height: 40px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   border: 1px solid var(--reels-line);
   font-family: var(--es-font-ui);
   font-size: 15px;
@@ -716,7 +716,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   height: 18px;
   padding: 0 5px;
   border: 1px solid currentColor;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   font-size: 12px;
   line-height: 1;
   letter-spacing: 0;
@@ -1333,7 +1333,7 @@ body.reels-page:not(.reels-has-captions) .reels-shell {
   gap: 6px;
   padding: 8px 6px;
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   color: var(--es-ink-3);
   cursor: pointer;
@@ -1348,7 +1348,7 @@ body.reels-page:not(.reels-has-captions) .reels-shell {
   height: 26px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: rgba(255,255,255,.08);
   color: #c9e3ff;
   font-size: 13px;
@@ -1423,7 +1423,7 @@ body.reels-page:not(.reels-has-captions) .reels-task-section:not([data-reels-pan
   gap: 12px;
   padding: 13px;
   border: 1px solid var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background:
     linear-gradient(135deg, rgba(10, 125, 250, .10), rgba(255,255,255,0) 52%),
     #ffffff;
@@ -1435,7 +1435,7 @@ body.reels-page:not(.reels-has-captions) .reels-task-section:not([data-reels-pan
   gap: 7px;
   padding: 14px;
   border: 1px solid var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
   color: var(--reels-muted);
   font-family: var(--es-font-ui);
@@ -1485,7 +1485,7 @@ body.reels-page:not(.reels-has-captions) .reels-task-section:not([data-reels-pan
   width: 100%;
   height: 38px;
   border: 1px solid var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   color: var(--reels-ink);
   padding: 0 10px;
@@ -1516,7 +1516,7 @@ body.reels-page:not(.reels-has-captions) .reels-transcript-list {
   min-height: 64px;
   padding: 12px;
   border: 1px dashed var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
 }
 
@@ -1540,7 +1540,7 @@ body.reels-page.reels-has-clip:not(.reels-has-captions) .reels-transcript-list .
 
 .reels-caption-row {
   border-color: var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   box-shadow: 0 10px 24px rgba(14, 16, 20,.04);
 }
 
@@ -1613,7 +1613,7 @@ body.reels-page.reels-has-clip:not(.reels-has-captions) .reels-transcript-list .
   flex: 1 1 0;
   min-height: 34px;
   border-color: var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: rgba(255,255,255,.82);
 }
 
@@ -1656,7 +1656,7 @@ body.reels-page.reels-has-captions .reels-stage-frame {
   gap: 8px;
   padding: 16px 20px;
   border: 1px solid var(--reels-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: rgba(255,255,255,.94);
   box-shadow: 0 14px 34px rgba(14, 16, 20,.07);
 }
@@ -1681,7 +1681,7 @@ body.reels-page.reels-has-captions .reels-stage-frame {
   gap: 8px;
   padding: 10px 12px 12px;
   border: 1px solid var(--reels-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: linear-gradient(180deg, var(--es-brand-soft), var(--es-brand-soft));
   overflow: hidden;
   box-shadow: none;
@@ -1769,7 +1769,7 @@ body.reels-page:not(.reels-has-captions) .reels-timeline-viewport {
   font-variant-numeric: tabular-nums;
   text-align: center;
   cursor: pointer;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
 }
 
 .reels-zoom-reset:hover,
@@ -1855,7 +1855,7 @@ body.reels-page:not(.reels-has-captions) .reels-timeline-viewport {
 .reels-timeline {
   position: relative;
   height: 56px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background:
     linear-gradient(90deg, rgba(10, 125, 250, .10) 1px, transparent 1px) 0 0 / var(--reels-tick-px, 42px) 100%,
     linear-gradient(180deg, #ffffff 0%, var(--es-brand-soft) 100%);
@@ -2089,7 +2089,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 7px 20px rgba(14, 16, 20, .045);
 }
@@ -2183,7 +2183,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   display: inline-block;
   padding: 13px 42px 13px 14px;
   border-color: var(--es-line);
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   color: var(--es-ink);
   font-size: 15px;
   font-weight: 500;
@@ -2229,7 +2229,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
 }
 
 .reels-choice-menu {
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
 }
 
 .reels-style-grid {
@@ -2242,7 +2242,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   align-items: center;
   justify-content: space-between;
   border-color: var(--es-brand-tint);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   box-shadow: 0 10px 24px rgba(14, 16, 20,.04);
 }
 
@@ -2546,7 +2546,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   .reels-mobile-nav button,
   .reels-mobile-sheet-head button {
     min-height: 44px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     font-family: var(--es-font-ui);
     font-size: 15px;
     font-weight: 700;
@@ -2599,7 +2599,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
   .reels-bottom-panel {
     gap: 8px;
     padding: 10px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     box-shadow: none;
   }
 
@@ -2616,7 +2616,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
 
   .reels-timeline-card {
     padding: 9px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
   }
 
   .reels-timeline-head {
@@ -2730,7 +2730,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     gap: 5px;
     padding: 6px;
     border: 1px solid var(--reels-line);
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     background: rgba(255, 255, 255, .96);
     box-shadow: 0 16px 36px rgba(14, 16, 20, .16);
     backdrop-filter: blur(14px);
@@ -2883,7 +2883,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
 
   .reels-caption-row {
     padding: 10px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     box-shadow: none;
   }
 
@@ -2999,7 +2999,7 @@ body.reels-page:not(.reels-has-captions) .reels-side-panel {
     gap: 3px;
     padding: 4px 2px;
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     font-size: 13px;
   }
 }

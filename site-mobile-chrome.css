@@ -222,7 +222,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     gap: 12px;
     min-height: 44px;
     padding: 0 14px;
-    border-radius: 12px;
+    border-radius: var(--es-radius-control);
     color: var(--es-ink);
     font-family: var(--es-font-ui);
     font-size: 16px;
@@ -287,7 +287,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     width: 100%;
     box-sizing: border-box;
     padding: 0 14px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     color: var(--es-ink);
     text-decoration: none;
   }
@@ -356,7 +356,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     width: 100%;
     box-sizing: border-box;
     padding: 0 12px;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     color: var(--es-ink-2);
     font-size: 16px;
     font-weight: 700;
@@ -518,7 +518,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     justify-content: center;
     padding: 0;
     border: 0;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     background: transparent;
     color: var(--es-ink);
   }
@@ -577,7 +577,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     gap: 3px;
     padding: 4px 2px !important;
     border: 0 !important;
-    border-radius: 14px !important;
+    border-radius: var(--es-radius-container) !important;
     background: transparent !important;
     color: var(--es-ink-3) !important;
     font-size: 13px !important;
@@ -616,7 +616,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
-    border-radius: 14px !important;
+    border-radius: var(--es-radius-container) !important;
     background: transparent !important;
     color: var(--es-brand-text) !important;
   }
@@ -688,7 +688,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     border-right: 0 !important;
     border-left: 0 !important;
     border-bottom: 0 !important;
-    border-radius: 14px 14px 0 0 !important;
+    border-radius: var(--es-radius-container) var(--es-radius-container) 0 0 !important;
     box-shadow: 0 -12px 32px rgba(14, 16, 20, .14) !important;
     transform: translateY(calc(100% + var(--mobile-editor-toolbar-height) + var(--mobile-editor-safe-bottom) + 18px)) !important;
   }
@@ -813,7 +813,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     gap: 8px;
     padding: 0 10px;
     border: 1px solid var(--es-line);
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     background: #FFFFFF;
     color: #10243C;
     font-family: var(--es-font-ui);
@@ -855,7 +855,7 @@ html[data-studio-shell="on"] .mobile-editor-more-actions {
     gap: 10px;
     padding: 8px 10px;
     border: 1px solid #D9E5F2;
-    border-radius: 14px;
+    border-radius: var(--es-radius-container);
     background: #FFFFFF;
     color: #10243C;
     text-align: left;

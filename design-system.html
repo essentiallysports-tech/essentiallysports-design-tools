@@ -18,22 +18,22 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;family=Roboto+Condensed:wght@700;800&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="site-mobile-chrome.css?v=20261117-ready1">
-  <link rel="stylesheet" href="theme.css?v=20261117-ready1">
-  <link rel="stylesheet" href="site-chrome.css?v=20261120-rel2">
+  <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="theme.css?v=20261130-esselect">
+  <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
   <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
-  <link rel="stylesheet" href="design-tokens.css?v=20261121-rel2">
-<link rel="stylesheet" href="es-ui.css?v=20261128-ux2">
+  <link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
+<link rel="stylesheet" href="es-ui.css?v=20261130-polish2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <!-- Component sources for the AI, Video Ads and logo specimens below. -->
-  <link rel="stylesheet" href="ai-studio.css?v=20261120-rel2">
-  <link rel="stylesheet" href="video-ads.css?v=20261125-movelbl">
+  <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
+  <link rel="stylesheet" href="video-ads.css?v=20261130-polish1">
   <script src="theme.js?v=20261120-rel2"></script>
   <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="site-chrome.js?v=20261120-rel2"></script>
 <script src="frameup-ai-mode.js?v=20261129-aicore1"></script>
 <script src="app-shell.js?v=20261129-aicore1"></script>
-<link rel="stylesheet" href="frameup-tour.css?v=20261128-ux2">
+<link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
 <script src="frameup-tour.js?v=20261117-tour1"></script>
 <script src="tours/updates.js?v=20261121-notes"></script>
 <script src="tours/tours.js?v=20261129-aicore1"></script>
@@ -108,7 +108,7 @@
 
     /* Copyable token / class names */
     .ds-tokens { display: flex; flex-wrap: wrap; gap: var(--es-space-2); margin: var(--es-space-3) 0 0; padding: 0; list-style: none; }
-    .ds-tok { display: inline-flex; align-items: center; min-height: 24px; padding: 0 var(--es-space-2); border: 0; border-radius: 6px; background: var(--es-sunk); color: var(--es-ink-2); font: 500 12px/1.2 var(--es-font-ui); text-align: left; overflow-wrap: anywhere; cursor: copy; }
+    .ds-tok { display: inline-flex; align-items: center; min-height: 24px; padding: 0 var(--es-space-2); border: 0; border-radius: var(--es-radius-chip); background: var(--es-sunk); color: var(--es-ink-2); font: 500 12px/1.2 var(--es-font-ui); text-align: left; overflow-wrap: anywhere; cursor: copy; }
     .ds-tok:hover { background: var(--es-brand-soft); color: var(--es-brand-text); }
     html[data-theme="dark"] .ds-tok { background: #2A2D34; }
     html[data-theme="dark"] .ds-tok:hover { background: rgb(10 125 250 / .2); color: #9DCBFD; }
@@ -194,7 +194,7 @@
     .ds-scroll { overflow-x: auto; padding: var(--es-space-1); margin: calc(-1 * var(--es-space-1)); }
     /* Forced states for specimens (the real ones need a keyboard or pointer). */
     /* The button layer's !important outline: none wins over page CSS, so the ring is drawn on a wrapper. */
-    .ds-focus-ring { display: inline-flex; border-radius: 10px; outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); }
+    .ds-focus-ring { display: inline-flex; border-radius: var(--es-radius-control); outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); }
     .ds-on-dark .ds-focus-ring { outline-color: #54A4FB; }
     .ds-page .ds-force-focus { outline: var(--es-focus-outline) !important; outline-offset: var(--es-focus-offset) !important; }
     .ds-page .ds-force-field-focus { box-shadow: inset 0 0 0 1px var(--es-focus-color), var(--es-focus-halo) !important; }
@@ -281,7 +281,7 @@
     /* Brand and logos */
     .ds-logo-grid { display: flex; flex-wrap: wrap; gap: var(--es-space-4); }
     .ds-logo-item { display: grid; justify-items: center; gap: var(--es-space-2); min-width: 72px; color: var(--es-ink-3); font-size: 12px; }
-    .ds-logo-item .is-league { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; }
+    .ds-logo-item .is-league { display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--es-radius-control); }
     .ds-marks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--es-space-3); }
     .ds-mark { display: grid; place-items: center; gap: var(--es-space-2); min-height: 96px; padding: var(--es-space-4); border-radius: var(--es-radius-control); box-shadow: inset 0 0 0 1px rgb(127 127 127 / .25); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
     .ds-mark img { max-width: 100%; height: 28px; width: auto; }
@@ -291,11 +291,11 @@
 
     /* AI patterns */
     .ds-grad { display: grid; gap: var(--es-space-1); min-width: 0; font-size: 12px; color: var(--es-ink-3); overflow-wrap: anywhere; }
-    .ds-grad > span { display: block; height: 40px; border-radius: 10px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / .2); }
+    .ds-grad > span { display: block; height: 40px; border-radius: var(--es-radius-control); box-shadow: inset 0 0 0 1px rgb(127 127 127 / .2); }
     .ds-grad b { color: var(--es-ink); font-size: var(--es-type-meta-size); font-weight: 600; }
     .ds-ai-fcards { display: grid; grid-template-columns: repeat(4, minmax(0, 96px)); gap: var(--es-space-2); }
-    .ds-fcard { display: grid; gap: var(--es-space-2); min-width: 0; padding: var(--es-space-1) var(--es-space-1) var(--es-space-2); border: 0; border-radius: 12px; background: transparent; color: var(--es-ink-2); font: 500 12px/1.25 var(--es-font-ui); text-align: center; cursor: pointer; }
-    .ds-fcard__art { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 8px; background: var(--es-sunk); box-shadow: inset 0 0 0 1px var(--es-line); color: #FFFFFF; }
+    .ds-fcard { display: grid; gap: var(--es-space-2); min-width: 0; padding: var(--es-space-1) var(--es-space-1) var(--es-space-2); border: 0; border-radius: var(--es-radius-control); background: transparent; color: var(--es-ink-2); font: 500 12px/1.25 var(--es-font-ui); text-align: center; cursor: pointer; }
+    .ds-fcard__art { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 5; overflow: hidden; border-radius: var(--es-radius-control); background: var(--es-sunk); box-shadow: inset 0 0 0 1px var(--es-line); color: #FFFFFF; }
     .ds-fcard__art img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .ds-fcard__art.is-auto { background: var(--ais-grad); }
     .ds-fcard:hover { background: var(--es-sunk); color: var(--es-ink); }
@@ -620,11 +620,11 @@
           <h3>Radii</h3>
           <p class="ds-rule">Small things are tighter, containers are rounder. Pills only for tags, counts and team chips.</p>
           <div class="ds-tiles">
-            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-chip)"></span><b>10</b>--es-radius-chip · buttons, chips, nav items</div>
-            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-control)"></span><b>12</b>--es-radius-control · fields, toasts</div>
-            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-container)"></span><b>16</b>--es-radius-container · panels, menus, tables</div>
-            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-card)"></span><b>16</b>--es-radius-card · .es-card (= container)</div>
-            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-pill)"></span><b>999</b>--es-radius-pill · badges, team chips</div>
+            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-chip)"></span><b>6</b>--es-radius-chip · tags, keyboard hints, small tiles</div>
+            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-control)"></span><b>8</b>--es-radius-control · buttons, chips, fields, menu items, toasts</div>
+            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-container)"></span><b>12</b>--es-radius-container · cards, panels, menus, dialogs</div>
+            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-card)"></span><b>12</b>--es-radius-card · .es-card (= container)</div>
+            <div class="ds-tile ds-radius"><span style="border-radius:var(--es-radius-pill)"></span><b>999</b>--es-radius-pill · pills, badges, round icon buttons</div>
           </div>
         </div>
 
@@ -638,7 +638,7 @@
               <div class="ds-tile"><span style="box-shadow:var(--es-shadow-pill)"></span><b>Pill</b>--es-shadow-pill · selected segment, nav item</div>
               <div class="ds-tile"><span style="box-shadow:var(--es-shadow-soft), inset 0 0 0 1px var(--es-line)"></span><b>Soft</b>--es-shadow-soft · .es-card</div>
               <div class="ds-tile"><span style="box-shadow:var(--es-shadow-float), inset 0 0 0 1px var(--es-line)"></span><b>Float</b>--es-shadow-float · menus, toasts</div>
-              <div class="ds-tile"><span style="box-shadow:var(--ais-glow), inset 0 0 0 1px var(--es-line)"></span><b>AI glow</b>--ais-glow · primary hover, AI surfaces</div>
+              <div class="ds-tile"><span style="box-shadow:var(--ais-glow), inset 0 0 0 1px var(--es-line)"></span><b>AI lift</b>--ais-glow · AI surfaces (neutral, no halo)</div>
             </div>
           </div>
         </div>
@@ -1192,7 +1192,7 @@
             <div class="ds-grad"><span style="background:var(--ais-gradient-stroke)"></span><b>Stroke and ring</b>--ais-gradient-stroke</div>
             <div class="ds-grad"><span style="background:var(--ais-gradient-soft)"></span><b>Soft tint</b>--ais-gradient-soft</div>
             <div class="ds-grad"><span style="background:#101114;display:grid;align-items:center;padding:0 12px"><strong class="ais-gradient-text" style="font-size:15px">Gradient text</strong></span><b>Text on dark</b>--ais-gradient-text</div>
-            <div class="ds-grad"><span style="background:var(--es-bg);box-shadow:var(--ais-glow)"></span><b>Glow</b>--ais-glow</div>
+            <div class="ds-grad"><span style="background:var(--es-bg);box-shadow:var(--ais-glow)"></span><b>Lift</b>--ais-glow</div>
           </div>
           <div class="ds-row ds-row--lg ds-mt"><div class="ais-card es-card" style="padding:var(--es-space-4);min-width:200px" tabindex="0"><p class="es-type-card-title">Hover me</p><p class="ds-cap">.ais-card: ring and glow on hover or focus</p></div><span class="ais-gradient-text ais-gradient-text--on-light es-type-section" style="font-size:var(--es-type-section-size-sm)">On-light gradient text</span></div>
           <div class="ds-dd">

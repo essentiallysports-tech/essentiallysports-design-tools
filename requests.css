@@ -227,11 +227,11 @@ html[data-theme="dark"] body.requests-page {
   --es-warn-soft: var(--es-warn-soft-on-dark);
   --es-bad: var(--es-bad-on-dark);
   --es-bad-soft: var(--es-bad-soft-on-dark);
-  background: #101114;
+  background: var(--es-black);
 }
-html[data-theme="dark"] body.requests-page .rq-detail { box-shadow: inset 0 0 0 1px #2A2D34; }
-html[data-theme="dark"] body.requests-page .es-input { background: #2A2D34; }
-html[data-theme="dark"] body.requests-page .rq-toast { background: #FFFFFF; color: #101114; }
+html[data-theme="dark"] body.requests-page .rq-detail { box-shadow: inset 0 0 0 1px var(--es-slate-700); }
+html[data-theme="dark"] body.requests-page .es-input { background: var(--es-slate-700); }
+html[data-theme="dark"] body.requests-page .rq-toast { background: #FFFFFF; color: var(--es-black); }
 
 @media (prefers-reduced-motion: reduce) {
   .rq-item { transition: none; }
