@@ -97,9 +97,9 @@ stay on Haiku today because of their per-call $ cap.
 | generate-rewrite-* | es-generate.js:2387 | main -> haiku-5.5 | reason | 2500 | 25s | sonnet-5.5 | 30s | opus-5.5 | $0.0003 | $0.0128 |
 | generate-onbrand | _onbrand.js:191 | main -> haiku-5.5 | reason | 2600 | 25s | sonnet-5.5 | 40s | opus-5.5 | $0.0005 | $0.0220 |
 | generate-assistant | _design-assistant.js:189 | main -> haiku-5.5 | fast | 900 | 22s | sonnet-5.5 | 25s | sonnet-5.5 | $0.0004 | $0.0080 |
-| brief-design | brief-design.js:388 | main -> haiku-5.5 | reason | 1800 | 7s | haiku-5.5 | 25s | opus-5.5 | $0.0009 | $0.0340 |
-| brief-design-repair | brief-design.js:409 | main -> haiku-5.5 | reason | 1400 | 3.2s | haiku-5.5 | 15s | sonnet-5.5 | $0.0006 | $0.0110 |
-| brief-design-rewrite-* | brief-design.js:596 | main -> haiku-5.5 | reason | 1200 | 8s | haiku-5.5 | 20s | opus-5.5 | $0.0003 | $0.0120 |
+| brief-design (writer, BRIEF_WRITER_TIER since 7587c66) | brief-design.js:453 | best -> sonnet-5.5 | reason | 1800 | 16s | sonnet-5.5 | 25s | opus-5.5 | $0.0170 | $0.0340 |
+| brief-design-repair | brief-design.js:477 | best -> sonnet-5.5 | reason | 1400 | 7s | sonnet-5.5 | 15s | sonnet-5.5 | $0.0110 | $0.0110 |
+| brief-design-rewrite-* | brief-design.js:749 | best -> sonnet-5.5 | reason | 1200 | 15s | sonnet-5.5 | 20s | opus-5.5 | $0.0060 | $0.0120 |
 | design-research (cap $0.05) | _brief-intent.js:390 | search -> haiku-5.5 | search | 1800 | 12s | haiku-5.5 | 40s | haiku-5.5 until the cap rises (opus-5.5 by time) | $0.0323 | $0.1220 |
 | design-research-intent | _brief-intent.js:278 | light -> gpt-oss-20b | fast | 200 | 2.5s | gpt-oss-20b | 8s | sonnet-5.5 | $0.0000 | $0.0016 |
 | design-research-critic | _brief-intent.js:691 | light -> gpt-oss-20b | reason | 120 | 2.5s | gpt-oss-20b | 15s | opus-5.5 | $0.0000 | $0.0044 |
@@ -168,7 +168,7 @@ up to 900 s with fluid compute):
 | Function | Before | After | Why |
 |---|---|---|---|
 | api/es-generate.js | 180 s | 300 s | writer 75 s + director 45 s + review / escalate on Opus |
-| api/brief-design.js | 30 s | 60 s | the fill on Opus needs ~25 s (today the 7 s fill keeps Haiku) |
+| api/brief-design.js | 30 s | 60 s | same as main (GENERATE-IQ-2 raised it); the fill on Opus needs ~25 s (the 16 s fill runs Sonnet) |
 | api/trend-design.js | 30 s | 60 s | headline ideas on Sonnet need ~25 s at maxTokens 4000 |
 | api/video-ads.js | 60 s | 180 s | copy 40 s, clip search 45 s (matches the Tools lane) |
 | api/ad-rating.js | 60 s | 120 s | rating on Opus vision, route 40 s (matches the Tools lane) |

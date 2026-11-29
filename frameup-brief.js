@@ -837,7 +837,8 @@
     setView('progress');
     setSteps(true);
     announce('Designing from your brief.');
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    // The server may take up to ~55 s when a brief needs a live web check.
+    const timeout = setTimeout(() => controller.abort(), 60000);
     let data;
     try {
       data = await post({ mode: 'design', workspace: ws, brief, ownPhoto: Boolean(ownPhoto) }, controller.signal);
@@ -867,8 +868,16 @@
       notes: data.notes || [], fixed: [], left: [], serverMs: data.ms || 0, costUsd: data.costUsd || 0,
     };
     renderOptions();
+    // A carousel brief: slide 1 of the carousel gets the options, the next
+    // slides get theirs (frameup-brief-apply.js applySlides).
+    const slides = ws === 'instagram' && Array.isArray(data.slides) ? data.slides : [];
+    if (slides.length || data.slideCount > 1) { try { if (activeInstagramSlide !== 0) switchInstagramSlide(0); } catch (error) { /* not the Social editor */ } }
     try {
       await openOption(0);
+      if (slides.length) {
+        const filled = await Apply().applySlides(slides, i => ({ ...ctxFor(0), photo: (() => { const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex]; return p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null; })(), palette: 0 }), asOneStep);
+        if (filled) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
+      }
     } catch (error) {
       running = null;
       fail(new Error(error.message || 'The design could not be opened in the editor.'));
