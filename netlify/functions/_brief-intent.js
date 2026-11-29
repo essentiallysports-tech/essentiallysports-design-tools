@@ -402,18 +402,57 @@ async function understand(brief, { aiText = null, track = null, now = new Date()
   }
 }
 
+// The JSON object in a model reply. Web-search replies come as many cited
+// text blocks joined with line breaks (a break can land inside a string:
+// "Brock\nPurdy"), with prose and citation marks around the JSON, and can be
+// cut off at the token limit. Tried in order: as is; line breaks as spaces;
+// each balanced {...} from the first one that has the keys we want.
 function extractJson(text) {
   const source = String(text || '').replace(/```(?:json)?/gi, '');
-  const start = source.indexOf('{');
-  const end = source.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try { return JSON.parse(source.slice(start, end + 1)); } catch (error) { return null; }
+  const tryParse = value => { try { const out = JSON.parse(value); return out && typeof out === 'object' ? out : null; } catch (error) { return null; } };
+  const whole = (value) => {
+    const start = value.indexOf('{');
+    const end = value.lastIndexOf('}');
+    return start >= 0 && end > start ? tryParse(value.slice(start, end + 1)) : null;
+  };
+  const flat = source.replace(/\r?\n/g, ' ');
+  const direct = whole(source) || whole(flat);
+  if (direct) return direct;
+  // Balanced objects (strings respected), largest first.
+  const found = [];
+  for (let i = flat.indexOf('{'); i >= 0 && found.length < 40; i = flat.indexOf('{', i + 1)) {
+    let depth = 0; let inStr = false; let esc = false;
+    for (let j = i; j < flat.length; j += 1) {
+      const c = flat[j];
+      if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === '{') depth += 1;
+      else if (c === '}') { depth -= 1; if (depth === 0) { const obj = tryParse(flat.slice(i, j + 1)); if (obj) found.push(obj); break; } }
+    }
+  }
+  return found.sort((a, b) => Object.keys(b).length - Object.keys(a).length)[0] || null;
+}
+// A reply cut off mid-JSON: the list rows that did arrive whole.
+function salvageItems(text) {
+  const flat = String(text || '').replace(/\r?\n/g, ' ');
+  const out = [];
+  for (const m of flat.matchAll(/\{\s*"rank"\s*:\s*"?(\d{1,2})"?\s*,\s*"name"\s*:\s*"([^"]{2,60})"([^{}]*)\}/g)) {
+    const field = key => ((m[3].match(new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`)) || [])[1] || '');
+    out.push({ rank: Number(m[1]), name: m[2], team: field('team'), value: field('value'), metric1: field('metric1'), metric2: field('metric2') });
+  }
+  return out;
 }
 
 // ─── Research to fill the gaps (web, through the Gateway) ─────────────────
 const RESEARCH_CACHE = new Map();
 const RESEARCH_TTL_MS = 6 * 60 * 60 * 1000;
-const RESEARCH_MAX_USD = 0.05;
+// ─── RESEARCH TIER (owner, 2026-11-29: best models for intelligence) ───
+// The web fact check runs on 'best' (Claude Sonnet 5.5 with web search, via
+// _ai-gateway.js aiWebResearch). Search results are long inputs, so a call
+// costs about $0.08-0.15 (3 searches at $0.01 + Sonnet tokens); the per-call
+// cap allows that. To be replaced by the AI-CORE lane's tier table.
+const RESEARCH_TIER = 'best';
+const RESEARCH_MAX_USD = 0.25;
 const clock = { now: () => Date.now() };
 
 function researchKey(intent, day) {
@@ -483,16 +522,21 @@ async function researchGaps(intent, { aiWebResearch = null, track = null, timeou
   if (hit && clock.now() - hit.at < RESEARCH_TTL_MS) return { ...hit.value, cached: true, cost: 0 };
   try {
     const res = await aiWebResearch({
-      tier: 'search',
+      tier: RESEARCH_TIER,
       system: 'You are the research desk for EssentiallySports, a US sports media brand. You only report facts you found in sources today. Reply with JSON only.',
       prompt: researchPrompt(intent, now),
       maxUses: 3,
-      maxTokens: 1800,
+      maxTokens: 3000,
       timeoutMs,
       maxCostUsd,
       track,
     });
-    const value = { ...normaliseResearch(extractJson(res.text) || {}, res.urls || []), model: res.model || '', searches: res.searches || 0 };
+    const parsed = extractJson(res.text) || {};
+    if (!(Array.isArray(parsed.items) && parsed.items.length) && intent.needs.includes('items')) {
+      const rows = salvageItems(res.text);
+      if (rows.length >= 3) parsed.items = rows;
+    }
+    const value = { ...normaliseResearch(parsed, res.urls || []), model: res.model || '', searches: res.searches || 0, ...(res.capped ? { capped: true } : {}) };
     const useful = value.items.length >= 3 || value.players.length || value.quote || value.facts.length;
     const out = { ...value, cost: Number(res.cost) || 0, cached: false, useful: Boolean(useful) };
     if (useful) {
@@ -726,7 +770,19 @@ function buildBest(intent, web) {
 // The brief's own headline, kept word for word on a Cover or the bullet card
 // (only casing and line breaks change). fields: the option's fields (changed
 // in place). -> true when the headline was put back.
+// The bullet card carries every bullet (up to its 6 rows): when the writer
+// left any out, the rows are the brief's own bullets, fitted. -> true if changed.
+function keepBullets(template, fields, intent) {
+  const bullets = intent?.format === 'bullets' ? (intent.bullets || intent.ask?.bullets || []) : [];
+  if (template !== 'asap-template-1' || !fields || bullets.length < 2) return false;
+  const want = Math.min(6, bullets.length);
+  const rows = Array.isArray(fields.rows) ? fields.rows : [];
+  if (rows.length >= want) return false;
+  fields.rows = bullets.slice(0, 6).map(row => CORE.fitRow(row, 64)).filter(row => row.length >= 6);
+  return true;
+}
 function keepHeadline(template, fields, intent) {
+  keepBullets(template, fields, intent);
   const head = CORE.recase(intent?.headline || intent?.ask?.headline || '');
   if (!head || !fields) return false;
   const same = text => squash(text) === squash(head);
@@ -893,7 +949,7 @@ function promptBlock(intent, web = null) {
   if (intent.format === 'comparison' && web?.players?.length === 2) lines.push('- Head-to-Head: the same 4 stat labels for both players, values exactly as the web research gives them.');
   if (intent.format === 'quote') lines.push('- Only words the person actually said (in the brief or the research), copied exactly.');
   if (intent.headline) lines.push(`- The brief gives its own headline: "${intent.headline}". Use it word for word as the headline (Cover pills split over lines, the asap-template-1 title); change only casing and line breaks, never the words.`);
-  if (intent.format === 'bullets') lines.push(`- asap-template-1 is the headline + bullet points card: one row per bullet, in the brief's order (max 6), each tightened to 64 chars, keeping the names and numbers.`);
+  if (intent.format === 'bullets') lines.push(`- asap-template-1 is the headline + bullet points card: exactly ${Math.min(6, (intent.bullets || []).length)} rows, one per bullet, in the brief's order, each tightened to 64 chars, keeping the names and numbers. Never drop a bullet.`);
   if (fam.primary.length > 1) lines.push(`- Options use different templates (${fam.primary.join(', ')}), not three wordings of one template.`);
   lines.push('- Every field is finished copy: never a placeholder, "TBD", sample name or an instruction to the editor (no "swap in", "add the list", "once you have").');
   return lines.join('\n');
@@ -914,9 +970,9 @@ function hostOf(url) {
 
 module.exports = {
   VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE, PUNT_RE, isPunt, cleanWhy,
-  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, lockTypes, seasonFor, parseListBrief, subjectsIn,
+  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
   buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
   checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,
-  _test: { RESEARCH_CACHE, TAG_PICKS, pickTag, clock, extractJson, fitName, researchKey, titleCase },
+  _test: { RESEARCH_CACHE, TAG_PICKS, pickTag, salvageItems, clock, extractJson, fitName, researchKey, titleCase },
 };

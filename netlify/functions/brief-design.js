@@ -49,11 +49,11 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // Brief to ready in under 8 s: each step has its own deadline.
 // A brief whose ask needs facts ES can't give (a current top-N, this season's
 // numbers, an exact quote) also gets one web check (webMs) before the fill;
-// the whole run stays inside the function's 30 s (doneBy).
+// the whole run stays inside the function's 60 s (doneBy 54 s; vercel.json maxDuration 60).
 // The photo search runs beside the writer, so it may use most of its time:
 // the vision-checked search (photoMs) and a caption-only one (photoFastMs:
 // the person's full name in an ES Image Pool caption counts, no vision) race.
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 12000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 4500, doneBy: 26500 };
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 16000, repairBy: 14000, repairMs: 7000, statsMs: 1500, webMs: 24000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, doneBy: 54000 };
 // ─── MODEL TIER (owner, 2026-11-29: "use the best models; cost is not a
 // problem; it must actually work") ──────────────────────────────────────
 // The template pick and the design writing (and its repair / rewrites):
@@ -511,7 +511,8 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   const built = workspace === 'instagram' ? (builtAll[0] || INTENT.buildFromResearch(intent, web)) : null;
   const tryBuilt = () => {
     if (!built) return false;
-    const result = checkOption(workspace, { template: built.postType, why: built.why, fields: built.fields }, ctx, options.length);
+    // Its own lead check: a dropped option's title must not count as a repeat.
+    const result = checkOption(workspace, { template: built.postType, why: built.why, fields: built.fields }, { ...ctx, leads: new Map() }, options.length);
     if (!result.option) return false;
     options = options.filter(o => optionKey(o) !== optionKey(result.option));
     options.unshift({ ...result.option, sport: result.option.sport || built.sport, source: built.built === 'research' ? 'research' : 'rules', built: built.built });
@@ -523,6 +524,13 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const fatal = new Set(first.problems.filter(p => p.index >= 0 && (p.code === 'placeholder' || p.code === 'family' || (p.code === 'count' && built))).map(p => p.index));
     iq.dropped = options.filter((_, i) => fatal.has(i)).map(o => o.template);
     options = INTENT.orderByIntent(options.filter((_, i) => !fatal.has(i)), intent);
+    // A ranking the live web check answered: a list from memory (more than one
+    // name not in the researched ranking) gives way to the researched one.
+    if (intent.format === 'listicle' && !intent.pasted && web?.useful && (web.items || []).length >= 3) {
+      const researched = new Set(web.items.map(item => squash(item.name)));
+      const fromMemory = o => o.listicle?.rows?.length && o.listicle.rows.filter(r => researched.has(squash(r.entity))).length < o.listicle.rows.length - 1;
+      if (options.some(fromMemory)) { iq.dropped.push(...options.filter(fromMemory).map(o => `${o.template}:not-researched`)); options = options.filter(o => !fromMemory(o)); }
+    }
     const fam = INTENT.family(intent);
     if (intent.locked && fam.primary.length && (!options[0] || !fam.primary.includes(options[0].template))) tryBuilt();
   }

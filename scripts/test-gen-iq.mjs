@@ -105,8 +105,8 @@ const I = require(path.join(fnDir, '_brief-intent.js'));
   const aiWebResearch = async args => { calls.push(args); return { text: `Here you go:\n${JSON.stringify(RESEARCH_LIST(7))}`, urls: [{ url: 'https://www.espn.com/nfl/rankings', title: 'ESPN' }], searches: 2, model: 'anthropic/claude-haiku-5.5', cost: 0.023 }; };
   const web = await I.researchGaps(intent, { aiWebResearch, track: { feature: 'design-research' }, now: NOW });
   eq(calls.length, 1, 'research: one web call');
-  eq(calls[0].tier, 'search', 'research: the cheapest Claude tier with web search');
-  ok(calls[0].maxCostUsd <= 0.05 && calls[0].maxUses <= 3, 'research: capped per call');
+  eq(calls[0].tier, 'best', 'research: the best Claude tier with web search (owner directive 2026-11-29)');
+  ok(calls[0].maxCostUsd <= 0.25 && calls[0].maxUses <= 3, 'research: capped per call');
   ok(/top 7 NFL players/i.test(calls[0].prompt) && /2026 season/.test(calls[0].prompt), 'research: asks for the current top 7');
   eq(web.items.map(i => i.name), NFL7.map(r => r[0]), 'research: seven real names, in order');
   ok(web.sources.some(s => /nfl\.com/.test(s.url)) && web.useful && web.cost === 0.023, 'research: sources, useful, cost');
@@ -526,6 +526,46 @@ const AZZI_HEAD = 'Azzi Went From Being an Only Child to Having Two Brothers';
   ok(body.notes.some(n => /not Azzi Fudd/.test(n)), 'pool: the note says the photo is not her');
   T.deps.findPhotos = realFind;
   Object.assign(T.LIMITS, LIM);
+}
+
+{
+  // The live web reply shape (prose, cited blocks joined with line breaks, a
+  // break inside a name): before, it parsed to nothing and the list came from
+  // memory with "found nothing it could confirm".
+  const FIX = JSON.parse(require('node:fs').readFileSync(path.join(root, 'scripts/fixtures/gen-iq/web-research-top7-reply.json'), 'utf8'));
+  const text = FIX.text_blocks.join('\n');
+  const parsed = I._test.extractJson(text);
+  eq(parsed?.items?.length, 7, 'web reply: the JSON is read through prose and line breaks');
+  eq(parsed.items[0].name, 'Brock Purdy', 'web reply: a name split across blocks is whole');
+  const cut = text.slice(0, text.indexOf('{"rank": 6'));
+  ok(!I._test.extractJson(cut)?.items && I._test.salvageItems(cut).length === 5, 'web reply cut off: the whole rows are salvaged');
+  I._test.RESEARCH_CACHE.clear();
+  const intent = I.readIntent(OWNER, { now: NOW });
+  const calls = [];
+  const web = await I.researchGaps(intent, { aiWebResearch: async args => { calls.push(args); return { text, urls: FIX.urls, searches: 3, model: 'anthropic/claude-sonnet-5.5', cost: 0.11 }; }, now: NOW });
+  ok(web.useful && web.items.length === 7 && web.items[0].name === 'Brock Purdy', 'web research: the researched top 7 is used');
+  eq(calls[0].tier, I.RESEARCH_TIER, 'web research: the research tier constant');
+  eq(I.RESEARCH_TIER, 'best', 'web research: the best tier (owner directive)');
+  ok(/nfl\.com/.test(I.researchNote(intent, web)), 'web research: the note cites nfl.com');
+  // Design from a brief end to end: the writer's list from memory gives way.
+  reset();
+  I._test.RESEARCH_CACHE.clear();
+  const realWeb = T.deps.aiWebResearch;
+  T.deps.aiWebResearch = async args => { webCalls.push(args); return { text, urls: FIX.urls, searches: 3, model: 'anthropic/claude-sonnet-5.5', cost: 0.11 }; };
+  const MEMORY = [['Patrick Mahomes', 'Kansas City Chiefs'], ['Josh Allen', 'Buffalo Bills'], ['Lamar Jackson', 'Baltimore Ravens'], ['Joe Burrow', 'Cincinnati Bengals'], ['Saquon Barkley', 'Philadelphia Eagles'], ["Ja'Marr Chase", 'Cincinnati Bengals'], ['Justin Jefferson', 'Minnesota Vikings']];
+  aiQueue.push({ subject: '', sport: 'NFL', team: '', options: [{ template: 'listicle-type-2', why: 'The top 7', fields: { title: 'Top 7 NFL Players\nRight Now', rows: MEMORY.map(([name, team], i) => ({ rank: String(i + 1), entity: name, subtitle: team, team })) } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
+  T.deps.aiWebResearch = realWeb;
+  const list = (body.options || []).find(o => o.listicle);
+  eq(list?.listicle.rows[0].entity, 'Brock Purdy', 'brief: the list is the researched ranking (Purdy first), not the writer\'s memory');
+  ok(body.notes.some(n => /nfl\.com/.test(n)) && !body.notes.some(n => /without a live check|found nothing/.test(n)), `brief: the note cites the source (${body.notes.join(' | ')})`);
+  ok(body.intent.web.useful && body.intent.dropped.some(d => /not-researched/.test(d)), `brief: the memory list is reported as dropped (${JSON.stringify(body.intent.dropped)}, rebuilt ${body.intent.rebuilt})`);
+  ok(list.listicle.rows.every(r => r.photo?.url), 'brief: every row gets a photo');
+  // The bullet card keeps every bullet when the writer drops one.
+  reset();
+  aiQueue.push({ subject: 'Azzi Fudd', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: AZZI_HEAD, rows: ['Adopted by Tim Fudd as a toddler', 'Grandmother Georgia Hecker fostered children', 'Tim and Katie adopted Jon and Jose'] } }] });
+  const bullets = await call({ mode: 'design', workspace: 'instagram', brief: AZZI });
+  eq(bullets.body.options[0].fields.rows.length, 4, 'bullets: all four bullets are on the card (the writer gave three)');
 }
 
 // ─── 5. Generate end to end (mocked Gateway) ───────────────────────────────

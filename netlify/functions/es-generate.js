@@ -1607,7 +1607,7 @@ const directionOut = (concept, picked = []) => ({
 // template family an explicit ask names, and fill what ES coverage can't give
 // (a current top-N, this season's numbers, an exact quote) with one cached web
 // check through the Gateway. A failed check never stops the run.
-const WEB_RESEARCH_MS = 20000;
+const WEB_RESEARCH_MS = 30000; // the research tier is Sonnet with web search (slower than Haiku)
 const intentDeps = {
   aiText: (...args) => aiText(...args),
   aiWebResearch: (...args) => aiWebResearch(...args),

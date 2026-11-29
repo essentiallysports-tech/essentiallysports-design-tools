@@ -837,7 +837,8 @@
     setView('progress');
     setSteps(true);
     announce('Designing from your brief.');
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    // The server may take up to ~55 s when a brief needs a live web check.
+    const timeout = setTimeout(() => controller.abort(), 60000);
     let data;
     try {
       data = await post({ mode: 'design', workspace: ws, brief, ownPhoto: Boolean(ownPhoto) }, controller.signal);
