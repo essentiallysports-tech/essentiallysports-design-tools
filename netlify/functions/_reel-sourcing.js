@@ -328,7 +328,10 @@ async function sceneMedia(body = {}, ctx = {}) {
   const judgeAvailable = Boolean(aiAllowed && gw && gw.gatewayConfigured && gw.gatewayConfigured() && !(gw.featureDisabled && gw.featureDisabled('reels-clip-judge')));
   const picks = C.gatedPicks(scenes, { judgements, judgeAvailable });
   const judgedFor = (url, key) => Boolean(judgements[url] && judgements[url].relevance && key in judgements[url].relevance);
-  const confirmedUrls = new Set(scenes.flatMap(s => s.clips.filter(c => c.confirmed).map(c => c.url)));
+  // A library row skips the judge only for the subject it was confirmed for
+  // (a team-key row on a person's scene is judged for the person).
+  const confirmsSubject = (s, c) => Boolean(c.confirmed) && !(isPerson(s.subject) && c.confirmed.key && !/^(?:player|person):/.test(String(c.confirmed.key)));
+  const confirmedUrls = new Set(scenes.flatMap(s => s.clips.filter(c => confirmsSubject(s, c)).map(c => c.url)));
   // A person's clip is judged for their team too (the team gate): a verdict without the team key is judged again.
   const teamKeyOf = new Map(clipScenes.filter(s => isPerson(s.subject) && s.subject.team).map(s => [s.subject.key, C.subjectKey({ name: s.subject.team })]));
   const judgeQueue = judgeAvailable ? C.judgeQueue(clipScenes, { judged: (url, key) => confirmedUrls.has(url) || (judgedFor(url, key) && (!teamKeyOf.has(key) || judgedFor(url, teamKeyOf.get(key)))) }) : [];
@@ -359,17 +362,18 @@ async function sceneMedia(body = {}, ctx = {}) {
         const rel = jj && jj.relevance && Number.isFinite(jj.relevance[s.subject.key]) ? jj.relevance[s.subject.key] : (c.confirmed ? c.confirmed.relevance : null);
         const mom = jj && jj.moment && Number.isFinite(jj.moment[s.subject.key]) ? jj.moment[s.subject.key] : null;
         const want = s.wants === 'presser' ? 'presser' : 'clip';
-        const pass = jj && jj.relevance && s.subject.key in jj.relevance ? C.passesGate(jj, s.subject, C.GATE, want) : (c.confirmed ? true : (!judgeAvailable && C.textGate(c, s.subject, want)));
+        const pass = jj && jj.relevance && s.subject.key in jj.relevance ? C.passesGate(jj, s.subject, C.GATE, want) : (confirmsSubject(s, c) ? true : (!judgeAvailable && C.textGate(c, s.subject, want)));
         const teamKey = isPerson(s.subject) && s.subject.team ? C.subjectKey({ name: s.subject.team }) : '';
         const teamPass = !pass && teamKey && jj && jj.relevance && teamKey in jj.relevance && C.passesGate(jj, { type: 'team', name: s.subject.team, key: teamKey }, C.GATE, want);
-        return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: pass ? (jj ? 'judge' : c.confirmed ? 'library' : 'text') : teamPass ? 'team' : '', score: C.judgedScore(c, C.subjectFor({ subject: s.subject }, plan), jj || null).score };
+        const teamLib = !pass && !teamPass && teamKey && c.confirmed && !confirmsSubject(s, c);
+        return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: pass ? (jj ? 'judge' : confirmsSubject(s, c) ? 'library' : 'text') : (teamPass || teamLib) ? 'team' : '', aiChecked: Boolean((pass && (jj || confirmsSubject(s, c))) || teamPass || teamLib), score: C.judgedScore(c, C.subjectFor({ subject: s.subject }, plan), jj || null).score };
       }),
       photos: s.photos, teamPhotos: s.teamPhotos, ...(s.cards.length ? { cards: s.cards } : {}),
       pick: {
         kind: p.kind,
         ref: (p.kind === 'clip' || p.kind === 'presser') ? p.clip.url : (p.kind === 'photo' || p.kind === 'cutout') ? p.photo.url : '',
         ...(p.segment ? { segment: p.segment } : {}),
-        ...((p.kind === 'clip' || p.kind === 'presser') ? { relevance: p.relevance, moment: p.moment, gate: p.gate, ...(p.rung ? { rung: p.rung } : {}) } : {}),
+        ...((p.kind === 'clip' || p.kind === 'presser') ? { relevance: p.relevance, moment: p.moment, gate: p.gate, aiChecked: Boolean(p.aiChecked), confirmed: C.isConfirmedPick(p), ...(p.label ? { label: p.label, team: p.team } : {}), ...(p.rung ? { rung: p.rung } : {}) } : {}),
         ...(p.kenBurns ? { kenBurns: p.kenBurns } : {}),
         ...(p.cards ? { cards: p.cards } : {}),
         ...(p.cutout ? { cutout: true } : {}),
@@ -558,8 +562,10 @@ function codeReview(planIn, { picks = {}, corpus = '', style = '' } = {}) {
     // ── media ──
     const pick = picks[id];
     if (pick && (pick.kind === 'clip' || pick.kind === 'presser')) {
-      const judgedOk = pick.gate === 'judge' && Number(pick.relevance) >= C.GATE.relevance && (pick.moment == null || Number(pick.moment) >= C.GATE.moment);
-      if (!judgedOk && pick.gate !== 'text') add(id, 'media', 'critical', 'This clip was not confirmed to show the scene\'s subject.', 'repick', false);
+      // judge: under the gate is wrong; library: confirmed before; team: honest
+      // team footage (labelled as the team); text: caption-matched, unjudged.
+      const judgedOk = pick.gate === 'judge' ? Number(pick.relevance) >= C.GATE.relevance && (pick.moment == null || Number(pick.moment) >= C.GATE.moment) : ['library', 'team', 'text'].includes(pick.gate);
+      if (!judgedOk) add(id, 'media', 'critical', 'This clip was not confirmed to show the scene\'s subject.', 'repick', false);
     } else if (pick && (pick.kind === 'photo' || pick.kind === 'cutout') && pick.verified !== true) {
       add(id, 'media', 'critical', 'This photo is not verified to show the subject.', 'repick', false);
     }
@@ -659,7 +665,8 @@ function reviewRequest(plan, picks, corpus, { locked = false } = {}) {
   const lines = (plan.beats || []).map((b, i) => {
     const id = b.id || `b${i + 1}`;
     const p = picks[id] || {};
-    const pic = (p.kind === 'clip' || p.kind === 'presser') ? `${p.kind}: "${clean(p.note || p.text, 120)}"${p.relevance != null ? ` (judge ${p.relevance}/10)` : ''}` : (p.kind === 'photo' || p.kind === 'cutout') ? `photo: "${clean(p.note || p.caption || p.title, 120)}"` : 'graphic only';
+    const how = p.gate === 'team' ? ` [TEAM FOOTAGE of ${p.team || 'the team'}, not the person; labelled as the team]` : p.gate === 'text' ? ' [not checked by the vision judge: its post names the subject]' : p.gate === 'library' ? ' [confirmed by the judge for this subject before]' : '';
+    const pic = (p.kind === 'clip' || p.kind === 'presser') ? `${p.kind}: "${clean(p.note || p.text, 120)}"${p.relevance != null ? ` (judge ${p.relevance}/10)` : ''}${how}` : (p.kind === 'photo' || p.kind === 'cutout') ? `photo: "${clean(p.note || p.caption || p.title, 120)}"` : 'graphic only';
     const block = b.block && b.block.type ? b.block.type : b.kind;
     return `- ${id} [${block}] subject: ${clean(b.subject && b.subject.name, 60) || '-'} | text: "${clean(b.text, 90)}" | vo: "${clean(b.vo, 220)}" | picture: ${pic}`;
   });
@@ -677,7 +684,7 @@ async function review(body = {}, ctx = {}) {
       kind: ['clip', 'presser', 'photo', 'cutout', 'cards', 'none'].includes(p.kind) ? p.kind : 'none', ref: clean(p.ref, 400),
       relevance: Number.isFinite(Number(p.relevance)) && p.relevance !== null ? Number(p.relevance) : null,
       moment: Number.isFinite(Number(p.moment)) && p.moment !== null ? Number(p.moment) : null,
-      gate: ['judge', 'text'].includes(p.gate) ? p.gate : '', verified: p.verified === true, note: clean(p.note, 160),
+      gate: ['judge', 'text', 'library', 'team'].includes(p.gate) ? p.gate : '', aiChecked: p.aiChecked === true, team: clean(p.team, 60), verified: p.verified === true, note: clean(p.note, 160),
     };
   });
   const corpus = clean(body.corpus, 12000);

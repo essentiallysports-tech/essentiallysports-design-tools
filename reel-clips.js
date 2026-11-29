@@ -486,19 +486,25 @@
         const j = J(clip.url);
         const judged = Boolean(j && relOf(j, subject.key) != null);
         const conf = clip.confirmed && Number(clip.confirmed.relevance) >= gate.relevance && (!clip.confirmed.kind || clip.confirmed.kind === clipWants) ? clip.confirmed : null;
+        // A library row confirms what it was confirmed FOR (its key): on a
+        // person's scene, a row kept under the team or a game key is team
+        // footage, never a clip of the person (2026-11-30 live: generic
+        // Steelers posts were labelled "MIKE MCCARTHY", "Checked").
+        const confTeamOnly = Boolean(conf && person(s) && conf.key && !/^(?:player|person):/.test(String(conf.key)));
         let pass;
         let how;
-        if (judged) { pass = passesGate(j, subject, gate, clipWants); how = 'judge'; if (!pass) judgedNo += 1; } else if (conf) { pass = true; how = 'library'; } else { pass = (!judgeAvailable || judgeFailed) && textGate(clip, subject, clipWants); how = 'text'; }
+        let aiChecked = false;
+        if (judged) { pass = passesGate(j, subject, gate, clipWants); how = 'judge'; aiChecked = true; if (!pass) judgedNo += 1; } else if (conf && !confTeamOnly) { pass = true; how = 'library'; aiChecked = true; } else { pass = (!judgeAvailable || judgeFailed) && textGate(clip, subject, clipWants); how = 'text'; }
         if (!pass && teamSub) {
           const teamJudged = Boolean(j && relOf(j, teamSub.key) != null);
-          if (teamJudged ? passesGate(j, teamSub, gate, clipWants) : (!judged && (!judgeAvailable || judgeFailed) && textGate(clip, teamSub, clipWants))) { pass = true; how = 'team'; }
+          if (teamJudged ? passesGate(j, teamSub, gate, clipWants) : (!judged && confTeamOnly)) { pass = true; how = 'team'; aiChecked = true; } else if (!teamJudged && !judged && (!judgeAvailable || judgeFailed) && textGate(clip, teamSub, clipWants)) { pass = true; how = 'team'; aiChecked = false; }
         }
         if (!pass) return null;
         const sc = judgedScore(clip, subject, j);
         const reused = uses.get(clip.url) || 0;
-        const rel = how === 'team' ? relOf(j, teamSub.key) : judged ? relOf(j, subject.key) : conf ? Number(conf.relevance) : null;
+        const rel = how === 'team' ? (confTeamOnly && !(j && relOf(j, teamSub.key) != null) ? Number(conf.relevance) : relOf(j, teamSub.key)) : judged ? relOf(j, subject.key) : conf ? Number(conf.relevance) : null;
         const rank = conf ? Number(conf.rank) || 0 : 0;
-        return { clip, score: sc.score - reused * 30 + (how === 'library' ? 8 + rank * 3 : 0) - (how === 'team' ? 40 : 0), reused, relevance: rel, moment: judged ? momOf(j, subject.key) : conf && Number.isFinite(conf.moment) ? conf.moment : null, gate: how, segment0: conf && conf.segment ? conf.segment : (j && j.segment) || null };
+        return { clip, score: sc.score - reused * 30 + (how === 'library' ? 8 + rank * 3 : 0) - (how === 'team' ? 40 : 0), reused, relevance: rel, moment: how === 'team' ? null : judged ? momOf(j, subject.key) : conf && Number.isFinite(conf.moment) ? conf.moment : null, gate: how, aiChecked, segment0: conf && conf.segment ? conf.segment : (j && j.segment) || null };
       }).filter(Boolean).sort((a, b) => b.score - a.score);
       if (['clip', 'presser'].includes(wants)) {
         if (!(s.clips || []).length) failures.push(s.noClipReason || 'no-candidates');
@@ -507,7 +513,7 @@
       const verified = list => (list || []).filter(p => p && p.verified === true && p.url);
       const photos = verified(s.photos);
       const teamPhotos = verified(s.teamPhotos);
-      const candidates = [...ok.map(x => ({ kind: wants === 'presser' ? 'presser' : 'clip', clip: x.clip, relevance: x.relevance, gate: x.gate })), ...photos.map(p => ({ kind: 'photo', photo: p })), ...teamPhotos.map(p => ({ kind: 'photo', photo: p, team: true }))];
+      const candidates = [...ok.map(x => ({ kind: wants === 'presser' ? 'presser' : 'clip', clip: x.clip, relevance: x.relevance, gate: x.gate, aiChecked: x.aiChecked, ...(x.gate === 'team' ? { label: teamName.toUpperCase().slice(0, 22), team: teamName } : {}) })), ...photos.map(p => ({ kind: 'photo', photo: p })), ...teamPhotos.map(p => ({ kind: 'photo', photo: p, team: true }))];
       const beatSec = Math.max(0.5, (Number(s.durMs) || 2500) / 1000);
       const tryClip = () => {
         const pick = ok.find(x => !x.reused) || null; // never the same clip on two scenes by default
@@ -519,8 +525,8 @@
         // judge's own segment (or the library's) is used.
         const seg = sm.length ? bestSegment(sm, beatSec, clipSec) : (pick.segment0 && Number.isFinite(pick.segment0.start) ? pick.segment0 : bestSegment([], beatSec, clipSec));
         const team = pick.gate === 'team';
-        const why = team ? `${teamName} game footage (no confirmed clip of ${subject.name || 'the subject'}; ${pick.relevance}/10 for the team)` : pick.gate === 'judge' ? `judge confirmed ${subject.name || 'the subject'} (${pick.relevance}/10)` : pick.gate === 'library' ? `confirmed before for ${subject.name || 'the subject'} (${pick.relevance}/10)` : `post names ${subject.name}`;
-        return { kind: wants === 'presser' ? 'presser' : 'clip', clip: pick.clip, segment: segmentOut(seg, beatSec), relevance: pick.relevance, moment: pick.moment, gate: pick.gate, ...(team ? { label: teamName.toUpperCase().slice(0, 22), team: teamName } : {}), ...(pick.clip.rung ? { rung: pick.clip.rung } : {}), why };
+        const why = team ? `${teamName} team footage, not ${subject.name || 'the subject'}${pick.aiChecked ? ` (${pick.relevance}/10 for the team)` : ' (not checked by AI: the post names the team)'}` : pick.gate === 'judge' ? `judge confirmed ${subject.name || 'the subject'} (${pick.relevance}/10)` : pick.gate === 'library' ? `confirmed before for ${subject.name || 'the subject'} (${pick.relevance}/10)` : `not checked by AI: the post names ${subject.name}`;
+        return { kind: wants === 'presser' ? 'presser' : 'clip', clip: pick.clip, segment: segmentOut(seg, beatSec), relevance: pick.relevance, moment: pick.moment, gate: pick.gate, aiChecked: Boolean(pick.aiChecked), confirmed: Boolean(pick.aiChecked) && pick.gate !== 'team', ...(team ? { label: teamName.toUpperCase().slice(0, 22), team: teamName } : {}), ...(pick.clip.rung ? { rung: pick.clip.rung } : {}), why };
       };
       const photoPick = (list, team) => {
         const p = list.find(x => !photoUses.has(x.sourceUrl || x.url)) || list[0] || null;
@@ -821,5 +827,18 @@
     return { samples, frames, times: frameTimes };
   }
 
-  return { JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
+  // A clip counts as CONFIRMED (Ready to post needs one) only when the AI
+  // judge (now, or before via the library) checked that it shows the scene's
+  // own subject. Team footage and caption-only matches are used, never counted.
+  function isConfirmedPick(pick) { return Boolean(pick && (pick.kind === 'clip' || pick.kind === 'presser') && (pick.gate === 'judge' || pick.gate === 'library')); }
+  // What the page says about a picked clip (honest labels, owner rule: "Team clip, not <person>").
+  function clipStatus(pick = {}, subjectName = '') {
+    const who = subjectName || 'the subject';
+    if (pick.gate === 'judge') return { tone: 'good', text: `Checked by AI: shows ${who}` };
+    if (pick.gate === 'library') return { tone: 'good', text: `Confirmed by AI before: shows ${who}` };
+    if (pick.gate === 'team') return { tone: 'warn', text: `Team clip, not ${who}${pick.team ? ` (${pick.team})` : ''}${pick.aiChecked ? '' : ' · not checked by AI'}` };
+    if (pick.gate === 'text') return { tone: 'warn', text: `Not checked by AI: its post names ${who}` };
+    return { tone: 'warn', text: 'Not checked by AI' };
+  }
+  return { isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
 }));
