@@ -25,7 +25,7 @@
 .va-mo.is-open .va-mo__angles { background: var(--va-accent-soft); }
 
 /* The other angles of an open moment: a full row under its card. */
-.va-mo-alts { grid-column: 1 / -1; display: grid; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px); border-radius: 14px; background: var(--va-sunk); }
+.va-mo-alts { grid-column: 1 / -1; display: grid; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px); border-radius: var(--es-radius-container); background: var(--va-sunk); }
 .va-mo-alts .va-found__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--es-space-2, 8px); margin: 0; }
 .va-mo-alts h4 { margin: 0; color: var(--va-ink); font: 700 13px/1.2 var(--es-font-ui); }
 

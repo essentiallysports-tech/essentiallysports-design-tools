@@ -22,10 +22,15 @@
 //           is exported ('brief-export', kept or changed); the server folds
 //           the team's acceptance per template into the matcher.
 //
+//   Edit    "Edit with AI" (frameup-brief-edit.js): plain-words changes to the
+//           design on screen, one undo step each, with a short history. Also
+//           reachable from the strip for a design not made from a brief.
+//
 // Feature flag: on by default; ?brief=off|on or localStorage
 // 'frameup.brief.v1' = 'off'|'on' overrides it for one browser. Off = nothing
-// is added to the page. This file loads frameup-brief-core.js and
-// frameup-brief-apply.js itself, with its own ?v= cache key.
+// is added to the page. This file loads frameup-brief-core.js,
+// frameup-brief-apply.js, frameup-brief-edit-core.js and frameup-brief-edit.js
+// itself, with its own ?v= cache key.
 (() => {
   'use strict';
 
@@ -63,6 +68,8 @@
   if (!IN_FRAME && !enabled()) return;
   const libs = Promise.all([load('frameup-brief-core.js'), load('frameup-brief-apply.js')]);
   if (IN_FRAME) return;
+  // Edit with AI: only the editor page (the renderer frame never edits).
+  const editLibs = libs.then(() => Promise.all([load('frameup-brief-edit-core.js'), load('frameup-brief-edit.js')])).catch(error => console.warn('[brief] Edit with AI could not start:', error));
 
   const API = '/api/brief-design';
   const TOOLS = { instagram: 'social', newsletter: 'newsletter', youtube: 'youtube' };
@@ -307,6 +314,7 @@
         <span class="fu-brief__launch-state" hidden></span>
         <span class="fu-brief__launch-cta"></span>
       </button>
+      <button type="button" class="fu-brief__edit-launch" data-brief="edit-ai" aria-controls="fu-brief-dock" aria-label="Edit with AI" title="Tell the AI what to change on this design" hidden>${ICON.pen}<span class="fu-brief__edit-launch-text">Edit with AI</span></button>
       <p class="fu-brief__sr" role="status" aria-live="polite"></p>`;
 
     const panel = document.createElement('aside');
@@ -380,6 +388,7 @@
               <span class="fu-brief__badge">${ICON.check}<span>Ready</span></span>
               <p class="fu-brief__why"></p>
             </div>
+            <section class="fu-brief__edit" aria-labelledby="fu-brief-edit-label" hidden></section>
             <div class="fu-brief__opts-head">
               <h3 class="fu-brief__eyebrow" id="fu-brief-opts-label">Options</h3>
               <span class="fu-brief__opts-hint">Best first. Pick one to open it.</span>
@@ -419,6 +428,8 @@
       result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes'),
       rewrite: q('[data-brief="rewrite"]'), menu: q('.fu-brief__menu'), swap: q('[data-brief="swap"]'), another: q('[data-brief="another"]'),
       exportBtn: q('[data-brief="export"]'), restoreBtn: q('[data-brief="restore"]'),
+      editBox: q('.fu-brief__edit'), editLaunch: s('.fu-brief__edit-launch'),
+      optsHead: q('.fu-brief__opts-head'), actions: q('.fu-brief__actions'),
     };
     dock = panel;
     wire(strip, panel);
@@ -548,9 +559,9 @@
     } else if (view === 'result' && option) {
       icon = ICON.check;
       text = `<strong>${esc(option.label)}</strong>`;
-      state = `Option ${session.current + 1} of ${session.options.length}`;
+      state = session.fromCanvas ? 'Edit with AI' : `Option ${session.current + 1} of ${session.options.length}`;
       cta = dockOpen ? 'Hide' : 'Options';
-      label = `Design from a brief: ${option.label} is on the canvas, option ${session.current + 1} of ${session.options.length}`;
+      label = session.fromCanvas ? `Edit with AI: ${option.label} is on the canvas` : `Design from a brief: ${option.label} is on the canvas, option ${session.current + 1} of ${session.options.length}`;
     }
     els.launchIcon.innerHTML = icon;
     els.launchText.innerHTML = text;
@@ -561,13 +572,18 @@
     els.launch.setAttribute('aria-expanded', String(dockOpen));
     els.launch.setAttribute('aria-label', `${label}. ${dockOpen ? 'Hide' : 'Show'} the brief panel`);
     els.launch.title = dockOpen ? 'Hide the brief panel' : 'Open the brief panel';
+    // "Edit with AI" for a design not made from a brief here.
+    const canEdit = !running && !session && view === 'compose' && Boolean(window.FrameUpBriefEdit?.canEditCanvas?.());
+    els.editLaunch.hidden = !canEdit;
+    root.classList.toggle('has-edit', canEdit);
   }
 
   function paint() {
     if (!dock) return;
-    const composing = !sentBrief || editing;
+    // A design opened from the canvas (Edit with AI) has no brief to show.
+    const composing = (!sentBrief && !session?.fromCanvas) || editing;
     els.form.hidden = !composing;
-    els.sent.hidden = composing;
+    els.sent.hidden = composing || !sentBrief;
     els.discard.hidden = !(editing && sentBrief);
     els.go.querySelector('.fu-brief__go-text').textContent = sentBrief && editing ? 'Design again' : 'Design';
     if (sentBrief) {
@@ -684,6 +700,7 @@
       node.addEventListener('drop', onDrop);
     });
     els.launch.addEventListener('click', () => { if (dockOpen) closeDock(); else openDock(); });
+    els.editLaunch.addEventListener('click', () => { editCanvas(); });
 
     els.form.addEventListener('submit', event => { event.preventDefault(); run(); });
     els.input.addEventListener('input', autoGrow);
@@ -876,6 +893,8 @@
       tweets: data.tweets || [], cutouts: data.cutouts || [], subject: data.subject || '', article: data.article || null,
       engine: data.mode === 'free' ? 'free' : (data.engine || 'ai'), notice: data.mode === 'free' ? (data.notice || 'AI is in free mode, so this was designed from your words.') : '',
       notes: data.notes || [], fixed: [], left: [], serverMs: data.ms || 0, costUsd: data.costUsd || 0,
+      // The brief's own headline (Edit with AI keeps it word for word).
+      intent: data.intent ? { headline: data.intent.headline || '' } : null,
     };
     layoutRun?.reply(data); // LAYOUT-AI lane
     renderOptions();
@@ -910,6 +929,7 @@
 
   function ctxFor(index) {
     const photo = session.photos[session.photoIndex] || null;
+    const option = session.options[index] || {};
     return {
       workspace: session.ws,
       brief: session.brief,
@@ -917,7 +937,11 @@
       tweets: session.tweets,
       cutouts: session.cutouts,
       photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '' } : null,
-      palette: paletteFor(session.options, index),
+      // Edit with AI keeps a colour pair / team on the option itself.
+      palette: Number.isInteger(option.palette) ? option.palette : paletteFor(session.options, index),
+      teamLocked: Boolean(option.teamLocked),
+      // A design from the canvas keeps an empty photo slot empty (no team graphic).
+      photoFallback: !session.fromCanvas,
       factsText: session.article?.title || '',
     };
   }
@@ -969,17 +993,20 @@
       viaSpec: session.ws === 'instagram' && Boolean(window.FrameUpSpec?.SUPPORTED?.includes(opened.template)),
     };
     track('brief-design', { from: 'brief', ws: session.ws, template: opened.template, rank: index, engine: session.engine, reason, photo: session.photos[session.photoIndex]?.own ? 'own' : (session.photos.length ? 'es' : 'none'), fixed: session.fixed.length, left: session.left.length, ms: Math.round(performance.now() - (reason === 'open' ? session.startedAt : performance.now())) }, opened.label);
-    // This option's thumbnail from the real canvas.
-    const canvas = A.isHtml(session.ws, opened.template) ? null : document.getElementById('preview');
-    if (canvas) {
-      try {
-        const out = document.createElement('canvas');
-        out.width = THUMB_W;
-        out.height = Math.round(THUMB_W * canvas.height / canvas.width);
-        out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
-        session.thumbs[index] = out.toDataURL('image/jpeg', 0.82);
-      } catch (error) { /* a cross-origin photo taints the canvas: no thumb */ }
-    }
+    captureThumb(index);
+  }
+  // This option's thumbnail from the real canvas.
+  function captureThumb(index) {
+    const opened = session.options[index];
+    const canvas = !opened || Apply().isHtml(session.ws, opened.template) ? null : document.getElementById('preview');
+    if (!canvas) return;
+    try {
+      const out = document.createElement('canvas');
+      out.width = THUMB_W;
+      out.height = Math.round(THUMB_W * canvas.height / canvas.width);
+      out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
+      session.thumbs[index] = out.toDataURL('image/jpeg', 0.82);
+    } catch (error) { /* a cross-origin photo taints the canvas: no thumb */ }
   }
 
   async function renderThumbs(controller) {
@@ -1060,9 +1087,16 @@
     els.another.dataset.off = String(session.options.length < 2);
     els.another.disabled = session.options.length < 2;
     els.another.title = session.options.length < 2 ? 'Only one option this time' : 'Open the next option';
+    // A design opened from the canvas: no options, Edit with AI leads.
+    const canvasOnly = Boolean(session.fromCanvas);
+    els.optsHead.hidden = canvasOnly;
+    els.opts.hidden = canvasOnly;
+    els.another.hidden = canvasOnly;
+    els.rewrite.closest('.fu-brief__menu-wrap').hidden = canvasOnly || !session.brief;
     const notes = noteList({ notes: session.notes, warnings: option.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
     els.notes.innerHTML = notes.map(note => `<li class="fu-brief__note" data-tone="${note.tone}">${esc(note.text)}</li>`).join('');
     els.notes.hidden = !notes.length;
+    try { window.FrameUpBriefEdit?.paint?.(); } catch (error) { /* the edit box is optional */ }
     paintStrip();
   }
 
@@ -1153,6 +1187,59 @@
   }
 
 
+  // ─── Edit with AI (frameup-brief-edit.js) ────────────────────────────────
+  // The edit box lives in the result panel; these are the only ways it
+  // changes the brief's state: put an edited option on the canvas as ONE undo
+  // step (the same open path as picking an option: checks, repair, thumbnail),
+  // and start a session from a design that is already on the canvas.
+  // ops: style-only edits (line breaks, position, colours, team, layout,
+  // photo) are applied in place, so what the person set by hand stays.
+  async function applyEdit(option, { photos = [], photoIndex = null, reason = 'ai-edit', ops = null } = {}) {
+    if (!session || running) throw new Error('Wait for the design to finish first.');
+    const index = session.current >= 0 ? session.current : 0;
+    photos.forEach(photo => { if (photo?.url && !session.photos.some(p => p.url === photo.url)) session.photos.push(photo); });
+    if (Number.isInteger(photoIndex) && session.photos[photoIndex]) session.photoIndex = photoIndex;
+    session.options[index] = option;
+    delete session.thumbs[index];
+    setBusy(true);
+    try {
+      const A = Apply();
+      if (ops && A.canApplyInPlace?.(ops)) {
+        await asOneStep(() => A.serial(() => A.applyInPlace(session.ws, option, ops, ctxFor(index))));
+        session.current = index;
+        captureThumb(index);
+      } else {
+        await openOption(index, { reason });
+      }
+    } finally {
+      setBusy(false);
+      paintResult();
+      // The option card's thumbnail follows the design.
+      const img = els.opts.querySelector(`[data-option="${index}"] .fu-brief__thumb`);
+      if (img && session.thumbs[index]) img.src = session.thumbs[index];
+    }
+    return session.options[index];
+  }
+  // A design on the canvas becomes a one-option session (no brief).
+  async function editCanvas() {
+    const ws = page();
+    const read = window.FrameUpBriefEdit?.readCanvas?.();
+    if (!EDITORS.has(ws) || !read?.option) { window.showToast?.('Edit with AI works on Design from a brief templates. Pick one of those first.', 'info'); return; }
+    await libs;
+    session = {
+      ws, brief: '', options: [read.option], photos: read.photos || [], photoIndex: 0, current: 0, thumbs: [], startedAt: performance.now(),
+      tweets: read.tweets || [], cutouts: read.cutouts || [], subject: read.subject || '', article: null,
+      engine: 'canvas', notice: '', notes: [], fixed: [], left: [], serverMs: 0, costUsd: 0, fromCanvas: true,
+    };
+    sentBrief = '';
+    editing = false;
+    renderOptions();
+    setView('result');
+    openDock('none');
+    paintResult();
+    requestAnimationFrame(() => window.FrameUpBriefEdit?.focus?.());
+  }
+
   // ─── Mount / unmount with the page ───────────────────────────────────────
   function available(ws) {
     const core = Core();
@@ -1199,7 +1286,7 @@
     }
     mount();
     // A new brief: the composer, with what was there selected.
-    if (sentBrief) editing = true;
+    if (sentBrief || session?.fromCanvas) editing = true;
     openDock('input');
     requestAnimationFrame(() => els.input?.select());
   }
@@ -1281,5 +1368,12 @@
   window.FrameUpBrief = Object.freeze({
     VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: () => openDock(), close: () => closeDock(),
     session: () => session, applied: () => applied, origin: originNow, enabled,
+    // Edit with AI (frameup-brief-edit.js).
+    edit: Object.freeze({
+      box: () => els.editBox, post, announce, applyEdit, editCanvas, ctxFor: index => (session ? ctxFor(index) : null),
+      pick: index => pick(index), busy: () => Boolean(running) || Boolean(root?.classList.contains('is-busy')), asOneStep, paint: () => paintResult(),
+      refresh: () => paint(), newBrief: () => { session = null; view = 'compose'; editing = false; openDock('input'); paint(); },
+      ready: () => editLibs,
+    }),
   });
 })();

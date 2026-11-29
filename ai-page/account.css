@@ -20,8 +20,8 @@
   --font-ui:  var(--es-font-ui);
   --font-heading:  var(--es-font-display);
   --font-display:  var(--es-font-display);
-  --radius-sm: 10px;
-  --button-radius: 14px;
+  --radius-sm: var(--es-radius-control);
+  --button-radius: var(--es-radius-control);
   --shadow-md: 0 15px 27px rgba(0,0,0,.1);
 }
 
@@ -274,7 +274,7 @@ textarea {
   height: 58px;
   overflow: visible;
   border: 1px solid transparent;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: transparent;
   box-shadow: none;
   transition: background-color .16s var(--es-ease), border-color .16s var(--es-ease), box-shadow .16s var(--es-ease);
@@ -359,7 +359,7 @@ textarea {
   margin: 0;
   padding: 10px;
   border: 1px solid #FFFFFF;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
   box-shadow: 0 18px 38px rgba(14, 16, 20, .12);
   gap: 9px;
@@ -410,7 +410,7 @@ textarea {
 .profile-option {
   width: 100%;
   min-height: 42px;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   color: #000000;
   justify-content: flex-start;
   gap: 12px;
@@ -529,7 +529,7 @@ textarea {
 .account-card {
   background: rgba(255,255,255,.96);
   border: 1.5px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   box-shadow: 0 20px 45px rgba(14, 16, 20,.08);
   padding: var(--es-card-pad-lg, 24px);
 }
@@ -650,7 +650,7 @@ textarea {
   width: 100%;
   min-height: 56px;
   border: 1.5px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--white);
   color: var(--es-navy);
   padding: 0 18px;
@@ -762,7 +762,7 @@ textarea {
   width: min(520px, calc(100vw - 32px));
   max-width: none;
   border: 0;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   padding: 0;
   color: var(--es-navy);
   background: transparent;
@@ -777,7 +777,7 @@ textarea {
 .account-dialog-card {
   position: relative;
   border: 1px solid var(--es-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: #FFFFFF;
   padding: 32px;
 }
@@ -810,7 +810,7 @@ textarea {
 
 .delete-account-identity {
   margin: 20px 0;
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-sunk);
   padding: 13px 15px;
   color: var(--es-ink-2);
@@ -858,7 +858,7 @@ textarea {
 
 .setting-row {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--white);
   padding: var(--es-space-4, 16px);
   display: grid;
@@ -927,7 +927,7 @@ textarea {
 .logout-icon {
   width: 72px;
   height: 72px;
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: var(--accent-light);
   color: var(--es-blue);
   display: grid;
@@ -1160,7 +1160,7 @@ textarea {
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--es-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 10px 30px rgba(14, 16, 20, 0.05);
 }
@@ -1196,14 +1196,14 @@ textarea {
   grid-template-columns: 1fr 1fr;
   align-self: start;
   padding: var(--es-field-inset, 4px);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-stage);
 }
 
 .settings-choice button {
   min-height: var(--es-field-h, 40px);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--es-radius-control);
   background: transparent;
   color: var(--es-ink-3);
   font-family: var(--es-font-ui);
@@ -1240,7 +1240,7 @@ textarea {
   min-height: var(--es-field-h, 40px);
   padding: 0 var(--es-space-10, 40px) 0 var(--es-field-pad-x, 12px);
   border: 1px solid var(--es-line-2);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   font-family: var(--es-font-ui);
   font-size: 15px;
   font-weight: 400;
@@ -1249,7 +1249,7 @@ textarea {
 .setting-row--compact {
   padding: var(--es-space-3, 12px) var(--es-space-4, 16px);
   border: 1px solid var(--es-line);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: #fff;
 }
 
@@ -1309,7 +1309,7 @@ textarea {
   max-width: none;
   padding: var(--es-space-10, 40px);
   border: 1px solid var(--es-line);
-  border-radius: 20px;
+  border-radius: var(--es-radius-container);
   background: #fff;
   box-shadow: 0 12px 34px rgba(14, 16, 20, 0.06);
 }
@@ -1324,7 +1324,7 @@ textarea {
   width: 52px;
   height: 52px;
   margin-bottom: var(--es-space-5, 20px);
-  border-radius: 14px;
+  border-radius: var(--es-radius-container);
   background: var(--es-stage);
   color: var(--es-ink);
 }
@@ -1450,7 +1450,7 @@ textarea {
     min-width: 170px;
     max-width: calc(100vw - 24px);
     height: 54px;
-    border-radius: 20px;
+    border-radius: var(--es-radius-container);
   }
   .profile-menu.is-open {
     height: 54px;

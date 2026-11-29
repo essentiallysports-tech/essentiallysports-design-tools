@@ -339,7 +339,7 @@ html[data-theme="dark"] {
   --auth-surface: var(--es-slate-800, #1F2126);
   --auth-text: #FFFFFF;
   --auth-muted: var(--es-slate-200, #98A6BF);
-  --auth-accent: #54A4FB;
+  --auth-accent: var(--es-blue-400);
   --auth-border: var(--es-slate-700, #2A2D34);
   --auth-danger: var(--es-bad-on-dark, #FF8A8A);
   --auth-success: var(--es-good-on-dark, #4CC985);

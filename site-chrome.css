@@ -275,7 +275,7 @@ html::-webkit-scrollbar {
     flex: 0 1 auto !important;
     overflow: visible !important;
     border: 1px solid transparent !important;
-    border-radius: 20px !important;
+    border-radius: var(--es-radius-container) !important;
     background: transparent !important;
     box-shadow: none !important;
   }
@@ -743,7 +743,7 @@ html::-webkit-scrollbar {
   height: 30px !important;
   padding: 0 8px !important;
   border: 0 !important;
-  border-radius: 10px !important;
+  border-radius: var(--es-radius-control) !important;
   background: transparent !important;
   box-shadow: none !important;
   color: var(--es-ink-3) !important;
@@ -1112,7 +1112,7 @@ html body .profile-menu[data-account-menu="3"] > .profile-dropdown {
   gap: 0 !important;
   padding: var(--es-space-1, 4px) !important;
   border: 1px solid var(--pm-line) !important;
-  border-radius: var(--es-radius-container, 16px) !important;
+  border-radius: var(--es-radius-container, 12px) !important;
   background: var(--pm-surface) !important;
   box-shadow: var(--es-shadow-float, 0 16px 40px rgba(14, 16, 20, .12)) !important;
   font-family: var(--es-font-ui, "Roboto", sans-serif) !important;
@@ -1185,7 +1185,7 @@ html body .profile-menu[data-account-menu="3"] .profile-option {
   margin: 0 !important;
   padding: 0 var(--es-space-3, 12px) 0 var(--es-space-2, 8px) !important;
   border: 0 !important;
-  border-radius: var(--es-radius-chip, 10px) !important;
+  border-radius: var(--es-radius-chip, 6px) !important;
   outline: none !important;
   background: transparent !important;
   color: var(--pm-ink) !important;
@@ -1271,7 +1271,7 @@ html body .profile-menu[data-account-menu="3"] .profile-theme-segment {
   gap: 2px !important;
   padding: 2px !important;
   border: 0 !important;
-  border-radius: var(--es-radius-chip, 10px) !important;
+  border-radius: var(--es-radius-chip, 6px) !important;
   background: var(--pm-hover) !important;
 }
 
@@ -1283,7 +1283,7 @@ html body .profile-menu[data-account-menu="3"] [data-profile-theme-choice] {
   min-width: 0 !important;
   height: 32px !important;
   padding: 0 6px !important;
-  border-radius: 8px !important;
+  border-radius: var(--es-radius-control) !important;
   outline: none !important;
   color: var(--pm-ink-3) !important;
   font-size: 13px !important;
@@ -1312,7 +1312,7 @@ html body .profile-menu[data-account-menu="3"] [data-profile-theme-choice]:focus
 }
 
 html body .profile-menu[data-account-menu="3"] .profile-option--logout {
-  border-radius: var(--es-radius-chip, 10px) !important;
+  border-radius: var(--es-radius-chip, 6px) !important;
   color: var(--es-bad, #C42323) !important;
 }
 
@@ -1378,7 +1378,7 @@ html[data-theme="dark"] body .profile-menu[data-account-menu="3"] .profile-optio
   width: min(420px, calc(100vw - 32px));
   padding: var(--es-space-6, 24px);
   border: 0;
-  border-radius: var(--es-radius-container, 16px);
+  border-radius: var(--es-radius-container, 12px);
   background: var(--es-surface, #FFFFFF);
   box-shadow: var(--es-shadow-float, 0 16px 40px rgba(14, 16, 20, .16));
   color: var(--es-ink, #0E1014);

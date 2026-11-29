@@ -23,7 +23,7 @@
 .va-pane[data-pane="clip"] .va-lib-found,
 .va-pane[data-pane="clip"] .va-lib-fallback { gap: var(--es-space-4, 16px); }
 .va-pane[data-pane="clip"] .va-found__head { align-items: baseline; }
-.va-pane[data-pane="clip"] .va-found__note { padding: var(--es-space-2, 8px) var(--es-space-3, 12px); border-radius: var(--es-radius-chip, 10px); }
+.va-pane[data-pane="clip"] .va-found__note { padding: var(--es-space-2, 8px) var(--es-space-3, 12px); border-radius: var(--es-radius-chip, 6px); }
 
 /* Status line: the live dot centred on the text, 8px from it. */
 #va-lib-status:not(:empty) { display: flex; align-items: center; gap: var(--es-space-2, 8px); }
@@ -93,7 +93,7 @@
   gap: var(--es-space-2, 8px);
   min-width: 0;
   padding: var(--es-space-3, 12px) var(--es-space-4, 16px);
-  border-radius: var(--es-radius-control, 12px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--va-sunk);
   box-shadow: inset 0 0 0 1px var(--va-line);
 }
@@ -102,7 +102,7 @@
 .va-linkres__top .va-working { font-size: var(--es-type-meta-size, 13px); }
 .va-linkres__who { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--va-ink); font: 600 14px/1.3 var(--es-font-ui); text-overflow: ellipsis; white-space: nowrap; }
 .va-linkres__q {
-  flex: none; padding: var(--es-space-1, 4px) var(--es-space-2, 8px); border-radius: 6px;
+  flex: none; padding: var(--es-space-1, 4px) var(--es-space-2, 8px); border-radius: var(--es-radius-chip);
   background: var(--va-good-soft, var(--va-accent-soft)); color: var(--va-ink); font: 700 12px/1 var(--es-font-ui); font-variant-numeric: tabular-nums;
 }
 .va-linkres__q.is-low { background: var(--va-warn-soft); }
@@ -164,11 +164,11 @@
 .va-picksum__chip > svg { flex: none; width: 14px; height: 14px; color: currentColor; opacity: .72; }
 .va-picksum__chip .es-chip__dot { margin-left: 4px; }
 .va-picksum__clear { margin-left: var(--es-space-1, 4px); }
-.va-picksum__note { display: flex; align-items: center; gap: var(--es-space-2, 8px); margin: 0; padding: var(--es-space-2, 8px) var(--es-space-3, 12px); border-radius: var(--es-radius-chip, 10px); background: var(--va-warn-soft); color: var(--va-ink); font: 500 13px/1.4 var(--es-font-ui); }
+.va-picksum__note { display: flex; align-items: center; gap: var(--es-space-2, 8px); margin: 0; padding: var(--es-space-2, 8px) var(--es-space-3, 12px); border-radius: var(--es-radius-chip, 6px); background: var(--va-warn-soft); color: var(--va-ink); font: 500 13px/1.4 var(--es-font-ui); }
 .va-picksum__note svg { flex: none; width: 16px; height: 16px; color: var(--va-warn, #b26a00); }
 .va-pane[data-pane="clip"] .va-swatches + .va-swatch-teams { margin-top: 0; }
 .va-teamchip.is-full:not([aria-pressed="true"]) { opacity: .55; }
-.va-swatch:focus-visible { outline: 2px solid var(--es-brand, #0a7dfa); outline-offset: 2px; border-radius: var(--es-radius-chip, 10px); }
+.va-swatch:focus-visible { outline: 2px solid var(--es-brand, #0a7dfa); outline-offset: 2px; border-radius: var(--es-radius-chip, 6px); }
 
 /* Chip menu */
 .va-pick { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }

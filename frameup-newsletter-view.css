@@ -23,7 +23,7 @@ body.dashboard-page .nl-filter--search { flex: 1 1 200px; max-width: 320px; }
 body.dashboard-page .nl-search {
   min-height: 40px;
   border: 1px solid var(--dov-line);
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--dov-surface);
 }
 body.dashboard-page .nl-search:hover { background: var(--dov-surface); border-color: var(--dov-muted); }
@@ -36,7 +36,7 @@ body.dashboard-page .nl-notice {
   margin: 0;
   padding: var(--es-space-3) var(--es-space-4);
   border: 1px solid var(--dov-line);
-  border-radius: var(--es-radius-control, 10px);
+  border-radius: var(--es-radius-control, 8px);
   background: var(--dov-info-bg);
   color: var(--dov-ink-2);
   font: 400 var(--es-type-meta-size)/1.5 var(--es-font-ui);
@@ -100,7 +100,7 @@ body.dashboard-page .nl-thumb {
   height: 48px;
   overflow: hidden;
   border: 1px solid var(--dov-line);
-  border-radius: 8px;
+  border-radius: var(--es-radius-control);
   background: var(--dov-soft);
 }
 body.dashboard-page .nl-thumb.dov-thumb img { object-fit: contain; }

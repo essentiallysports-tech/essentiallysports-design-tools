@@ -1,0 +1,320 @@
+{
+ "ai-page/account-pages.css": {
+  "colour": 74,
+  "font": 0,
+  "radius": 0,
+  "important": 125
+ },
+ "ai-page/account.css": {
+  "colour": 32,
+  "font": 0,
+  "radius": 3,
+  "important": 0
+ },
+ "ai-page/index.html": {
+  "colour": 30,
+  "font": 2,
+  "radius": 2,
+  "important": 2
+ },
+ "ai-page/profile-page.css": {
+  "colour": 3,
+  "font": 0,
+  "radius": 0,
+  "important": 2
+ },
+ "ai-studio.css": {
+  "colour": 20,
+  "font": 0,
+  "radius": 0,
+  "important": 3
+ },
+ "auth-state.css": {
+  "colour": 13,
+  "font": 0,
+  "radius": 1,
+  "important": 1
+ },
+ "dashboard-people.css": {
+  "colour": 68,
+  "font": 0,
+  "radius": 0,
+  "important": 8
+ },
+ "dashboard-ui-system.css": {
+  "colour": 55,
+  "font": 0,
+  "radius": 15,
+  "important": 244
+ },
+ "dashboard-v2.css": {
+  "colour": 208,
+  "font": 0,
+  "radius": 10,
+  "important": 51
+ },
+ "dashboard.html": {
+  "colour": 18,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "design-request.html": {
+  "colour": 48,
+  "font": 0,
+  "radius": 21,
+  "important": 7
+ },
+ "design-system.html": {
+  "colour": 191,
+  "font": 0,
+  "radius": 2,
+  "important": 21
+ },
+ "design-tokens.css": {
+  "colour": 115,
+  "font": 0,
+  "radius": 5,
+  "important": 489
+ },
+ "editor-polish.css": {
+  "colour": 56,
+  "font": 0,
+  "radius": 6,
+  "important": 335
+ },
+ "es-motion.css": {
+  "colour": 33,
+  "font": 0,
+  "radius": 0,
+  "important": 3
+ },
+ "es-ui.css": {
+  "colour": 124,
+  "font": 0,
+  "radius": 0,
+  "important": 375
+ },
+ "frameup-brief.css": {
+  "colour": 40,
+  "font": 0,
+  "radius": 0,
+  "important": 11
+ },
+ "frameup-editor-assist.css": {
+  "colour": 24,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "frameup-editor-ui.css": {
+  "colour": 97,
+  "font": 0,
+  "radius": 2,
+  "important": 21
+ },
+ "frameup-home-today.css": {
+  "colour": 30,
+  "font": 0,
+  "radius": 0,
+  "important": 11
+ },
+ "frameup-impact.css": {
+  "colour": 0,
+  "font": 0,
+  "radius": 0,
+  "important": 4
+ },
+ "frameup-newsletter-view.css": {
+  "colour": 0,
+  "font": 0,
+  "radius": 0,
+  "important": 5
+ },
+ "frameup-panel-ux.css": {
+  "colour": 41,
+  "font": 0,
+  "radius": 3,
+  "important": 27
+ },
+ "frameup-posted.css": {
+  "colour": 30,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "frameup-quick-wins.css": {
+  "colour": 12,
+  "font": 0,
+  "radius": 0,
+  "important": 1
+ },
+ "frameup-tour.css": {
+  "colour": 35,
+  "font": 0,
+  "radius": 0,
+  "important": 4
+ },
+ "frameup-usage.css": {
+  "colour": 12,
+  "font": 0,
+  "radius": 0,
+  "important": 2
+ },
+ "gallery.html": {
+  "colour": 24,
+  "font": 0,
+  "radius": 0,
+  "important": 1
+ },
+ "generate-creative.css": {
+  "colour": 70,
+  "font": 0,
+  "radius": 1,
+  "important": 4
+ },
+ "generate.html": {
+  "colour": 119,
+  "font": 0,
+  "radius": 1,
+  "important": 3
+ },
+ "how-frameup-works.css": {
+  "colour": 33,
+  "font": 0,
+  "radius": 4,
+  "important": 14
+ },
+ "how-it-works.css": {
+  "colour": 23,
+  "font": 0,
+  "radius": 9,
+  "important": 12
+ },
+ "image-pool.html": {
+  "colour": 39,
+  "font": 0,
+  "radius": 0,
+  "important": 1
+ },
+ "index.html": {
+  "colour": 290,
+  "font": 25,
+  "radius": 124,
+  "important": 51
+ },
+ "login.html": {
+  "colour": 51,
+  "font": 0,
+  "radius": 1,
+  "important": 6
+ },
+ "logo-picker.css": {
+  "colour": 60,
+  "font": 0,
+  "radius": 4,
+  "important": 2
+ },
+ "merch.css": {
+  "colour": 291,
+  "font": 1,
+  "radius": 17,
+  "important": 59
+ },
+ "reel-b-panels.css": {
+  "colour": 30,
+  "font": 0,
+  "radius": 0,
+  "important": 6
+ },
+ "reel-inputs.css": {
+  "colour": 32,
+  "font": 0,
+  "radius": 0,
+  "important": 2
+ },
+ "reel-maker.css": {
+  "colour": 257,
+  "font": 0,
+  "radius": 35,
+  "important": 10
+ },
+ "reels.css": {
+  "colour": 109,
+  "font": 0,
+  "radius": 23,
+  "important": 14
+ },
+ "requests.css": {
+  "colour": 18,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "site-chrome.css": {
+  "colour": 78,
+  "font": 10,
+  "radius": 0,
+  "important": 739
+ },
+ "site-mobile-chrome.css": {
+  "colour": 35,
+  "font": 0,
+  "radius": 2,
+  "important": 182
+ },
+ "studio-inspector.css": {
+  "colour": 85,
+  "font": 0,
+  "radius": 38,
+  "important": 867
+ },
+ "theme.css": {
+  "colour": 108,
+  "font": 0,
+  "radius": 1,
+  "important": 217
+ },
+ "tool-feedback.css": {
+  "colour": 8,
+  "font": 3,
+  "radius": 8,
+  "important": 0
+ },
+ "trend-design.html": {
+  "colour": 1,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "trends.css": {
+  "colour": 33,
+  "font": 0,
+  "radius": 1,
+  "important": 18
+ },
+ "video-ads-competitors.css": {
+  "colour": 4,
+  "font": 0,
+  "radius": 2,
+  "important": 0
+ },
+ "video-ads-findclip.css": {
+  "colour": 22,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "video-ads-moments.css": {
+  "colour": 3,
+  "font": 0,
+  "radius": 0,
+  "important": 0
+ },
+ "video-ads.css": {
+  "colour": 379,
+  "font": 0,
+  "radius": 7,
+  "important": 25
+ }
+}
