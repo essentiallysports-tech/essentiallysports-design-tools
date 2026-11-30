@@ -2040,3 +2040,85 @@ html.fu-requests-off [data-today="requests"] { display: none !important; }
    [data-requests-off] while they are paused. */
 html.fu-requests-off [data-requests-only],
 html:not(.fu-requests-off) [data-requests-off] { display: none !important; }
+
+/* ─── Update banner (frameup-update-check.js) ─────────────────────────────
+   Shown in a tab that is running an older FrameUp than the one live.
+   Bottom left, clear of the toasts (bottom right). On phones the toasts,
+   the What's new card and the editor's bottom tabs all sit at the bottom,
+   so the banner goes to the top, under the top bar, full width. */
+.es-update-banner {
+  position: fixed;
+  left: calc(var(--es-shell-offset, 0px) + var(--es-space-6));
+  bottom: calc(var(--es-space-6) + env(safe-area-inset-bottom, 0px));
+  z-index: 3900;
+  display: flex;
+  align-items: center;
+  gap: var(--es-space-3);
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - var(--es-shell-offset, 0px) - 2 * var(--es-space-6)));
+  padding: var(--es-space-3) var(--es-space-3) var(--es-space-3) var(--es-space-4);
+  border-radius: var(--es-radius-control);
+  background: var(--es-surface);
+  box-shadow: var(--es-shadow-float), inset 0 0 0 1px var(--es-line), inset 3px 0 0 var(--es-brand);
+  color: var(--es-ink);
+  font-family: var(--es-font-ui);
+  font-size: 14px;
+  line-height: 1.4;
+  animation: esToastIn var(--es-dur-fill) var(--es-ease) both;
+}
+.es-update-banner[hidden] { display: none; }
+.es-update-banner.is-prominent { box-shadow: var(--es-shadow-float), inset 0 0 0 2px var(--es-brand); }
+.es-update-banner__text { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+.es-update-banner__title { font-weight: 700; }
+.es-update-banner__message { color: var(--es-ink-2); overflow-wrap: anywhere; }
+.es-update-banner__actions { display: flex; flex: none; align-items: center; gap: var(--es-space-1); }
+.es-update-banner__reload {
+  min-height: 36px;
+  padding: 0 var(--es-space-4);
+  border: 0;
+  border-radius: var(--es-radius-control);
+  background: var(--es-brand-fill);
+  color: var(--es-text-on-accent);
+  font: 700 14px/1 var(--es-font-ui);
+  cursor: pointer;
+  transition: background-color var(--es-dur) var(--es-ease);
+}
+.es-update-banner__reload:hover { background: var(--es-brand-fill-press); }
+.es-update-banner__close {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--es-radius-control);
+  background: transparent;
+  color: var(--es-ink-3);
+  cursor: pointer;
+}
+.es-update-banner__close:hover { background: var(--es-hover); color: var(--es-ink); }
+.es-update-banner :is(.es-update-banner__reload, .es-update-banner__close):focus-visible {
+  outline: var(--es-focus-outline);
+  outline-offset: var(--es-focus-offset);
+}
+.es-update-banner :is(button)[aria-disabled="true"] { opacity: .6; cursor: progress; }
+html[data-theme="dark"] .es-update-banner {
+  background: var(--es-slate-700);
+  box-shadow: var(--es-shadow-float), inset 0 0 0 1px var(--es-slate-600), inset 3px 0 0 var(--es-blue-400);
+  color: var(--es-white);
+}
+html[data-theme="dark"] .es-update-banner.is-prominent { box-shadow: var(--es-shadow-float), inset 0 0 0 2px var(--es-blue-400); }
+html[data-theme="dark"] .es-update-banner__message { color: var(--es-slate-100); }
+html[data-theme="dark"] .es-update-banner__close { color: var(--es-slate-100); }
+@media (max-width: 900px) {
+  .es-update-banner {
+    top: calc(64px + var(--es-space-2) + env(safe-area-inset-top, 0px));
+    left: var(--es-page-gutter-phone);
+    right: var(--es-page-gutter-phone);
+    bottom: auto;
+    width: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .es-update-banner { animation: none; }
+}
