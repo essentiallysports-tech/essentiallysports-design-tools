@@ -904,7 +904,8 @@ function diversify(photos, count) {
 
 const PHOTO_CACHE = new Map();
 const PHOTO_TTL_MS = 15 * 60 * 1000;
-const cleanQuery = value => String(value || '').replace(/[^\w\s.'’&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+// Letters in any script stay ("Jokić", "Dončić": \w alone dropped the "ć" and searched "Nikola Joki").
+const cleanQuery = value => String(value || '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N}\s.'’&-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 // findPhotos (v3): one subject's ranked ES photos plus its cut-outs (already
 // stored ones), headshot and logos, for the composer (see _imagery.js

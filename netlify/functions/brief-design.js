@@ -486,31 +486,39 @@ async function reviewPlan(plan, { workspace, brief, track, elapsed }) {
 // none, never someone else), then the LAYOUT-AI designer (_layout-ai.js) on
 // the plan's copy, with the time this brief has left (FrameUp's own code
 // version of the structure stands in when the designer can't finish).
-async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canAi, photoJob = null, sideJob = null, sport = '', team = '' }) {
+async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canAi, photoJob = null, photoWho = '', sideJob = null, sport = '', team = '' }) {
   const input = PLAN.layoutInput(plan, n);
   // Two sides: one search per side, by that side's own person (a side with
   // none, or a state like "Before", searches nothing; never the other side).
   const leftWho = input.sideWho ? input.sideWho.left : (input.photos[0]?.who || input.subject);
   const rightWho = input.sideWho?.right || '';
-  // The full searches (vision + caption) started when the plan landed; a
-  // caption-only one per side answers within ~7 s, so the layout never waits
-  // on vision. The full result wins when it is already in.
-  const settle = p => { const box = { done: false, value: null }; Promise.resolve(p).then(v => { box.done = true; box.value = v; }, () => { box.done = true; }); return box; };
-  const fullLeft = settle(photoJob);
-  const fullRight = settle(sideJob);
+  // The full searches (vision + caption) started when the plan landed (live
+  // zoo 2026-11-30: started after the plan repair, they missed the layout);
+  // a caption-only one per side answers within ~7 s, so the layout never
+  // waits on vision. Each side waits up to the same time for either.
+  const sameWho = (a, b) => Boolean(a && b && squash(a) === squash(b));
+  const leftJob = photoJob && (!photoWho || sameWho(photoWho, leftWho)) ? photoJob : null;
   const hintFor = who => plan.photos.find(p => squash(p.who) === squash(who))?.team || team;
   const fast = who => (who ? verifiedPhotos(who, { sport, team: hintFor(who), track: { ...track, feature: 'brief-design-photo' }, ms: LIMITS.photoFastMs, captionOnly: true }).catch(() => null) : null);
   const wait = Math.max(2500, Math.min(LIMITS.photoFastMs + 500, LIMITS.doneBy - elapsed() - 20000));
-  const [fastLeft, fastRight] = await Promise.all([timebox(fast(leftWho), wait, null), rightWho ? timebox(fast(rightWho), wait, null) : null]);
   const pick = (res, who) => {
     const p = (res?.photos || []).find(x => x.verified) || null;
     return p ? { url: p.url, title: `${who} (${cut(p.title, 60)})`, person: who, verified: true, focus: p.focus || null } : null;
   };
-  const best = (full, quick, who) => (full.done && pick(full.value, who)) || pick(quick, who);
-  const left = best(fullLeft, fastLeft, leftWho);
-  const right = rightWho ? best(fullRight, fastRight, rightWho) : null;
-  // Photo slots are positional (subject = left, subject.1 = right).
-  const photos = left ? [left, ...(right ? [right] : [])] : [];
+  // Whichever answers first with a checked photo, within the wait.
+  const sidePick = (full, who) => {
+    if (!who) return Promise.resolve(null);
+    const jobs = [full, fast(who)].filter(Boolean).map(job => Promise.resolve(job).then(res => pick(res, who), () => null));
+    return timebox(new Promise(resolve => {
+      let left = jobs.length;
+      jobs.forEach(job => job.then(found => { if (found) resolve(found); else if (!(left -= 1)) resolve(null); }));
+    }), wait, null);
+  };
+  const [left, right] = await Promise.all([sidePick(leftJob, leftWho), sidePick(sideJob ? Promise.resolve(sideJob).then(res => (res && sameWho(res.who, rightWho) ? res : null)) : null, rightWho)]);
+  // Photo slots by side (subject = left, subject.1 = right): a side with no
+  // photo keeps its slot empty (the layout gives it a colour field), so a
+  // found photo is never dropped or moved to the other side.
+  const photos = left || right ? [left || { missing: true, person: leftWho }, ...(right ? [right] : [])] : [];
   const budget = LIMITS.doneBy - elapsed() - 3000;
   let res = null;
   try {
@@ -525,8 +533,9 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
   }
   const layouts = (res?.layouts || []).filter(l => l && l.ok && l.scene);
   const notes = [];
-  if (layouts.length && input.versus && !left && leftWho) notes.push(`No ES photo of ${leftWho} was found, so the layout has no photos yet: add them in the AI Layout panel.`);
-  else if (layouts.length && input.versus && !right) notes.push(`No ES photo of ${rightWho} was found, so that side has no photo yet: add one in the AI Layout panel.`);
+  if (layouts.length && input.versus && !left && !right && (leftWho || rightWho)) notes.push(`No ES photos of ${[leftWho, rightWho].filter(Boolean).join(' or ')} were found, so the layout has no photos yet: add them in the AI Layout panel.`);
+  else if (layouts.length && input.versus && !left && leftWho) notes.push(`No ES photo of ${leftWho} was found, so that side has no photo yet: add one in the AI Layout panel.`);
+  else if (layouts.length && input.versus && !right && rightWho) notes.push(`No ES photo of ${rightWho} was found, so that side has no photo yet: add one in the AI Layout panel.`);
   return {
     cost: Number(res?.costUsd) || 0,
     subject: input.subject,
@@ -541,7 +550,7 @@ function toLayoutOptions(res) {
   return layouts.map(l => ({
     id: l.id, template: 'ai-layout', label: `New layout · ${l.name}`, why: l.why || 'Designed for this brief\'s data.', layout: 'default', fields: {}, lines: [], listicle: null,
     scene: l.scene, structure: l.structure, layoutSource: l.source, isNewLayout: true, serverLayout: true, source: 'ai-layout', planned: true, confidence: 'high',
-    layoutData: data, layoutPhotos: (res.photos || []).slice(0, 4).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })),
+    layoutData: data, layoutPhotos: (res.photos || []).filter(p => p && p.url).slice(0, 4).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })),
   }));
 }
 
@@ -718,12 +727,31 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   let plan = planned?.plan || null;
   let planPath = plan ? `plan-${planned.tier}` : '';
   let planFix = '';
+  // One search per person per brief (memo): each side's search starts as soon
+  // as the plan names the sides, before the plan review / design repairs,
+  // and every later step reuses it.
+  const photoMemo = new Map();
+  if (wantsPhoto && subjectGuess) photoMemo.set(squash(subjectGuess), photoJob);
+  const personPhotos = (who, opts, side = false) => {
+    const key = squash(who);
+    if (!photoMemo.has(key)) photoMemo.set(key, (side ? sidePhotos(who, opts) : subjectPhotos(who, opts)).catch(() => null));
+    return photoMemo.get(key);
+  };
+  const photoOptsFor = p => ({ sport: p?.sport || sportGuess, team: p?.team || intent.team, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoMs, LIMITS.doneBy - elapsed() - 6000) });
+  const startSides = p => {
+    if (!p || ownPhoto || workspace !== 'instagram' || !layouts) return;
+    const who = PLAN.layoutInput(p, 1).sideWho;
+    if (who?.left) personPhotos(who.left, { ...photoOptsFor(p), others: [who.right].filter(Boolean) });
+    if (who?.right) personPhotos(who.right, { ...photoOptsFor(p), others: [who.left].filter(Boolean), plan: p }, true);
+  };
+  startSides(plan);
   if (plan && workspace === 'instagram') {
     const reviewed = await reviewPlan(plan, { workspace, brief: words0, track, elapsed });
     cost += reviewed.cost;
     plan = reviewed.plan;
     planFix = reviewed.fix;
     if (planFix === 'fallback-versus') planPath = 'fallback-versus';
+    if (planFix) startSides(plan);
   }
   let planSlides = [];
   // No AI plan (both attempts failed, or no AI): the code's own read of a
@@ -739,7 +767,14 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   const rankingToCheck = intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items') && Boolean(plan?.slides.some(sl => sl.designs.some(d => /^listicle/.test(d.template))));
   // A plan with designs, or one that says no fixed template holds slide 1
   // (fit partial / none: a new layout is made for it below).
-  const usePlan = Boolean(plan && !plan.research.length && !rankingToCheck && (plan.slides.some(sl => sl.designs.length) || (layouts && workspace === 'instagram' && plan.slides.some(sl => sl.n === 1 && sl.fit !== 'good'))));
+  // Research the plan lists while it also designed the person's own copy
+  // (live: "Bucks fire their head coach" -> "who is the coach?") is a wish,
+  // not a need: the designs are used. A slide 1 with no design at all gets a
+  // new layout, like fit none.
+  const slideOne = plan?.slides.find(sl => sl.n === 1);
+  const needsResearch = Boolean(plan?.research.length && !(plan.copy.some(c => c.role !== 'caption') && plan.slides.some(sl => sl.designs.length)));
+  const usePlan = Boolean(plan && !needsResearch && !rankingToCheck && (plan.slides.some(sl => sl.designs.length) || (layouts && workspace === 'instagram' && plan.copy.length && (!slideOne || slideOne.fit !== 'good' || !slideOne.designs.length))));
+  const planSkip = !plan ? '' : needsResearch ? 'research' : rankingToCheck ? 'ranking' : !usePlan ? 'no-designs' : '';
   if (usePlan) {
     const done = await planDesigns(plan, { workspace, brief: words0, ctx, track, elapsed });
     cost += done.cost;
@@ -757,11 +792,11 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     // someone else, or a photo note), and the right-hand person of a
     // comparison ("(pic right: X)") as the second photo.
     const photoOpts = { sport: ctx.sport, team: plan.team || intent.team, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoMs, LIMITS.doneBy - elapsed() - 6000) };
-    if (!ownPhoto && subject && squash(subject) !== squash(subjectGuess)) photoJobFinal = subjectPhotos(subject, { ...photoOpts, others: plan.photos.map(p => p.who).filter(w => w !== subject) }).catch(() => null);
+    if (!ownPhoto && subject && squash(subject) !== squash(subjectGuess)) photoJobFinal = personPhotos(subject, { ...photoOpts, others: plan.photos.map(p => p.who).filter(w => w !== subject) });
     // One search per side: the right side's person (its photo directive, or
     // the side's own name when the plan named the sides but no photo).
     const rightWho = sidesWho?.right || plan.photos.find(p => p.slide === 1 && p.slot === 'right')?.who || '';
-    if (rightWho && squash(rightWho) !== squash(subject)) sideJob = sidePhotos(rightWho, { ...photoOpts, others: [subject], plan }).then(res => (res ? { ...res, who: rightWho, slot: 'right' } : null)).catch(() => null);
+    if (rightWho && squash(rightWho) !== squash(subject)) sideJob = personPhotos(rightWho, { ...photoOpts, others: [subject], plan }, true).then(res => (res ? { ...res, who: rightWho, slot: 'right' } : null)).catch(() => null);
     // Slide 1 that no fixed template holds (the plan says so, nothing passed,
     // or a Left / Right slide has no two-sided design): a NEW layout from the
     // plan's copy and photos leads; fixed designs stay only if they keep the
@@ -773,7 +808,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n))) : [];
     const team = plan.team || intent.team || '';
     const made = await Promise.all(need.map(n => planLayouts(plan, n === 1
-      ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, sideJob, sport: ctx.sport, team }
+      ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, photoWho: subject, sideJob, sport: ctx.sport, team }
       : { n, count: 1, brief: words0, track, elapsed, canAi, sport: ctx.sport, team })));
     need.forEach((n, i) => {
       const m = made[i];
@@ -797,6 +832,11 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     (done.missing || []).filter(n => !planSlides.some(x => x.n === n)).forEach(n => notes.push(`Slide ${n} couldn't be designed within the template limits, so that carousel slide keeps what it had.`));
   }
   const planUsed = usePlan && options.length > 0;
+  // The plan ran but was not used (it wanted research, or nothing it planned
+  // passed): its reading of the person's headline still holds, so the legacy
+  // writer's Cover / bullet card keeps it word for word (live: "Bucks fire
+  // their head coach" came back as pills "Bucks Fire" / "Head Coach").
+  if (!planUsed && plan && workspace === 'instagram' && !intent.headline && PLAN.headlineOf(plan)) intent.headline = PLAN.headlineOf(plan);
   const ask = workspace === 'instagram' ? INTENT.promptBlock(intent, web) : '';
   const aiStarted = clock.now();
   // A carousel brief: slide 1 gets the three options; each later slide (up to
@@ -1179,10 +1219,10 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
           items: (web.items || []).slice(0, 10).map(it => ({ rank: it.rank, name: it.name, team: it.team || '', value: it.value || '', metric1: it.metric1 || '', metric2: it.metric2 || '' })), facts: (web.facts || []).slice(0, 12), quote: web.quote || null } : null,
         rebuilt: iq.rebuilt, dropped: iq.dropped, critic: iq.critic,
         // AI-first: how the brief was read (copy vs instructions, structure).
-        ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
+        ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, sides: plan.sides || [], research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
       },
       // Which path designed this (plan-reason, plan-fast, fallback-versus, legacy) and every plan attempt.
-      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}) },
+      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}), ...(plan && !planUsed ? { planSkip: planSkip || 'no-options' } : {}) },
       ms: clock.now() - started,
       costUsd: Number(cost.toFixed(5)),
     },
@@ -1319,10 +1359,11 @@ exports.handler = withAiMode(async function handler(event) {
         return json(200, await LAYOUT_AI.critic({ brief, layouts: Array.isArray(body.layouts) ? body.layouts : [], shape: cut(body.shape, 24), track, deps: layoutDeps }));
       }
       const research = body.research && typeof body.research === 'object' ? { items: (Array.isArray(body.research.items) ? body.research.items : []).slice(0, 10), sources: (Array.isArray(body.research.sources) ? body.research.sources : []).slice(0, 3), facts: (Array.isArray(body.research.facts) ? body.research.facts : []).slice(0, 12), quote: body.research.quote || null } : null;
-      const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && /^(?:https:\/\/|\/api\/)/.test(String(p.url || ''))).slice(0, 6);
+      // { missing: true } holds the left side's slot when only the right side has a photo.
+      const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && (/^(?:https:\/\/|\/api\/)/.test(String(p.url || '')) || p.missing === true)).slice(0, 6).map(p => (p.missing === true && !p.url ? { missing: true, person: cut(p.person, 60) } : p));
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 10).map(r => ({ rank: cut(r?.rank, 4), name: cut(r?.name, 60), team: cut(r?.team, 60), value: cut(r?.value, 40), note: cut(r?.note, 60), photo: /^(?:https:\/\/|\/api\/|data:image\/)/.test(String(r?.photo || '')) ? String(r.photo).slice(0, 200000) : '' })) : null;
       // The brief's AI plan (from the design reply): its copy, not the regex read.
-      const plan = body.plan && typeof body.plan === 'object' ? PLAN.normalisePlan({ copy: Array.isArray(body.plan.copy) ? body.plan.copy.slice(0, 80) : [], photos: Array.isArray(body.plan.photos) ? body.plan.photos.slice(0, 8) : [], slides: [] }, brief) : null;
+      const plan = body.plan && typeof body.plan === 'object' ? PLAN.normalisePlan({ copy: Array.isArray(body.plan.copy) ? body.plan.copy.slice(0, 80) : [], photos: Array.isArray(body.plan.photos) ? body.plan.photos.slice(0, 8) : [], sides: Array.isArray(body.plan.sides) ? body.plan.sides.slice(0, 10) : [], slides: [] }, brief) : null;
       // No plan from the page: the code's read of a two-sided brief, never one list.
       const input = plan?.copy.length ? PLAN.layoutInput(plan, 1) : (() => { const fv = PLAN.planFromVersus(CORE.readVersus(brief), brief); return fv ? PLAN.layoutInput(fv, 1) : null; })();
       const result = await LAYOUT_AI.design({ brief, research, rows, photos: photos.length ? photos : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}) });

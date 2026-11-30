@@ -341,8 +341,14 @@ function dedupe(list, exclude = []) {
   return out;
 }
 
+// A name as captions also spell it: accents off ("Nikola Jokić" -> "Nikola
+// Jokic"), curly apostrophes straight; searched too when it differs.
+const plainName = name => clean(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘`]/g, "'");
 const queryFor = subject => {
-  if (subject.kind === 'person') return [['person', subject.name], subject.team && ['person', `${subject.name} ${subject.team}`]].filter(Boolean);
+  if (subject.kind === 'person') {
+    const plain = plainName(subject.name);
+    return [['person', subject.name], subject.team && ['person', `${subject.name} ${subject.team}`], plain !== subject.name && ['person', plain]].filter(Boolean);
+  }
   return [['team', subject.full && subject.full !== subject.name ? subject.full : subject.name], subject.full && subject.full !== subject.name && ['team', subject.name]].filter(Boolean);
 };
 
