@@ -433,7 +433,7 @@
     const radio = event.target.closest?.('[role="radio"]');
     if (!radio || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     const group = radio.closest('[role="radiogroup"]');
-    const list = [...group.querySelectorAll('[role="radio"]:not([disabled])')];
+    const list = [...group.querySelectorAll('[role="radio"]:not([disabled]):not([hidden])')];
     const i = list.indexOf(radio);
     const next = list[(i + (['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1) + list.length) % list.length];
     event.preventDefault();
@@ -491,7 +491,8 @@
   // Puts a v4 style on a plan built by code (the page's own builder, an old
   // reel): plan.style stays 'es'. reshape: the style's blocks by code ($0, words unchanged).
   function applyStyle(plan, id, { reshape = false } = {}) {
-    if (!plan) return;
+    // A plan the director treated keeps its skin and esStyle (contract: never overwritten by the page).
+    if (!plan || plan.treatment) return;
     if (reshape && realStyles() && window.ReelRecipes && typeof window.ReelRecipes.applyStyle === 'function') {
       try { const out = window.ReelRecipes.applyStyle(plan, id); if (out && out.plan && Array.isArray(out.plan.beats)) { plan.beats = out.plan.beats; delete plan.recipe; } } catch (error) { window.FrameUpErrors?.report?.(error, 'reels applyStyle'); }
     }
@@ -505,11 +506,13 @@
   function renderAutoline() { renderRail(); }
 
   // ─── What the AI planned and why ─────────────────────────────────────────
-  // plan.treatment from the director: { summary, why: [..], skin, modules: [..], pace, lengthSec }.
+  // plan.treatment from the director (contract: top of netlify/functions/_reel-director4.js):
+  // { summary, why: [1-2], skin, modules, elements, pace, lengthSec, recipe, marker, variant, source }.
   // Until the director sends it (or for a code layout, an old reel), the card
   // says what the plan holds, from its chapters and modules: facts, never a
   // reason the AI did not give.
-  const PACE_LABEL = { brisk: 'Brisk pace', steady: 'Steady pace', slow: 'Slow build', fast: 'Fast pace' };
+  const PACE_LABEL = { fast: 'Fast pace', steady: 'Steady pace', calm: 'Calm pace' };
+  const ELEMENT_LABEL = { clip: 'Clips', pressWindow: 'Press clips', photo: 'Photos', nameCards: 'Name cards', cutout: 'Cut-outs', stamp: 'Stamps', countdown: 'Countdown', progress: 'Progress markers', yourCall: 'Fan vote' };
   function treatmentOf(plan = state.plan) {
     if (!plan) return null;
     const t = plan.treatment && typeof plan.treatment === 'object' ? plan.treatment : null;
@@ -521,7 +524,11 @@
     const sec = Math.round((t && Number(t.lengthSec)) || (state.timeline ? state.timeline.durationMs / 1000 : 0));
     const groups = SBC ? SBC.chaptersOf(plan).filter(g => g.headline) : [];
     const clipScenes = beats.filter(b => b.media && ['clip', 'presser'].includes(b.media.kind)).length;
-    if (summary) return { given: true, summary, why, modules: moduleNames, pace: t.pace ? (PACE_LABEL[t.pace] || String(t.pace)) : '', sec };
+    if (summary) {
+      const extras = [...new Set((Array.isArray(t.elements) ? t.elements : []).map(e => ELEMENT_LABEL[e]).filter(Boolean))];
+      const tags = [...moduleNames, ...extras, ...(t.skin === 'scrapbook' ? ['Scrapbook look'] : [])].slice(0, 8);
+      return { given: true, summary, why, modules: tags, pace: t.pace ? (PACE_LABEL[t.pace] || '') : '', sec, byCode: t.source === 'code' };
+    }
     // Derived: what the plan holds, in plain words.
     const cap = h => h.toLowerCase().replace(/^./, c => c.toUpperCase());
     const lead = groups.length > 1 ? `${groups.length} chapters: ${groups.slice(0, 3).map(g => cap(g.headline)).join(', ')}${groups.length > 3 ? ' and more' : ''}.` : `${beats.length} scene${beats.length === 1 ? '' : 's'} built from your script.`;
@@ -844,9 +851,10 @@
         beat.kind = ES.KIND_FOR[block.type];
       });
     }
-    // A reel the AI planned ('auto' plus a treatment) or saved in a v4 style opens as it was.
+    // A reel the AI planned (a treatment: its skin and esStyle are the director's) opens as it was;
+    // one saved in a v4 style keeps it.
+    if (plan.treatment || plan.esStyle === 'auto') return '';
     if (STYLE_IDS.includes(plan.esStyle)) { applyStyle(plan, plan.esStyle); return ''; }
-    if (plan.esStyle === 'auto' || plan.treatment) return '';
     applyStyle(plan, legacyStyle(plan));
     return '';
   }
@@ -1101,7 +1109,7 @@
   // a picked story feed the fact checks and the sourcing. No style or length
   // is sent: the director decides both from the script.
   //   variant: 0 for a new reel; "Try a different treatment" sends 1, 2, …
-  async function makeReel({ variant = 0 } = {}) {
+  async function makeReel({ variant = 0, avoid = null } = {}) {
     if (state.flow.making) return;
     if (G && TL && dataFmt()) { await makeDataReel(); return; }
     syncSource();
@@ -1109,10 +1117,12 @@
     if (F.wordCount(script) < 6) { els.writeStatus.textContent = 'Write your script first: a sentence or two at least.'; els.prompt.focus(); return; }
     if (!ES) { els.writeStatus.textContent = 'Reels Studio did not load fully. Reload the page.'; return; }
     const prevSnap = clearReelUi();
+    // A new Make is a new reel (the last one stays under Continue a reel); a new treatment is the same reel.
+    if (prevSnap && !variant) { state.projectId = uuid(); state.status = 'draft'; }
     state.variant = Number(variant) || 0;
     startMaking();
     try {
-      await makeReelRun(script, Date.now());
+      await makeReelRun(script, Date.now(), avoid);
     } catch (error) {
       window.FrameUpErrors?.report?.(error, 'reels make');
       state.flow = { ...FLOW.initial(), hasReel: Boolean(prevSnap) };
@@ -1122,7 +1132,7 @@
       if (prevSnap) await restore(prevSnap);
     }
   }
-  async function makeReelRun(script, started) {
+  async function makeReelRun(script, started, avoid = null) {
     const topic = els.topic ? els.topic.value.trim() : '';
     const trend = state.trend || null;
     // 1. Reading the script (this page, instant): the words, the length, the sources.
@@ -1138,7 +1148,7 @@
     // The server plans in every mode it can answer (AI on: the director; AI off or capped: its code plan).
     // A plan whose words differ from the script is never used: the server is asked again for its
     // code plan (forceCode, $0), and the page builds the scenes itself only when the server fails.
-    const body = { mode: 'plan', v: 4, script, scriptLocked: true, brief: topic, trend, format: state.format, sport: state.sport, tier: state.tier, factCheck: state.factCheck, ...(state.variant ? { variant: state.variant } : {}) };
+    const body = { mode: 'plan', v: 4, script, scriptLocked: true, brief: topic, trend, format: state.format, sport: state.sport, tier: state.tier, factCheck: state.factCheck, ...(state.variant ? { variant: state.variant } : {}), ...(state.variant && avoid ? { avoid } : {}) };
     const usable = data => {
       const plan = data && data.plan ? ensureV4(data.plan) : null;
       // The old v3 'draft' is a plan written from a brief, not from the script.
@@ -1150,7 +1160,9 @@
     const take = (data, plan) => {
       if (!(plan.script && plan.script.text)) plan.script = { text: script.replace(/\s+/g, ' ').trim(), locked: true };
       plan.script.locked = true;
-      // The director's choice stands (plan.esStyle 'auto' or a v4 style, plan.treatment); a plan with none gets the engine's default.
+      // The director's choice stands (plan.treatment, plan.skin, plan.esStyle = its closest recipe):
+      // nothing here overwrites them. The reply's top-level treatment fills a plan that lost it.
+      if (!plan.treatment && data.treatment && typeof data.treatment === 'object') plan.treatment = data.treatment;
       if (!plan.esStyle) plan.esStyle = 'auto';
       return { ...data, plan, corpus: [data.corpus, corpus, ...sourceClaims(plan)].filter(Boolean).join('\n'), sources: [...sources, ...(data.sources || []).filter(x => x && x.type !== 'brief')] };
     };
@@ -2516,7 +2528,7 @@
     const tr = plan && !data ? treatmentOf(plan) : null;
     host.hidden = !tr;
     if (!tr) { host.innerHTML = ''; return; }
-    const byAi = aiBuilt();
+    const byAi = aiBuilt() && !tr.byCode;
     const title = byAi ? 'What the AI planned' : 'Laid out by code';
     const tags = [tr.pace, ...tr.modules].filter(Boolean);
     const canRetry = aiOn() && !state.flow.making;
@@ -2532,9 +2544,10 @@
     if (!state.plan || state.flow.making || !aiOn()) return;
     if (!els.prompt.value.trim() && state.plan.script && state.plan.script.text) els.prompt.value = state.plan.script.text;
     const prev = snapshot();
-    const n = (Number(state.variant) || 0) + 1;
+    const shown = state.plan.treatment && typeof state.plan.treatment === 'object' ? JSON.parse(JSON.stringify(state.plan.treatment)) : null;
+    const n = Math.max(Number(state.variant) || 0, Number(shown && shown.variant) || 0) + 1;
     feedback('regenerate', { before: { variant: n - 1 }, after: { variant: n } });
-    await makeReel({ variant: n });
+    await makeReel({ variant: n, avoid: shown });
     if (state.plan && state.variant === n) toast('A new treatment is ready.', { action: { label: 'Undo', run: () => { state.variant = n - 1; restore(prev); } } });
   }
   els.treatment?.addEventListener('click', event => { if (event.target.closest('[data-treatment-retry]')) tryTreatment(); });

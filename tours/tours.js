@@ -141,13 +141,13 @@
   Tour.register({
     id: 'reels-studio',
     label: 'Reels Studio',
-    description: 'One click from a trend to a voiced reel with clips, in four ES styles.',
+    description: 'Write your script; the AI plans the scenes, clips and pace around it.',
     kicker: 'Reels Studio',
     icon: I.film,
     steps: [
-      { page: 'reel-maker.html', pageLabel: 'Reels Studio', navTarget: '.es-sidebar [data-shell-id="reel-maker"]', target: '#rm-steps', icon: I.steps, title: 'Create, Review, Export', text: 'Three steps, built on the ES video system.' },
+      { page: 'reel-maker.html', pageLabel: 'Reels Studio', navTarget: '.es-sidebar [data-shell-id="reel-maker"]', target: '#rm-steps', icon: I.steps, title: 'Write, Make, Review, Export', text: 'Four steps, built on the ES video system.' },
       { page: 'reel-maker.html', target: '#rm-prompt', placement: 'bottom', icon: I.trending, title: 'Paste your script', text: 'Your words are the voiceover, word for word.' },
-      { page: 'reel-maker.html', target: ['#rm-styles4', '#rm-make'], placement: 'top', icon: I.sparkles, title: 'Pick a style and a length', text: 'Four ES styles, Full or Short. One button builds the reel.' },
+      { page: 'reel-maker.html', target: '#rm-make', placement: 'top', icon: I.sparkles, title: 'Make my reel', text: 'The AI picks the look, clips and pace from your script.' },
       { page: 'reel-maker.html', target: ['#rm-scenes', '#rm-steps'], placement: 'top', icon: I.grid, title: 'Review chapter by chapter', text: 'Swap media, change a module or ask AI. Your words stay yours.' },
       { page: 'reel-maker.html', target: '.rm-step[data-step="export"]', icon: I.download, title: 'Ready to post, then export', text: 'Ready once every scene moves and a clip is confirmed. MP4 plus captions.' },
     ],

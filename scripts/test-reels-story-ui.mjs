@@ -67,7 +67,8 @@ t('Review: "What the AI planned" reads plan.treatment (summary, why) and offers 
   assert.match(js, /t\.summary/, 'the summary');
   assert.match(js, /t\.why/, 'the reasons');
   assert.match(js, /Try a different treatment/);
-  assert.match(js, /makeReel\(\{ variant: n \}\)/, 'a new treatment is a plan request with variant n');
+  assert.match(js, /makeReel\(\{ variant: n, avoid: shown \}\)/, 'a new treatment is a plan request with variant n and the treatment on screen as avoid');
+  assert.match(js, /function applyStyle[^\n]*\n[^\n]*\n\s*if \(!plan \|\| plan\.treatment\) return;/, 'the page never overwrites a treated plan\'s skin / esStyle');
   assert.match(js, /function treatmentOf[\s\S]*SBC\.chaptersOf/, 'without a treatment the card says what the plan holds (chapters, modules)');
 });
 

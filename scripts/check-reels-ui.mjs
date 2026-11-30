@@ -61,11 +61,13 @@ const allBeats = plan => (plan && Array.isArray(plan.chapters) ? plan.chapters.f
 // v4 is script-first: the reference structure, with the person's script spread over the beats in
 // order, word for word (sentences in contiguous runs; beats past the last sentence are dropped).
 // The director's treatment (REELS-AUTO contract): what it planned and why.
-const TREATMENT = { summary: 'A contradiction up front, then the three calls that explain it, closing on the win-chance swing.', why: ['The script opens on a lead that was lost, so the hook states the contradiction.', 'Three numbered calls become three chapters.', 'The 47% to 57% swing is the payoff, so it closes on a compare chart.'], skin: 'clean', modules: ['compare', 'scoreboard'], pace: 'brisk', lengthSec: 88 };
+const TREATMENT = { summary: 'A contradiction up front, then the three calls that explain it, closing on the win-chance swing.', why: ['The script opens on a lead that was lost, so the hook states the contradiction.', 'The 47% to 57% swing is the payoff, so it closes on a compare chart.'], skin: 'clean', modules: ['compare', 'scoreboard'], elements: ['clip', 'stamp'], pace: 'fast', lengthSec: 88, recipe: 'breakdown', marker: 'numbered', variant: 0, source: 'director' };
 function fixturePlan(style, length, script = '') {
   const ref = REF.plans.find(p => p.id === PLAN_FOR[style]) || REF.plans[0];
   const plan = clone(ref.plan);
-  plan.esStyle = 'auto'; plan.style = 'es';
+  // With a treatment (the REELS-AUTO server): plan.esStyle is its closest recipe; without one (an old server): 'auto'.
+  plan.style = 'es';
+  plan.esStyle = scenario.treatment ? TREATMENT.recipe : 'auto';
   if (scenario.treatment) plan.treatment = clone(TREATMENT);
   if (length === 'short') { plan.chapters = plan.chapters.slice(0, 2); plan.length = 'short'; } else plan.length = 'full';
   const text = String(script || '').replace(/\s+/g, ' ').trim();
@@ -160,8 +162,8 @@ async function reelApi(pathname, body) {
     if (v4Req && !free && String(body.script || '').trim().split(/\s+/).filter(Boolean).length < 6) return { status: 400, body: { ok: false, reason: 'need-script', error: 'Paste or write your script first: a sentence or two at least. It is read word for word.' } };
     if (scenario.planFrom === 'fixture' && !free) {
       const plan = fixturePlan(scenario.ref, lengthOf(body) || 'full', body.script);
-      if (body.variant) plan.treatment = { ...clone(TREATMENT), summary: `Treatment ${body.variant}: the three calls first, the lost lead as the payoff.` };
-      return { status: 200, body: { ok: true, plan, source: scenario.planSource || 'ai', model: 'qa', esStyle: 'auto', style: 'es', sources: plan.sources, corpus: BRIEF, issues: [], lint: { critical: 0, warnings: 0 }, costs: {}, cost: 0 } };
+      if (body.variant) { plan.treatment = { ...clone(TREATMENT), summary: `Treatment ${body.variant}: the three calls first, the lost lead as the payoff.`, skin: 'scrapbook', recipe: 'casefile', variant: body.variant }; plan.esStyle = 'casefile'; plan.skin = 'scrapbook'; }
+      return { status: 200, body: { ok: true, v: 4, plan, treatment: plan.treatment || null, source: scenario.planSource || 'director', model: 'qa', esStyle: plan.esStyle, length: 'auto', variant: body.variant || 0, style: 'es', sources: plan.sources, corpus: BRIEF, issues: [], lint: { critical: 0, warnings: 0 }, costs: {}, cost: 0 } };
     }
     const r = await server_.plan(body, { email: 'qa@essentiallysports.com' }, free ? { free: true } : { off: true });
     if (r.plan && body.esStyle && !r.plan.esStyle) r.plan.esStyle = body.esStyle;
@@ -459,7 +461,7 @@ for (const w of WIDTHS) {
   await step('Review: a plan v4 in the director\'s treatment; the plan request carried no style or length', async () => {
     const p = await ctx(`(p => p && { v: p.v, esStyle: p.esStyle, style: p.style, chapters: Array.isArray(p.chapters) ? p.chapters.length : 0, treatment: Boolean(p.treatment) })(c.state.plan)`);
     expect(p && p.v === 4 && p.chapters >= 2, `plan in the page: ${JSON.stringify(p)} (want v 4 with chapters)`);
-    expect(p.esStyle === 'auto' && p.style === 'es' && p.treatment, `plan.esStyle ${p.esStyle} / plan.style ${p.style} / treatment ${p.treatment} (the director's choice stands)`);
+    expect(p.esStyle === TREATMENT.recipe && p.style === 'es' && p.treatment, `plan.esStyle ${p.esStyle} / plan.style ${p.style} / treatment ${p.treatment} (the director's choice stands)`);
     const pl = calls.find(c => c.mode === 'plan');
     expect(pl && !('esStyle' in pl.body) && !('length' in pl.body) && !('look' in pl.body), `the plan request still sends a style or length: ${JSON.stringify(Object.keys(pl.body))}`);
     expect(pl.body.v === 4, `the plan request has no v: 4 (v ${pl.body.v})`);
@@ -576,7 +578,7 @@ for (const w of WIDTHS) {
       const rv = calls.find(c => c.mode === 'revise');
       expect(rv && /21-point/.test(rv.body.instruction), `revise instruction: ${rv && rv.body.instruction}`);
       expect(rv.body.plan && Array.isArray(rv.body.plan.chapters), 'Ask AI did not send the v4 plan');
-      expect((await ctx('c.state.plan.esStyle')) === 'auto', 'revise dropped the director\'s style (plan.esStyle)');
+      expect((await ctx('c.state.plan.esStyle')) === TREATMENT.recipe && (await ctx('Boolean(c.state.plan.treatment)')), 'revise dropped the director\'s treatment (plan.treatment / plan.esStyle)');
       await expectFeedback('regenerate', 'Ask AI');
     });
     await step('Review: Ask AI on one beat is scoped to that beat', async () => {
@@ -803,6 +805,9 @@ for (const w of WIDTHS) {
       await waitFor(inReview, 40000, 'Review after the new treatment');
       const pl = calls.slice(n0).find(c => c.mode === 'plan');
       expect(pl && pl.body.variant === 1, `the plan request sent variant ${pl && pl.body.variant} (want 1)`);
+      expect(pl.body.avoid && pl.body.avoid.summary === TREATMENT.summary, `the plan request did not send the treatment on screen as avoid: ${JSON.stringify(pl.body.avoid || null).slice(0, 120)}`);
+      const kept = await ctx('({ skin: c.state.plan.skin, esStyle: c.state.plan.esStyle })');
+      expect(kept.skin === 'scrapbook' && kept.esStyle === 'casefile', `the page overwrote the new treatment's skin / esStyle: ${JSON.stringify(kept)}`);
       expect(String(pl.body.script || '').replace(/\s+/g, ' ').trim() === BRIEF, 'a new treatment changed the script');
       const second = await ctx('c.state.plan.treatment.summary');
       expect(second !== first && /^Treatment 1/.test(second), `the card did not take the new treatment: ${second}`);
