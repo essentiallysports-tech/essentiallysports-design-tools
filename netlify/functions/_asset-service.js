@@ -40,6 +40,7 @@
 const crypto = require('node:crypto');
 const gateway = require('./_ai-gateway.js');
 const { authConfig } = require('./_supabase-auth.js');
+const IMAGE_LINKS = require('../../frameup-image-url.js');
 
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1';
 const clock = { now: () => Date.now() };
@@ -557,19 +558,26 @@ function storageConfig(env = process.env) {
   return { on: mode !== 'off' && /^[a-z0-9-]+$/.test(bucket), bucket, prefix: 'gen-assets' };
 }
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-function publicUrl(path, env = process.env) {
+// Supabase's own URL for a stored asset: used here to check whether it exists (HEAD).
+function storageUrl(path, env = process.env) {
   const { bucket } = storageConfig(env);
   return `${authConfig().url}/storage/v1/object/public/${bucket}/${path}`;
+}
+// The URL handed out: Supabase's, unless a CDN base is configured for
+// frameup-links (env FRAMEUP_IMAGE_BASE, frameup-image-url.js; off by default).
+function publicUrl(path, env = process.env) {
+  const { bucket } = storageConfig(env);
+  return (bucket === IMAGE_LINKS.BUCKET && IMAGE_LINKS.publicImageUrl(path, { env })) || storageUrl(path, env);
 }
 // Was this exact image made before (by anyone)? A HEAD per likely type.
 async function storageLookup(hash) {
   const config = storageConfig();
   if (!config.on) return null;
   const found = await Promise.all(['jpg', 'png', 'webp'].map(async ext => {
-    const url = publicUrl(`${config.prefix}/${hash}.${ext}`);
+    const path = `${config.prefix}/${hash}.${ext}`;
     try {
-      const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(2500) });
-      return response.ok ? url : null;
+      const response = await fetch(storageUrl(path), { method: 'HEAD', signal: AbortSignal.timeout(2500) });
+      return response.ok ? publicUrl(path) : null;
     } catch {
       return null; // not there, or storage is slow: just generate
     }
@@ -708,8 +716,10 @@ async function generate(kind, built, args, ctx) {
 function referenceAllowed(referenceUrl) {
   if (!referenceUrl) return true;
   const config = storageConfig();
-  const ours = `${authConfig().url}/storage/v1/object/public/${config.bucket}/${config.prefix}/`;
-  if (String(referenceUrl).startsWith(ours) && !/\.\./.test(referenceUrl)) return true;
+  // Ours: the Supabase URL, or the configured CDN base (FRAMEUP_IMAGE_BASE) when one is set.
+  const base = config.bucket === IMAGE_LINKS.BUCKET ? IMAGE_LINKS.imageBase() : '';
+  const ours = [storageUrl(`${config.prefix}/`), ...(base ? [`${base}/${config.prefix}/`] : [])];
+  if (ours.some(prefix => String(referenceUrl).startsWith(prefix)) && !/\.\./.test(referenceUrl)) return true;
   if (String(referenceUrl).startsWith('data:image/')) return [...CACHE.values()].some(entry => entry.value?.dataUrl === referenceUrl);
   return false;
 }
@@ -974,9 +984,8 @@ function imageryDeps(ctx = {}) {
     vision: null,
     gate: (c, feature) => gate(c, feature),
     storageHas: storage.on ? async path => {
-      const url = publicUrl(path);
-      const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(2500) });
-      return response.ok ? url : null;
+      const response = await fetch(storageUrl(path), { method: 'HEAD', signal: AbortSignal.timeout(2500) });
+      return response.ok ? publicUrl(path) : null;
     } : null,
     ...(ctx.deps || {}),
   };
@@ -1048,7 +1057,7 @@ module.exports = {
   _test: {
     sanitizePrompt, subjectIsClean, buildBackgroundPrompt, buildConceptPrompt, paletteText, colourName, cleanPalette, sportKey,
     imageRequest, imageFromResponse, imageSize, priceFor, modelSize, modelForStyle, chooseModel, referenceAllowed,
-    photoStem, dedupePhotos, diversify, rankPhotos, cacheKey, storageConfig, publicUrl,
+    photoStem, dedupePhotos, diversify, rankPhotos, cacheKey, storageConfig, publicUrl, storageUrl,
     CACHE, INFLIGHT, MASK_CACHE, PHOTO_CACHE, RANK_CACHE, IMAGERY_CACHE, IMAGERY_CACHE, clock, NO_PEOPLE, NO_MARKS,
   },
 };
