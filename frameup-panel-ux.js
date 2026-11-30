@@ -58,11 +58,24 @@
     const by = g => blocks.filter(b => groupOf(b) === g);
     const many = ws === 'youtube';
     return [
-      { id: 'template', label: 'Template', title: 'Choose a template', intro: 'Pick what you are making. You can switch at any time.', blocks: by('template') },
+      { id: 'template', label: 'Template', title: 'Choose a template', intro: ws === 'instagram' ? 'Pick a layout for this slide. You can switch at any time.' : 'Pick a layout. You can switch at any time.', blocks: by('template') },
       { id: 'text', label: 'Text', title: 'Write the text', intro: 'Type what the design says and place it. The preview updates as you type.', blocks: by('text') },
       { id: 'photo', label: many ? 'Photos' : 'Photo', title: many ? 'Add photos' : 'Add a photo', intro: 'Upload your own or pick an approved photo from the ES Image Pool.', blocks: by('photo') },
       { id: 'style', label: 'Style', title: 'Final touches', intro: 'Optional: logo and colours. Then export.', blocks: by('style') },
     ].filter(s => s.blocks.length);
+  }
+
+  // A template with no text fields (photo collages, a layout still empty):
+  // its "Text" step would say "Write the text" over photo buttons. Photo
+  // controls join the Photo step instead; anything else becomes "Settings".
+  function refineSteps(steps, { textFields = 1, textHasPhotos = false } = {}) {
+    const text = steps.find(st => st.id === 'text');
+    if (!text || textFields > 0) return steps;
+    const photo = steps.find(st => st.id === 'photo');
+    if (textHasPhotos && photo) {
+      return steps.filter(st => st !== text).map(st => (st === photo ? { ...st, blocks: [...text.blocks, ...st.blocks] } : st));
+    }
+    return steps.map(st => (st === text ? { ...st, label: 'Settings', title: 'Settings', intro: 'This template has no text to type. Its settings are below.', noText: true } : st));
   }
 
   // Facts (read from the page) -> { complete, summary, error }.
@@ -70,7 +83,7 @@
     if (f.error) return { complete: false, error: true, summary: 'Check this step' };
     if (id === 'template') return { complete: Boolean(f.visited), summary: f.name || 'Template' };
     if (id === 'text') {
-      if (!f.total) return { complete: true, summary: 'Nothing to type' };
+      if (!f.total) return { complete: true, summary: 'Checked' };
       if (f.lines) return { complete: true, summary: f.lines === 1 ? '1 line' : `${f.lines} lines` };
       if (!f.filled) return { complete: false, summary: 'Not started' };
       return { complete: true, summary: f.filled >= f.total ? 'All filled' : `${f.filled} of ${f.total} filled` };
@@ -106,34 +119,43 @@
     return s ? s.id : '';
   }
 
-  // Template quick picks: the current template's group (Social keeps the
-  // Browse dialog's groups; Newsletter uses the dropdown's optgroups).
+  // Step 1 picker groups. Social keeps the Browse dialog's groups (short chip
+  // names); any <optgroup> in the dropdown (Newsletter's groups, the LAYOUT-AI
+  // lane's team templates) is a group of its own; anything left is "More".
   const SOCIAL_GROUPS = [
-    ['Covers and quotes', ['cover', 'quote', 'long-quote', 'double-entity-quote']],
-    ['Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record']],
-    ['Lists and timelines', ['listicle-type-1', 'listicle-type-2', 'asap-template-1']],
-    ['Tweets', ['twitter-quote', 'twitter-multi']],
+    ['covers', 'Covers & quotes', ['cover', 'quote', 'long-quote', 'double-entity-quote']],
+    ['stats', 'Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record']],
+    ['lists', 'Lists & timelines', ['listicle-type-1', 'listicle-type-2', 'asap-template-1']],
+    ['tweets', 'Tweets', ['twitter-quote', 'twitter-multi']],
   ];
-  function quickPicks(ws, current, options, max = 6) {
-    // options: [{ value, label, group }]
-    let label = '';
-    let values = [];
+  const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'group';
+  // options: [{ value, label, group (optgroup label or '') }] in dropdown order.
+  function templateGroups(ws, options) {
+    const groups = [];
+    const used = new Set();
     if (ws === 'instagram') {
-      const g = SOCIAL_GROUPS.find(([, vals]) => vals.includes(current));
-      if (g) { label = g[0]; values = g[1]; }
-    } else {
-      const cur = options.find(o => o.value === current);
-      if (cur) { label = cur.group || ''; values = options.filter(o => o.group === cur.group).map(o => o.value); }
+      SOCIAL_GROUPS.forEach(([id, label, values]) => {
+        const items = values.map(v => options.find(o => o.value === v && !o.group)).filter(Boolean);
+        items.forEach(o => used.add(o.value));
+        if (items.length) groups.push({ id, label, options: items });
+      });
     }
-    const picks = values.map(v => options.find(o => o.value === v)).filter(Boolean);
-    if (picks.length < 2) return { label: '', picks: [] };
-    // Keep the current one visible when the group is longer than `max`.
-    let list = picks.slice(0, max);
-    if (!list.some(p => p.value === current)) list = [...picks.slice(0, max - 1), picks.find(p => p.value === current)];
-    return { label, picks: list, more: picks.length > list.length };
+    options.forEach(o => {
+      if (used.has(o.value) || !o.group) return;
+      let g = groups.find(x => x.label === o.group);
+      if (!g) { g = { id: slug(o.group), label: o.group, options: [] }; groups.push(g); }
+      g.options.push(o); used.add(o.value);
+    });
+    const rest = options.filter(o => !used.has(o.value));
+    if (rest.length) groups.push({ id: 'more', label: groups.length ? 'More' : 'Templates', options: rest });
+    return groups;
+  }
+  function groupOfValue(groups, value) {
+    const g = groups.find(x => x.options.some(o => o.value === value));
+    return g ? g.id : (groups[0]?.id || '');
   }
 
-  const pure = { MODE_KEY, resolveMode, groupOf, stepsFor, summaryFor, stepState, nextIndex, stepForBlock, quickPicks, SOCIAL_GROUPS };
+  const pure = { MODE_KEY, resolveMode, groupOf, stepsFor, summaryFor, stepState, nextIndex, stepForBlock, templateGroups, groupOfValue, refineSteps, SOCIAL_GROUPS };
 
   const SVG = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICON = {
@@ -201,7 +223,7 @@
       try { if (saved === null) win.localStorage.removeItem(SECTIONS_KEY); else win.localStorage.setItem(SECTIONS_KEY, saved); } catch (e) { /* storage off */ }
     }
 
-    const state = { step: '', steps: [], visited: new Set(), ui: null, applying: false, lastSig: '', ws: '' };
+    const state = { step: '', steps: [], visited: new Set(), ui: null, applying: false, lastSig: '', ws: '', pickGroup: '', pickFor: '', textFacts: null };
 
     // ── Facts for the summaries ──────────────────────────────────────────
     // Shown by the template (ignores our own [data-pux-off] on the step's blocks).
@@ -222,7 +244,7 @@
         return { error, visited: state.visited.has('template') && state.step !== 'template', name: s?.selectedOptions?.[0]?.textContent.trim() || '' };
       }
       if (step.id === 'text') {
-        const fields = blocks.flatMap(el => [...el.querySelectorAll('textarea, input[type="text"], input:not([type])')])
+        const fields = blocks.flatMap(el => [...el.querySelectorAll('textarea, input:not([type]), input[type="text"], input[type="url"], input[type="search"]')])
           .filter(f => !f.readOnly && !f.disabled && f.type !== 'hidden' && shownWithin(f, blocks));
         const pill = doc.getElementById('pill-text');
         const lines = pill && fields.includes(pill) ? pill.value.split('\n').filter(l => l.trim()).length : 0;
@@ -262,13 +284,15 @@
       ui.head.innerHTML = '<p class="pux-head__eyebrow" data-pux-eyebrow></p><h2 class="pux-head__title" data-pux-title tabindex="-1"></h2><p class="pux-head__intro" data-pux-intro></p>';
       primary.insertAdjacentElement('beforebegin', ui.bar);
       primary.insertAdjacentElement('beforebegin', ui.head);
+      // Step 1: one visual picker (group tabs + a grid of templates). It
+      // replaces the dropdown, which stays in the page as the data source.
       ui.extra = doc.createElement('section');
       ui.extra.className = 'pux-template';
-      ui.extra.setAttribute('aria-label', 'Template choices');
-      primary.insertAdjacentElement('afterend', ui.extra);
+      ui.extra.setAttribute('aria-label', 'Templates');
+      primary.insertAdjacentElement('beforebegin', ui.extra);
       ui.recap = doc.createElement('section');
       ui.recap.className = 'pux-recap';
-      ui.recap.setAttribute('aria-label', 'Ready to export');
+      ui.recap.setAttribute('aria-label', 'Checklist');
       d.appendChild(ui.recap);
       ui.foot = doc.createElement('div');
       ui.foot.className = 'pux-foot';
@@ -286,7 +310,18 @@
       ui.extra.addEventListener('click', e => {
         const b = e.target.closest('[data-pux-pick]');
         if (b) { pickTemplate(b.dataset.puxPick); return; }
+        const chip = e.target.closest('[data-pux-group]');
+        if (chip) { showGroup(chip.dataset.puxGroup); return; }
         if (e.target.closest('[data-pux-browse]')) doc.querySelector('.panel .template-browse-btn')?.click();
+      });
+      ui.extra.addEventListener('keydown', e => {
+        const chip = e.target.closest('[data-pux-group]');
+        if (!chip) return;
+        const chips = [...ui.extra.querySelectorAll('[data-pux-group]')];
+        const n = nextIndex(chips.indexOf(chip), e.key, chips.length);
+        if (n < 0) return;
+        e.preventDefault();
+        showGroup(chips[n].dataset.puxGroup, true);
       });
       // A template without a preview picture shows an icon instead.
       ui.extra.addEventListener('error', e => {
@@ -313,35 +348,81 @@
       s.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
-    function renderTemplateExtra() {
-      const ui = state.ui; const ws = workspace(); const s = picker();
-      const steps = state.steps;
-      const size = (doc.getElementById('studio-canvas-size')?.textContent || '').replace(/\s*px\s*$/, '').trim();
-      const next = steps.filter(x => x.id !== 'template');
-      let picksHtml = '';
-      if (s && ws !== 'youtube') {
-        const options = [...s.options].filter(o => !o.disabled && !o.hidden).map(o => ({ value: o.value, label: o.textContent.trim(), group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
-        const q = quickPicks(ws, s.value, options);
-        if (q.picks.length) {
-          picksHtml = `<div class="pux-template__group"><div class="pux-template__row"><span class="pux-label">${esc(q.label || 'Similar templates')}</span><button type="button" class="pux-link" data-pux-browse>Browse all</button></div>
-            <div class="pux-picks" role="list" style="--pux-cols:${ws === 'newsletter' ? 2 : q.picks.length === 4 ? 4 : 3}">${q.picks.map(p => `<div role="listitem"><button type="button" class="pux-pick" data-pux-pick="${esc(p.value)}" aria-pressed="${p.value === s.value}" aria-label="${esc(p.label)}${p.value === s.value ? ' (current)' : ''}" title="${esc(p.label)}"><span class="pux-pick__thumb"><img alt="" loading="lazy" decoding="async" src="${THUMB(ws, p.value)}"><span class="pux-pick__fallback" aria-hidden="true">${ICON.template}</span>${p.value === s.value ? `<span class="pux-pick__tick" aria-hidden="true">${ICON.check}</span>` : ''}</span><span class="pux-pick__name">${esc(p.label)}</span></button></div>`).join('')}</div></div>`;
-        }
+    const PICKER_SELECT = { instagram: 'instagram-post-type-select', newsletter: 'newsletter-asset-select' };
+    // The dropdown's options. A disabled option is skipped, except the one on
+    // the slide (an AI layout shows there by name, not pickable again): it
+    // leads the picker as "On this slide".
+    function pickerOptions(sel) {
+      return [...sel.options].filter(o => !o.hidden && (!o.disabled || o.selected)).map(o => ({
+        value: o.value,
+        label: o.textContent.trim(),
+        group: o.disabled ? 'On this slide' : (o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : ''),
+        thumb: o.dataset.thumb || '',
+        locked: o.dataset.tag === 'locked',
+        fixed: o.disabled,
+      }));
+    }
+    function thumbFor(ws, o) {
+      if (o.thumb) return o.thumb;
+      if (o.value.includes(':')) { try { return win.FrameUpLayoutAI?.thumbFor?.(o.value) || ''; } catch (e) { return ''; } } // a saved team template
+      if (o.fixed) return '';
+      return THUMB(ws, o.value);
+    }
+    function showGroup(id, focus = false) {
+      state.pickGroup = id;
+      renderPicker(true);
+      if (focus) state.ui?.extra.querySelector(`[data-pux-group="${id}"]`)?.focus();
+    }
+    // Step 1: group tabs and a grid of template cards (current one ticked), plus
+    // one "See all templates" entry for the Browse dialog. YouTube keeps its
+    // Layout chips (no template pictures) and gets no picker.
+    function renderPicker(force = false) {
+      const ui = state.ui; const ws = workspace();
+      const sel = PICKER_SELECT[ws] ? doc.getElementById(PICKER_SELECT[ws]) : null;
+      if (!sel) {
+        doc.documentElement.removeAttribute('data-pux-picker');
+        ui.extra.hidden = true;
+        ui.extra.innerHTML = ''; ui.extra.dataset.sig = '';
+        return;
       }
-      const sig = `${ws}|${s?.value}|${size}|${next.map(x => x.id).join(',')}|${picksHtml.length}`;
-      if (ui.extra.dataset.sig === sig) return;
+      doc.documentElement.setAttribute('data-pux-picker', '');
+      const options = pickerOptions(sel);
+      const groups = templateGroups(ws, options);
+      const onSlide = groups.findIndex(g => g.id === 'on-this-slide');
+      if (onSlide > 0) groups.unshift(...groups.splice(onSlide, 1));
+      const current = sel.value;
+      // Open on the current template's group; a group the person chose stays
+      // open until the template changes.
+      if (state.pickFor !== `${ws}|${current}` || !groups.some(g => g.id === state.pickGroup)) {
+        if (state.pickFor !== `${ws}|${current}`) state.pickGroup = '';
+        state.pickFor = `${ws}|${current}`;
+        if (!groups.some(g => g.id === state.pickGroup)) state.pickGroup = groupOfValue(groups, current);
+      }
+      const group = groups.find(g => g.id === state.pickGroup) || groups[0];
+      const sig = `${ws}|${current}|${group?.id}|${options.map(o => o.value + (o.thumb ? '*' : '')).join(',')}`;
+      if (!force && ui.extra.dataset.sig === sig) return;
       ui.extra.dataset.sig = sig;
       ui.extra.dataset.ws = ws;
-      ui.extra.innerHTML = `${picksHtml}
-        <div class="pux-make">
-          <div class="pux-make__head"><span class="pux-label">What you'll make</span>${size ? `<span class="pux-make__size">${esc(size)}</span>` : ''}</div>
-          <ol class="pux-make__list">${next.map((x, i) => `<li><span class="pux-make__n">${i + 2}</span><span class="pux-make__ico">${ICON[x.id] || ''}</span><span>${esc(x.title)}</span></li>`).join('')}</ol>
-        </div>`;
+      const hasBrowse = Boolean(doc.querySelector('.panel .template-browse-btn'));
+      const chips = groups.length > 1 ? `<div class="pux-chips" role="tablist" aria-label="Template groups">${groups.map(g => {
+        const on = g.id === group.id;
+        const hasCurrent = g.options.some(o => o.value === current);
+        return `<button type="button" role="tab" class="pux-chip" id="pux-chip-${g.id}" data-pux-group="${g.id}" aria-selected="${on}" aria-controls="pux-grid" tabindex="${on ? 0 : -1}">${esc(g.label)}${hasCurrent && !on ? '<span class="pux-chip__dot" aria-hidden="true"></span>' : ''}</button>`;
+      }).join('')}</div>` : '';
+      const cards = (group?.options || []).map(o => {
+        const on = o.value === current;
+        const src = thumbFor(ws, o);
+        return `<li><button type="button" class="pux-card" data-pux-pick="${esc(o.value)}" aria-pressed="${on}"${o.fixed ? ' aria-disabled="true"' : ''} aria-label="${esc(o.label)}${on ? ', current template' : ''}${o.locked ? ', view only' : ''}">
+          <span class="pux-card__thumb${src ? '' : ' is-missing'}">${src ? `<img alt="" loading="lazy" decoding="async" src="${esc(src)}">` : ''}<span class="pux-card__fallback" aria-hidden="true">${ICON.template}</span>${on ? `<span class="pux-card__tick" aria-hidden="true">${ICON.check}</span>` : ''}${o.locked ? '<span class="pux-card__tag" aria-hidden="true">View only</span>' : ''}</span>
+          <span class="pux-card__name">${esc(o.label)}</span></button></li>`;
+      }).join('');
+      ui.extra.innerHTML = `${chips}<div class="pux-grid" id="pux-grid" ${chips ? `role="tabpanel" aria-labelledby="pux-chip-${group.id}"` : ''}><ul class="pux-cards" role="list">${cards}</ul></div>${hasBrowse ? '<button type="button" class="pux-link pux-picker__all" data-pux-browse>See all templates</button>' : ''}`;
     }
 
     function renderRecap(results) {
       const ui = state.ui;
       const exportLabel = isWidget() ? 'Copy HTML' : 'Export';
-      ui.recap.innerHTML = `<div class="pux-recap__head"><span class="pux-label">Ready to ${isWidget() ? 'copy' : 'export'}?</span></div>
+      ui.recap.innerHTML = `<div class="pux-recap__head"><span class="pux-label">Before you ${isWidget() ? 'copy' : 'export'}</span></div>
         <ul class="pux-recap__list">${state.steps.map((s, i) => {
           const r = results[i];
           const st = r.error ? 'error' : r.complete ? 'done' : 'todo';
@@ -393,7 +474,8 @@
       ui.foot.querySelector('[data-pux-next-label]').textContent = last ? (isWidget() ? 'Copy HTML' : 'Export') : `Next: ${steps[idx + 1]?.label || ''}`;
       ui.foot.querySelector('[data-pux-next-icon]').innerHTML = last ? (isWidget() ? ICON.copy : ICON.export) : ICON.next;
       ui.extra.hidden = step?.id !== 'template';
-      if (step?.id === 'template') renderTemplateExtra();
+      if (step?.id === 'template') renderPicker();
+      else doc.documentElement.removeAttribute('data-pux-picker');
       ui.recap.hidden = !last || steps.length < 2;
       if (last && steps.length >= 2) renderRecap(results);
     }
@@ -414,6 +496,7 @@
       doc.querySelectorAll('[data-pux-off], [data-pux-first]').forEach(el => { el.removeAttribute('data-pux-off'); el.removeAttribute('data-pux-first'); });
       doc.documentElement.removeAttribute('data-pux-step');
       doc.documentElement.removeAttribute('data-pux-solo');
+      doc.documentElement.removeAttribute('data-pux-picker');
     }
     const setUIHidden = hidden => { if (state.ui) ['bar', 'head', 'foot'].forEach(k => { state.ui[k].hidden = hidden; }); if (state.ui && hidden) { state.ui.extra.hidden = true; state.ui.recap.hidden = true; } };
 
@@ -427,6 +510,13 @@
       if (ws !== state.ws) { state.ws = ws; state.visited = new Set(); state.step = ''; }
       const blocks = ALL_BLOCKS().filter(available);
       state.steps = stepsFor(blocks, ws);
+      const textStep = state.steps.find(st => st.id === 'text');
+      if (textStep) {
+        const tf = facts(textStep);
+        const els = textStep.blocks.map(nodeFor).filter(Boolean);
+        const textHasPhotos = els.some(el => [...el.querySelectorAll('button[aria-label*="photo" i], button[aria-label*="image" i], [data-image-empty]')].some(b => shownWithin(b, els)));
+        state.steps = refineSteps(state.steps, { textFields: tf.total, textHasPhotos });
+      }
       if (!state.steps.find(s => s.id === state.step)) state.step = state.steps[0]?.id || '';
       state.visited.add(state.step);
       const current = state.steps.find(s => s.id === state.step) || { blocks: [] };
