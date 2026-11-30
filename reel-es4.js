@@ -221,7 +221,7 @@
       case 'bars': return { type: 'bars', title: up(m.title, 28), unit: clean(m.unit, 6), max: Number(m.max) > 0 ? Number(m.max) : 0, rows: list(m.rows, 5).map(r => ({ label: up(r.label, 22), value: Number.isFinite(num(r.value)) ? num(r.value) : 0, tone: tone(r.tone) })).filter(r => r.label) };
       case 'numberLine': { const min = Number(m.min); const max = Number(m.max); return { type: 'numberLine', min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) && max > min ? max : (Number.isFinite(min) ? min + 1 : 1), marks: list(m.marks, 3).map(k => ({ label: up(k.label, 18), value: Number(k.value) || 0, tone: tone(k.tone, 'blue') })), caption: up(m.caption, 40) }; }
       case 'dotGrid': { const total = Math.max(1, Math.min(400, Math.round(Number(m.total) || 0))); let left = total; return { type: 'dotGrid', total, title: up(m.title, 28), groups: list(m.groups, 4).map(g => { const n = Math.max(0, Math.min(left, Math.round(Number(g.n) || 0))); left -= n; return { n, tone: tone(g.tone, 'blue'), label: up(g.label, 18) }; }).filter(g => g.n > 0), ...(m.avatar ? { avatar: { label: up(m.avatar.label || m.avatar.name, 18), asset: clean(m.avatar.asset, 80), index: Number.isFinite(Number(m.avatar.index)) ? Math.max(0, Math.min(total - 1, Number(m.avatar.index))) : total - 1 } } : {}) }; }
-      case 'scatter': return { type: 'scatter', points: Array.isArray(m.points) ? m.points.slice(0, 400).map(p => (Array.isArray(p) ? { x: Number(p[0]), y: Number(p[1]) } : { x: Number(p && p.x), y: Number(p && p.y) })).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)) : Math.max(10, Math.min(1200, Math.round(Number(m.points) || 400))), highlight: m.highlight ? { label: up(m.highlight.label, 18), x: Number(m.highlight.x), y: Number(m.highlight.y) } : null, diagonal: m.diagonal !== false, axes: { x: up(m.axes && m.axes.x, 22), y: up(m.axes && m.axes.y, 22) }, title: up(m.title, 28) };
+      case 'scatter': return { type: 'scatter', points: Array.isArray(m.points) ? m.points.slice(0, 400).map(p => (Array.isArray(p) ? { x: Number(p[0]), y: Number(p[1]) } : { x: Number(p && p.x), y: Number(p && p.y) })).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)) : Math.max(10, Math.min(1200, Math.round(Number(m.points) || 400))), highlight: m.highlight ? { label: up(m.highlight.label, 18), x: Number(m.highlight.x), y: Number(m.highlight.y), ...(m.highlight.value ? { value: up(m.highlight.value, 14) } : {}) } : null, diagonal: m.diagonal !== false, axes: { x: up(m.axes && m.axes.x, 22), y: up(m.axes && m.axes.y, 22) }, title: up(m.title, 28), ...(m.illustrative === true || !Array.isArray(m.points) ? { illustrative: true } : {}) };
       case 'wl': return { type: 'wl', items: String(m.items || '').toUpperCase().replace(/D/g, 'T').replace(/[^WLT]/g, '').slice(0, 24), title: up(m.title, 28) };
       case 'rankList': return { type: 'rankList', title: up(m.title, 28), rows: list(m.rows, 5).map((r, i) => ({ rank: clean(r.rank != null ? r.rank : i + 1, 4), label: up(r.label, 20), value: up(r.value, 10), chip: up(r.chip, 6), tone: tone(r.tone, i === 0 ? 'blue' : 'ink') })).filter(r => r.label) };
       case 'statTiles': return { type: 'statTiles', title: up(m.title, 28), tiles: list(m.tiles, 3).map((x, i) => ({ value: up(x.value, 8), label: up(x.label, 18), tone: tone(x.tone, i === 0 ? 'blue' : 'ink') })).filter(x => x.value) };
@@ -278,7 +278,7 @@
       case 'bars': add(m.title); m.rows.forEach(r => add(r.label, `${r.value}`)); break;
       case 'numberLine': axis(m.min, m.max); add(m.caption); m.marks.forEach(k => add(k.label)); break;
       case 'dotGrid': add(m.title, m.total); m.groups.forEach(g => add(g.n, g.label)); break;
-      case 'scatter': add(m.title); axis(m.axes.x, m.axes.y); if (m.highlight) add(m.highlight.label); break;
+      case 'scatter': add(m.title); axis(m.axes.x, m.axes.y); if (m.highlight) add(m.highlight.label, m.highlight.value); break;
       case 'wl': add(m.title); break;
       case 'rankList': add(m.title); m.rows.forEach(r => add(r.label, r.value, r.chip)); break;
       case 'statTiles': add(m.title); m.tiles.forEach(x => add(x.value, x.label)); break;
@@ -333,6 +333,19 @@
   }
   // The closes: the contract's yourCall | endcard, plus checklist (Case File).
   const CLOSE_KINDS = Object.freeze(['yourCall', 'endcard', 'checklist']);
+  // plan.treatment (2026-11-30): what the director planned and why. The
+  // engine only carries it (the skin it chose is plan.skin); no style picker.
+  function cleanTreatment(t) {
+    if (!t || typeof t !== 'object') return null;
+    const words = v => (Array.isArray(v) ? v : []).map(x => clean(x, 24)).filter(Boolean);
+    return {
+      summary: clean(t.summary, 180), why: (Array.isArray(t.why) ? t.why : []).slice(0, 2).map(x => clean(x, 140)).filter(Boolean),
+      skin: TH.SKINS.includes(t.skin) ? t.skin : 'clean', modules: words(t.modules).filter(x => MODULE_TYPES.includes(x)).slice(0, 18), elements: words(t.elements).slice(0, 12),
+      pace: ['fast', 'steady', 'calm'].includes(t.pace) ? t.pace : 'steady', lengthSec: Math.max(0, Math.min(600, Math.round(Number(t.lengthSec) || 0))),
+      recipe: TH.STYLE_IDS.includes(t.recipe) ? t.recipe : 'breakdown', marker: ['numbered', 'countdown', 'progress'].includes(t.marker) ? t.marker : 'numbered',
+      variant: Math.max(0, Math.min(9, Math.round(Number(t.variant) || 0))), source: t.source === 'director' ? 'director' : 'code',
+    };
+  }
   const isV4 = plan => Boolean(plan && (plan.v === 4 || Array.isArray(plan.chapters)));
   function normalize(plan) {
     const p = plan || {};
@@ -366,6 +379,7 @@
       sources: Array.isArray(p.sources) ? p.sources.slice(0, 20) : [], sourceLine: clean(p.sourceLine, 120),
       ...(p.voLengthMs ? { voLengthMs: Number(p.voLengthMs) } : {}),
       chapters, close: cleanClose(p.close), ...(p.close && p.close.kind && !CLOSE_KINDS.includes(p.close.kind) ? { closeRaw: { kind: clean(p.close.kind, 20) } } : {}),
+      ...(cleanTreatment(p.treatment) ? { treatment: cleanTreatment(p.treatment) } : {}),
     };
   }
 
@@ -617,10 +631,21 @@
     if (m.axes.x) out.push(sp('mod.sc.lx', 'text', { x: plot.x + plot.w, y: plot.y + plot.h + 16 + CAP * TS.body, size: TS.body, font: 's', color: INK, align: 'right', text: m.axes.x }, { order: 1 }));
     if (m.axes.y) out.push(sp('mod.sc.ly', 'text', { x: plot.x + 16, y: plot.y + CAP * TS.body + 4, size: TS.body, font: 's', color: INK, align: 'left', text: m.axes.y }, { order: 1 }));
     let list = m.points;
+    const hl = m.highlight ? { x: Number.isFinite(m.highlight.x) ? clamp01(m.highlight.x) : 0.9, y: Number.isFinite(m.highlight.y) ? clamp01(m.highlight.y) : 0.88 } : null;
     if (!Array.isArray(list)) {
+      // An illustrative field (2026-11-30 live QA): a low band on a shallow
+      // trend that stops short of the right edge, with a clear gap around the
+      // highlighted subject, so the subject is the outlier, never on the line.
       const rand = rng(`scatter${list}`);
       const g = () => (rand() + rand() + rand() - 1.5) / 1.5;
-      list = Array.from({ length: list }, () => { const x = rand(); return { x, y: Math.max(0.01, Math.min(0.99, x * 0.9 + 0.05 + g() * 0.16)) }; });
+      const n = list;
+      list = [];
+      for (let k = 0; list.length < n && k < n * 4; k += 1) {
+        const x = 0.04 + rand() * 0.68;
+        const y = Math.max(0.03, Math.min(0.7, 0.18 + 0.4 * x + g() * 0.14));
+        if (hl && Math.hypot(x - hl.x, y - hl.y) < 0.26) continue;
+        list.push({ x, y });
+      }
     } else {
       const xs = list.map(p => p.x); const ys = list.map(p => p.y);
       const [xa, xb, ya, yb] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -630,13 +655,17 @@
     const rr = list.length > 500 ? 5 : list.length > 150 ? 7 : 10;
     list.forEach((q, i) => { const [x, y] = P(q.x, q.y); out.push(sp(`mod.sc.p${i}`, 'dot', { x, y, r: rr, fill: INK, alpha: 0.3 }, { z: 12, order: 1 + Math.floor(q.x * 9.99), enter: 'pop' })); });
     if (m.diagonal) { const [x1, y1] = P(0, 0); const [x2, y2] = P(1, 1); out.push(sp('mod.sc.diag', 'line', { x1, y1, x2, y2, stroke: BLUE, lw: 6, dash: 1 }, { z: 13, order: 11, from: { p: 0 }, enter: 'fade' })); }
-    if (m.highlight) {
-      const hx = Number.isFinite(m.highlight.x) ? clamp01(m.highlight.x) : 0.9;
-      const hy = Number.isFinite(m.highlight.y) ? clamp01(m.highlight.y) : 0.25;
-      const [x, y] = P(hx, hy);
+    if (hl) {
+      const [x, y] = P(hl.x, hl.y);
       out.push(sp('mod.sc.hl', 'dot', { x, y, r: 22, fill: BLUE, stroke: WHITE, lw: 6 }, { z: 18, order: 12, enter: 'pop', pulse: true }));
-      if (m.highlight.label) out.push(sp('mod.sc.hll', 'pill', { x, y: y - 22 - 16 - PILL(TS.label).h, size: TS.label, fill: BLUE, ink: WHITE, text: m.highlight.label, anchor: 'center', minX: a.x, maxX: a.x + a.w }, { z: 19, order: 13, enter: 'pop' }));
+      // The label sits above the dot, or below it when the dot is at the top.
+      const text = [m.highlight.label, m.highlight.value].filter(Boolean).join(' · ');
+      const ph = PILL(TS.label).h;
+      const above = y - 22 - 16 - ph >= plot.y;
+      if (text) out.push(sp('mod.sc.hll', 'pill', { x, y: above ? y - 22 - 16 - ph : y + 22 + 16, size: TS.label, fill: BLUE, ink: WHITE, text, anchor: 'center', minX: a.x, maxX: a.x + a.w }, { z: 19, order: 13, enter: 'pop' }));
     }
+    // Dot positions that are not real data say so (never passed off as data).
+    if (m.illustrative) out.push(sp('mod.sc.note', 'text', { x: plot.x, y: plot.y + plot.h + 16 + CAP * TS.body, size: TS.body, font: 's', color: INK, align: 'left', text: 'ILLUSTRATIVE' }, { order: 1 }));
     return out;
   };
   MOD.wl = (m, r) => {

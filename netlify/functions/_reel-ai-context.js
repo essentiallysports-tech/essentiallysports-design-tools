@@ -11,7 +11,7 @@
 // ─── What Reels Studio is ────────────────────────────────────────────────
 const PRODUCT = [
   'FRAMEUP REELS STUDIO: EssentiallySports (ES) is a US sports publisher. Its editors use Reels Studio (inside FrameUp, the ES design tool) to turn their own voiceover script into a 9:16 "breakdown" reel for Instagram Reels, TikTok and YouTube Shorts.',
-  'The flow: the editor writes the SCRIPT and picks a style and a length -> the director (AI) plans what is SEEN, beat by beat -> sourcing finds a clip, press conference or verified photo for each beat -> the engine draws and animates every frame -> the critic scores the plan before the "Ready to post" badge -> the editor swaps, edits and exports. What editors change teaches house lessons that come back into these prompts.',
+  'The flow: the editor writes the SCRIPT (optionally adds sources and picks a voice) and clicks Make; there is no style or length picker -> the director (AI) reads the script and decides the whole treatment (structure, chapters, modules, clip vs photo vs data per beat, the skin, markers, pace) and plans what is SEEN, beat by beat -> sourcing finds a clip, press conference or verified photo for each beat -> the engine draws and animates every frame -> the critic scores the plan before the "Ready to post" badge -> the editor swaps, edits and exports. What editors change teaches house lessons that come back into these prompts.',
   'Audience: US sports fans scrolling with the sound on or off. They decide in the first 2 seconds. Every frame must say something; nothing may sit still.',
 ].join('\n');
 
@@ -21,8 +21,8 @@ const SCRIPT_RULE = 'THE SCRIPT IS THE EDITOR\'S. It is read word for word as th
 // ─── Frame model: chapters, beats, zones ─────────────────────────────────
 const FRAME_MODEL = [
   'FRAME MODEL (how the engine draws a reel; 1080x1920, light paper ground, ES mark top-right on every frame):',
-  '- A reel = a HOOK chapter (the first, one beat, no marker) + 2-4 chapters, then the close. Each chapter is ONE idea. Full reels run 80-100 s, Short 30-45 s.',
-  '- A chapter has a marker (Breakdown / Outlier: "1 · THE RUN"; Case File: a 3·2·1 countdown; Hot Seat: progress chips), and a HEADLINE that holds for the whole chapter: 2-7 words in CAPS with exactly ONE *marked* word (drawn in the chapter tone, ES blue or red). It is the chapter\'s point, not a label.',
+  '- A reel = a HOOK chapter (the first, one beat, no marker) + 2-4 chapters, then the close. Each chapter is ONE idea. The reel is as long as the script reads (about 160 words a minute): a 40 s script makes 2-3 chapters, a 90 s script 3-4.',
+  '- A chapter has a marker (numbered "1 · THE RUN" for a story in parts; a 3·2·1 countdown for reasons or ranks; progress chips for a person under pressure), and a HEADLINE that holds for the whole chapter: 2-7 words in CAPS with exactly ONE *marked* word (drawn in the chapter tone, ES blue or red). It is the chapter\'s point, not a label.',
   '- A chapter has 1-4 BEATS. A beat starts at a script segment and lasts until the next beat starts. 3-8 s per beat (about 8-22 spoken words at 160 wpm). A beat over ~45 words is split by code.',
   '- Each beat frame has zones, top to bottom: the headline zone; the MEDIA WINDOW (a white card with an ink label tag, e.g. "COWBOYS BALL", holding a clip, press conference, photo, two name cards or a cut-out); the DATA ZONE (one module that builds); the CAPTION (1-3 words of the voiceover, word-timed, one word in ES blue, made by the engine). Stamps (rotated rubber stamps, 1-3 words) and tags (event chips, "59-YD FG · 0:02 LEFT") sit over the media or the module.',
   '- Layouts follow from what a beat has: media + module (both zones), media alone (big window, caption leads), module alone (media "none": the module fills the frame). Every beat must have media or a module.',
@@ -44,7 +44,7 @@ const MODULE_GUIDE = {
   bars: 'the same measure across 2-5 items (teams, games, players); a bar grows when the next beat adds a row',
   numberLine: 'where one value sits on a scale (a lead, a margin, odds); marks slide along it',
   dotGrid: 'a share of a group ("26 of 67 came back"); groups fill in beat by beat; avatar = the player the reel is about',
-  scatter: 'one team or player against the whole field on two measures; the highlighted dot is the outlier',
+  scatter: 'one team or player against the whole field on two measures; the highlighted dot IS the outlier: alone, off the trend, in a corner (never sitting on the line); the field\'s dots are illustrative, so put the subject\'s real figures from the script in highlight.value',
   wl: 'a win/loss run or record strip (up to 20 W/L/T)',
   rankList: 'a top-5 or "where they rank" list (rank, label, value, team chip)',
   statTiles: '1-3 headline numbers with short labels; the default for a beat that states figures',
@@ -120,7 +120,7 @@ function reelsContext({ spec = null, styles = true, modules = true, sourcing = t
     PRODUCT,
     SCRIPT_RULE,
     FRAME_MODEL,
-    styles ? `STYLES:\n${styleLines()}` : '',
+    styles ? `RECIPES (internal vocabularies, not user choices: nobody picks one; a treatment draws from and blends them as the script needs):\n${styleLines()}` : '',
     modules ? `MODULES (what each one is for${spec ? ', and its exact JSON fields' : ''}):\n${moduleLines(spec || {})}` : '',
     MOTION_BRAND,
     sourcing ? SOURCING : '',
