@@ -21,8 +21,8 @@
       title: 'Choose a post type',
       groups: [
         ['Covers and quotes', ['cover', 'quote', 'long-quote', 'double-entity-quote']],
-        ['Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record']],
-        ['Lists and timelines', ['listicle-type-1', 'listicle-type-2', 'asap-template-1']],
+        ['Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record', 'stat-table']],
+        ['Lists and timelines', ['listicle-type-1', 'listicle-type-2', 'power-rankings', 'asap-template-1', 'bullets-photo', 'three-up']],
         ['Tweets', ['twitter-quote', 'twitter-multi']],
       ],
     },

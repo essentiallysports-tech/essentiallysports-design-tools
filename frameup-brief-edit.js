@@ -88,7 +88,12 @@
         }
         case 'twitter-quote': return { template: t, fields: { headline: clean(s.tweetQuote?.headline) }, tweets: s.tweetQuote?.url ? [s.tweetQuote] : [] };
         case 'twitter-multi': return { template: t, fields: { headline: clean(s.multiTweetHeadline) }, tweets: (s.multiTweets || []).filter(Boolean) };
-        default: return null;
+        default: {
+          // Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid.
+          const own = window.ESSocialTpl4;
+          if (!own?.isOwn(t)) return null;
+          return { template: t, fields: own.fieldsOf(t) };
+        }
       }
     }
     if (ws === 'youtube') {

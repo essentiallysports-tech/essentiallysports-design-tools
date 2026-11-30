@@ -43,6 +43,10 @@
       'listicle-type-1': { best: 'A ranked table with stats', keywords: 'rankings table top list standings leaders ranked stats' },
       'listicle-type-2': { best: 'A ranked list of names', keywords: 'ranked list top 5 top 10 best worst power rankings countdown' },
       'asap-template-1': { best: 'Moments in order', keywords: 'timeline history career journey years dates moments chronology' },
+      'stat-table': { best: 'Several players, the same stats', keywords: 'stat table stat leaders top performers box score rows players points rebounds assists headshots' },
+      'bullets-photo': { best: 'A few points and one photo', keywords: 'bullets points story explainer reasons why photo paragraphs highlight' },
+      'three-up': { best: 'Two to four players, a photo each', keywords: 'injury report injuries status out questionable panels three players lineup trio finalists' },
+      'power-rankings': { best: 'A whole league ranked, logo grid', keywords: 'power rankings grid all 32 teams week league logos movement up down' },
       'twitter-quote': { best: 'One tweet or X post', keywords: 'tweet x post twitter social reaction screenshot' },
       'twitter-multi': { best: 'Several reactions', keywords: 'tweets x posts twitter reactions fans react social multiple' },
     },
@@ -107,6 +111,13 @@
     if (versus) add('stats-double-ent', stats ? 3 : 2, 'It compares two sides');
     if (RECORD_RE.test(raw) && !/\b\d{1,2}[-–]\d{1,2}[-–](?:19|20)\d{2}\b/.test(raw)) add('team-record', 3, 'It has a score or record');
     else if (/\b(?:record|win streak|winning streak|losing streak|undefeated|unbeaten|final score|beat|beats|defeat|defeats|routs?|clinch(?:es|ed)?)\b/.test(t)) add('team-record', 2, 'It’s about a result');
+    // Several players' lines with the same numbers ("Brown 25/11/5, Edgecombe 21/3/5").
+    const slashLines = (raw.match(/[A-Z][A-Za-z'’.-]+\s*[:(-]?\s*\d{1,3}(?:\s*\/\s*\d{1,3}){1,3}(?![\d/])/g) || []).length;
+    if (slashLines >= 2) add('stat-table', 4, `Stat lines for ${slashLines} players`);
+    else if (/\bstat leaders\b|\btop performers\b|\bleading scorers\b/.test(t)) add('stat-table', 2, 'Several players, the same stats');
+    // A whole league's power rankings (no short top N): the logo grid.
+    if (/\bpower rankings?\b/.test(t) && /\b(?:nfl|nba|mlb|nhl|week \d{1,2})\b/.test(t) && !/\btop\s+(?:[1-9]|10|11)\b/.test(t)) add('power-rankings', 4, 'The whole league, ranked');
+    if (/\binjury report\b|\binjur(?:y|ies) (?:update|list|roundup)\b|\binjured list\b|\bwho(?:'s| is) out\b|\bplayers to watch\b/.test(t)) add('three-up', 3, 'A few players, a photo each');
     if (/\b(?:top|best|worst|biggest)\s+\d{1,2}\b|\bpower rankings?\b|\branked\b|\brankings?\b|\bcountdown\b/.test(t)) {
       add('listicle-type-2', 3, 'It’s a ranked list');
       add('listicle-type-1', /\b(?:table|standings|leaders|stats)\b/.test(t) ? 3 : 1, 'A ranked table with stats');
