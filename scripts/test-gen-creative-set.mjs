@@ -107,6 +107,15 @@ try {
     const bron = read(BRON);
     ok(C.weakHeadline('Bron', bron, bron.stories[0]), '"Bron" is a bare name');
     ok(C.weakHeadline('Bron drops', bron, bron.stories[0]), '"Bron drops" (before the 40) is cut off');
+    // Eval cases (gen-creative briefs.json): a verb cut before its number, the long brief pasted, and two that are fine.
+    const wemby = read("Wemby swats 8 shots in the Spurs' 112-98 win over the Jazz\nSport: NBA");
+    ok(C.weakHeadline('Wemby swats', wemby, wemby.stories[0]) === 'the brief cut off mid-clause', '"Wemby swats" is cut off');
+    const kd = read("KD passes Hakeem Olajuwon for 10th on the NBA's all-time scoring list\nSport: NBA");
+    ok(C.weakHeadline("KD passes Hakeem Olajuwon for 10th on the NBA's all-time scoring list", kd, kd.stories[0]) === 'the brief pasted whole', 'a 9+ word brief pasted whole is not a headline');
+    const jokic = read('Nikola Jokic: 31 points, 14 rebounds, 11 assists as the Nuggets beat the Heat 121-110\nSport: NBA');
+    ok(!C.weakHeadline('Nikola Jokic: 31 points, 14 rebounds', jokic, jokic.stories[0]), 'a stat list cut between numbers reads');
+    const lakers = read('Lakers start the season 12-2 behind Luka Doncic.\nSport: NBA');
+    ok(!C.weakHeadline('Lakers start the season', lakers, lakers.stories[0]), '"the season | 12-2" is a noun before the number, not a cut');
     const clark = read(CLARK);
     ok(C.echoesBrief('Caitlin Clark passes 2,000 career points', clark), 'the brief pasted whole is an echo');
     ok(!C.weakHeadline('Clark joins the 2,000 club', clark, clark.stories[0]), 'a real headline reads');

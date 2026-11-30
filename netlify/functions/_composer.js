@@ -1787,7 +1787,7 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
     const story = read.stories.find(s => s.id === raw?.story) || null;
     const archetype = String(raw?.archetype || '').trim();
     const headline = cut(raw?.headline, 80).replace(/[“”"]/g, '');
-    const why = text => dropped.push({ archetype, headline, why: text });
+    const why = text => dropped.push({ archetype, headline, why: text, story: String(raw?.story || '') });
     if (!story) { why('no story from the brief'); continue; }
     if (!COMPOSE.BY_ID[archetype]) { why(`"${archetype}" is not a composition archetype`); continue; }
     if (used.archetypes.has(archetype)) { why('same archetype as another design'); continue; }
@@ -1954,7 +1954,12 @@ function weakHeadline(h, read = {}, story = null) {
     const S = squash(src).trim();
     // The brief pasted whole reads (it is the story): a soft echo (echoesBrief),
     // replaced by a director line when there is one, never on two designs.
-    if (S === H) { if (words.length >= 3) continue; return 'a bare name'; }
+    // Longer than a headline (9+ words) it is the brief pasted, not a headline.
+    if (S === H) {
+      if (words.length < 3) return 'a bare name';
+      if (words.length > 8 && H === squash(clean(String(read.brief || '').split('\n')[0])).trim()) return 'the brief pasted whole';
+      continue;
+    }
     const at = S.indexOf(H);
     if (at < 0) continue;
     const rest = S.slice(at + H.length).trim();
@@ -1962,7 +1967,10 @@ function weakHeadline(h, read = {}, story = null) {
     // Cut mid-clause: it ends on a joining word, a particle ("puts up") or a
     // verb whose object was cut ("Bron drops"). A clause that ends before a
     // score ("the Bills beat the Chiefs | 30-21") is a whole thought.
-    if (rest && (WEAK_TAIL.test(last) || PARTICLE.test(last) || (NUM_VERBS.test(last) && /^\d/.test(rest)))) return 'the brief cut off mid-clause';
+    // A lowercase last word right before the first number is a verb cut from its object ("Wemby swats | 8 shots";
+    // "Jokic: 31 points, 14 rebounds | 11 assists" is a list, "the season | 12-2" a noun: not cuts).
+    const lastRaw = (words[words.length - 1] || '').replace(/[^A-Za-z']/g, '');
+    if (rest && (WEAK_TAIL.test(last) || PARTICLE.test(last) || ((NUM_VERBS.test(last) || (/^[a-z]/.test(lastRaw) && !/\d/.test(text) && !/^(?:the|a|an|his|her|their|its|this|that|of|per)$/i.test(words[words.length - 2] || ''))) && /^\d/.test(rest)))) return 'the brief cut off mid-clause';
   }
   return '';
 }
@@ -1970,6 +1978,8 @@ function weakHeadline(h, read = {}, story = null) {
 // numbers or the quote (the board's stats posts): a person's name alone is
 // fine there. Never a team, league or sport name alone, never on a cover.
 function nameTagOk(d, read = {}) {
+  // Only when the director wrote no lines (code-only runs); with a director the name makes way.
+  if (read.directed) return false;
   const a = COMPOSE.BY_ID[d?.archetype];
   if (!a || !(['number', 'data'].includes(a.focal) || ['stats', 'quote', 'bar-graph', 'listicle'].includes(familyOf(d.archetype)))) return false;
   const h = squash(d.headline).trim();
@@ -2029,7 +2039,7 @@ function fixHeadlines(directions, read, assets, spares = [], review = { fixed: [
       delete d.weakHeadline;
     };
     if (spare) { pool = pool.filter(sp => sp !== spare); take(spare.text, 'director'); return; }
-    if (soft) return;
+    if (soft && !tag) return;
     if (story) {
       const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(d.archetype));
       const readings = [
@@ -2569,9 +2579,25 @@ function topUp(directions, { want, read, assets, review, finish, spares = [] }) 
   });
   return out;
 }
-function dropWeakHeadlines(directions, review) {
+function dropWeakHeadlines(directions, review, ctx = null) {
   [...directions].forEach(d => {
     if (!d.weakHeadline || directions.length <= 1) return;
+    // A photo-led design with no headline of its own takes a type-only
+    // design's line, and the type-only design goes (photos before posters).
+    if (ctx && usesPhoto(d.candidates?.[0])) {
+      const { read, assets, finish } = ctx;
+      const bare = directions.find(o => o !== d && !o.weakHeadline && !usesPhoto(o.candidates?.[0]) && o.story === d.story);
+      const probe = bare && { ...d, headline: bare.headline };
+      if (bare && COMPOSE.fits(d.archetype, inputsFor(probe, read, assets)) && !repeatsNumber(probe, read, inputsFor(probe, read, assets))) {
+        review.dropped.push({ check: 'headline', what: `${bare.id} (${bare.archetype}, type-only) made way: ${d.id} (${d.archetype}) takes "${bare.headline}" instead of "${d.headline}" (${d.weakHeadline})` });
+        d.headline = bare.headline;
+        d.highlight = [];
+        delete d.weakHeadline;
+        finish(d);
+        directions.splice(directions.indexOf(bare), 1);
+        return;
+      }
+    }
     directions.splice(directions.indexOf(d), 1);
     review.dropped.push({ check: 'headline', what: `${d.id} (${d.archetype}): "${d.headline}" is ${d.weakHeadline}` });
   });
@@ -2579,7 +2605,7 @@ function dropWeakHeadlines(directions, review) {
 // gen-set: at most one type-only design when photos exist (swap for a
 // photo-led look, else drop), no design without a real headline (dropped
 // while another design stands), photo- and cut-out-led designs first.
-function finalSet(directions, { read, assets, review, finish }) {
+function finalSet(directions, { read, assets, review, finish, spares = [] }) {
   if (namedPhotos(read, assets) && directions.filter(d => typeOnly(d, read, assets)).length > 1) {
     ensureImageLed(directions, read, assets).forEach(what => {
       review.fixed.push({ check: 'image-led', what });
@@ -2591,7 +2617,12 @@ function finalSet(directions, { read, assets, review, finish }) {
       review.dropped.push({ check: 'type-only', what: `${d.id} (${d.archetype}): a second type-only design while photos exist` });
     });
   }
-  dropWeakHeadlines(directions, review);
+  // Swaps above (and ensureLight / distinctPhotos before) may bring a code
+  // headline back: one more headline pass on the final set.
+  const heads = directions.map(d => d.headline);
+  fixHeadlines(directions, read, assets, spares, review);
+  directions.forEach((d, i) => { if (d.headline !== heads[i]) finish(d); });
+  dropWeakHeadlines(directions, review, { read, assets, finish });
   const rank = d => (typeOnly(d, read, assets) ? 2 : usesPhoto(d.candidates?.[0]) ? 0 : 1);
   const sorted = directions.map((d, i) => ({ d, i })).sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i).map(x => x.d);
   directions.splice(0, directions.length, ...sorted);
@@ -2867,19 +2898,25 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   // real headline (the director's spare lines before code cuts of the brief).
   const heads = directions.map(d => d.headline);
   dedupeHeadlines(directions, read, assets, review);
+  read.directed = ['director', 'sonnet-escalated'].includes(ai.source);
   // The director's own headlines on looks the code set aside are spare lines too.
-  const setAside = weakPicks.filter(w => !directions.some(d => d.archetype === w.archetype)).map(w => ({ story: w.story, text: w.headline })).filter(w => w.text && !directions.some(d => nearSame(d.headline, w.text)));
+  // So are the headlines of directions the checks dropped for their LOOK (a
+  // repeated family, a look that does not fit), checked like spare lines.
+  const lookOnly = /same archetype|second .* design|does not fit|not a composition archetype|same photo|team photo|photo of someone/;
+  const dropLines = (ai.dropped || []).filter(x => x.headline && lookOnly.test(x.why || '')).map(x => ({ story: x.story || 's1', text: x.headline }));
+  const setAside = [...weakPicks.filter(w => !directions.some(d => d.archetype === w.archetype)).map(w => ({ story: w.story, text: w.headline })), ...spareHeadlines({ headlines: dropLines }, read)]
+    .filter((w, k, all) => w.text && !directions.some(d => nearSame(d.headline, w.text)) && all.findIndex(o => nearSame(o.text, w.text)) === k);
   let spares = fixHeadlines(directions, read, assets, [...setAside, ...(ai.headlines || [])], review);
   directions.forEach((d, i) => { if (d.headline !== heads[i]) Object.assign(d, finish(d)); });
   directions = directions.filter(d => d.candidates.length);
   // A design left with a bare name or a cut-off brief makes way (topUp may fill its place).
-  dropWeakHeadlines(directions, review);
+  dropWeakHeadlines(directions, review, { read, assets, finish });
   // gen4: the count the person picked is honoured (1-8) when the brief allows.
   // gen-set: never by cloning a design; a short set says why.
   ({ spares } = topUp(directions, { want, read, assets, review, finish, spares }));
   ensureLight(directions, { read, assets, review, finish });
   distinctPhotos(directions, read, assets, { finish, review });
-  finalSet(directions, { read, assets, review, finish });
+  finalSet(directions, { read, assets, review, finish, spares });
   review.short = directions.length < want ? { asked: want, made: directions.length, note: shortNote(directions.length, want) } : null;
   designTimeFixes(directions, read, assets, review);
   setCritique(directions, read, assets, review);
