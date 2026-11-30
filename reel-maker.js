@@ -2538,6 +2538,17 @@
     if (state.plan && state.variant === n) toast('A new treatment is ready.', { action: { label: 'Undo', run: () => { state.variant = n - 1; restore(prev); } } });
   }
   els.treatment?.addEventListener('click', event => { if (event.target.closest('[data-treatment-retry]')) tryTreatment(); });
+  // Picking a scene in the strip brings its editor into view in the panel (wide screens scroll the panel itself).
+  function revealEditor() {
+    const pane = els.panes.edit;
+    const ed = els.sceneEdit;
+    if (!pane || !ed || ed.hidden || state.step !== 'edit' || pane.scrollHeight <= pane.clientHeight + 4) return;
+    const pr = pane.getBoundingClientRect();
+    const er = ed.getBoundingClientRect();
+    if (er.top >= pr.top && er.top <= pr.bottom - 160) return;
+    pane.scrollTo({ top: pane.scrollTop + er.top - pr.top, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  els.beats.addEventListener('click', event => { if (event.target.closest('[data-sb-face]')) requestAnimationFrame(revealEditor); });
   els.summary.addEventListener('click', event => {
     const btn = event.target.closest('[data-hook]');
     if (!btn) return;
@@ -3433,9 +3444,15 @@
       <p class="rm-hint">Clips come only from official team, league and network posts on X, or your uploads; ES clears X clips for organic posts and Meta paid ads (keep the source links). ES photos are editorial: confirm before paid use.</p>`;
     const lint = state.lint;
     const critical = lint.issues.filter(i => i.severity === 'critical');
+    // The same verdict as Review (ReelStoryboardCore.readiness): a reel that is
+    // not ready to post never reads "Ready" here; it can still export as a draft.
+    const rd = state.ready;
+    const notReady = rd && !rd.ready;
     els.gate.innerHTML = critical.length
       ? `<div class="rm-gate__bad">${ICON.alert}<div><p><b>${critical.length} ${critical.length > 1 ? 'things block' : 'thing blocks'} the export</b></p><ul>${critical.map(i => `<li>${esc(i.message)}</li>`).join('')}</ul><button class="es-btn es-btn--sm" type="button" id="rm-fix">Fix in Review</button></div></div>`
-      : `<div class="rm-gate__ok">${ICON.check}<p><b>Ready to export.</b> ${lint.warnings ? `${lint.warnings} suggestion${lint.warnings > 1 ? 's' : ''} in Quality checks.` : 'Every check passes.'}</p></div>`;
+      : notReady
+        ? `<div class="rm-gate__warn">${ICON.warn}<div><p><b>Not ready to post: ${esc(rd.label)}.</b> You can export a draft to check it.</p><button class="es-btn es-btn--sm" type="button" id="rm-fix">Fix in Review</button></div></div>`
+        : `<div class="rm-gate__ok">${ICON.check}<p><b>Ready to post.</b> ${lint.warnings ? `${lint.warnings} suggestion${lint.warnings > 1 ? 's' : ''} in the checks.` : 'Every check passes.'}</p></div>`;
     $('rm-fix')?.addEventListener('click', () => { goStep('edit'); els.lint.hidden = false; els.ready.setAttribute('aria-expanded', 'true'); els.lint.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
     renderSpend();
     const busy = Boolean(state.exporting && !state.exporting.cancel) || Boolean(state.exportingAll);
