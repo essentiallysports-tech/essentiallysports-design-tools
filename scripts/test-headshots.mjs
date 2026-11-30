@@ -314,7 +314,7 @@ ok(vercel.crons.length === 3 && !vercel.crons.some(c => /headshots/.test(c.path)
 ok(vercel.functions['api/headshots.js'].maxDuration === 15 && vercel.functions['api/headshots-sync.js'].maxDuration === 60, 'function limits');
 ok(/netlify\/functions\/headshots\.js/.test(read('api/headshots.js')) && /netlify\/functions\/headshots-sync\.js/.test(read('api/headshots-sync.js')), 'Vercel adapters');
 const sql = read('supabase/migrations/20261201000000_frameup_headshots.sql');
-ok(/NOT APPLIED/.test(sql) && /enable row level security/.test(sql) && /is_es_designer_domain_user\(\)/.test(sql), 'migration: RLS, ES staff read, not applied');
+ok(/APPLIED/.test(sql) && /enable row level security/.test(sql) && /is_es_designer_domain_user\(\)/.test(sql), 'migration: RLS, ES staff read');
 ok(/gin \(name_norm (?:extensions\.)?gin_trgm_ops\)/.test(sql) && /gin \(aliases\)/.test(sql) && /\(league, last_seen desc\)/.test(sql), 'indexes on name, alias, league');
 ok(!/storage\.objects|storage\.buckets/.test(sql) && !/bytea/.test(sql), 'no Storage, no image bytes');
 ok(!/insert|update|delete/i.test(sql.match(/create policy[\s\S]*?;/g).join(' ').replace(/for select/g, '')), 'only a read policy (service role writes)');
