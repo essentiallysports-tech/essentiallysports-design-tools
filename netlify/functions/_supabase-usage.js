@@ -44,7 +44,7 @@ const EDGE_LOGS_SQL = [
   "  log_attributes['response.headers.cf_cache_status'] AS cache,",
   '  count() AS hits',
   'FROM logs',
-  "WHERE source_name = 'edge_logs'",
+  "WHERE source = 'edge_logs'",
   "  AND log_attributes['request.method'] = 'GET'",
   "  AND (log_attributes['request.path'] LIKE '/storage/v1/object/%' OR log_attributes['request.path'] LIKE '/storage/v1/render/image/%')",
   "  AND log_attributes['response.status_code'] IN ('200', '206')",
