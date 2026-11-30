@@ -94,6 +94,7 @@
   const DEST_CATEGORY = { download: 'export', clipboard: 'copy', link: 'share', publish: 'export' };
 
   const THUMB_MAX = 20000;
+  const THUMB_BUCKET = 'frameup-usage-thumbs';
   // A small preview: an image data URL, or an https image URL.
   function cleanThumb(value) {
     const text = typeof value === 'string' ? value.trim() : '';
@@ -237,9 +238,13 @@
       maxQueue = 200,
       maxAgeMs = 14 * 86400000,
       warn = () => {},
+      // storeThumb(ctx, row) -> https URL of the thumbnail saved as a file,
+      // '' to keep the data URL this time, or null when the bucket isn't
+      // there (then the data URL is kept for the rest of the page).
+      storeThumb = null,
     } = options;
 
-    const status = { table: 'unknown', thumbs: 'unknown', sent: 0, dropped: 0, lastError: '' };
+    const status = { table: 'unknown', thumbs: 'unknown', thumbStore: 'unknown', sent: 0, dropped: 0, lastError: '' };
     let queue = [];
     let timer = null;
     let inFlight = null;
@@ -303,6 +308,24 @@
       }
     }
 
+    // Scale (2026-11-30): a thumbnail as a small file in Storage instead of a
+    // data URL in the row (4-20 KB per export row in the database, and in
+    // every Exports read). Before the bucket exists
+    // (20261130170000_frameup_usage_thumb_files.sql) the first try says so
+    // and rows keep their data URL, exactly as before.
+    async function storeThumbs(ctx, batch) {
+      let changed = false;
+      for (const row of batch) {
+        if (!/^data:image\//.test(row.thumb || '')) continue;
+        let url = '';
+        try { url = await storeThumb(ctx, row); } catch (error) { url = ''; }
+        if (url === null) { status.thumbStore = 'missing'; break; }
+        const clean = url && /^https:/i.test(url) ? cleanThumb(url) : '';
+        if (clean) { row.thumb = clean; status.thumbStore = 'ready'; changed = true; }
+      }
+      if (changed) save();
+    }
+
     async function runFlush() {
       if (!queue.length || status.table === 'missing') return 0;
       let ctx = null;
@@ -311,6 +334,7 @@
       let sent = 0;
       while (queue.length) {
         const batch = queue.slice(0, maxBatch);
+        if (storeThumb && status.thumbStore !== 'missing' && status.thumbs !== 'missing') await storeThumbs(ctx, batch);
         let error = null;
         try {
           const result = await ctx.client.from(TABLE).upsert(
@@ -423,7 +447,25 @@
       if (!client?.auth) return null;
       const session = (await client.auth.getSession())?.data?.session;
       const email = String(session?.user?.email || '').toLowerCase();
-      return email ? { client, email } : null;
+      return email ? { client, email, userId: String(session?.user?.id || '') } : null;
+    }
+
+    // <user id>/<event id>.<ext> in the public frameup-usage-thumbs bucket
+    // (write-once; the event id is a random UUID, so links can't be guessed).
+    async function storeThumb(ctx, row) {
+      const storage = ctx?.client?.storage;
+      const match = /^data:(image\/(jpeg|webp|png));base64,(.+)$/.exec(row.thumb || '');
+      if (!storage || !ctx.userId || !match || typeof win.atob !== 'function' || typeof win.Blob !== 'function') return '';
+      const binary = win.atob(match[3]);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const path = `${ctx.userId}/${row.id}.${match[2] === 'jpeg' ? 'jpg' : match[2]}`;
+      const bucket = storage.from(THUMB_BUCKET);
+      const { error } = await bucket.upload(path, new win.Blob([bytes], { type: match[1] }), { contentType: match[1], cacheControl: '31536000', upsert: false });
+      if (error && !/exists|duplicate/i.test(String(error.message || ''))) {
+        return /bucket not found|not found|row-level security|unauthorized|403|404/i.test(`${error.statusCode || ''} ${error.message || ''}`) ? null : '';
+      }
+      return bucket.getPublicUrl(path)?.data?.publicUrl || '';
     }
 
     const tracker = createTracker({
@@ -434,6 +476,7 @@
       device,
       sessionId,
       warn: message => { try { win.console?.warn?.(message); } catch (error) { /* ignore */ } },
+      storeThumb,
     });
 
     // A 160 px JPEG of whatever was exported, made after the export (never on

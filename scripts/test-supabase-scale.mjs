@@ -13,6 +13,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const requireCjs = createRequire(import.meta.url);
+const Track = requireCjs('../frameup-track.js');
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const dashboardSource = read('dashboard-data.js');
@@ -242,6 +246,59 @@ await test('heartbeat: a changed name is written straight away, avatar included'
   assert.deepEqual(db.writes.map(x => x.table), ['es_designer_profiles', 'es_designer_presence']);
   assert.equal(db.writes[0].row.name, 'Ana Renamed');
   assert.ok('avatar_url' in db.writes[1].row);
+});
+
+// ── 3. Usage thumbnails as files (frameup-track.js storeThumb) ──────────────
+function trackerWith(storeThumb) {
+  const sent = [];
+  const jobs = [];
+  const t = Track.createTracker({
+    getClient: async () => ({ client: { from: () => ({ upsert: async rows => { sent.push(...rows); return { error: null }; } }) }, email: person('ana'), userId: 'u-1' }),
+    schedule: fn => { jobs.push(fn); return jobs.length; }, cancel() {},
+    page: 'index', device: 'desktop', sessionId: 's', storeThumb,
+  });
+  return { t, sent, run: async () => { while (jobs.length) await jobs.shift()(); } };
+}
+const DATA_THUMB = `data:image/jpeg;base64,${'Q'.repeat(400)}`;
+
+await test('thumbnails: stored as a file and the row carries its https link', async () => {
+  const stored = [];
+  const { t, sent, run } = trackerWith(async (ctx, row) => { stored.push({ user: ctx.userId, id: row.id }); return `https://x.supabase.co/storage/v1/object/public/frameup-usage-thumbs/u-1/${row.id}.jpg`; });
+  const row = t.exported({ tool: 'generate', format: 'png', thumb: DATA_THUMB });
+  await run();
+  assert.equal(stored.length, 1);
+  assert.equal(sent[0].id, row.id);
+  assert.match(sent[0].thumb, /^https:\/\/.*frameup-usage-thumbs\/u-1\/.+\.jpg$/);
+  assert.equal(t.status().thumbStore, 'ready');
+});
+
+await test('thumbnails: before the bucket exists the data URL is kept, and no more tries this page', async () => {
+  let tries = 0;
+  const { t, sent, run } = trackerWith(async () => { tries += 1; return null; });
+  t.exported({ tool: 'generate', format: 'png', thumb: DATA_THUMB });
+  await run();
+  t.exported({ tool: 'generate', format: 'png', thumb: DATA_THUMB });
+  await run();
+  assert.equal(tries, 1);
+  assert.ok(sent.every(row => row.thumb === DATA_THUMB), 'exactly as before the migration');
+  assert.equal(t.status().thumbStore, 'missing');
+});
+
+await test('thumbnails: a failed upload keeps the data URL; https thumbs are left alone', async () => {
+  const { t, sent, run } = trackerWith(async () => { throw new Error('network'); });
+  t.exported({ tool: 'generate', format: 'png', thumb: DATA_THUMB });
+  t.exported({ tool: 'merch', format: 'product', thumb: 'https://cdn.example.com/p.jpg' });
+  await run();
+  assert.equal(sent[0].thumb, DATA_THUMB);
+  assert.equal(sent[1].thumb, 'https://cdn.example.com/p.jpg');
+});
+
+await test('thumbnails: migration file adds a write-once, own-folder bucket and changes no rows', () => {
+  const sql = read('supabase/migrations/20261130170000_frameup_usage_thumb_files.sql');
+  assert.match(sql, /'frameup-usage-thumbs'/);
+  assert.match(sql, /storage\.foldername\(name\)\)\[1\] = \(select auth\.uid\(\)\)::text/);
+  assert.doesNotMatch(sql, /^\s*(update|delete)\s+(from\s+)?public\./im, 'no data changes (the backfill is a separate script)');
+  assert.doesNotMatch(sql, /for (update|delete)/i, 'write-once from the browser');
 });
 
 console.log(`supabase scale: ${passed} tests passed`);
