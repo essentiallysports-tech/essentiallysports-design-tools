@@ -19468,22 +19468,45 @@ function renderExportImage() {
 }
 
 const FRAMEUP_LINKS_BUCKET = 'frameup-links';
-// Link images are fetched by every newsletter reader (25–30k per issue), so
-// they're encoded smaller than downloads: JPEG at 0.85 instead of 0.94
-// (about 40% fewer bytes, no visible change at email size), and newsletter
-// images are never wider than 1200 px (2x a 600 px email column).
-// Downloads keep 0.94 and full size. PNGs are untouched.
+// Link images are fetched by every newsletter reader (25–30k per issue, and
+// Apple Mail fetches each image on delivery), so they're encoded for email,
+// not for downloads:
+// - JPEG at 0.85 (downloads keep 0.94), also when the person chose PNG in
+//   Export options: a PNG link is kept only when the image really has
+//   transparent pixels (section headers). A 1200 px photo PNG is ~2 MB, the
+//   same as JPEG ~0.2 MB (the PNG links of 26-29 Nov 2026 took the Supabase
+//   egress quota over in three days). JPEG, not WebP: Outlook can't show WebP.
+// - newsletter images at most 1200 px wide (2x a 600 px email column); other
+//   links at most 1600 px (the 2x export option is for downloads).
+// Downloads (Export) are untouched.
 const LINK_JPEG_QUALITY = 0.85;
 const LINK_MAX_WIDTH = 1200;
+const LINK_MAX_WIDTH_OTHER = 1600;
+const LINK_CACHE_CONTROL = '31536000'; // one year; link names are never reused
 
-function linkImagePlan({ width, height, type, workspace, quality }) {
-  const isJpeg = type === 'image/jpeg';
-  const cap = workspace === 'newsletter' && width > LINK_MAX_WIDTH ? LINK_MAX_WIDTH / width : 1;
+function linkImagePlan({ width, height, type, workspace, quality, hasAlpha }) {
+  const keepPng = type === 'image/png' && hasAlpha === true;
+  const maxWidth = workspace === 'newsletter' ? LINK_MAX_WIDTH : LINK_MAX_WIDTH_OTHER;
+  const cap = width > maxWidth ? maxWidth / width : 1;
   return {
-    quality: isJpeg ? LINK_JPEG_QUALITY : quality,
+    type: keepPng ? 'image/png' : 'image/jpeg',
+    extension: keepPng ? '.png' : '.jpeg',
+    quality: keepPng ? undefined : LINK_JPEG_QUALITY,
     width: Math.round(width * cap),
     height: Math.round(height * cap),
   };
+}
+
+// True when any pixel is not fully opaque (a PNG worth keeping as PNG).
+// If the pixels can't be read, it says true, so the export's own PNG is kept.
+function canvasHasTransparency(canvas) {
+  try {
+    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
+    return false;
+  } catch (error) {
+    return true;
+  }
 }
 
 // Downscale in halving steps so text edges stay crisp.
@@ -19617,12 +19640,13 @@ async function copyImageLink() {
   if (button) button.disabled = true;
   try {
     const { offscreen, filename, workspace, exportQuality } = renderExportImage();
-    const plan = linkImagePlan({ width: offscreen.width, height: offscreen.height, type: workspace.exportType, workspace: activeWorkspace, quality: exportQuality });
+    const hasAlpha = workspace.exportType === 'image/png' ? canvasHasTransparency(offscreen) : false;
+    const plan = linkImagePlan({ width: offscreen.width, height: offscreen.height, type: workspace.exportType, workspace: activeWorkspace, quality: exportQuality, hasAlpha });
     const linkCanvas = resizeCanvasForLink(offscreen, plan.width, plan.height);
-    const blob = await canvasToBlob(linkCanvas, workspace.exportType, plan.quality);
+    const blob = await canvasToBlob(linkCanvas, plan.type, plan.quality);
     const now = new Date();
     const folder = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-    const extension = (filename.match(/\.[a-z0-9]+$/i)?.[0] || '.jpeg').toLowerCase();
+    const extension = plan.extension;
     const suggested = toLinkName(filename.replace(/\.[a-z0-9]+$/i, '')) || 'frameup-image';
     const name = await askImageLinkName(suggested, folder, extension);
     if (!name) return;
@@ -19634,14 +19658,16 @@ async function copyImageLink() {
       const suffix = attempt === 0 ? '' : attempt < 5 ? `-${attempt + 1}` : `-${Math.random().toString(36).slice(2, 6)}`;
       path = `${folder}/${name}${suffix}${extension}`;
       const { error } = await client.storage.from(FRAMEUP_LINKS_BUCKET).upload(path, blob, {
-        contentType: blob.type || workspace.exportType,
-        cacheControl: '31536000',
+        contentType: blob.type || plan.type,
+        cacheControl: LINK_CACHE_CONTROL,
         upsert: false,
       });
       if (!error) break;
       if (!isDuplicateUploadError(error) || attempt === 5) throw error;
     }
-    const publicUrl = client.storage.from(FRAMEUP_LINKS_BUCKET).getPublicUrl(path).data.publicUrl;
+    // One switch for a CDN in front of these links (frameup-image-url.js, off by
+    // default): when it returns '' this is Supabase's own URL, as before.
+    const publicUrl = window.FrameUpImageUrl?.publicImageUrl?.(path) || client.storage.from(FRAMEUP_LINKS_BUCKET).getPublicUrl(path).data.publicUrl;
     // Optional UTM tags (frameup-posted.js toggle); the stored file and its path don't change.
     const utmContext = { brand: activeWorkspace === 'newsletter' ? state.newsletterBrand : 'essentiallysports', designId: path.split('/').pop().replace(/\.[a-z0-9]+$/i, ''), workspace: activeWorkspace };
     const url = window.FrameUpPosted?.decorateLink?.(publicUrl, utmContext) || publicUrl;
@@ -25302,6 +25328,7 @@ loadFont().then(() => render());
 <script src="frameup-templates.js?v=20261130-es1"></script>
 <script src="frameup-spec.js?v=20261129-geniq2"></script>
 <script src="frameup-impact.js?v=20261118-rel1"></script>
+<script src="frameup-image-url.js?v=20261130-cdn1"></script>
 <script src="frameup-posted.js?v=20261125-tracking"></script>
 <script src="frameup-zip.js?v=20261118-rel1"></script>
 <script src="frameup-size-pack.js?v=20261129-swipe"></script>

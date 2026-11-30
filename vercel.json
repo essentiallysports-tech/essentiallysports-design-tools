@@ -26,6 +26,12 @@
       "permanent": false
     }
   ],
+  "rewrites": [
+    {
+      "source": "/i/:path*",
+      "destination": "/api/image-cdn?__p=:path*"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -199,6 +205,9 @@
     },
     "api/merch-sync.js": {
       "maxDuration": 60
+    },
+    "api/image-cdn.js": {
+      "maxDuration": 15
     }
   },
   "crons": [
