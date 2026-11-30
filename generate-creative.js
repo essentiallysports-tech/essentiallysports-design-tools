@@ -9,7 +9,7 @@
  *      picks one per direction, writes the director's note and names at most
  *      one fix, which is applied here in code. No AI key: the heuristic picks.
  *   4. Cards: big preview (click = the focus view, generate-focus.js), one badge
- *      row (layout · On-brand · score), the name, the story, the director's
+ *      row (layout · the judge's grade · score), the name, the story, the director's
  *      note with "What could be better" (Apply), and one labelled toolbar:
  *      Open, Try another composition, Swap photo, Edit text, PNG, JPG.
  *
@@ -29,6 +29,8 @@
   const G = () => window.FrameUpGenerate;
   const C = () => window.FrameUpCompose;
   const F = () => window.FrameUpFocus;
+  // gen-set: the quality gate (generate-gate.js), shared with the judge.
+  const Q = () => window.FrameUpGenerateGate;
   const U = () => window.FrameUpFocus?.util;
   const svg = paths => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   // Lucide icons (ISC licence).
@@ -54,6 +56,7 @@
   const isOn = () => look === 'creative' && Boolean(C()) && Boolean(G());
   const state = { run: null, cards: [] };
   const registry = new Map(); // designId → card
+  const esc = text => String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
   const money = value => `$${Number(value || 0).toFixed(value >= 0.1 ? 2 : 3)}`;
   const cleanStory = text => (U()?.cleanStory ? U().cleanStory(text) : String(text || '').replace(/^Story:\s*/i, ''));
   // How many designs this run makes: templates stop at 4 (the server cap there).
@@ -237,7 +240,7 @@
       <div class="gen-card__body">
         <div class="gen-cc__badges">
           <span class="gen-card__type"></span>
-          <span class="gen-card__guide">${ICON.check}<span>On-brand</span></span>
+          <span class="gen-card__guide" hidden>${ICON.check}<span class="gen-cc__grade"></span></span>
           <span class="gen-cc__score" hidden></span>
         </div>
         <div class="gen-cc__titles">
@@ -303,9 +306,14 @@
     storyEl.textContent = story;
     storyEl.hidden = !story;
     storyEl.title = story;
+    // gen-set: the badge is the art director's grade (Strong 4+, Good 3.5+,
+    // Below the bar), never a fixed "On-brand". No judge score: no badge.
     const guide = card.querySelector('.gen-card__guide');
-    const fixes = (scene.guideline?.fixes || []).map(f => f.what);
-    guide.title = fixes.length ? `Passed the ES guideline check after: ${fixes.join('; ')}` : 'Passed the ES guideline check for composed designs';
+    const quality = card._verdict.quality || null;
+    guide.hidden = !quality?.label;
+    guide.dataset.tier = quality?.tier || '';
+    card.querySelector('.gen-cc__grade').textContent = quality?.label || '';
+    guide.title = quality?.label ? `Art director's grade: ${Number(quality.total).toFixed(1)} of 5${quality.board != null ? `, ${quality.board} of 5 next to real ES posts` : ''}` : '';
     const score = card.querySelector('.gen-cc__score');
     const total = scoreOf(card)?.total;
     score.hidden = !total;
@@ -645,8 +653,12 @@
       // gen4-quality: design-time repairs. The judge's repairable issues (and,
       // in free mode, the quick check's fix) are applied here in code before
       // anyone sees the design, then the repaired picks get ONE second look.
-      const picks = await repairPicks({ plan, judged, heuristics, brief, started: runStarted });
-      const cards = picks.map(({ dir, verdict, best, scene, applied }) => {
+      const repaired = await repairPicks({ plan, judged, heuristics, brief, started: runStarted });
+      // gen-set: the quality gate. Weak designs (after their one extra pass)
+      // are held back, collapsed under "Below the bar"; a set that is all weak
+      // shows its best few, labelled honestly.
+      const gated = judged.source === 'vision' && Q()?.gate ? Q().gate(repaired) : { shown: repaired, below: [], note: '' };
+      const toCard = ({ dir, verdict, best, scene, applied }) => {
         // Contract (gen4): design.review = { autoFixed, suggestions }; suggestions are creative only.
         const review = { autoFixed: [...new Set([...(dir.review?.autoFixed || []), ...applied.map(a => repairLabel(a))])], suggestions: (verdict.review?.suggestions || dir.review?.suggestions || []).slice(0, 2) };
         dir.review = review;
@@ -654,14 +666,26 @@
         const card = buildCard(dir, { ...verdict, critique, best: best.id, scene, source: judged.source, scores: verdict.scores || Object.fromEntries(dir.candidates.map(s => [s.id, { total: heuristics[s.id]?.score }])) });
         card._review = review;
         return card;
-      });
+      };
+      const cards = gated.shown.map(toCard);
+      const held = gated.below.map(toCard);
       state.cards = cards;
       els.grid.replaceChildren(...cards);
+      if (held.length) {
+        const box = document.createElement('details');
+        box.className = 'gen-cc__dropped gen-cc__below';
+        box.append(textEl('summary', '', `${held.length} design${held.length === 1 ? '' : 's'} below the bar (art director score under 3.5)`));
+        const inner = document.createElement('div');
+        inner.className = 'gen-cc__below-grid';
+        inner.append(...held);
+        box.append(inner);
+        els.grid.append(box);
+      }
       // From here the designs are on screen: a later step failing must never
       // wipe them or switch Generate to the template flow (it used to: four
       // designs appeared, then the page fell back to "Directions first").
       rendered = true;
-      for (const card of cards) { try { await preview(card); } catch (error) { report(error, 'creative-preview'); } }
+      for (const card of [...cards, ...held]) { try { await preview(card); } catch (error) { report(error, 'creative-preview'); } }
       const seconds = progress.stop();
       // Learn this browser's real run time for the next estimate (cached runs say little).
       if (!plan.cached) { try { U()?.etaSave?.({ look: 'creative', count: n, people: withPeople, s: seconds }); paintCount(); } catch (error) { /* optional */ } }
@@ -669,7 +693,9 @@
       try { window.FrameUpPosted?.markGenerateRun?.({ count: cards.length, format: 'creative' }); } catch (error) { report(error, 'creative-posted'); }
       const cost = (plan.cost?.total || 0) + (judged.cost || 0);
       const composed = plan.directions.reduce((k, d) => k + d.candidates.length, 0);
-      const fewer = cards.length < n ? ` <span class="gen-summary__muted">(asked for ${n}; the brief had ${cards.length} strong idea${cards.length === 1 ? '' : 's'})</span>` : '';
+      // gen-set: why fewer: the plan's note ("3 strong designs; a 4th would repeat one") or the gate's.
+      const why = [plan.note, gated.note].filter(Boolean).join(' ');
+      const fewer = cards.length < n || why ? ` <span class="gen-summary__muted">(${why ? esc(why) : `asked for ${n}; the brief had ${cards.length} strong idea${cards.length === 1 ? '' : 's'}`})</span>` : '';
       g.setSummary(`<span class="gen-mode is-ai">Creative</span><span class="gen-mode">${judged.source === 'vision' ? 'Art director · vision' : 'Quick check'}</span><span><strong>${cards.length} design${cards.length === 1 ? '' : 's'}</strong> from ${composed} compositions · ${Math.max(1, Math.round(seconds))}s · ${plan.cached ? 'cached' : money(cost)}${fewer}</span><span class="gen-summary__hint">Click a design to open it</span>`);
       try { renderDropped(plan); } catch (error) { report(error, 'creative-dropped'); }
       try { if (plan.research?.articles) g.showResearch(plan.research.articles); } catch (error) { report(error, 'creative-research'); }
@@ -792,9 +818,13 @@
       if (quick && !repairs.some(r => r.op === quick)) repairs.push({ op: quick, issue: quick });
       let res = { scene: best, applied: [] };
       try { res = fix1(best, repairs, dir); } catch (error) { report(error, 'creative-repair'); }
-      return { dir, verdict, best, scene: res.scene, applied: res.applied || [] };
+      return { id: dir.id, dir, verdict, best, scene: res.scene, applied: res.applied || [], quality: verdict.quality || null };
     });
-    const fixed = picks.filter(p => p.applied.length);
+    // gen-set: the one extra pass covers every repaired pick AND every weak
+    // one (judge under 3.5, or board 2 or lower), so a weak design is
+    // re-scored once before the gate holds it back.
+    const again = new Set(Q()?.secondLookIds ? Q().secondLookIds(picks) : picks.filter(p => p.applied.length).map(p => p.id));
+    const fixed = picks.filter(p => again.has(p.id));
     if (judged.source !== 'vision' || !fixed.length || Date.now() - started > RECHECK_BY_MS) return picks;
     try {
       const sets = [];
@@ -802,12 +832,18 @@
         const { dataUrl } = await small(p.scene);
         sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', headline: p.dir.headline || '', items: [{ id: p.scene.id, image: dataUrl }] });
       }
-      const again = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0) });
-      judged.cost = Number(((judged.cost || 0) + (Number(again?.cost) || 0)).toFixed(5));
-      judged.recheck = { designs: sets.length, cost: Number(again?.cost) || 0 };
-      (again?.directions || []).forEach(v => {
+      const second = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0) });
+      judged.cost = Number(((judged.cost || 0) + (Number(second?.cost) || 0)).toFixed(5));
+      judged.recheck = { designs: sets.length, cost: Number(second?.cost) || 0 };
+      (second?.directions || []).forEach(v => {
         const p = picks.find(x => x.dir.id === v.id);
-        if (!p || !Array.isArray(v.repairs) || !v.repairs.length) return;
+        if (!p) return;
+        // The second look's grade is of the repaired design: it replaces the first.
+        if (v.quality && Q()?.afterSecondLook) {
+          Object.assign(p, Q().afterSecondLook(p, v));
+          p.verdict = { ...p.verdict, quality: p.quality, scores: { ...(p.verdict.scores || {}), ...(v.scores || {}) } };
+        }
+        if (!Array.isArray(v.repairs) || !v.repairs.length) return;
         const res = fix1(p.scene, v.repairs, p.dir);
         p.scene = res.scene;
         p.applied.push(...(res.applied || []));
