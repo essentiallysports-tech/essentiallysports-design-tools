@@ -231,7 +231,10 @@
     data.versus = readVersus(versus);
     if (data.versus) data.bullets = [];
     data.compare = data.versus ? null : readCompare(text, a);
-    if (!data.timeline.length && !data.rows.length) data.sides = readSides(data.headline || text.split('\n')[0]);
+    // Two states the brief's AI plan read (Before / After, Then / Now), else "from X to Y".
+    const givenSides = (a.sides || []).map(sd => ({ label: clean(sd.label), text: clean(sd.text) })).filter(sd => sd.label && sd.text);
+    if (givenSides.length === 2 && !data.versus) { data.sides = givenSides; data.sidesGiven = true; }
+    else if (!data.timeline.length && !data.rows.length) data.sides = readSides(data.headline || text.split('\n')[0]);
     if (research?.quote?.text && !data.quotes.length) data.quotes = [{ text: clean(research.quote.text), by: clean(research.quote.by || research.quote.speaker || '') }];
     // A one-line brief that is a statement (not an instruction) is its own headline, word for word.
     const oneLine = clean(text.replace(/https?:\/\/\S+/g, ' '));
@@ -240,7 +243,7 @@
       && !/^(?:make|create|design|do|give|build|need|want|show|rank|list|top\s+\d|can you|could you|please|i need|i want)\b/i.test(oneLine)
       && data.stats.length < 2 && !data.quotes.length && !data.rows.length && !data.compare && !data.schedule.length && !data.timeline.length) data.headline = oneLine;
     // A story's own sentences (after a labelled headline), kept word for word.
-    if (data.headline && !data.bullets.length && !data.timeline.length && !data.rows.length && !data.versus) {
+    if (data.headline && !data.bullets.length && !data.timeline.length && !data.rows.length && !data.versus && !givenSides.length) {
       const rest = clean(text.replace(/^\s*headline\s*:.*$/im, '').replace(/^\s*slide\s*\d+\s*[-:–].*$/im, ''));
       if (rest && norm(rest) !== norm(data.headline) && rest.length >= 30 && rest.length <= 400) data.body = rest;
     }
@@ -722,6 +725,7 @@
       data.compare.metrics.forEach((m, i) => need.push({ slot: `compare.metrics.${i}`, text: m.label, field: 'label', soft: true }));
     }
     (data.schedule || []).forEach((s, i) => need.push({ slot: `schedule.${i}`, text: s.what, field: 'what' }));
+    if (data.sidesGiven) data.sides.forEach((sd, i) => need.push({ slot: `sides.${i}`, text: sd.text }));
     if (data.versus) {
       ['a', 'b'].forEach(k => {
         const v = data.versus[k];

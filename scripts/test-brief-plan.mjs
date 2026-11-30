@@ -509,4 +509,49 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   eq([status, planCalls.length], [200, 0], 'no AI: no plan call, the rules design it');
 }
 
+{
+  // Live zoo 2026-11-30 (36/42): two-sided briefs with other side labels were
+  // read as stats or a list, and side labels stayed in the copy. The plan's
+  // own reading is checked (planProblems), never re-read by regex.
+  const CORE = require(path.join(root, 'frameup-brief-core.js'));
+  const mk = (brief, parsed) => PLAN.normalisePlan({ instructions: [], research: [], slides: [{ n: 1, shape: parsed.structure, fit: 'none', designs: [] }], ...parsed }, brief);
+  const AB = "Headline: Best WR in the league?\nPlayer A: Ja'Marr Chase - 1,708 yards\nPlayer B: Justin Jefferson - 1,533 yards";
+  const leaked = mk(AB, { structure: 'list', copy: [{ id: 'c1', role: 'headline', text: 'Best WR in the league?' }, { id: 'c2', role: 'bullet', text: "Player A: Ja'Marr Chase - 1,708 yards" }, { id: 'c3', role: 'bullet', text: 'Player B: Justin Jefferson - 1,533 yards' }], photos: [] });
+  const lp = PLAN.planProblems(leaked);
+  eq(lp.map(p => p.code), ['side-label', 'side-label'], 'live player-ab: "Player A:" / "Player B:" left in the copy are side labels');
+  ok(!PLAN.planProblems(leaked).some(p => p.id === 'c1'), 'live player-ab: the headline is fine');
+  eq(PLAN.stripLabels(leaked).copy.map(c => c.text), ['Best WR in the league?', "Ja'Marr Chase - 1,708 yards", 'Justin Jefferson - 1,533 yards'], 'last resort: the label is cut, the rest stays verbatim');
+  const VS = 'Jokic vs Embiid this season\nJokic: 26.4 PPG, 12.4 RPG\nEmbiid: 34.7 PPG, 11.0 RPG';
+  const named = mk(VS, { structure: 'list', copy: [{ id: 'c1', role: 'bullet', text: 'Jokic: 26.4 PPG, 12.4 RPG' }, { id: 'c2', role: 'bullet', text: 'Embiid: 34.7 PPG, 11.0 RPG' }], photos: [{ slot: 'main', who: 'Nikola Jokic' }] });
+  ok(PLAN.planProblems(named).some(p => p.code === 'side-label' && p.id === 'c1'), 'live versus-colon: "Jokic:" leading a fact line is a side label');
+  const styled = mk('Embiid: the MVP case\n- 34.7 PPG', { structure: 'single', copy: [{ id: 'c1', role: 'headline', text: 'Embiid: the MVP case' }, { id: 'c2', role: 'bullet', text: '34.7 PPG' }], photos: [{ slot: 'main', who: 'Joel Embiid' }] });
+  eq(PLAN.planProblems(styled), [], 'a headline may use a name + colon as style');
+  const LR = 'Left: Patrick Mahomes\n- 320 YDS\n- 3 TD\nRight: Josh Allen\n- 290 YDS\n- 2 TD';
+  const statsRead = mk(LR, { structure: 'comparison', copy: ['320 YDS', '3 TD', '290 YDS', '2 TD'].map((text, i) => ({ id: `c${i}`, role: 'stat', text })), photos: [{ slot: 'right', who: 'Josh Allen' }] });
+  eq(PLAN.planProblems(statsRead).map(p => p.code), ['sides'], 'live left-right-stats: a comparison with no left / right copy is a problem');
+  const h2h = mk(LR, { structure: 'comparison', copy: [{ id: 'c1', role: 'stat', text: '320 YDS' }], photos: [] });
+  h2h.slides[0].designs = [{ template: 'stats-double-ent', uses: [], fields: {} }];
+  eq(PLAN.planProblems(h2h), [], 'a comparison planned on a two-person template already keeps both sides');
+  // Sides: names from the brief only; a state is not a person.
+  const BA = "Headline: Azzi's new family\nBefore: an only child\nAfter: two brothers";
+  const states = mk(BA, { structure: 'comparison', copy: [{ id: 'c1', role: 'headline', text: "Azzi's new family" }, { id: 'c2', role: 'left', text: 'an only child' }, { id: 'c3', role: 'right', text: 'two brothers' }], photos: [], sides: [{ side: 'left', name: 'Before', person: false }, { side: 'right', name: 'After', person: false }, { side: 'left', name: 'Twice' }] });
+  eq(states.sides.map(x => x.name), ['Before', 'After'], 'sides: one per side');
+  eq(mk(BA, { structure: 'comparison', copy: [], photos: [], sides: [{ side: 'left', name: 'Zion Williamson' }] }).sides, [], 'sides: a name not in the brief is dropped');
+  const si = PLAN.layoutInput(states, 1);
+  ok(!si.versus && si.ask.sides?.length === 2 && si.ask.sides[0].label === 'Before' && !si.ask.bullets.length && !si.photos.length, 'Before / After: two states for the layout, no photo search for "Before"');
+  const people = mk(VS, { structure: 'comparison', copy: [{ id: 'c1', role: 'left', text: '26.4 PPG, 12.4 RPG' }, { id: 'c2', role: 'right', text: '34.7 PPG, 11.0 RPG' }], photos: [{ slot: 'left', who: 'Nikola Jokic' }], sides: [{ side: 'left', name: 'Jokic' }, { side: 'right', name: 'Embiid' }] });
+  const pi = PLAN.layoutInput(people, 1);
+  eq([pi.versus.a.name, pi.versus.b.name, pi.sideWho.left, pi.sideWho.right], ['Jokic', 'Embiid', 'Nikola Jokic', 'Embiid'], 'two people: side names as the brief has them, one photo search per side');
+  ok(PLAN.sidedOption({ template: 'ai-layout', structure: 'before-after', layoutData: { sides: [{}, {}] } }) && !PLAN.sidedOption({ template: 'ai-layout', structure: 'hero-stat', layoutData: {} }), 'a hero stat is not a two-sided design');
+  // The no-AI safety net reads the other side labels too.
+  const v = brief => CORE.readVersus(brief);
+  eq([v(AB).a.name, v(AB).a.facts, v(AB).b.name], ["Ja'Marr Chase", ['1,708 yards'], 'Justin Jefferson'], 'readVersus: Player A / Player B with "Name - fact"');
+  eq([v(VS).a.name, v(VS).b.facts, v(VS).headline], ['Jokic', ['34.7 PPG, 11.0 RPG'], 'Jokic vs Embiid this season'], 'readVersus: "X vs Y" then a "Name:" line each');
+  ok(v(BA).a.state && v(BA).b.facts[0] === 'two brothers', 'readVersus: Before / After are states');
+  ok(v('Layout: split screen\nLeft side: Shai Gilgeous-Alexander\n- 32.7 PPG\nRight side: Luka Doncic\n- 28.2 PPG').b.name === 'Luka Doncic', 'readVersus: Left side / Right side');
+  eq(v('Lakers vs Celtics tonight\nTipoff: 7:30 PM ET'), null, 'readVersus: a matchup line with no per-side lines is not two sides');
+  const fb = PLAN.planFromVersus(v(BA), BA);
+  ok(fb.photos.length === 0 && fb.sides.every(x => !x.person), 'planFromVersus: no photo search for a state');
+}
+
 console.log(`brief plan tests: ${passed} passed`);

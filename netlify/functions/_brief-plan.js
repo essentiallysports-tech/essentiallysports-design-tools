@@ -83,6 +83,8 @@ function systemPrompt(workspace, generateShapes = {}) {
     '- A doc with several posts ("Post 1", "Post 2"): design the first post with content and say so in notes (posts = how many).',
     '- A carousel: the cover ("Cover: …") is slide 1, then "SLIDE 1 - …" is slide 2, and so on, in order; at most 5 slides. A doc with slides but no cover: its first slide is slide 1.',
     '- Left / Right blocks = a two-person (or two-team) comparison: a template that shows two sides side by side. Never one list that prints "LEFT:" and "RIGHT:".',
+    '- ANY two-sided brief is structure "comparison", whatever its side labels: Left / Right, Left side / Right side, Player A / Player B, Team 1 / Team 2, Option A / B, "X vs Y" followed by a line per name ("X: …", "Y: …"), and Before / After or Then / Now (a two-state contrast of one subject). Stats or name + stat lines do not make it a stats post: two sides stay two sides.',
+    '- In a comparison each side\'s own lines are copy with role "left" / "right": only the words after the side label, verbatim ("Player A: Ja\'Marr Chase - 1,708 yards" -> side name "Ja\'Marr Chase", left copy "1,708 yards"; "Jokic: 26.4 PPG, 12.4 RPG" -> side "Jokic", left copy "26.4 PPG, 12.4 RPG"; "Before: an only child" -> side "Before", left copy "an only child"). The side labels ("Left:", "Left side:", "Player A:", "Jokic:", "Before:") are instructions: no copy line starts with one. Give "sides" (one entry per side: its name as the brief names it; person false for a state such as Before / After) and one photo per person side (slot left / right, the full name, one person each); a two-state contrast of one person has one main photo of that person.',
     '',
     'STEP 3. Designs. For slide 1 give 2-3 designs with DIFFERENT templates that can each hold ALL of that slide\'s copy within the hard limits below (1 only when truly nothing else fits). For each later slide give the best design (one alternative at most). Each design holds every copy line of its slide word for word (only casing and line breaks may change; a stat line may be split into its value and label, e.g. "Age 19" -> {"value": "19", "label": "AGE"}). If no template holds the copy as written, pick the closest two-person / list template that holds it and say what it leaves out in notes; never cut a line to make it fit. No text may overflow: if the copy is long, choose the template that fits it.',
     '- stats-double-ent (Head-to-Head Stats) and double-entity-quote (Two-Person Quote) show the two people side by side (a photo of each can be placed); the bullet card (asap-template-1) shows one photo.',
@@ -102,6 +104,7 @@ function systemPrompt(workspace, generateShapes = {}) {
     ' "copy": [{"id": "c1", "slide": 1, "role": "headline", "text": "exact words"}],',
     ' "instructions": [{"text": "exact instruction text", "kind": "label|photo|layout|colour|note"}],',
     ' "photos": [{"slide": 1, "slot": "main|left|right", "who": "full name", "team": "the team or school to look for them with (helps find the photo), or empty", "moment": "short"}],',
+    ' "sides": [{"slide": 1, "side": "left|right", "name": "the side as the brief names it (a comparison only, else [])", "person": true}],',
     ' "research": [],',
     ' "slides": [{"n": 1, "shape": "comparison", "fit": "good|partial|none", "designs": [{"template": "<id>", "layout": "<layout id if listed>", "uses": ["c1", "c2"], "why": "max 140 chars, a finished statement", "fields": {...}}]}],',
     ' "notes": ["short, plain notes for the teammate (what was left out and why), or none"]}',
@@ -168,6 +171,17 @@ function normalisePlan(parsed, brief) {
   const photos = (Array.isArray(parsed.photos) ? parsed.photos : []).slice(0, 8)
     .map(p => ({ slide: Math.max(1, Number(p?.slide) || 1), slot: ['main', 'left', 'right'].includes(p?.slot) ? p.slot : 'main', who: CORE.clean(p?.who).slice(0, 60), team: CORE.clean(p?.team).slice(0, 60), moment: CORE.clean(p?.moment).slice(0, 80) }))
     .filter(p => p.who);
+  // The two sides of a comparison: named from the brief (at least one of the
+  // name's words is in it), one per side per slide.
+  const sides = [];
+  (Array.isArray(parsed.sides) ? parsed.sides : []).slice(0, 2 * MAX_SLIDES).forEach(item => {
+    const name = CORE.clean(item?.name).replace(/[:\-–—\s]+$/, '').slice(0, 60);
+    const side = ['left', 'right'].includes(item?.side) ? item.side : '';
+    const slide = Math.max(1, Math.min(MAX_SLIDES, Number(item?.slide) || 1));
+    if (!name || !side || sides.some(x => x.slide === slide && x.side === side)) return;
+    if (!wordsOf(name).some(word => word.length > 1 && squash(brief).includes(` ${word} `))) return;
+    sides.push({ slide, side, name, person: item?.person !== false });
+  });
   const slides = (Array.isArray(parsed.slides) ? parsed.slides : []).slice(0, MAX_SLIDES).map((slide, i) => ({
     n: Math.max(1, Math.min(MAX_SLIDES, Number(slide?.n) || i + 1)),
     shape: CORE.clean(slide?.shape).slice(0, 24),
@@ -183,7 +197,7 @@ function normalisePlan(parsed, brief) {
     subject: CORE.clean(parsed.subject).slice(0, 60),
     sport: CORE.clean(parsed.sport).slice(0, 20),
     team: CORE.clean(parsed.team).slice(0, 40),
-    copy, notCopy, instructions, photos, slides,
+    copy, notCopy, instructions, photos, sides, slides,
     research: (Array.isArray(parsed.research) ? parsed.research : []).map(r => CORE.clean(typeof r === 'string' ? r : r?.fact || r?.text)).filter(Boolean).slice(0, 6),
     notes: (Array.isArray(parsed.notes) ? parsed.notes : []).map(n => CORE.clean(n)).filter(Boolean).slice(0, 4),
   };
@@ -191,7 +205,12 @@ function normalisePlan(parsed, brief) {
 
 // ─── Validation (hard constraints only) ────────────────────────────────────
 // A "Label:" printed on a design ("HEADLINE: JUNE 2026", "LEFT:").
-const LABEL_PRINTED = /(?:^|\s)(?:headline|subhead(?:ing|line)?|sub-?head|title|left|right|cover|slide\s*\d{0,2}|post\s*\d{0,2}|bullets?|caption|kicker|photo|pic|image|quote|stats?|body|copy|dek|deck|note)\s*:/i;
+// Side labels count too ("PLAYER A:", "LEFT SIDE:", "BEFORE:"; live zoo 2026-11-30).
+const LABEL_WORDS = 'headline|subhead(?:ing|line)?|sub-?head|title|left(?:\\s+side)?|right(?:\\s+side)?|cover|slide\\s*\\d{0,2}|post\\s*\\d{0,2}|bullets?|caption|kicker|photo|pic|image|quote|stats?|body|copy|dek|deck|note|(?:player|team|side|option)\\s+(?:[a-d]|[1-4])|before|after';
+const LABEL_PRINTED = new RegExp(`(?:^|\\s)(?:${LABEL_WORDS})\\s*:`, 'i');
+// A copy line that still starts with a label ("Player A: Ja'Marr Chase - …",
+// "Before - an only child"): the label is an instruction, the copy is what follows.
+const LABEL_LEAD = new RegExp(`^\\s*(?:${LABEL_WORDS}|then|now)\\s*(?::|\\s[-–—])\\s*(?=\\S)`, 'i');
 
 // Is this copy item on the design? Exact (casing / spacing / line breaks may
 // change), or, for a slot that splits a line (a stat's value and label), every
@@ -275,22 +294,93 @@ function layoutInput(plan, n = 1) {
   const left = of('left');
   const right = of('right');
   const photoFor = slot => plan.photos.find(p => p.slide === n && p.slot === slot) || null;
+  const sideOf = slot => (plan.sides || []).find(x => x.slide === n && x.side === slot) || null;
   const names = of('name');
-  const versus = left.length && right.length ? {
-    a: { name: photoFor('left')?.who || names[0] || '', facts: left },
-    b: { name: photoFor('right')?.who || names[1] || '', facts: right },
+  // A two-state contrast of one subject (Before / After, Then / Now): the
+  // sides are states, not people (the layout's BEFORE / AFTER tags, one photo).
+  const states = Boolean(left.length && right.length && sideOf('left')?.person === false && sideOf('right')?.person === false);
+  const nameOf = (slot, i) => sideOf(slot)?.name || photoFor(slot)?.who || names[i] || '';
+  const versus = left.length && right.length && !states ? {
+    a: { name: nameOf('left', 0), facts: left },
+    b: { name: nameOf('right', 1), facts: right },
   } : null;
+  // Who each side's photo search looks for: its photo directive, else the
+  // side's name when the side is a person (never a state like "Before").
+  const whoOf = (slot, i) => photoFor(slot)?.who || (sideOf(slot)?.person === false ? '' : nameOf(slot, i));
+  const sideWho = versus ? { left: whoOf('left', 0), right: whoOf('right', 1) } : null;
   const quotes = of('quote').map((text, i) => ({ text, name: of('speaker')[i] || '' }));
   // "38 PTS" -> { value: 38, label: PTS } (a stat the person wrote, split for the number layouts).
   const stats = of('stat').map(text => { const m = String(text).match(/^\s*([$£€]?[\d.,]+[%kKmM+]?)\s+(.{1,18})$/) || String(text).match(/^\s*(.{1,18}?)\s+([$£€]?[\d.,]+[%kKmM+]?)\s*$/); return m ? (/\d/.test(m[1]) ? { value: m[1], label: m[2] } : { value: m[2], label: m[1] }) : null; }).filter(Boolean);
-  const ask = { headline: (of('headline')[0] || of('title')[0] || ''), bullets: versus ? [] : [...of('bullet'), ...of('subhead'), ...of('text')], quotes, stats };
+  const sides = states ? [{ label: sideOf('left').name, text: left.join(' ') }, { label: sideOf('right').name, text: right.join(' ') }] : [];
+  const ask = { headline: (of('headline')[0] || of('title')[0] || ''), bullets: versus || states ? [] : [...of('bullet'), ...of('subhead'), ...of('text')], quotes, stats, ...(sides.length ? { sides } : {}) };
   const lead = photoFor('left') || photoFor('main') || plan.photos.find(p => p.slide === n) || null;
   return {
-    ask, versus,
-    subject: versus?.a.name || lead?.who || plan.subject || '',
-    photos: versus ? [photoFor('left') || { who: versus.a.name }, photoFor('right') || { who: versus.b.name }].filter(p => p.who) : (lead ? [lead] : []),
+    ask, versus, sideWho,
+    subject: sideWho?.left || versus?.a.name || lead?.who || plan.subject || '',
+    photos: versus ? [sideWho.left ? (photoFor('left') || { who: sideWho.left }) : null, sideWho.right ? (photoFor('right') || { who: sideWho.right }) : null].filter(Boolean) : (lead ? [lead] : []),
   };
 }
+
+// ─── The plan's own reading, checked (hard constraints, no re-reading) ─────
+// Slide n is a comparison by the plan's reading: its structure / slide shape,
+// or two sides named.
+const isComparison = (plan, n = 1) => Boolean(plan && ((n === 1 && plan.structure === 'comparison') || /comparison|versus/.test((plan.slides || []).find(sl => sl.n === n)?.shape || '') || (plan.sides || []).filter(x => x.slide === n).length === 2));
+const sideNames = (plan, n) => [...(plan.sides || []).filter(x => x.slide === n).map(x => x.name), ...plan.photos.filter(p => p.slide === n).flatMap(p => [p.who, p.who.split(' ').slice(-1)[0]])].filter(name => name && name.length > 2);
+const escapeRe = text => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// The label a copy line still starts with ("Player A: ", "Before - ", and in a
+// comparison a side's own name + ":" as in "Jokic: 26.4 PPG"), or ''.
+function labelLead(item, plan) {
+  if (item.role === 'caption') return '';
+  const m = item.text.match(LABEL_LEAD);
+  if (m) return m[0];
+  // A person's name + ":" leading a fact or quote line ("Jokic: 26.4 PPG");
+  // a headline may use one as style ("Embiid: the MVP case").
+  if (['headline', 'title', 'subhead'].includes(item.role)) return '';
+  const re = name => new RegExp(`^\\s*${escapeRe(name)}\\s*:\\s*(?=\\S)`, 'i');
+  const name = sideNames(plan, item.slide).find(nm => re(nm).test(item.text));
+  return name ? item.text.match(re(name))[0] : '';
+}
+// -> [{ code, msg }]: copy that still carries a label, or a comparison whose
+// sides have no copy of their own (it would be designed as one list).
+function planProblems(plan) {
+  if (!plan) return [];
+  const problems = [];
+  plan.copy.forEach(item => {
+    const lead = labelLead(item, plan);
+    // A side's label ("Player A:", "Left side:", "Before -", "Jokic:"): the sides were not separated.
+    if (lead) problems.push({ code: /^\s*(?:headline|subhead|sub-?head|title|cover|slide|post|bullets?|caption|kicker|photo|pic|image|quote|stats?|body|copy|dek|deck|note)\b/i.test(lead) ? 'label' : 'side-label', id: item.id, msg: `copy ${item.id} "${item.text}" starts with the label "${lead.trim()}": a label is an instruction, the copy is only the words after it` });
+  });
+  const slides = [...new Set([1, ...plan.slides.map(sl => sl.n)])];
+  // (A slide whose own design is a two-person template already keeps both sides.)
+  slides.filter(n => isComparison(plan, n) && !(plan.slides.find(sl => sl.n === n)?.designs || []).some(d => TWO_SIDED.has(d.template))).forEach(n => {
+    const has = role => plan.copy.some(c => c.slide === n && c.role === role);
+    if (!has('left') || !has('right')) problems.push({ code: 'sides', msg: `slide ${n} is a comparison but its copy has no ${!has('left') ? 'left' : 'right'} side: give each side's own lines role "left" / "right" (without the side label), "sides" with each side's name, and one photo per person side` });
+  });
+  return problems;
+}
+// The one plan-level repair turn: the problems, back to the model for the whole plan.
+function planRepairPrompt(plan, problems, brief) {
+  return [
+    `Brief (between the lines):\n-----\n${brief}\n-----`,
+    `Your plan: ${JSON.stringify({ structure: plan.structure, copy: plan.copy.map(({ id, slide, role, text }) => ({ id, slide, role, text })), instructions: plan.instructions.map(i => i.text), photos: plan.photos, sides: plan.sides || [] }).slice(0, 3000)}`,
+    `It breaks these rules: ${problems.map(p => p.msg).join(' | ')}`,
+    'Return the whole plan again, corrected (same JSON shape as before, designs included), changing nothing else.',
+  ].join('\n\n');
+}
+// Last resort when the repair did not come back clean: a copy line's leading
+// label is cut (what is left is still the person's words, verbatim).
+function stripLabels(plan) {
+  if (!plan) return plan;
+  const copy = plan.copy.map(item => {
+    const lead = labelLead(item, plan);
+    const rest = lead ? CORE.clean(item.text.slice(lead.length)) : '';
+    return rest ? { ...item, text: rest } : item;
+  });
+  return { ...plan, copy };
+}
+// A design that keeps two sides two sides: a two-person template, or a new
+// layout with two sides (people, or Before / After states).
+const sidedOption = option => Boolean(option && (TWO_SIDED.has(option.template) || (option.template === 'ai-layout' && (option.layoutData?.versus || option.layoutData?.sides?.length === 2 || /split-facts|versus|before-after|comparison/.test(option.structure || '')))));
 // The code's own plan for a two-sided brief when the AI plan is unavailable
 // (frameup-brief-core.js readVersus): the same shape the model returns, so the
 // same checks, photo searches (one per side) and new layout run on it.
@@ -303,8 +393,10 @@ function planFromVersus(versus, brief) {
     ...versus.a.facts.map(t => item('left', t)),
     ...versus.b.facts.map(t => item('right', t)),
   ];
-  const photos = [['left', versus.a.name], ['right', versus.b.name]].filter(([, who]) => who).map(([slot, who]) => ({ slide: 1, slot, who }));
-  return normalisePlan({ structure: 'comparison', posts: 1, post: 1, subject: versus.a.name || '', copy, instructions: [], photos, research: [], slides: [{ n: 1, shape: 'comparison', fit: 'none', designs: [] }], notes: [] }, brief);
+  // Before / After (states, not people): no photo search for a side.
+  const photos = [['left', versus.a], ['right', versus.b]].filter(([, s]) => s.name && !s.state).map(([slot, s]) => ({ slide: 1, slot, who: s.name }));
+  const sides = [['left', versus.a], ['right', versus.b]].filter(([, s]) => s.name).map(([side, s]) => ({ slide: 1, side, name: s.name, person: !s.state }));
+  return normalisePlan({ structure: 'comparison', posts: 1, post: 1, subject: versus.a.state ? '' : versus.a.name || '', copy, instructions: [], photos, sides, research: [], slides: [{ n: 1, shape: 'comparison', fit: 'none', designs: [] }], notes: [] }, brief);
 }
 const TWO_SIDED = new Set(['stats-double-ent', 'double-entity-quote']);
 // Slide n needs a new layout: the plan says no fixed template fits (or only
@@ -453,4 +545,4 @@ function generateProblems(postType, fields, plan, { headlineHere = false } = {})
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

@@ -860,25 +860,60 @@
   // safety net when the AI plan is unavailable (live 2026-11-30: the regex path
   // made one list and searched "X and Y" as one person).
   // -> { headline, a: { name, facts }, b: { name, facts } } or null.
-  const SIDE_RE = /^\s*(left|right)(?:\s+side)?\s*[:\-–—]\s*(.*)$/i;
+  // Side labels (live zoo 2026-11-30): Left / Right (side), Player / Team /
+  // Side / Option A-B or 1-2, and Before / After, Then / Now (two states of
+  // one subject: the sides are not people).
+  const SIDE_RE = /^\s*(left|right|(?:player|team|side|option)\s+(?:a|b|1|2)|before|after|then|now)(?:\s+side)?\s*[:\-–—]\s*(.*)$/i;
+  const SIDE_OF = token => {
+    const t = token.toLowerCase().replace(/\s+/g, ' ');
+    if (/^(?:left|before|then)$|\s(?:a|1)$/.test(t)) return 'left';
+    return 'right';
+  };
+  const STATE_RE = /^(?:before|after|then|now)$/i;
+  // "X vs Y …": the two names a "Name: …" line can label.
+  const VS_RE = /^\s*([A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,2})\s+(?:vs\.?|versus|v\.?)\s+([A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,2})\b/;
+  const NAME_LINE_RE = /^\s*([A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,2})\s*:\s*(.+)$/;
   const PIC_SIDE_RE = side => new RegExp(`[([]\\s*(?:pic|pics|photo|picture|image|img)s?\\s*(?:on\\s+the\\s+)?${side}\\s*[:\\-–—]\\s*([^)\\]]+)[)\\]]`, 'i');
   const looksLikeName = text => /^[A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,3}$/.test(clean(text)) && !/\d/.test(text);
   // "Keaton Wagler on 2026 draft night" -> "Keaton Wagler".
   const personOf = text => clean(String(text || '').replace(/\s+(?:on|at|in|during|after|before|from|celebrating|holding|wearing|with|at the)\b.*$/i, '').replace(/['’]s\b.*$/, ''));
   function readVersus(brief) {
     const raw = String(brief || '').replace(/\r/g, '');
-    const sides = { left: { name: '', facts: [] }, right: { name: '', facts: [] } };
+    const sides = { left: { name: '', facts: [], state: false }, right: { name: '', facts: [], state: false } };
     let side = null;
+    let vs = null;
+    let vsLine = '';
     raw.split('\n').forEach(line => {
       const bare = line.replace(NOTE_RE, ' ');
       if (!clean(bare)) return;
+      if (!vs && !SIDE_RE.test(bare)) {
+        const v = bare.match(VS_RE);
+        if (v) { vs = [clean(v[1]), clean(v[2])]; vsLine = clean(bare.replace(/^\s*(?:headline|title)\s*:\s*/i, '')); side = null; return; }
+      }
       const m = bare.match(SIDE_RE);
       if (m) {
-        side = m[1].toLowerCase();
+        side = SIDE_OF(m[1]);
         const rest = clean(m[2]);
+        if (STATE_RE.test(m[1].trim())) {
+          sides[side].state = true;
+          if (!sides[side].name) sides[side].name = m[1].trim().replace(/^\w/, c => c.toUpperCase());
+          if (rest) sides[side].facts.push(stripBullet(rest));
+          return;
+        }
+        // "Ja'Marr Chase - 1,708 yards": the name, then that side's fact.
+        const split = rest.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+        if (split && looksLikeName(split[1]) && !sides[side].name) { sides[side].name = clean(split[1]); sides[side].facts.push(stripBullet(split[2])); return; }
         if (rest && looksLikeName(rest) && !sides[side].name) sides[side].name = rest;
         else if (rest) sides[side].facts.push(stripBullet(rest));
         return;
+      }
+      // "Jokic: 26.4 PPG" under "Jokic vs Embiid": that name's side.
+      const nl = vs && bare.match(NAME_LINE_RE);
+      if (nl) {
+        const low = t => clean(t).toLowerCase();
+        const label = low(nl[1]);
+        const k = low(vs[0]).includes(label) || label.includes(low(vs[0])) ? 'left' : low(vs[1]).includes(label) || label.includes(low(vs[1])) ? 'right' : '';
+        if (k) { side = k; if (!sides[k].name) sides[k].name = clean(nl[1]); sides[k].facts.push(stripBullet(nl[2])); return; }
       }
       // Another label ends a side ("Headline:", "Caption:", "Slide 3:").
       if (/^\s*[A-Za-z][A-Za-z ]{1,20}:\s*/.test(bare) && !BULLET_RE.test(bare)) { side = null; return; }
@@ -886,8 +921,9 @@
     });
     ['left', 'right'].forEach(k => { if (!sides[k].name) { const m = raw.match(PIC_SIDE_RE(k)); if (m) sides[k].name = personOf(m[1]); } });
     if (!sides.left.facts.length || !sides.right.facts.length) return null;
-    const headline = clean((raw.match(/^\s*(?:headline|title)\s*:\s*(.+)$/im) || [])[1] || '');
-    return { headline, a: { name: sides.left.name, facts: sides.left.facts.slice(0, 5) }, b: { name: sides.right.name, facts: sides.right.facts.slice(0, 5) } };
+    const headline = clean((raw.match(/^\s*(?:headline|title)\s*:\s*(.+)$/im) || [])[1] || '') || vsLine;
+    const out = ({ name, facts, state }) => ({ name, facts: facts.slice(0, 5), ...(state ? { state: true } : {}) });
+    return { headline, a: out(sides.left), b: out(sides.right) };
   }
   // One person per subject: "X and Y", "X & Y", "X / Y", "X vs Y" -> [X, Y].
   function peopleIn(name) {

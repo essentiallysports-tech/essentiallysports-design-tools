@@ -13,7 +13,10 @@
 // stubbed, the AI judge stubbed (it passes when the code checks pass). Every
 // case must pass the code checks on that path (exit 1 otherwise). The no-AI
 // fallback (both plan attempts down) is reported too; there only "no empty
-// photo slot" and an honest answer are required.
+// photo slot" and an honest answer are required. The live failures of
+// 2026-11-30 (cases with liveBad) are replayed as the model's real misreading
+// (blocking): the plan repair must catch it, whether the repair comes back
+// right or not.
 //   node scripts/check-brief-zoo.mjs
 //   node scripts/check-brief-zoo.mjs --only owner-wagler-left-right --verbose
 //
@@ -84,10 +87,10 @@ const FAMILY = {
   quote: o => ['quote', 'long-quote', 'double-entity-quote'].includes(o.template) || (o.template === 'ai-layout' && /quote/.test(o.structure || '')),
   stats: o => ['player-stat-line', 'stats-single-ent', 'stats-double-ent'].includes(o.template) || (o.template === 'ai-layout' && /stat|number|bars/.test(o.structure || '')),
   list: o => o.template !== 'cover',
-  comparison: o => TWO_SIDED.has(o.template) || (o.template === 'ai-layout' && Boolean(o.layoutData?.versus || /split-facts|versus|comparison/.test(o.structure || ''))),
+  comparison: o => TWO_SIDED.has(o.template) || (o.template === 'ai-layout' && Boolean(o.layoutData?.versus || o.layoutData?.sides?.length === 2 || /split-facts|versus|comparison|before-after/.test(o.structure || ''))),
 };
 // -> { ok, checks: { name: { ok, why } } }
-function grade(kase, status, body, { photoQueries = null } = {}) {
+function grade(kase, status, body, { photoQueries = null, looseNames = false } = {}) {
   const ex = kase.expect;
   const checks = {};
   const options = body?.options || [];
@@ -114,8 +117,10 @@ function grade(kase, status, body, { photoQueries = null } = {}) {
   // The photo notes are followed: one search per named person, never "X and Y".
   if (photoQueries) {
     const asked = new Set(photoQueries.map(q => norm(q)));
+    // looseNames (the code's own read of the sides): "Jokic" is a search for Nikola Jokic.
+    const searched = who => asked.has(norm(who)) || (looseNames && [...asked].some(q => q === norm(who.split(' ').slice(-1)[0])));
     set('photos', [
-      ...(ex.photos || []).filter(([who]) => !asked.has(norm(who))).map(([who]) => `never searched the pool for ${who}`),
+      ...(ex.photos || []).filter(([who]) => !searched(who)).map(([who]) => `never searched the pool for ${who}`),
       ...photoQueries.filter(q => / and | & /i.test(q)).map(q => `searched "${q}" as one person`),
     ]);
   } else {
@@ -166,8 +171,28 @@ function oraclePlan(kase, CORE) {
     structure: ex.structure, posts: /post 2/i.test(kase.brief) && /post 1/i.test(kase.brief) ? 2 : 1, post: 1, subject: (ex.photos[0] || [''])[0], sport: '', team: '',
     copy, instructions: (ex.never || []).map(text => ({ text, kind: 'label' })),
     photos: (ex.photos || []).map(([who, slot, slide]) => ({ slide: slide || 1, slot, who })),
+    sides: (ex.sides || []).map(([name, side, person]) => ({ slide: 1, side, name, person })),
     research: [], slides, notes: [],
   };
+}
+
+// ─── The live failures (live run 2026-11-30, 36/42) as a model reply ────────
+// What the model really returned for the two-sided briefs it misread:
+//   stats   the plan says comparison, but each side's lines came back as
+//           stats (no left / right copy) and one side's photo only
+//           (left-right-stats, layout-hint-sides: a hero stat with one photo);
+//   labels  every brief line as copy with its side label ("Player A: …",
+//           "Left: Cooper Flagg", "Jokic: …", "Before: …"), read as one list
+//           (player-ab, versus-colon, lendeborg-not-found, before-after).
+function badPlan(kase, CORE) {
+  const o = oraclePlan(kase, CORE);
+  if (kase.liveBad === 'stats') return { ...o, structure: 'comparison', copy: o.copy.map(c => (['left', 'right'].includes(c.role) ? { ...c, role: 'stat' } : c)), photos: o.photos.filter(p => p.slot === 'right'), sides: [], slides: [{ n: 1, shape: 'stats', fit: 'none', designs: [] }] };
+  const head = o.copy.find(c => c.role === 'headline');
+  const lines = kase.brief.split('\n').map(l => l.replace(/^\s*[-•*]\s*/, '').trim()).filter(l => l && !/^(?:headline|layout)\s*:/i.test(l));
+  const copy = [...(head ? [head] : []), ...lines.map((text, i) => ({ id: `b${i + 1}`, slide: 1, role: 'bullet', text }))];
+  const rows = copy.filter(c => c.role === 'bullet');
+  const designs = head && rows.length <= 6 ? [{ template: 'asap-template-1', uses: copy.map(c => c.id), why: 'The headline with its facts', fields: { title: head.text, rows: rows.map(r => r.text) } }] : [];
+  return { ...o, structure: 'list', copy, photos: o.photos.slice(-1), sides: [], slides: [{ n: 1, shape: 'list', fit: designs.length ? 'good' : 'none', designs }] };
 }
 
 // ─── Mocked run ─────────────────────────────────────────────────────────────
@@ -197,7 +222,18 @@ async function runMocked() {
   let kase = null;
   let mode = 'plan';
   let photoQueries = [];
-  T.deps.aiPlan = async () => { if (mode !== 'plan') throw new Error('zoo: the model is down'); return { text: JSON.stringify(oraclePlan(kase, CORE)), cost: 0 }; };
+  let repairMode = 'fixes';
+  let fixCalls = 0;
+  T.deps.aiPlan = async args => {
+    if (mode === 'bad') {
+      // The plan-level repair (plan-fix): it comes back right, or as wrong as before.
+      if (args.track?.task === 'plan-fix') { fixCalls += 1; return { text: JSON.stringify(repairMode === 'fixes' ? oraclePlan(kase, CORE) : badPlan(kase, CORE)), cost: 0 }; }
+      if (args.track?.feature === 'brief-design-plan-repair') return { text: JSON.stringify({ slides: [] }), cost: 0 };
+      return { text: JSON.stringify(badPlan(kase, CORE)), cost: 0 };
+    }
+    if (mode !== 'plan') throw new Error('zoo: the model is down');
+    return { text: JSON.stringify(oraclePlan(kase, CORE)), cost: 0 };
+  };
   T.deps.aiText = async () => { throw new Error('zoo: no writer'); };
   T.deps.aiLight = async () => ({ text: '{"ok": true, "problem": "", "name": ""}', cost: 0 });
   T.deps.aiLayout = async () => { throw new Error('zoo: the designer is stubbed (FrameUp\'s own version stands in)'); };
@@ -232,8 +268,30 @@ async function runMocked() {
     }
     results.push({ id: c.id, kind: c.kind, plan: runs.plan, fallback: runs.fallback });
   }
+  // The live failures replayed: the model's misreading must be caught (one
+  // plan repair) and end in a two-sided design with no label printed, whether
+  // the repair comes back right or not (then: the code's read of the sides).
+  const guards = [];
+  for (const c of SUITE.cases.filter(x => x.liveBad && (!ARGS.only.length || ARGS.only.includes(x.id)))) {
+    kase = c;
+    mode = 'bad';
+    for (const r of ['fixes', 'fails']) {
+      repairMode = r;
+      photoQueries = [];
+      fixCalls = 0;
+      T.STATS.at = 0; T.STATS.ttl = 0;
+      const res = await call({ mode: 'design', workspace: 'instagram', brief: c.brief });
+      const g = grade(c, res.status, res.body, { photoQueries, looseNames: r === 'fails' });
+      const want = r === 'fixes' ? 'repaired' : 'fallback-versus';
+      if (fixCalls !== 1) g.checks.repair = { ok: false, why: `${fixCalls} plan repair call(s), want 1` };
+      else if (res.body?.debug?.planFix !== want) g.checks.repair = { ok: false, why: `planFix ${res.body?.debug?.planFix || '(none)'}, want ${want}` };
+      else g.checks.repair = { ok: true };
+      g.ok = Object.values(g.checks).every(x => x.ok);
+      guards.push({ id: c.id, repair: r, ok: g.ok, checks: g.checks, lead: res.body?.options?.[0] ? `${res.body.options[0].template}${res.body.options[0].structure ? `:${res.body.options[0].structure}` : ''}` : '-' });
+    }
+  }
   console.error = quiet;
-  return { results, blocked };
+  return { results, blocked, guards };
 }
 
 // ─── Live run ───────────────────────────────────────────────────────────────
@@ -288,7 +346,7 @@ async function runLive() {
 // ─── Report ─────────────────────────────────────────────────────────────────
 const out = ARGS.live ? await runLive() : await runMocked();
 if (!out) process.exit(0);
-const { results, blocked } = out;
+const { results, blocked, guards = [] } = out;
 if (ARGS.json) fs.writeFileSync(ARGS.json, JSON.stringify({ at: new Date().toISOString(), mode: ARGS.live ? 'live' : 'mocked', results }, null, 1));
 if (!ARGS.live) {
   const names = ['answer', 'copy', 'never', 'fit', 'photos', 'structure'];
@@ -302,12 +360,20 @@ if (!ARGS.live) {
   }
   console.log(`\nbrief zoo (mocked), ${results.length} briefs. AI path (oracle plan): ${names.map(n => `${n} ${rate('plan', n)}`).join(', ')}.`);
   console.log(`No-AI fallback (report): ${names.map(n => `${n} ${rate('fallback', n)}`).join(', ')}.`);
+  // The live failures replayed (blocking).
+  guards.forEach(gd => {
+    if (gd.ok && ARGS.quiet) return;
+    const bad = Object.entries(gd.checks).filter(([, v]) => !v.ok);
+    console.log(`${gd.ok ? 'ok  ' : 'FAIL'} guard ${gd.id.padEnd(24)} repair ${gd.repair.padEnd(6)} ${gd.lead}${bad.length ? `\n       ${bad.map(([k, v]) => `${k}: ${v.why}`).join('\n       ')}` : ''}`);
+  });
+  const guardFails = guards.filter(gd => !gd.ok);
+  console.log(`Live-failure guards (the model's misreading replayed, repair fixes / fails): ${guards.length - guardFails.length}/${guards.length}.`);
   const planFails = results.filter(r => !r.plan.ok);
   // The fallback's safety rules: an honest answer and never an empty photo slot.
   const fallbackFails = results.filter(r => !r.fallback.checks.fit.ok || (!r.fallback.checks.answer.ok && r.fallback.status !== 422));
   if (blocked.length) console.log(`the mocked run tried the network: ${[...new Set(blocked)].slice(0, 3).join(', ')}`);
-  if (planFails.length || fallbackFails.length || blocked.length) {
-    console.log(`brief zoo: FAIL (${planFails.length} AI-path case(s), ${fallbackFails.length} fallback safety case(s))`);
+  if (planFails.length || fallbackFails.length || guardFails.length || blocked.length) {
+    console.log(`brief zoo: FAIL (${planFails.length} AI-path case(s), ${fallbackFails.length} fallback safety case(s), ${guardFails.length} live-failure guard(s))`);
     process.exit(1);
   }
   console.log('brief zoo: ok');

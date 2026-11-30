@@ -1,5 +1,5 @@
 {
- "about": "Brief zoo: messy, real-style briefs in formats nobody coded for (scripts/check-brief-zoo.mjs). copy = text that must be on the design word for word ([text, role, slide]); never = instruction text that must never be printed; photos = [who, slot, slide] the photo search must look for (one person each); structure / slides = the shape; research = the brief asks for facts it does not give.",
+ "about": "Brief zoo: messy, real-style briefs in formats nobody coded for (scripts/check-brief-zoo.mjs). copy = text that must be on the design word for word ([text, role, slide]); never = instruction text that must never be printed; photos = [who, slot, slide] the photo search must look for (one person each); structure / slides = the shape; research = the brief asks for facts it does not give; sides = [name, side, person] for a comparison whose sides are named states (Before / After); liveBad = how the live model misread this brief on 2026-11-30 (stats | labels), replayed as a guard.",
  "cases": [
   {
    "id": "owner-wagler-left-right",
@@ -419,7 +419,8 @@
     "structure": "comparison",
     "slides": 0,
     "research": false
-   }
+   },
+   "liveBad": "stats"
   },
   {
    "id": "title-numbered",
@@ -790,7 +791,7 @@
   },
   {
    "id": "before-after",
-   "kind": "Before / After labels",
+   "kind": "Before / After labels (a two-state contrast of one subject)",
    "brief": "Headline: Azzi's new family\nBefore: an only child\nAfter: two brothers",
    "expect": {
     "copy": [
@@ -801,12 +802,12 @@
      ],
      [
       "an only child",
-      "text",
+      "left",
       1
      ],
      [
       "two brothers",
-      "text",
+      "right",
       1
      ]
     ],
@@ -816,10 +817,23 @@
      "After:"
     ],
     "photos": [],
-    "structure": "single",
+    "structure": "comparison",
     "slides": 0,
-    "research": false
-   }
+    "research": false,
+    "sides": [
+     [
+      "Before",
+      "left",
+      false
+     ],
+     [
+      "After",
+      "right",
+      false
+     ]
+    ]
+   },
+   "liveBad": "labels"
   },
   {
    "id": "schedule",
@@ -928,7 +942,8 @@
     "structure": "comparison",
     "slides": 0,
     "research": false
-   }
+   },
+   "liveBad": "labels"
   },
   {
    "id": "instruction-heavy",
@@ -1107,7 +1122,8 @@
     "structure": "comparison",
     "slides": 0,
     "research": false
-   }
+   },
+   "liveBad": "stats"
   },
   {
    "id": "colour-note",
@@ -1315,7 +1331,8 @@
     "structure": "comparison",
     "slides": 0,
     "research": false
-   }
+   },
+   "liveBad": "labels"
   },
   {
    "id": "headline-inline-photo",
@@ -1384,7 +1401,8 @@
    },
    "noPhoto": [
     "Ace Bailey"
-   ]
+   ],
+   "liveBad": "labels"
   }
  ]
 }

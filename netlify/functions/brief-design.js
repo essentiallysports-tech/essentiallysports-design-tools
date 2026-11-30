@@ -64,7 +64,7 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // The photo search runs beside the writer, so it may use most of its time:
 // the vision-checked search (photoMs) and a caption-only one (photoFastMs:
 // the person's full name in an ES Image Pool caption counts, no vision) race.
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, planMs: 34000, planFastMs: 20000, planHedgeMs: 20000, planRepairMs: 12000, doneBy: 54000 };
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, planMs: 34000, planFastMs: 20000, planHedgeMs: 20000, planRepairMs: 12000, planFixMs: 16000, doneBy: 54000 };
 // ─── Models (AI-CORE: _ai-call.js aiCall + _ai-gateway.js FEATURE_ROUTES) ──
 // Every model call goes through aiCall with the FrameUp context pack: the
 // feature name picks the route (brief-design: reason = Opus 5.5, falling back
@@ -448,6 +448,39 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
 }
 const planRepaired = options => options.some(o => o.repaired);
 
+// The plan's own reading, checked before any design (live zoo 2026-11-30:
+// two-sided briefs read as stats or a list, side labels left in the copy):
+// a copy line that still starts with a label, or a comparison whose sides
+// have no copy of their own, goes back to the model ONCE for the whole plan.
+// Still wrong: a comparison falls back to the code's read of the two sides
+// (planFromVersus); a leftover label is cut from its line (the rest is the
+// person's words, verbatim). -> { plan, cost, fix: '' | 'repaired' | 'fallback-versus' | 'stripped' }
+async function reviewPlan(plan, { workspace, brief, track, elapsed }) {
+  const problems = PLAN.planProblems(plan);
+  if (!problems.length) return { plan, cost: 0, fix: '' };
+  let cost = 0;
+  if (elapsed() < LIMITS.doneBy - LIMITS.planFixMs - 18000) {
+    const reply = await deps.aiPlan({
+      workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
+      messages: [{ role: 'user', content: PLAN.planRepairPrompt(plan, problems, brief) }],
+      maxTokens: 3600, timeoutMs: Math.min(LIMITS.planFixMs, LIMITS.doneBy - elapsed() - 18000), track: { ...track, feature: 'brief-design-plan-repair', task: 'plan-fix' },
+    }).catch(error => { if (isBudgetError(error)) throw error; return null; });
+    if (reply) {
+      cost += Number(reply.cost) || 0;
+      const fixed = PLAN.normalisePlan(PLAN.extractJson(reply.text), brief);
+      if (fixed && fixed.copy.length && !PLAN.planProblems(fixed).some(p => p.code === 'sides' || p.code === 'side-label')) {
+        const clean = !PLAN.planProblems(fixed).length;
+        return { plan: clean ? fixed : PLAN.stripLabels(fixed), cost, fix: clean ? 'repaired' : 'stripped' };
+      }
+    }
+  }
+  if (problems.some(p => p.code === 'sides' || p.code === 'side-label')) {
+    const fallback = PLAN.planFromVersus(CORE.readVersus(brief), brief);
+    if (fallback) return { plan: fallback, cost, fix: 'fallback-versus' };
+  }
+  return { plan: PLAN.stripLabels(plan), cost, fix: 'stripped' };
+}
+
 // The new layout(s) for slide 1 from the plan: the photos each side's
 // directive names (verified ES Image Pool photos; a side without one gets
 // none, never someone else), then the LAYOUT-AI designer (_layout-ai.js) on
@@ -455,8 +488,10 @@ const planRepaired = options => options.some(o => o.repaired);
 // version of the structure stands in when the designer can't finish).
 async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canAi, photoJob = null, sideJob = null, sport = '', team = '' }) {
   const input = PLAN.layoutInput(plan, n);
-  const leftWho = input.photos[0]?.who || input.subject;
-  const rightWho = input.versus?.b.name || '';
+  // Two sides: one search per side, by that side's own person (a side with
+  // none, or a state like "Before", searches nothing; never the other side).
+  const leftWho = input.sideWho ? input.sideWho.left : (input.photos[0]?.who || input.subject);
+  const rightWho = input.sideWho?.right || '';
   // The full searches (vision + caption) started when the plan landed; a
   // caption-only one per side answers within ~7 s, so the layout never waits
   // on vision. The full result wins when it is already in.
@@ -490,7 +525,7 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
   }
   const layouts = (res?.layouts || []).filter(l => l && l.ok && l.scene);
   const notes = [];
-  if (layouts.length && input.versus && !left) notes.push(`No ES photo of ${leftWho} was found, so the layout has no photos yet: add them in the AI Layout panel.`);
+  if (layouts.length && input.versus && !left && leftWho) notes.push(`No ES photo of ${leftWho} was found, so the layout has no photos yet: add them in the AI Layout panel.`);
   else if (layouts.length && input.versus && !right) notes.push(`No ES photo of ${rightWho} was found, so that side has no photo yet: add one in the AI Layout panel.`);
   return {
     cost: Number(res?.costUsd) || 0,
@@ -682,6 +717,14 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   const planned = await planJob;
   let plan = planned?.plan || null;
   let planPath = plan ? `plan-${planned.tier}` : '';
+  let planFix = '';
+  if (plan && workspace === 'instagram') {
+    const reviewed = await reviewPlan(plan, { workspace, brief: words0, track, elapsed });
+    cost += reviewed.cost;
+    plan = reviewed.plan;
+    planFix = reviewed.fix;
+    if (planFix === 'fallback-versus') planPath = 'fallback-versus';
+  }
   let planSlides = [];
   // No AI plan (both attempts failed, or no AI): the code's own read of a
   // two-sided brief is the safety net, so Left / Right still gets each
@@ -708,14 +751,17 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     options.forEach(o => { o.sport = o.sport || ctx.sport; o.team = o.team || ctx.team; });
     // Who the photos show: the plan's directive for slide 1, else its subject.
     const lead = plan.photos.find(p => p.slide === 1 && p.slot !== 'right') || plan.photos[0];
-    subject = CORE.peopleIn(lead?.who || plan.subject || '')[0] || subject;
+    const sidesWho = PLAN.layoutInput(plan, 1).sideWho;
+    subject = CORE.peopleIn((sidesWho ? sidesWho.left : '') || lead?.who || plan.subject || '')[0] || subject;
     // The photo search follows the plan: its subject (the code's guess may be
     // someone else, or a photo note), and the right-hand person of a
     // comparison ("(pic right: X)") as the second photo.
     const photoOpts = { sport: ctx.sport, team: plan.team || intent.team, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoMs, LIMITS.doneBy - elapsed() - 6000) };
     if (!ownPhoto && subject && squash(subject) !== squash(subjectGuess)) photoJobFinal = subjectPhotos(subject, { ...photoOpts, others: plan.photos.map(p => p.who).filter(w => w !== subject) }).catch(() => null);
-    const right = plan.photos.find(p => p.slide === 1 && p.slot === 'right');
-    if (right && squash(right.who) !== squash(subject)) sideJob = sidePhotos(right.who, { ...photoOpts, others: [subject], plan }).then(res => (res ? { ...res, who: right.who, slot: 'right' } : null)).catch(() => null);
+    // One search per side: the right side's person (its photo directive, or
+    // the side's own name when the plan named the sides but no photo).
+    const rightWho = sidesWho?.right || plan.photos.find(p => p.slide === 1 && p.slot === 'right')?.who || '';
+    if (rightWho && squash(rightWho) !== squash(subject)) sideJob = sidePhotos(rightWho, { ...photoOpts, others: [subject], plan }).then(res => (res ? { ...res, who: rightWho, slot: 'right' } : null)).catch(() => null);
     // Slide 1 that no fixed template holds (the plan says so, nothing passed,
     // or a Left / Right slide has no two-sided design): a NEW layout from the
     // plan's copy and photos leads; fixed designs stay only if they keep the
@@ -742,6 +788,12 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       const title = (PLAN.slideCopy(plan, n).find(c => c.role === 'headline' || c.role === 'title') || PLAN.slideCopy(plan, n)[0] || {}).text || '';
       planSlides = [...planSlides.filter(x => x.n !== n), { n, slot: n - 1, title, option: { ...m.options[0], id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 } }].sort((a, b) => a.n - b.n);
     });
+    // A comparison leads with a design that keeps both sides (a two-person
+    // template or a two-sided new layout), never a single hero.
+    if (PLAN.isComparison(plan, 1) && options.length && !PLAN.sidedOption(options[0])) {
+      const i = options.findIndex(PLAN.sidedOption);
+      if (i > 0) options = [options[i], ...options.filter((_, j) => j !== i)];
+    }
     (done.missing || []).filter(n => !planSlides.some(x => x.n === n)).forEach(n => notes.push(`Slide ${n} couldn't be designed within the template limits, so that carousel slide keeps what it had.`));
   }
   const planUsed = usePlan && options.length > 0;
@@ -1130,7 +1182,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
         ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
       },
       // Which path designed this (plan-reason, plan-fast, fallback-versus, legacy) and every plan attempt.
-      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [] },
+      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}) },
       ms: clock.now() - started,
       costUsd: Number(cost.toFixed(5)),
     },
