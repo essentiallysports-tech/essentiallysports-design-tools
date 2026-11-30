@@ -3373,18 +3373,20 @@
     function startDashboardLiveSync() {
       if (dashboardLiveSyncTimer) window.clearInterval(dashboardLiveSyncTimer);
       // presence: false: the presence heartbeat (dashboard-data.js) already
-      // upserts the profile and flushes pending writes every 20 s. A refresh
+      // upserts the profile and flushes pending writes every 30 s. A refresh
       // within 10 s of the last one (tab switch right after a sync) is skipped.
+      // delta: true reads only what changed since the last read (a full read
+      // still runs every 10 min); nothing is read while the tab is hidden.
       let lastRefreshAt = Date.now();
       const refresh = () => {
         if (document.hidden || Date.now() - lastRefreshAt < 10000) return;
         lastRefreshAt = Date.now();
-        window.ESDashboardData.refreshCloudDashboardData?.({ silent: true, fetchPeople: true, presence: false })
+        window.ESDashboardData.refreshCloudDashboardData?.({ silent: true, fetchPeople: true, presence: false, delta: true })
           .then(() => renderDashboard())
           .catch(() => {});
       };
-      // Each sync re-reads the full task list (~1 MB), so every 5s was ~660 MB
-      // an hour per open dashboard. Presence only beats every 20s anyway.
+      // A full sync re-reads the whole task list (~1 MB today), so every 5s was
+      // ~660 MB an hour per open dashboard; the delta sync reads a few KB.
       dashboardLiveSyncTimer = window.setInterval(refresh, 30000);
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) refresh();

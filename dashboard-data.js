@@ -15,7 +15,14 @@
   const PENDING_TASKS_KEY = 'es.dashboard.pendingTasks.v1';
   const PENDING_ACTIVITY_KEY = 'es.dashboard.pendingActivity.v1';
   const PRESENCE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
-  const PRESENCE_HEARTBEAT_MS = 20 * 1000;
+  // 30 s (was 20 s): still four beats inside the 2-minute online window, a
+  // third fewer writes. Scale, 2026-11-30.
+  const PRESENCE_HEARTBEAT_MS = 30 * 1000;
+  // The profile row (name, designation, avatar, last_seen_at) is written when
+  // any of those change and otherwise at most every 5 minutes; presence rows
+  // carry the live last_seen_at, and every reader takes the newer of the two
+  // (admin_list_es_designer_people uses greatest(profile, presence)).
+  const PROFILE_WRITE_MS = 5 * 60 * 1000;
   const PRESENCE_MIN_GAP_MS = 10 * 1000;
   const TASK_STATUS_COLUMNS = Object.freeze(['Backlog', 'Assigned', 'Doing', 'Review', 'Done']);
   const ACCESS_ROLES = Object.freeze(['Associate', 'Admin', 'Super Admin', 'Server Owner']);
@@ -604,6 +611,9 @@
     return presenceUpsertInFlight;
   }
 
+  let lastProfileWrite = { identity: '', at: 0 };
+  let lastPresenceIdentity = '';
+
   async function runUpsertSupabaseProfileAndPresence() {
     const session = await getAuthenticatedSession();
     const client = getSupabaseClient();
@@ -639,17 +649,29 @@
       updated_at: now,
     };
 
-    let profileResult = await client
-      .from(SUPABASE_PROFILES_TABLE)
-      .upsert(profileRow, { onConflict: 'email' });
-    if (profileResult.error && /designation/i.test(profileResult.error.message || '')) {
-      const fallbackProfileRow = { ...profileRow };
-      delete fallbackProfileRow.designation;
-      profileResult = await client
+    // Scale (2026-11-30): the avatar is a data URL (~10-20 KB) and used to be
+    // re-sent in both rows every beat. Now the profile is written only when
+    // name / designation / avatar changed or every PROFILE_WRITE_MS, and the
+    // presence row carries the avatar only on this page's first beat or when
+    // it changed (an upsert updates only the columns it sends).
+    const identity = JSON.stringify([email, name, designation, avatarUrl]);
+    const writeProfile = lastProfileWrite.identity !== identity || Date.now() - lastProfileWrite.at >= PROFILE_WRITE_MS;
+    if (lastPresenceIdentity === identity) delete presenceRow.avatar_url;
+
+    if (writeProfile) {
+      let profileResult = await client
         .from(SUPABASE_PROFILES_TABLE)
-        .upsert(fallbackProfileRow, { onConflict: 'email' });
+        .upsert(profileRow, { onConflict: 'email' });
+      if (profileResult.error && /designation/i.test(profileResult.error.message || '')) {
+        const fallbackProfileRow = { ...profileRow };
+        delete fallbackProfileRow.designation;
+        profileResult = await client
+          .from(SUPABASE_PROFILES_TABLE)
+          .upsert(fallbackProfileRow, { onConflict: 'email' });
+      }
+      if (profileResult.error) throw profileResult.error;
+      lastProfileWrite = { identity, at: Date.now() };
     }
-    if (profileResult.error) throw profileResult.error;
 
     let presenceResult = await client
       .from(SUPABASE_PRESENCE_TABLE)
@@ -664,6 +686,7 @@
         .upsert(fallbackPresenceRow, { onConflict: 'email' });
     }
     if (presenceResult.error) throw presenceResult.error;
+    lastPresenceIdentity = identity;
 
     return true;
   }
@@ -742,7 +765,9 @@
     'meta_format:metadata->>format',
   ].join(',');
 
-  async function fetchSupabaseTasks() {
+  // since (ISO): only rows updated at or after it (the Dashboard's live sync,
+  // see refreshCloudDashboardData's delta mode); no gallery fallback then.
+  async function fetchSupabaseTasks({ since = '' } = {}) {
     const client = getSupabaseClient();
     const session = await getAuthenticatedSession();
     if (!client || !session?.user?.email) return [];
@@ -752,9 +777,11 @@
     const PAGE = 1000;
     const rows = [];
     for (let from = 0; from < PAGE * 10; from += PAGE) {
-      const { data, error } = await client
+      let query = client
         .from(SUPABASE_TASKS_TABLE)
-        .select(TASK_LIST_COLUMNS)
+        .select(TASK_LIST_COLUMNS);
+      if (since) query = query.gte('updated_at', since);
+      const { data, error } = await query
         .order('updated_at', { ascending: false })
         .range(from, from + PAGE - 1);
       if (error) throw error;
@@ -762,6 +789,7 @@
       if (!Array.isArray(data) || data.length < PAGE) break;
     }
     const tasks = rows.map(normalizeSupabaseTask).filter(task => task.id);
+    if (since) return tasks;
 
     // If the database shows this person only their own rows (the page treats
     // them as an admin but the database does not), show the team's Social
@@ -831,14 +859,16 @@
     return preview;
   }
 
-  async function fetchSupabaseActivity() {
+  async function fetchSupabaseActivity({ since = '' } = {}) {
     const client = getSupabaseClient();
     const session = await getAuthenticatedSession();
     if (!client || !session?.user?.email) return [];
 
-    const { data, error } = await client
+    let query = client
       .from(SUPABASE_ACTIVITY_TABLE)
-      .select('*')
+      .select('*');
+    if (since) query = query.gte('created_at', since);
+    const { data, error } = await query
       .order('created_at', { ascending: false })
       .limit(250);
 
@@ -956,9 +986,105 @@
     return normalizeSupabaseTask(data);
   }
 
+  // ── Delta sync (scale, 2026-11-30) ─────────────────────────────────────
+  // The Dashboard's live sync used to re-read every task (~1 MB today, ~10x
+  // that at 400 people), all profiles and presence rows (with their avatar
+  // images) and 250 activity rows every 30 s. In delta mode it reads only
+  // what changed since the last read:
+  //   tasks     rows with updated_at >= newest seen - DELTA_SLACK_MS
+  //   activity  rows with created_at >= newest seen - DELTA_SLACK_MS
+  //   people    presence rows beaten since the last read (no avatar column),
+  //             merged onto the people already shown
+  // and merges them into what is on screen. A full read still runs on load,
+  // on the Refresh button, every DELTA_FULL_MS, and whenever the signed-in
+  // person changes or a delta can't be trusted (a new person appears).
+  // Writes set updated_at to "now" (the browser's or the database's clock);
+  // the slack covers clocks a few minutes behind and rows written while a
+  // read was in flight. Deletions (there are none from the app) show up at
+  // the next full read.
+  const DELTA_FULL_MS = 10 * 60 * 1000;
+  const DELTA_SLACK_MS = 10 * 60 * 1000;
+  const PRESENCE_DELTA_COLUMNS = 'email,name,page_path,workspace,last_seen_at,updated_at';
+  let deltaState = null; // { email, fullAt, tasksNewest, activityNewest, presenceReadAt }
+
+  const newestOf = (list, key) => list.reduce((max, item) => {
+    const t = Date.parse(item?.[key] || '');
+    return Number.isFinite(t) && t > max ? t : max;
+  }, 0);
+  const sinceIso = (ms, slack = DELTA_SLACK_MS) => new Date(Math.max(0, ms - slack)).toISOString();
+
+  function mergeById(base, fresh, key) {
+    const byId = new Map(base.map(item => [item.id, item]));
+    fresh.forEach(item => { if (item?.id) byId.set(item.id, item); });
+    return Array.from(byId.values()).sort((a, b) => (Date.parse(b[key] || 0) || 0) - (Date.parse(a[key] || 0) || 0));
+  }
+
+  function canUseDelta(email) {
+    return Boolean(deltaState && deltaState.email === email && Date.now() - deltaState.fullAt < DELTA_FULL_MS
+      && deltaState.tasksNewest && cloudPeopleCache.length);
+  }
+
+  // Presence rows since the last read, merged onto the people on screen the
+  // same way fetchSupabasePeople merges presence onto profiles. Returns null
+  // when someone new shows up (the caller then does a full people read).
+  async function fetchSupabasePeopleDelta(since) {
+    const client = getSupabaseClient();
+    const session = await getAuthenticatedSession();
+    if (!client || !session?.user?.email) return null;
+    const { data, error } = await client
+      .from(SUPABASE_PRESENCE_TABLE)
+      .select(PRESENCE_DELTA_COLUMNS)
+      .gte('last_seen_at', since)
+      .order('last_seen_at', { ascending: false });
+    if (error) throw error;
+    const people = new Map(cloudPeopleCache.map(person => {
+      // Online is relative to now: recompute it for everyone already shown.
+      const seen = Date.parse(person.lastSeenAt || '');
+      return [person.email, { ...person, online: Number.isFinite(seen) && Date.now() - seen <= PRESENCE_ONLINE_WINDOW_MS }];
+    }));
+    for (const row of Array.isArray(data) ? data : []) {
+      const person = normalizeCloudPerson(row);
+      if (!person) continue;
+      const existing = people.get(person.email);
+      if (!existing) return null;
+      people.set(person.email, {
+        ...existing,
+        ...person,
+        name: person.name || existing.name,
+        designation: person.designation || existing.designation,
+        role: existing.role || person.role,
+        accessRole: existing.accessRole || person.accessRole,
+        avatar: person.avatar || existing.avatar,
+      });
+    }
+    return Array.from(people.values());
+  }
+
+  async function fetchDashboardDelta() {
+    const state = deltaState;
+    const startedAt = Date.now();
+    const [people, tasks, activity] = await Promise.all([
+      withRejectingTimeout(fetchSupabasePeopleDelta(sinceIso(state.presenceReadAt, PRESENCE_ONLINE_WINDOW_MS + 60 * 1000)), 7000, 'People sync')
+        .then(list => list || withRejectingTimeout(fetchSupabasePeople(), 7000, 'People sync')),
+      withRejectingTimeout(fetchSupabaseTasks({ since: sinceIso(state.tasksNewest) }), 7000, 'Task sync'),
+      withRejectingTimeout(fetchSupabaseActivity({ since: sinceIso(state.activityNewest || state.fullAt) }), 7000, 'Activity sync'),
+    ]);
+    const nextTasks = mergeById(cloudTasksCache, tasks, 'updatedAt');
+    const nextActivity = mergeById(cloudActivityCache, activity, 'createdAt').slice(0, 250);
+    deltaState = {
+      ...state,
+      tasksNewest: Math.max(state.tasksNewest, newestOf(tasks, 'updatedAt')),
+      activityNewest: Math.max(state.activityNewest, newestOf(activity, 'createdAt')),
+      presenceReadAt: startedAt,
+    };
+    return { people, tasks: nextTasks, activity: nextActivity };
+  }
+
   // presence: false skips the profile upsert and pending flush (the presence
-  // heartbeat already does both every 20 s); the dashboard's live sync uses it.
-  async function refreshCloudDashboardData({ silent = true, fetchPeople = /dashboard\.html$/i.test(window.location.pathname), presence = true } = {}) {
+  // heartbeat already does both every 30 s); the dashboard's live sync uses it.
+  // delta: true reads only what changed since the last read (see above); the
+  // live sync uses it, everything else (load, Refresh) reads everything.
+  async function refreshCloudDashboardData({ silent = true, fetchPeople = /dashboard\.html$/i.test(window.location.pathname), presence = true, delta = false } = {}) {
     if (cloudRefreshInFlight) return cloudRefreshInFlight;
     cloudRefreshInFlight = (async () => {
       try {
@@ -971,7 +1097,12 @@
           withRejectingTimeout(upsertSupabaseProfileAndPresence(), 5000, 'Profile sync'),
           withRejectingTimeout(flushPendingCloudWrites(), 8000, 'Pending dashboard sync'),
         ] : [Promise.resolve(null), Promise.resolve(null)];
-        if (fetchPeople) {
+        const email = fetchPeople ? normalizeEmail((await getAuthenticatedSession())?.user?.email) : '';
+        const useDelta = fetchPeople && delta && canUseDelta(email);
+        const fullStartedAt = Date.now();
+        if (useDelta) {
+          tasks.push(fetchDashboardDelta());
+        } else if (fetchPeople) {
           tasks.push(
             withRejectingTimeout(fetchSupabasePeople(), 7000, 'People sync'),
             withRejectingTimeout(fetchSupabaseTasks(), 7000, 'Task sync'),
@@ -980,11 +1111,28 @@
         }
         const results = await Promise.allSettled(tasks);
 
-        if (fetchPeople) {
+        if (useDelta) {
+          const deltaResult = results[2];
+          if (deltaResult.status === 'fulfilled') {
+            cloudPeopleCache = deltaResult.value.people;
+            cloudTasksCache = deltaResult.value.tasks;
+            cloudActivityCache = deltaResult.value.activity;
+          } else {
+            deltaState = null; // the next sync reads everything
+          }
+        } else if (fetchPeople) {
           const [, , peopleResult, tasksResult, activityResult] = results;
           if (peopleResult.status === 'fulfilled') cloudPeopleCache = peopleResult.value;
           if (tasksResult.status === 'fulfilled') cloudTasksCache = tasksResult.value;
           if (activityResult.status === 'fulfilled') cloudActivityCache = activityResult.value;
+          const allRead = [peopleResult, tasksResult, activityResult].every(result => result.status === 'fulfilled');
+          deltaState = allRead && email ? {
+            email,
+            fullAt: fullStartedAt,
+            tasksNewest: newestOf(cloudTasksCache, 'updatedAt'),
+            activityNewest: newestOf(cloudActivityCache, 'createdAt'),
+            presenceReadAt: fullStartedAt,
+          } : null;
         }
 
         const errors = results
@@ -2068,6 +2216,8 @@
     getToolFeedback,
     getPeople,
     refreshCloudDashboardData,
+    // What the last cloud sync left in memory (tests and debugging).
+    getCloudSnapshot: () => ({ people: cloudPeopleCache, tasks: cloudTasksCache, activity: cloudActivityCache }),
     upsertSupabaseProfileAndPresence,
     recordPresenceHeartbeat,
     fetchTaskPreview,
