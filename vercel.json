@@ -208,6 +208,9 @@
     },
     "api/image-cdn.js": {
       "maxDuration": 15
+    },
+    "api/supabase-usage.js": {
+      "maxDuration": 60
     }
   },
   "crons": [
@@ -218,6 +221,10 @@
     {
       "path": "/api/clips-prefetch?batch=1&chain=1",
       "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/supabase-usage",
+      "schedule": "30 6 * * *"
     }
   ]
 }
