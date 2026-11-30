@@ -310,6 +310,15 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   eq(body.sidePhotos?.[0]?.who, 'Yaxel Lendeborg', 'side photo: returned as sidePhotos');
 }
 {
+  // The plan says no template fits and gives no designs at all: the new
+  // layout is the answer (not the writer).
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  planQueue.push({ ...WAGLER_PLAN, slides: [{ n: 1, shape: 'comparison', fit: 'none', designs: [] }] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  eq([status, writerCalls.length, body.options[0]?.template], [200, 0, 'ai-layout'], 'fit none, no designs: the new layout, no writer call');
+}
+{
   // The Azzi Google Doc: "Post 2 / Cover: … / SLIDE 1 - … / SLIDE 2 - …".
   reset();
   const cover = "HOW FOSTER CARE CHANGED AZZI FUDD'S LIFE FOREVER";

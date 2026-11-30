@@ -676,7 +676,9 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     plan = PLAN.normalisePlan(PLAN.extractJson(planned.reply.text), words0);
   }
   const rankingToCheck = intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items');
-  const usePlan = Boolean(plan && !plan.research.length && !rankingToCheck && plan.slides.some(sl => sl.designs.length));
+  // A plan with designs, or one that says no fixed template holds slide 1
+  // (fit partial / none: a new layout is made for it below).
+  const usePlan = Boolean(plan && !plan.research.length && !rankingToCheck && (plan.slides.some(sl => sl.designs.length) || (layouts && workspace === 'instagram' && plan.slides.some(sl => sl.n === 1 && sl.fit !== 'good'))));
   if (usePlan) {
     const done = await planDesigns(plan, { workspace, brief: words0, ctx, track, elapsed });
     cost += done.cost;

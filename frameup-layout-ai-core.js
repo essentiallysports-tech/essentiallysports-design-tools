@@ -981,7 +981,7 @@
           { type: 'text', role: 'body', bind: 'item.text', x: 26, y: 0, w: colW - 26, h: rowH - 18, font: 'body', size: 38, minSize: 34, maxLines: 3, lineHeight: 1.12, color: '$ink', align: 'left', valign: 'top' },
         ] });
       });
-      return { structure: 'split-facts', name: 'Side by side', tone: 'dark', why: 'Each player on his own side: his photo, his name and his facts.', layers };
+      return { structure: 'split-facts', name: 'Side by side', tone: 'dark', why: 'Each player on their own side: photo, name and facts.', layers };
     },
     'versus-cards'(d) {
       const v = d.versus;
@@ -1005,7 +1005,7 @@
           { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: tw, h: rowH - 8, font: 'body', size: 36, minSize: 34, maxLines: 2, lineHeight: 1.1, color: '$ink', align: 'left', valign: 'top' },
         ] });
       });
-      return { structure: 'versus-cards', name: 'Versus cards', tone: 'dark', why: 'One card per player, his facts beside his photo.', layers };
+      return { structure: 'versus-cards', name: 'Versus cards', tone: 'dark', why: 'One card per player, their facts beside their photo.', layers };
     },
     'split-versus'(d) {
       const m = d.compare.metrics.slice(0, 4);
