@@ -3,6 +3,12 @@
 const DEFAULT_SUPABASE_URL = 'https://xtdusejokbhtjlmijdca.supabase.co';
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_1T9d9U0qXD5K-Ay-_43IVA_Qdd1dpHF';
 const ES_EMAIL_DOMAIN = 'essentiallysports.com';
+const instanceCache = require('./_instance-cache.js');
+// A verified token is remembered for up to 60 s on this server instance (never
+// past the token's own expiry), so a burst of API calls makes one round trip
+// to Supabase Auth instead of one each. Only successful checks are kept.
+// A session ended elsewhere can still pass here for at most that minute.
+const VERIFIED_USER_CACHE_MS = 60 * 1000;
 
 function authConfig() {
   return {
@@ -53,6 +59,13 @@ async function verifyEsUser(event = {}) {
     };
   }
 
+  const ttl = instanceCache.cacheMs(VERIFIED_USER_CACHE_MS);
+  const cacheKey = ttl ? instanceCache.tokenKey('es-user', token) : '';
+  if (cacheKey) {
+    const hit = instanceCache.get(cacheKey);
+    if (hit) return { ok: true, user: { ...hit } };
+  }
+
   const config = authConfig();
   try {
     const response = await fetch(`${config.url}/auth/v1/user`, {
@@ -72,13 +85,13 @@ async function verifyEsUser(event = {}) {
       };
     }
 
-    return {
-      ok: true,
-      user: {
-        id: String(user.id),
-        email: normalizeEmail(user.email),
-      },
-    };
+    const verified = { id: String(user.id), email: normalizeEmail(user.email) };
+    if (cacheKey) {
+      const expiry = instanceCache.tokenExpiryMs(token);
+      const left = expiry ? expiry - Date.now() - 5000 : ttl;
+      instanceCache.set(cacheKey, verified, Math.min(ttl, left));
+    }
+    return { ok: true, user: { ...verified } };
   } catch (error) {
     return {
       ok: false,

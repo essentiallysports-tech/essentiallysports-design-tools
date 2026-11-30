@@ -29,6 +29,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { authConfig } = require('./_supabase-auth.js');
 const { teamThresholdAlert } = require('./_ai-alerts.js');
+const instanceCache = require('./_instance-cache.js');
 
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1';
 // The callers' own tiers (before routing). A routed call ends on the caller's
@@ -713,8 +714,23 @@ async function logUsage(track, row) {
 // Owner (2026-11-30): 400 calls an hour per person (was 120) so a staffer can
 // make ~10 reels an hour on the best models; the weekly $ caps still apply.
 const USER_HOURLY_CALL_LIMIT = Number(process.env.AI_USER_HOURLY_LIMIT || 400);
+// Scale (2026-11-30): the hourly count and the weekly spend reads ran on every
+// gated AI request (3 Supabase RPCs, the team one summing the whole week).
+// A good answer is now remembered for COUNTER_CACHE_MS on this server
+// instance, per person (token), and only while it is below COUNTER_SAFE_SHARE
+// of its limit: near a limit every request reads the database, so a cap
+// trips exactly as before. Unreadable answers are never cached.
+// _instance-cache.js: on in deployed functions, off in tests unless asked.
+const COUNTER_CACHE_MS = 15 * 1000;
+const COUNTER_SAFE_SHARE = 0.9;
 async function userOverHourlyLimit(token, limit = USER_HOURLY_CALL_LIMIT) {
   if (!token || !(limit > 0)) return false;
+  const ttl = instanceCache.cacheMs(COUNTER_CACHE_MS);
+  const cacheKey = ttl ? instanceCache.tokenKey('ai-hour', token) : '';
+  if (cacheKey) {
+    const cached = instanceCache.get(cacheKey);
+    if (cached != null && cached < limit * COUNTER_SAFE_SHARE) return false;
+  }
   try {
     const config = authConfig();
     const response = await fetch(`${config.url}/rest/v1/rpc/frameup_my_ai_calls_last_hour`, {
@@ -729,6 +745,7 @@ async function userOverHourlyLimit(token, limit = USER_HOURLY_CALL_LIMIT) {
     });
     if (!response.ok) { warnEvent('hourly-count-unreadable', { why: `http-${response.status}` }); return false; }
     const count = Number(await response.json());
+    if (cacheKey && Number.isFinite(count) && count < limit * COUNTER_SAFE_SHARE) instanceCache.set(cacheKey, count, ttl);
     return Number.isFinite(count) && count >= limit;
   } catch {
     warnEvent('hourly-count-unreadable', { why: 'network' });
@@ -766,7 +783,21 @@ function nextWeekStartUtc(now = new Date()) {
   return next;
 }
 // Reads one spend RPC with the caller's session. Returns { total } or { unknown: why }.
-async function readSpend(rpc, token) {
+// With a limit, a total under COUNTER_SAFE_SHARE of it is remembered briefly
+// (see COUNTER_CACHE_MS above).
+async function readSpend(rpc, token, limit = 0) {
+  const since = weekStartUtc().toISOString();
+  const ttl = limit > 0 ? instanceCache.cacheMs(COUNTER_CACHE_MS) : 0;
+  const cacheKey = ttl ? instanceCache.tokenKey(`ai-spend:${rpc}:${since}`, token) : '';
+  if (cacheKey) {
+    const cached = instanceCache.get(cacheKey);
+    if (cached != null && cached < limit * COUNTER_SAFE_SHARE) return { total: cached };
+  }
+  const result = await readSpendNow(rpc, token, since);
+  if (cacheKey && Number.isFinite(result.total) && result.total < limit * COUNTER_SAFE_SHARE) instanceCache.set(cacheKey, result.total, ttl);
+  return result;
+}
+async function readSpendNow(rpc, token, since) {
   try {
     const config = authConfig();
     const response = await fetch(`${config.url}/rest/v1/rpc/${rpc}`, {
@@ -776,7 +807,7 @@ async function readSpend(rpc, token) {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ p_since: weekStartUtc().toISOString() }),
+      body: JSON.stringify({ p_since: since }),
       signal: AbortSignal.timeout(2500),
     });
     if (!response.ok) return { unknown: `http-${response.status}` };
@@ -791,7 +822,7 @@ async function readSpend(rpc, token) {
 }
 async function checkUserWeekly(token, limit = userWeeklyLimitUsd()) {
   if (!token || !(limit > 0)) return { over: false, unknown: false };
-  const spend = await readSpend('frameup_my_ai_spend', token);
+  const spend = await readSpend('frameup_my_ai_spend', token, limit);
   if (spend.unknown) {
     warnEvent('user-spend-unreadable', { why: spend.unknown });
     return { over: false, unknown: true };
@@ -802,7 +833,7 @@ async function checkUserWeekly(token, limit = userWeeklyLimitUsd()) {
 // frameup_team_ai_spend(p_since), which returns only the team's total.
 async function checkTeamWeekly(token, limit = teamWeeklyLimitUsd()) {
   if (!token || !(limit > 0)) return { over: false, unknown: false };
-  const spend = await readSpend('frameup_team_ai_spend', token);
+  const spend = await readSpend('frameup_team_ai_spend', token, limit);
   if (spend.unknown) {
     warnEvent('team-spend-unreadable', { why: spend.unknown });
     return { over: false, unknown: true };
@@ -872,7 +903,7 @@ async function aiBudgetStatus(token) {
   const userLimit = userWeeklyLimitUsd();
   const teamLimit = teamWeeklyLimitUsd();
   const [mine, team] = token
-    ? await Promise.all([readSpend('frameup_my_ai_spend', token), readSpend('frameup_team_ai_spend', token)])
+    ? await Promise.all([readSpend('frameup_my_ai_spend', token, userLimit), readSpend('frameup_team_ai_spend', token, teamLimit)])
     : [{ unknown: 'no-session' }, { unknown: 'no-session' }];
   const userSpent = Number.isFinite(mine.total) ? Number(mine.total.toFixed(4)) : null;
   const teamSpent = Number.isFinite(team.total) ? Number(team.total.toFixed(4)) : null;
