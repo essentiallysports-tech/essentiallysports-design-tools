@@ -229,6 +229,8 @@ async function runMocked() {
   let planOverride = null;
   let noPhotoOverride = null;
   let atFix = null;
+  let photoDelay = {};
+  let photoArgs = [];
   T.deps.aiPlan = async args => {
     if (planOverride) {
       if (args.track?.task === 'plan-fix') { fixCalls += 1; atFix = [...photoQueries]; return { text: JSON.stringify(oraclePlan(kase, CORE)), cost: 0 }; }
@@ -253,7 +255,8 @@ async function runMocked() {
   T.deps.fetchTweet = async () => null;
   T.deps.findPhotos = async args => {
     const who = String(args.person || args.team || args.query || '');
-    if (args.person) photoQueries.push(who);
+    if (args.person) { photoQueries.push(who); photoArgs.push({ person: who, team: args.team || '' }); }
+    if (photoDelay[who]) await new Promise(r => setTimeout(r, photoDelay[who]));
     if ((noPhotoOverride || kase.noPhoto || []).some(n => norm(n) === norm(who))) return { ok: true, photos: [] };
     const slug = encodeURIComponent(who);
     return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${slug}`, sourceUrl: `https://image-cdn.essentiallysports.com/${slug}.jpg`, title: `${who} photo`, verified: true, kind: 'portrait', source: 'es-agency' }], cutouts: [] };
@@ -352,10 +355,50 @@ async function runMocked() {
       return o && !squash(textsOf(o).join(' ')).includes(squash('Bucks fire their head coach')) ? [`the lead (${o.template}) says "${textsOf(o).join(' / ')}"`] : [];
     }],
   ];
+  // Live round 3 (2026-11-30, 38/42): the pool has the people, the side path lost them.
+  const traceOf = (body, role) => (body.debug?.sidePhotoTrace || []).find(t => t.role === role) || null;
+  const savedLimits = { ...T.LIMITS };
+  round2.push(
+    // A cold search slower than the layout's wait: the reply still gets the
+    // photo, and the layout is made again with both sides' photos.
+    ['player-ab', 'slow left search (re-laid out)', () => {
+      Object.assign(T.LIMITS, { photoMs: 1500, photoFastMs: 800 });
+      photoDelay = { "Ja'Marr Chase": 3200 };
+    }, body => {
+      const o = body.options?.[0];
+      const a = layer(o, 'subject');
+      const b = layer(o, 'subject.1');
+      const t = traceOf(body, 'left');
+      return [
+        ...(!(body.photos || []).some(x => x.person === "Ja'Marr Chase") ? ['the reply has no photo of Chase'] : []),
+        ...(!a || !String(a.src).includes(slug("Ja'Marr Chase")) ? ['Chase\'s photo is not on the lead\'s left side'] : []),
+        ...(!b || !String(b.src).includes(slug('Justin Jefferson')) ? ['Jefferson\'s photo is not on the lead\'s right side'] : []),
+        ...(!t || t.layout !== 'late: re-laid out' || !t.reply ? [`trace left: ${JSON.stringify(t)}`] : []),
+      ];
+    }],
+    // Each side searches with its own team, never the post's one team.
+    ['player-ab', 'each side its own team', () => {
+      const o = oraclePlan(kase, CORE);
+      planOverride = { ...o, team: 'Minnesota Vikings', photos: [{ slide: 1, slot: 'left', who: "Ja'Marr Chase", team: 'Cincinnati Bengals' }, { slide: 1, slot: 'right', who: 'Justin Jefferson', team: 'Minnesota Vikings' }] };
+    }, () => {
+      const bad = photoArgs.filter(a => a.person === "Ja'Marr Chase" && /vikings/i.test(a.team));
+      return bad.length ? [`Chase was searched with the Vikings (${bad.length}x)`] : [];
+    }],
+    // The trace the live run reads: per side who, query, each search's count and ms, layout, reply.
+    ['lendeborg-not-found', 'sidePhotoTrace', () => {}, body => {
+      const l = traceOf(body, 'left');
+      const r = traceOf(body, 'right');
+      const fine = t => t && t.who && t.query && t.caption && typeof t.caption.ms === 'number' && typeof t.caption.found === 'number' && t.vision && 'layout' in t && 'reply' in t;
+      return [
+        ...(!fine(l) || l.who !== 'Cooper Flagg' || !l.reply || l.layout !== 'placed' ? [`left trace ${JSON.stringify(l)}`] : []),
+        ...(!fine(r) || r.who !== 'Ace Bailey' || r.reply || r.caption.found !== 0 ? [`right trace ${JSON.stringify(r)}`] : []),
+      ];
+    }],
+  );
   for (const [id, name, setup, check] of round2) {
     const c = SUITE.cases.find(x => x.id === id);
     if (!c || (ARGS.only.length && !ARGS.only.includes(id))) continue;
-    kase = c; mode = 'plan'; planOverride = null; noPhotoOverride = null; atFix = null; fixCalls = 0; photoQueries = [];
+    kase = c; mode = 'plan'; planOverride = null; noPhotoOverride = null; atFix = null; fixCalls = 0; photoQueries = []; photoArgs = []; photoDelay = {};
     const writer = T.deps.aiText;
     setup();
     T.STATS.at = 0; T.STATS.ttl = 0;
@@ -366,7 +409,7 @@ async function runMocked() {
     g.checks.guard = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
     g.ok = Object.values(g.checks).every(x => x.ok);
     guards.push({ id: c.id, repair: name, ok: g.ok, checks: g.checks, lead: res.body?.options?.[0] ? `${res.body.options[0].template}${res.body.options[0].structure ? `:${res.body.options[0].structure}` : ''}` : '-' });
-    T.deps.aiText = writer; planOverride = null; noPhotoOverride = null;
+    T.deps.aiText = writer; planOverride = null; noPhotoOverride = null; photoDelay = {}; Object.assign(T.LIMITS, savedLimits);
   }
   console.error = quiet;
   return { results, blocked, guards };
