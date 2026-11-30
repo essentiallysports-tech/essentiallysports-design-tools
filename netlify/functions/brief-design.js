@@ -525,7 +525,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   // A carousel brief: slide 1 gets the three options; each later slide (up to
   // the carousel's 5) gets one design by its own shape, in the same call.
   const sections = workspace === 'instagram' ? (intent.sections || []).slice(1, MAX_SLIDES) : [];
-  const slideAsk = sections.length ? `\n- The brief is a carousel. "options" are for slide 1 only. Also return "slides": [{"n": <slide number>, "template": "<id>", "fields": {...}}] with one design for each later slide (${sections.map(sec => `slide ${sec.n}: "${sec.title}"`).join('; ')}), each picked by that slide's own shape (a headline with bullets: asap-template-1; a quote: quote; a stat line: player-stat-line), its title used word for word.` : '';
+  const slideAsk = sections.length ? `\n- The brief is a carousel. "options" are for slide 1 only. Also return "slides": [{"n": <slide number>, "template": "<id>", "fields": {...}}] with one design for each later slide (${sections.map(sec => `slide ${sec.n}: "${sec.title}"`).join('; ')}), each picked by that slide's own shape (a headline with bullets: asap-template-1; a quote: quote; a stat line: player-stat-line), its title AND every line under it used word for word (never drop a line: a short slide like "Our call" / "Indiana wins the East" is a Cover with both lines as pills, or the bullet card).` : '';
   let aiSlides = [];
   // Templates left out because the person's words don't fit them as written.
   const unfit = new Set();
@@ -789,34 +789,46 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
   // Carousel slides 2..5: the AI's design for each when it holds the rules,
   // else one built from that slide's own words (bullets: the bullet card; a
   // quote, a stat line, a score: their card; else its title on a Cover).
+  // A headline-with-bullets slide shows EVERY line word for word (owner rule,
+  // QA 2026-11-30): a design that drops one is never used, and the slide is
+  // never skipped (the bullet card holds any title and its lines). Each slide
+  // says which carousel slot it fills (slot 1 = the second slide).
   const slides = [];
-  sections.forEach(sec => {
-    const text = [sec.title, ...sec.bullets.map(row => `• ${row}`)].join('\n');
+  sections.forEach((sec, at) => {
+    // Read as a slide ("SLIDE n - title"), so a title with one line under it
+    // is a headline with its facts, not an open ask.
+    const text = [`SLIDE ${sec.n} - ${sec.title}`, ...sec.bullets.map(row => `• ${row}`)].join('\n');
     const own = INTENT.readIntent(text, { now: new Date(clock.now()) });
     if (!own.subject || own.subject.split(' ').length < 2) own.subject = intent.subject || own.subject;
     const slideCtx = { ...ctx, brief: `${brief}`, leads: new Map() };
     const tryOne = item => {
       if (!item?.template || !item.fields || typeof item.fields !== 'object') return null;
       if (!INTENT.keepUserText(item.template, item.fields, own)) return null;
+      if (INTENT.missingLines(item.fields, own).length) return null;
       const result = checkOption(workspace, item, slideCtx, 0);
-      return result.option || null;
+      const option = result.option || null;
+      // No photo and no team graphic: a Cover slide would print black.
+      if (option && !ownPhoto && !photos.length && !teamGraphic && needsPhoto(option) && option.template !== 'asap-template-1') return null;
+      return option;
     };
-    let option = tryOne(aiSlides.find(item => Number(item?.n) === sec.n));
+    const candidates = [
+      ['ai', aiSlides.find(item => Number(item?.n) === sec.n)],
+      ...INTENT.buildFromBrief(own).map(spec => ['rules', { template: spec.postType, why: spec.why, fields: spec.fields }]),
+    ];
+    const pills = CORE.chunkWords(CORE.recase(sec.title), 20, 4);
+    if (pills.length) candidates.push(['rules', { template: 'cover', why: 'The slide title over a photo', fields: { pills } }]);
+    // Last resort for a headline-with-bullets slide: the bullet card with the
+    // title and every line as written (it wraps long rows).
+    if (own.format === 'bullets') candidates.push(['rules', { template: 'asap-template-1', why: 'The headline with its facts, as bullets', fields: { title: CORE.recase(sec.title), rows: sec.bullets.slice(0, 6) } }]);
+    let option = null;
     let source = 'ai';
-    if (!option) {
-      source = 'rules';
-      for (const spec of INTENT.buildFromBrief(own)) {
-        option = tryOne({ template: spec.postType, why: spec.why, fields: spec.fields });
-        if (option) break;
-      }
+    for (const [from, item] of candidates) {
+      option = tryOne(item);
+      if (option) { source = from; break; }
     }
-    if (!option) {
-      const pills = CORE.chunkWords(CORE.recase(sec.title), 20, 4);
-      option = pills.length ? tryOne({ template: 'cover', why: 'The slide title over a photo', fields: { pills } }) : null;
-    }
-    // No photo and no team graphic: a Cover slide would print black.
-    if (option && !ownPhoto && !photos.length && !teamGraphic && needsPhoto(option) && option.template !== 'asap-template-1') option = null;
-    if (option) slides.push({ n: sec.n, title: sec.title, option: { ...option, source, id: `brief-${clock.now().toString(36)}-s${sec.n}`, rank: 0 } });
+    if (option) slides.push({ n: sec.n, slot: at + 1, title: sec.title, option: { ...option, source, id: `brief-${clock.now().toString(36)}-s${sec.n}`, rank: 0 } });
+    else notes.push(`Slide ${sec.n} couldn't be designed from its words, so that carousel slide keeps what it had.`);
+    if (sec.bullets.length > 6) notes.push(`Slide ${sec.n} has ${sec.bullets.length} lines and the card holds 6, so the last ${sec.bullets.length - 6} were left out.`);
   });
   if (unfit.size && !options.some(o => unfit.has(o.template))) notes.push(`Your words are used exactly as written, so ${[...unfit].map(t => CORE.labelOf(workspace, t) || t).join(' and ')} ${unfit.size > 1 ? 'were' : 'was'} left out: ${unfit.size > 1 ? 'they' : 'it'} can't hold the full text.`);
   if ((intent.bullets || []).length > 6) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
@@ -864,6 +876,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
 }
 
 // ─── Rewrite ───────────────────────────────────────────────────────────────
+const REWRITE_LABELS = { shorter: 'shorter', punchier: 'punchier', formal: 'more formal' };
 async function rewrite({ workspace, brief, option, how, event, token, email }) {
   const ask = CORE.REWRITES[how];
   if (!ask) return { status: 400, body: { error: 'Unknown rewrite.' } };
@@ -891,7 +904,14 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
     const parsed = GEN.extractJson(reply.text) || {};
     const result = checkOption(workspace, { ...parsed, template: option.template, layout: option.layout }, ctx, 0);
     if (!result.option) return { status: 422, body: { error: 'That rewrite broke an ES rule, so it was not used. Try again.', issues: result.errors.slice(0, 3) } };
-    if (result.option.lines.join('|') === (Array.isArray(option.lines) ? option.lines : []).join('|')) return { status: 422, body: { error: 'No better version this time. Try another.' } };
+    // The same words back (often a design that is the person's own words,
+    // which the writer keeps): say so plainly, so the panel can offer the
+    // other rewrites (QA 2026-11-30: Punchier failed silently).
+    const before = Array.isArray(option.lines) ? option.lines : [];
+    const same = result.option.lines.length || before.length
+      ? result.option.lines.join('|') === before.join('|')
+      : JSON.stringify(result.option.fields) === JSON.stringify(option.fields);
+    if (same) return { status: 422, body: { error: `No ${REWRITE_LABELS[how] || 'better'} version this time. Try another rewrite.`, reason: 'same', how } };
     return { status: 200, body: { option: { ...option, ...result.option, why: option.why || result.option.why, source: 'ai' }, costUsd: Number((Number(reply.cost) || 0).toFixed(5)) } };
   } catch (error) {
     if (isBudgetError(error)) return { status: 503, body: { error: "This week's AI budget is used up, so rewrites are paused until it resets.", reason: 'budget' } };

@@ -107,7 +107,9 @@ const eq = (a, b, message) => { assert.deepEqual(a, b, message); passed += 1; };
   eq(Core.withoutLinks('Make it https://x.com/a/status/1 now'), 'Make it now');
   // Checks.
   eq(Core.checkFields('instagram', 'asap-template-1', { title: 'Tom Brady through the years', rows: ['2000 - Drafted 199th', '2021 - Seventh ring'] }).lines.length, 3, 'timeline ok');
-  ok(Core.checkFields('instagram', 'asap-template-1', { title: 'Short', rows: ['2000 - x'] }).error, 'timeline limits');
+  ok(Core.checkFields('instagram', 'asap-template-1', { title: 'S', rows: ['2000 - x'] }).error, 'timeline limits: a 1-char title');
+  ok(Core.checkFields('instagram', 'asap-template-1', { title: 'Tom Brady through the years', rows: [] }).error, 'timeline limits: no rows');
+  eq(Core.checkFields('instagram', 'asap-template-1', { title: 'Our call', rows: ['Indiana wins the East'] }).lines, ['Our call', 'Indiana wins the East'], 'a short slide title with one line fits the card (QA 2026-11-30)');
   ok(Core.checkFields('instagram', 'asap-template-1', { title: 'Tom Brady through the years', rows: Array(7).fill('2000 - Drafted 199th') }).error, 'six rows max');
   eq(Core.checkFields('instagram', 'twitter-quote', { headline: '' }).lines, [], 'tweet headline may be empty');
   ok(Core.checkFields('instagram', 'twitter-quote', { headline: 'x'.repeat(23) }).error, 'tweet headline max 22');

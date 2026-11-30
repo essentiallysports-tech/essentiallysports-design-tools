@@ -258,10 +258,12 @@
         case 'asap-template-1': {
           // Long rows wrap in the card (it steps its type down to fit), so a
           // person's full bullet fits as written.
-          const title = within(f.title, 10, 140);
+          // A carousel slide's own short title ("Our call") with one line is
+          // the person's words: 2+ chars and 1+ rows (QA 2026-11-30).
+          const title = within(f.title, 2, 140);
           const rows = (Array.isArray(f.rows) ? f.rows : []).map(row => within(typeof row === 'string' ? row : row?.text, 3, 200));
-          if (!title) return { error: 'the card title needs 10-140 chars' };
-          if (rows.length < 2 || rows.length > 6 || rows.some(row => !row)) return { error: 'the card needs 2-6 rows of 3-200 chars' };
+          if (!title) return { error: 'the card title needs 2-140 chars' };
+          if (rows.length < 1 || rows.length > 6 || rows.some(row => !row)) return { error: 'the card needs 1-6 rows of 3-200 chars' };
           return { fields: { title, rows }, lines: [title, ...rows] };
         }
         case 'twitter-quote':
@@ -968,7 +970,7 @@
     const full = String(brief || '');
     const sections = readSections(full);
     const own = sections.length ? null : readBullets(full);
-    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets } : own);
+    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true } : own);
     ask.sections = sections;
     return ask;
   }
@@ -1015,8 +1017,11 @@
     // A headline with bullet facts (a Google Doc slide): the bullet card, or a
     // Cover with the headline. A long story with no other shape: a Cover, then
     // the card with its key facts.
+    // A carousel slide's title with even ONE line under it ("SLIDE 3 - Our
+    // call" / "- Indiana wins the East") is a headline with its facts: both
+    // lines are the person's words and both go on the design (QA 2026-11-30).
     const bullets = shape?.bullets || [];
-    if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= 2) format = 'bullets';
+    if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= (shape.section ? 1 : 2)) format = 'bullets';
     else if (format === 'open' && !tweets && text.length >= 200 && (text.match(/[.!?](?:\s|$)/g) || []).length >= 3) format = 'story';
     if (n !== null) n = Math.max(3, Math.min(10, n));
     const needsResearch = format === 'listicle' ? !table
