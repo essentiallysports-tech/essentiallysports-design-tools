@@ -1,0 +1,70 @@
+{
+ "team": {
+  "id": "9",
+  "abbreviation": "GS",
+  "displayName": "Golden State Warriors",
+  "color": "fdb927"
+ },
+ "athletes": [
+  {
+   "id": "6430",
+   "firstName": "Jimmy",
+   "lastName": "Butler III",
+   "fullName": "Jimmy Butler III",
+   "displayName": "Jimmy Butler III",
+   "shortName": "J. Butler III",
+   "jersey": "10",
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/6430.png",
+    "alt": "Jimmy Butler III"
+   },
+   "position": {
+    "abbreviation": "F",
+    "displayName": "Forward"
+   },
+   "status": {
+    "type": "active"
+   }
+  },
+  {
+   "id": "3975",
+   "firstName": "Stephen",
+   "lastName": "Curry",
+   "fullName": "Stephen Curry",
+   "displayName": "Stephen Curry",
+   "shortName": "S. Curry",
+   "jersey": "30",
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/3975.png",
+    "alt": "Stephen Curry"
+   },
+   "position": {
+    "abbreviation": "G",
+    "displayName": "Guard"
+   },
+   "status": {
+    "type": "active"
+   }
+  },
+  {
+   "id": "6589",
+   "firstName": "Draymond",
+   "lastName": "Green",
+   "fullName": "Draymond Green",
+   "displayName": "Draymond Green",
+   "shortName": "D. Green",
+   "jersey": "23",
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/6589.png",
+    "alt": "Draymond Green"
+   },
+   "position": {
+    "abbreviation": "F",
+    "displayName": "Forward"
+   },
+   "status": {
+    "type": "active"
+   }
+  }
+ ]
+}

@@ -1,0 +1,66 @@
+{
+ "team": {
+  "id": "19",
+  "abbreviation": "LAD",
+  "displayName": "Los Angeles Dodgers",
+  "color": "005a9c"
+ },
+ "athletes": [
+  {
+   "position": "Pitchers",
+   "items": [
+    {
+     "id": "4326800",
+     "firstName": "Ben",
+     "lastName": "Casparius",
+     "fullName": "Ben Casparius",
+     "displayName": "Ben Casparius",
+     "shortName": "B. Casparius",
+     "jersey": "78",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/mlb/players/full/4326800.png",
+      "alt": "Ben Casparius"
+     },
+     "position": {
+      "abbreviation": "RP",
+      "displayName": "Relief Pitcher"
+     }
+    },
+    {
+     "id": "5136082",
+     "firstName": "Jack",
+     "lastName": "Dreyer",
+     "fullName": "Jack Dreyer",
+     "displayName": "Jack Dreyer",
+     "shortName": "J. Dreyer",
+     "jersey": "86",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/mlb/players/full/5136082.png",
+      "alt": "Jack Dreyer"
+     },
+     "position": {
+      "abbreviation": "RP",
+      "displayName": "Relief Pitcher"
+     }
+    },
+    {
+     "id": "5080752",
+     "firstName": "Jackson",
+     "lastName": "Ferris",
+     "fullName": "Jackson Ferris",
+     "displayName": "Jackson Ferris",
+     "shortName": "J. Ferris",
+     "jersey": "93",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/mlb/players/full/5080752.png",
+      "alt": "Jackson Ferris"
+     },
+     "position": {
+      "abbreviation": "SP",
+      "displayName": "Starting Pitcher"
+     }
+    }
+   ]
+  }
+ ]
+}

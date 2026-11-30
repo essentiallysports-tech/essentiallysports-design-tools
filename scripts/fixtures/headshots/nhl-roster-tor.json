@@ -1,0 +1,83 @@
+{
+ "forwards": [
+  {
+   "id": 8476927,
+   "headshot": "https://assets.nhle.com/mugs/nhl/20262027/TOR/8476927.png",
+   "firstName": {
+    "default": "Teddy",
+    "cs": "Theodors",
+    "sk": "Theodors"
+   },
+   "lastName": {
+    "default": "Blueger",
+    "cs": "Blugers",
+    "sk": "Blugers"
+   },
+   "sweaterNumber": 73,
+   "positionCode": "C",
+   "shootsCatches": "L",
+   "heightInInches": 72,
+   "weightInPounds": 185,
+   "heightInCentimeters": 183,
+   "weightInKilograms": 84,
+   "birthDate": "1994-08-15",
+   "birthCity": {
+    "default": "Riga",
+    "fi": "Riika"
+   },
+   "birthCountry": "LVA"
+  },
+  {
+   "id": 8482153,
+   "headshot": "https://assets.nhle.com/mugs/nhl/20262027/TOR/8482153.png",
+   "firstName": {
+    "default": "Brendan"
+   },
+   "lastName": {
+    "default": "Brisson"
+   },
+   "sweaterNumber": 90,
+   "positionCode": "C",
+   "shootsCatches": "L",
+   "heightInInches": 72,
+   "weightInPounds": 188,
+   "heightInCentimeters": 183,
+   "weightInKilograms": 85,
+   "birthDate": "2001-10-22",
+   "birthCity": {
+    "default": "Los Angeles"
+   },
+   "birthCountry": "USA",
+   "birthStateProvince": {
+    "default": "CA"
+   }
+  },
+  {
+   "id": 8478057,
+   "headshot": "https://assets.nhle.com/mugs/nhl/20262027/TOR/8478057.png",
+   "firstName": {
+    "default": "Dakota"
+   },
+   "lastName": {
+    "default": "Joshua"
+   },
+   "sweaterNumber": 81,
+   "positionCode": "C",
+   "shootsCatches": "L",
+   "heightInInches": 75,
+   "weightInPounds": 218,
+   "heightInCentimeters": 191,
+   "weightInKilograms": 99,
+   "birthDate": "1996-05-15",
+   "birthCity": {
+    "default": "Dearborn"
+   },
+   "birthCountry": "USA",
+   "birthStateProvince": {
+    "default": "MI"
+   }
+  }
+ ],
+ "defensemen": [],
+ "goalies": []
+}

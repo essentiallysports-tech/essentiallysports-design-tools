@@ -1,0 +1,18 @@
+{
+ "items": [
+  {
+   "id": "9478",
+   "displayName": "Scottie Scheffler",
+   "shortName": "S. Scheffler",
+   "type": "player",
+   "sport": "golf",
+   "league": "pga",
+   "isActive": true,
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/golf/players/full/9478.png",
+    "alt": "Scottie Scheffler"
+   },
+   "teamRelationships": []
+  }
+ ]
+}

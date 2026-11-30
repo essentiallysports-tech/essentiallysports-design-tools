@@ -1,0 +1,29 @@
+{
+ "items": [
+  {
+   "id": "3975",
+   "displayName": "Stephen Curry",
+   "shortName": "S. Curry",
+   "type": "player",
+   "sport": "basketball",
+   "league": "nba",
+   "isActive": true,
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/3975.png",
+    "alt": "Stephen Curry"
+   },
+   "teamRelationships": [
+    {
+     "displayName": "Golden State Warriors",
+     "core": {
+      "id": "9",
+      "abbreviation": "GS",
+      "displayName": "Golden State Warriors",
+      "color": "fdb927",
+      "alternateColor": "1d428a"
+     }
+    }
+   ]
+  }
+ ]
+}

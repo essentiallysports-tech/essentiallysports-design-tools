@@ -1,0 +1,16 @@
+{
+ "teams": [
+  {
+   "id": 133,
+   "name": "Athletics",
+   "teamName": "Athletics",
+   "abbreviation": "ATH"
+  },
+  {
+   "id": 119,
+   "name": "Los Angeles Dodgers",
+   "teamName": "Dodgers",
+   "abbreviation": "LAD"
+  }
+ ]
+}

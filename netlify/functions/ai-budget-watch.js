@@ -34,6 +34,7 @@ function cronAuthorized(headers, secret = process.env.CRON_SECRET) {
 }
 
 exports.handler = async function handler(event) {
+  const startedAt = Date.now();
   if (!['GET', 'POST'].includes(event.httpMethod)) return json(405, { ok: false, error: 'Method not allowed.' });
   if (!String(process.env.CRON_SECRET || '').trim()) return json(503, { ok: false, reason: 'not-configured', error: 'The budget watch is not set up (CRON_SECRET is missing).' });
   if (!cronAuthorized(event.headers)) return json(401, { ok: false, error: 'Unauthorized.' });
@@ -69,6 +70,18 @@ exports.handler = async function handler(event) {
     if (purged == null && String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()) console.warn(JSON.stringify({ event: 'ai-cache-purge-in-budget-watch', ok: false }));
   } catch (error) {
     console.warn(JSON.stringify({ event: 'ai-cache-purge-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
+  }
+  // The player headshot index rides this cron too (same two-cron rule). Weekly per league
+  // (headshots-sync.js skips leagues synced in the last 7 days, college 30), incremental and
+  // time-bounded (up to 45 s of what is left of this function's 90 s). Soft-fail; no AI, no images stored.
+  try {
+    const left = 80000 - (Date.now() - startedAt);
+    if (left > 8000) {
+      const headshots = await require('./headshots-sync.js').runSync({ budgetMs: Math.min(45000, left - 5000) });
+      if (headshots && headshots.ok === false && headshots.reason !== 'not_installed') console.warn(JSON.stringify({ event: 'headshots-sync-in-budget-watch', reason: headshots.reason }));
+    }
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'headshots-sync-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
   }
   return json(result.ok ? 200 : 502, result); // the budget answer's shape is unchanged
 };

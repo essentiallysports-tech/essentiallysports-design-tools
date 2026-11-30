@@ -209,6 +209,12 @@
     "api/image-cdn.js": {
       "maxDuration": 15
     },
+    "api/headshots.js": {
+      "maxDuration": 15
+    },
+    "api/headshots-sync.js": {
+      "maxDuration": 60
+    },
     "api/supabase-usage.js": {
       "maxDuration": 60
     }

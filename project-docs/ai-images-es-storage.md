@@ -259,3 +259,18 @@ For an authenticated schema/response diagnostic without printing the token:
 ES_MCP_TOKEN_FILE=/private/path/to/token.json \
 npm run inspect:es-images -- "LeBron James"
 ```
+
+## Player headshots (2026-11-30, branch feat/headshots)
+
+A second image source next to the ES Image Pool: player headshots from public league feeds.
+
+- **Sources** (public, unauthenticated GETs; plain User-Agent `FrameUp-Headshots/1.0`; one request at a time with a 300 ms pause):
+  - ESPN site API (owner-approved feed, credited "Headshot: ESPN"): `site.api.espn.com/apis/site/v2/sports/{sport}/{league}/teams` and `/teams/{id}/roster`, tennis `/rankings`, golf `/scoreboard`, and the player search `site.web.api.espn.com/apis/common/v3/search?query=…&type=player` (the live fallback). Images: `a.espncdn.com/i/headshots/{league}/players/full/{id}.png` (transparent PNG, CORS *), thumbnails via `a.espncdn.com/combiner/i?img=/i/headshots/…&w=350&h=254`.
+  - Alternates: NHL `api-web.nhle.com/v1/roster/{TEAM}/current` -> `assets.nhle.com/mugs/nhl/{season}/{TEAM}/{id}.png` (no CORS: served by `/api/headshots?img=`); MLB `statsapi.mlb.com/api/v1/teams/{id}/roster?rosterType=40Man` -> `img.mlbstatic.com/mlb-photos/image/upload/w_426,q_auto:best/v1/people/{id}/headshot/silo/current` (transparent, CORS *). Credited "Headshot: NHL" / "Headshot: MLB". The licensing call for each source is the owner's.
+  - Not used: `cdn.nba.com/static/json/staticData/playerIndex.json` answers 403 to scripts, so it is not worked around; HTML player pages are never scraped.
+- **Index**: Supabase table `frameup_headshots` (migration `supabase/migrations/20261201000000_frameup_headshots.sql`, owner applies): player, aliases, team + colours, position, jersey, ESPN id, headshot URLs with source / credit, last_seen. URLs only: no image ever goes to Supabase Storage.
+- **Sync**: `netlify/functions/headshots-sync.js`, run by the daily `ai-budget-watch` cron (no new cron). Weekly per pro league / tennis / golf, every 30 days per college league; resumable team cursor; up to 45 s a day.
+- **Read**: `GET /api/headshots?name=…[&team=…][&league=…]` (signed-in ES staff) -> best match + alternates + credit. Matches nicknames and initials ("Steph", "SGA", "Wemby"), team-qualified names ("Warriors' Steph Curry", "Steph Curry (GSW)") and typos. Before the migration it answers from ESPN's player search, cached per instance for 24 h.
+- **Server helper for AI paths**: `netlify/functions/_headshots.js` `findHeadshot(name, { team, league, token })` / `findHeadshots([...])`; `toComposeHeadshot(best)` gives the composer's `input.headshots` shape.
+- **Editor**: the Photos dock has an `ES Image Pool | Headshots` switch (`[data-image-search-source]`); results show the credit; a pick is placed on its team colour (`frameup-headshots.js` `toPhoto`).
+- **Backgrounds**: ESPN / MLB / NHL headshots are transparent cut-outs. Never drop one straight into a slot: put it on a team-colour tile or panel (`best.teamColors[0]`, or the secondary when the primary is near white; `FrameUpHeadshots.backdrop(colors)` gives the gradient stops). The composer's headshot grid / ranked table already treat `.png` headshots as cut-outs on coloured tiles.

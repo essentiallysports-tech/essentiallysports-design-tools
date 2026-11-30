@@ -1,0 +1,493 @@
+{
+  "about": "Creative eval briefs (scripts/check-generate-creative-eval.mjs, mocked; scripts/fixtures/gen-creative/live-runner.js, live). subjects: who the designs should show (name = canonical ES name, aliases = how briefs and captions also write them). inPool: the ES photo pool has photos of them (pool.json). photoShareMin: the share of shown designs that must show a subject when the pool has one (default 0.75). explicitHeadline: the brief gives its own headline line, so using it verbatim is fine.",
+  "briefs": [
+    {
+      "id": "curry-owner",
+      "brief": "Warriors' Steph Curry provides rehab update, return timetable for oblique injury.\nContext: Warriors' Steph Curry details recovery from oblique injury, when he could return.",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Stephen Curry",
+          "aliases": [
+            "Steph Curry",
+            "Curry"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Warriors"
+      ],
+      "live": {
+        "photos": 0,
+        "people": [
+          "Steph Curry",
+          "Warriors Steph Curry"
+        ],
+        "looks": [
+          "swiss-grid",
+          "typographic",
+          "swiss-grid",
+          "typographic"
+        ],
+        "dups": 2
+      },
+      "directorHeadlines": [
+        "So Close, Yet So Far",
+        "Curry: Feeling Good Isn't Ready",
+        "Curry Maps Out His Return",
+        "The Oblique Update Warriors Wanted"
+      ],
+      "directorSpares": [
+        "Steph Sets His Comeback Clock",
+        "Warriors Count the Days"
+      ]
+    },
+    {
+      "id": "bron-40",
+      "brief": "Bron drops 40 as the Lakers beat the Suns",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "LeBron James",
+          "aliases": [
+            "Bron",
+            "LeBron"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Lakers",
+        "Suns"
+      ],
+      "live": {
+        "photos": 0,
+        "people": [
+          "Bron",
+          "Lakers"
+        ],
+        "looks": [
+          "swiss-grid",
+          "swiss-grid",
+          "swiss-grid",
+          "swiss-grid"
+        ],
+        "headlines": [
+          "Bron",
+          "Bron",
+          "Bron",
+          "Bron"
+        ]
+      },
+      "directorHeadlines": [
+        "Bron Still Runs LA",
+        "Forty and Counting for Bron",
+        "Lakers Ride Bron Past the Suns",
+        "Bron Turns Back the Clock"
+      ],
+      "directorSpares": [
+        "The King Still Has It",
+        "Vintage Bron in Phoenix"
+      ]
+    },
+    {
+      "id": "chiefs-afc-west",
+      "brief": "The Chiefs clinch the AFC West for the ninth straight year",
+      "kind": "team",
+      "subjects": [
+        {
+          "name": "Kansas City Chiefs",
+          "aliases": [
+            "Chiefs"
+          ],
+          "inPool": true,
+          "team": true
+        }
+      ],
+      "teams": [
+        "Chiefs"
+      ],
+      "live": {
+        "photos": 0,
+        "people": [
+          "West"
+        ],
+        "dups": "cloned pairs"
+      },
+      "directorHeadlines": [
+        "Nine Straight and Counting",
+        "The West Still Belongs to KC",
+        "Chiefs Own the AFC West Again",
+        "Arrowhead Kings, Year Nine"
+      ],
+      "directorSpares": [
+        "KC Rules the West Again",
+        "Another Crown for Kansas City"
+      ]
+    },
+    {
+      "id": "sga-45",
+      "brief": "SGA scores 45 to lead the Thunder past the Nuggets",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Shai Gilgeous-Alexander",
+          "aliases": [
+            "SGA",
+            "Shai"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Thunder",
+        "Nuggets"
+      ],
+      "live": {
+        "photos": 7,
+        "people": [],
+        "headlines": [
+          "Thunder",
+          "Thunder",
+          "Thunder"
+        ]
+      },
+      "directorHeadlines": [
+        "SGA Torches the Nuggets",
+        "Shai Hangs 45 on Denver",
+        "Thunder Ride SGA Past Denver",
+        "Unguardable Again"
+      ],
+      "directorSpares": [
+        "SGA Owns Denver",
+        "OKC Rolls Behind Its Star"
+      ]
+    },
+    {
+      "id": "giannis-35-15",
+      "brief": "Giannis puts up 35 and 15 in the Bucks' win over the Celtics",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Giannis Antetokounmpo",
+          "aliases": [
+            "Giannis"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Bucks",
+        "Celtics"
+      ],
+      "live": {
+        "photos": 4,
+        "headlines": [
+          "Giannis puts up",
+          "Giannis puts up",
+          "Giannis puts up"
+        ]
+      },
+      "directorHeadlines": [
+        "Giannis Bullies Boston",
+        "35 and 15, No Big Deal",
+        "Bucks Ride Giannis Past Boston",
+        "The Greek Freak Feasts"
+      ],
+      "directorSpares": [
+        "Giannis Runs Through Boston",
+        "Milwaukee Rides the Freak"
+      ]
+    },
+    {
+      "id": "clark-2000",
+      "brief": "Caitlin Clark passes 2,000 career points",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Caitlin Clark",
+          "aliases": [
+            "Clark"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [],
+      "live": {
+        "photos": 4,
+        "rawBriefHeadlines": 2
+      },
+      "directorHeadlines": [
+        "Clark Hits 2,000",
+        "Caitlin Clark Joins the Club",
+        "2,000 Points and Rising",
+        "Clark Keeps Climbing"
+      ],
+      "directorSpares": [
+        "Clark Reaches New Heights",
+        "A Milestone Night for Clark"
+      ]
+    },
+    {
+      "id": "shai-okc",
+      "brief": "Shai pours in 40 as OKC routs the Mavericks 128-104",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Shai Gilgeous-Alexander",
+          "aliases": [
+            "SGA",
+            "Shai"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Thunder",
+        "Mavericks"
+      ],
+      "directorHeadlines": [
+        "Shai Cooks Dallas",
+        "OKC Rolls Behind Shai",
+        "Forty for Shai in OKC Rout",
+        "Thunder Roll the Mavericks"
+      ],
+      "directorSpares": [
+        "Shai Runs the Show",
+        "Dallas Had No Answer for Shai"
+      ]
+    },
+    {
+      "id": "wemby-blocks",
+      "brief": "Wemby swats 8 shots in the Spurs' 112-98 win over the Jazz",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Victor Wembanyama",
+          "aliases": [
+            "Wemby",
+            "Wembanyama"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Spurs",
+        "Jazz"
+      ],
+      "directorHeadlines": [
+        "Wemby Shuts the Door",
+        "Eight Blocks, One Wemby",
+        "Spurs Ride Wemby Past Utah",
+        "No Fly Zone in San Antonio"
+      ],
+      "directorSpares": [
+        "Wemby Owns the Paint",
+        "Utah Meets the Wall"
+      ]
+    },
+    {
+      "id": "kd-passes-hakeem",
+      "brief": "KD passes Hakeem Olajuwon for 10th on the NBA's all-time scoring list",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Kevin Durant",
+          "aliases": [
+            "KD",
+            "Durant"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [],
+      "directorHeadlines": [
+        "KD Passes the Dream",
+        "Durant Climbs to 10th",
+        "KD Moves Past Hakeem",
+        "Another Legend Passed"
+      ],
+      "directorSpares": [
+        "Durant Climbs the Ladder",
+        "KD Writes More History"
+      ]
+    },
+    {
+      "id": "jokic-stat-line",
+      "brief": "Nikola Jokic: 31 points, 14 rebounds, 11 assists as the Nuggets beat the Heat 121-110",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Nikola Jokic",
+          "aliases": [
+            "Jokic",
+            "Nikola Jokić"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Nuggets",
+        "Heat"
+      ],
+      "directorHeadlines": [
+        "Jokic Does It All Again",
+        "Triple-Double Night for Jokic",
+        "Nuggets Ride Jokic Past Miami",
+        "The Joker Strikes Again"
+      ],
+      "directorSpares": [
+        "Jokic Fills the Sheet",
+        "Miami Had No Answer for Jokic"
+      ]
+    },
+    {
+      "id": "hurts-quote",
+      "brief": "Jalen Hurts after the Eagles fell to 8-3: \"We're not where we want to be, but we're close.\"",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Jalen Hurts",
+          "aliases": [
+            "Hurts"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Eagles"
+      ],
+      "directorHeadlines": [
+        "Hurts: We're Close",
+        "Not There Yet, Says Hurts",
+        "Eagles Searching at 8-3",
+        "Hurts Keeps It Real"
+      ],
+      "directorSpares": [
+        "Hurts Stays Honest",
+        "Philly Looks for Answers"
+      ]
+    },
+    {
+      "id": "newcomer-zero",
+      "brief": "Undrafted rookie Tyrese Mbeki-Lowe scores 22 in his first start for the Hornets",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Tyrese Mbeki-Lowe",
+          "aliases": [],
+          "inPool": false
+        }
+      ],
+      "teams": [
+        "Hornets"
+      ],
+      "directorHeadlines": [
+        "Mbeki-Lowe Announces Himself",
+        "Undrafted, Unafraid",
+        "A Rookie Start to Remember",
+        "Hornets Find a Rookie Spark"
+      ],
+      "directorSpares": [
+        "A New Name in Charlotte",
+        "The Rookie Nobody Drafted"
+      ]
+    },
+    {
+      "id": "newcomer-few",
+      "brief": "Rookie Kon Knueppel hits 7 threes in the Hornets' win over the Bulls",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Kon Knueppel",
+          "aliases": [
+            "Knueppel"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Hornets",
+        "Bulls"
+      ],
+      "photoShareMin": 0.5,
+      "directorHeadlines": [
+        "Knueppel Catches Fire",
+        "Seven Threes for the Rookie",
+        "Hornets Ride Knueppel Past Chicago",
+        "Rookie Range on Display"
+      ],
+      "directorSpares": [
+        "Knueppel Lets It Fly",
+        "Charlotte Finds Its Shooter"
+      ]
+    },
+    {
+      "id": "two-player",
+      "brief": "Luka Doncic and LeBron James combine for 70 as the Lakers beat the Kings 124-118",
+      "kind": "two",
+      "subjects": [
+        {
+          "name": "Luka Doncic",
+          "aliases": [
+            "Luka",
+            "Luka Dončić"
+          ],
+          "inPool": true
+        },
+        {
+          "name": "LeBron James",
+          "aliases": [
+            "LeBron",
+            "Bron"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Lakers",
+        "Kings"
+      ],
+      "directorHeadlines": [
+        "Luka and LeBron Combine for 70",
+        "Lakers Duo Sinks Sacramento",
+        "Two Stars, One Win",
+        "Luka and Bron Lead LA"
+      ],
+      "directorSpares": [
+        "LA Duo Delivers",
+        "Luka and LeBron Click"
+      ]
+    },
+    {
+      "id": "mahomes-headline",
+      "brief": "Headline: Mahomes Does It Again\nPatrick Mahomes throws for 320 yards and 3 touchdowns as the Chiefs beat the Raiders 31-17.",
+      "kind": "person",
+      "subjects": [
+        {
+          "name": "Patrick Mahomes",
+          "aliases": [
+            "Mahomes"
+          ],
+          "inPool": true
+        }
+      ],
+      "teams": [
+        "Chiefs",
+        "Raiders"
+      ],
+      "explicitHeadline": "Mahomes Does It Again",
+      "directorHeadlines": [
+        "Mahomes Does It Again",
+        "Mahomes Carves Up Vegas",
+        "Chiefs Roll Past the Raiders",
+        "Three More for Mahomes"
+      ],
+      "directorSpares": [
+        "Mahomes Keeps Rolling",
+        "Vegas Had No Answer"
+      ]
+    }
+  ]
+}

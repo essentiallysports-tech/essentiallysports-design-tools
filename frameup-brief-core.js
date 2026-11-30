@@ -1104,10 +1104,17 @@
       const line = clean(part);
       if (!line || (line === line.toUpperCase() && /[A-Z]{3}/.test(line))) return;
       for (const m of line.matchAll(/\b[A-Z][a-zA-Z'’.-]+(?:\s+[A-Z][a-zA-Z'’.-]+)*/g)) {
-        const words = m[0].split(/\s+/).map(w => w.replace(/['’]s$/i, '').replace(/[.]+$/, ''));
-        while (words.length && NAME_LEAD.test(words[0])) words.shift();
-        const name = words.join(' ');
-        if (name.length >= 3 && name !== name.toUpperCase()) out.push(name);
+        // A possessive ends a name ("Warriors' Steph Curry" -> "Warriors", "Steph Curry").
+        const runs = [[]];
+        m[0].split(/\s+/).forEach(w => {
+          runs[runs.length - 1].push(w.replace(/['’]s?$/i, '').replace(/[.]+$/, ''));
+          if (/[a-z]['’]s?$/i.test(w) && !/^[A-Z]['’]$/.test(w)) runs.push([]);
+        });
+        runs.forEach(words => {
+          while (words.length && NAME_LEAD.test(words[0])) words.shift();
+          const name = words.join(' ');
+          if (name.length >= 3 && name !== name.toUpperCase()) out.push(name);
+        });
       }
     });
     return out;

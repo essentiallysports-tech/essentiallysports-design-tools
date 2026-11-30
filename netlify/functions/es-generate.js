@@ -519,7 +519,8 @@ function nameCandidates(brief) {
     };
     line.split(/\s+/).forEach(token => {
       const word = token.replace(/(?:['’]s|['’])$/i, '').replace(/^[^A-Za-z]+|[^A-Za-z.'’-]+$/g, '');
-      const breaks = /[,.;:!?()]$/.test(token) && !/^[A-Z]\.$/.test(token);
+      // A possessive ends the name run ("Warriors' Steph Curry" -> "Warriors", "Steph Curry").
+      const breaks = (/[,.;:!?()]$/.test(token) && !/^[A-Z]\.$/.test(token)) || /[a-z]['’]s?$/i.test(token);
       const isName = /^[A-Z][a-zA-Z.'’-]*$/.test(word) && !NAME_STOP.has(word.toLowerCase()) && !/^[A-Z]{2,4}$/.test(word);
       if (isName) run.push(word); else flush();
       if (breaks) flush();
@@ -1298,7 +1299,8 @@ async function verifiedPhotosFor(subject, read = {}, track = null, budgetMs = CL
     : { person: subject, sport: read.sport || '', teams: read.team ? [read.team] : [], others, count: 6, track };
   let timer;
   const res = await Promise.race([
-    Promise.resolve(service.findPhotos(args)).catch(() => null).finally(() => clearTimeout(timer)),
+    // ctx (not args) carries who is spending: the spend gate and the usage rows read it.
+    Promise.resolve(service.findPhotos(args, track ? { token: track.token, email: track.email, runId: track.runId } : {})).catch(() => null).finally(() => clearTimeout(timer)),
     new Promise(resolve => { timer = setTimeout(() => resolve(null), budgetMs); }),
   ]);
   // subject null: the service could not tell who or what this is (not a known
@@ -2385,7 +2387,7 @@ async function creative({ brief, steer = {}, token, email, count = 4, trend = nu
   const localFind = async person => {
     const surname = squash(String(person).split(' ').pop());
     const articles = (found.articles || []).filter(a => squash(a.title).includes(surname));
-    return (await photoCandidates(person, mcp, tools, articles, { extra: trendPhotoFor(found, person) })).map(c => ({ url: c.url, title: c.title }));
+    return (await photoCandidates(person, mcp, tools, articles, { extra: trendPhotoFor(found, person) })).map(c => ({ url: c.url, title: c.title, sourceUrl: c.sourceUrl }));
   };
   // 1-8 designs (default 4); the composer scales candidates and caps the judge.
   const want = Math.min(Math.max(parseInt(count, 10) || 4, 1), 8);
@@ -2397,7 +2399,7 @@ async function creative({ brief, steer = {}, token, email, count = 4, trend = nu
   const cacheKey = found.trend ? `${brief}|${JSON.stringify(steer)}|${want}|trend:${found.trend.id || found.trend.title}` : '';
   const avoidLines = (Array.isArray(avoid) ? avoid : []).map(line => clean(line).slice(0, 120)).filter(Boolean).slice(0, 12);
   const seed = /^[\w-]{1,64}$/.test(String(nonce || '')) ? String(nonce) : runId;
-  const result = await composer.plan({ brief, found, steer, want, track: { email, token, runId }, localFind, nameCandidates, lessons, cacheKey, fresh: fresh === true, seed, recent: history, avoid: avoidLines });
+  const result = await composer.plan({ brief, found, steer, want, track: { email, token, runId }, localFind, pickPhoto, nameCandidates, lessons, cacheKey, fresh: fresh === true, seed, recent: history, avoid: avoidLines });
   // This person's history for the next run (their own row; RLS checks it).
   if (!result.cached && result.looks?.length) {
     await directionMemory.recordEvent({ token, email, event: { type: 'directions_shown', runId, sport: result.read?.sport || '', payload: { look: 'creative', looks: result.looks.slice(0, 8) } } }).catch(() => false);

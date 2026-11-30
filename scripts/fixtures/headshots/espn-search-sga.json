@@ -1,0 +1,71 @@
+{
+ "items": [
+  {
+   "id": "4278073",
+   "displayName": "Shai Gilgeous-Alexander",
+   "shortName": "S. Gilgeous-Alexander",
+   "type": "player",
+   "sport": "basketball",
+   "league": "nba",
+   "isActive": true,
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/4278073.png",
+    "alt": "Shai Gilgeous-Alexander"
+   },
+   "teamRelationships": [
+    {
+     "displayName": "Oklahoma City Thunder",
+     "core": {
+      "id": "25",
+      "abbreviation": "OKC",
+      "displayName": "Oklahoma City Thunder",
+      "color": "007ac1",
+      "alternateColor": "ef3b24"
+     }
+    }
+   ]
+  },
+  {
+   "id": "222373",
+   "displayName": "Mikel Vesga",
+   "shortName": "M. Vesga",
+   "type": "player",
+   "sport": "soccer",
+   "league": "club.friendly",
+   "isActive": true,
+   "teamRelationships": [
+    {
+     "displayName": "Almería (Spanish LALIGA 2)",
+     "core": {
+      "id": "6832",
+      "abbreviation": "ALM",
+      "displayName": "Almería",
+      "color": "C8142F",
+      "alternateColor": "1a1a1a"
+     }
+    }
+   ]
+  },
+  {
+   "id": "308932",
+   "displayName": "Mikkel Damsgaard",
+   "shortName": "M. Damsgaard",
+   "type": "player",
+   "sport": "soccer",
+   "league": "uefa.nations",
+   "isActive": true,
+   "teamRelationships": [
+    {
+     "displayName": "Denmark (National Team)",
+     "core": {
+      "id": "479",
+      "abbreviation": "DEN",
+      "displayName": "Denmark",
+      "color": "d02a3e",
+      "alternateColor": "ffffff"
+     }
+    }
+   ]
+  }
+ ]
+}
