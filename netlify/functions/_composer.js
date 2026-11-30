@@ -1097,7 +1097,8 @@ function directionSkeleton(read, story, archetype, assets, used) {
   const team = read.teams.find(t => story.teams?.includes(t.id));
   const person = story.people?.[0] || '';
   // gen5: an unused photo first; the relaxed pass may repeat one only when the person has no other.
-  const pool = assets.photos?.[person] || (!person && team ? assets.photos?.[team.name] : null) || [];
+  // gen-set: a person with no ES photo (a newcomer) gets the team's photos rather than a type-only poster.
+  const pool = (assets.photos?.[person]?.length ? assets.photos[person] : null) || (team ? assets.photos?.[team.name] : null) || [];
   const fresh = pool.filter(p => !used.photos.has(photoKey(p.src)));
   const photos = fresh.length || !used.repeatOk ? fresh : pool;
   const art = assets.art?.[story.id] || null;
@@ -1675,7 +1676,7 @@ function DIRECTOR_SYSTEM() {
     '- If team lessons are listed, follow them: they are mistakes editors already fixed.',
     ...RULES.VOICE.map(line => `- ${line}`),
     '',
-    '- headlines (gen-set): also write spare headlines, one more than the designs asked for, every one a real ES headline for this brief and different from each other and from your directions (a new angle or hook, not a reworded copy). Code uses them for any design it has to fill. Never a bare name ("THUNDER", "BRON"), never the brief copied or cut off mid-clause ("GIANNIS PUTS UP"), 2-8 words, the same number and name rules as headlines.',
+    '- headlines (gen-set): also write spare headlines, two more than the designs asked for, every one a real ES headline for this brief and different from each other and from your directions (a new angle or hook, not a reworded copy). Code uses them for any design it has to fill. Never a bare name ("THUNDER", "BRON"), never the brief copied or cut off mid-clause ("GIANNIS PUTS UP"), 2-8 words, the same number and name rules as headlines.',
     '- The reference images after the request are real ES posts and our own templates: match that visual language (photo-led, full-bleed photos or cut-outs, team-colour fields, headlines in ES pill boxes, Acumin caps). Type-only posters are the exception, not the set.',
     'Reply with JSON only:',
     '{"directions":[{"story":"s1","archetype":"","name":"2-4 word name","headline":"","kicker":"","highlight":[""],"numberFact":"f1","factIds":["f1"],"label":"","tone":"","photo":"p1","art":"","palette":"","note":"","sources":[],"strengths":[""],"improvements":[""],"nextTime":""}],"headlines":[{"story":"s1","text":""}]}',
@@ -1724,7 +1725,7 @@ function directorRequest(read, assets, { steer = {}, want = 4, lessons = [], avo
     read.trend?.lines?.length ? `The trend this brief came from (headlines from ES and other outlets; context for the angle, not facts to add):\n${read.trend.lines.map(line => `- ${line}`).join('\n')}${read.trend.team ? `\nTeam the feed tied it to: ${read.trend.team}` : ''}${read.trend.whyNow ? `\n${read.trend.whyNow}` : ''}` : '',
     read.trend?.ideas || '',
     MEMORY.promptLines(MEMORY.withSeeds ? MEMORY.withSeeds(lessons, { limit: 4 }) : lessons, { who: 'director' }).join('\n'),
-    `Return ${want} directions and ${want + 1} spare headlines.`,
+    `Return ${want} directions and ${want + 2} spare headlines.`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -1930,7 +1931,11 @@ function nearSame(a, b) {
   const x = squash(a).trim();
   const y = squash(b).trim();
   if (!x || !y) return false;
-  if (x === y || x.includes(y) || y.includes(x)) return true;
+  if (x === y) return true;
+  // One holding the other counts only for a real line (3+ words): "Bron" is not
+  // a near-repeat of "Forty and counting for Bron".
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.split(' ').length >= 3 && ` ${long} `.includes(` ${short} `)) return true;
   const A = new Set(x.split(' ').filter(w => !STOP.has(w)));
   const B = new Set(y.split(' ').filter(w => !STOP.has(w)));
   const both = [...A].filter(w => B.has(w)).length;
@@ -1995,6 +2000,7 @@ function echoesBrief(h, read = {}) {
 // names from outside the brief, no weak lines, no two alike.
 function spareHeadlines(parsed, read) {
   const list = Array.isArray(parsed?.headlines) ? parsed.headlines.slice(0, 12) : [];
+  // Only numbers that are facts: the ES gate drops a design whose headline holds any other.
   const grounded = new Set(read.facts.flatMap(f => digitsIn(f.text)));
   const out = [];
   list.forEach(item => {
@@ -2537,7 +2543,9 @@ function topUp(directions, { want, read, assets, review, finish, spares = [] }) 
       if (typeOnly(next, read, assets) && typeCount() >= typeCap) continue;
       const was = next.headline;
       out.spares = fixHeadlines([...directions, next], read, assets, out.spares, review);
-      if (next.weakHeadline || directions.some(o => squash(o.headline) === squash(next.headline))) continue;
+      // A weak line (a bare name, a cut brief) only to reach the floor (the count
+      // minus one), when nothing better is left; never the same words twice.
+      if ((next.weakHeadline && directions.length >= Math.max(1, want - 1)) || directions.some(o => squash(o.headline) === squash(next.headline))) continue;
       if (next.headline !== was) { finish(next); if (!next.candidates.length) continue; }
       usedArch.add(next.archetype);
       tones.add(next.tone);
@@ -2580,8 +2588,10 @@ function topUp(directions, { want, read, assets, review, finish, spares = [] }) 
   return out;
 }
 function dropWeakHeadlines(directions, review, ctx = null) {
+  // Dropping is the last resort: never below the count asked for minus one.
+  const floor = Math.max(1, (ctx?.want || 1) - 1);
   [...directions].forEach(d => {
-    if (!d.weakHeadline || directions.length <= 1) return;
+    if (!d.weakHeadline || directions.length <= floor) return;
     // A photo-led design with no headline of its own takes a type-only
     // design's line, and the type-only design goes (photos before posters).
     if (ctx && usesPhoto(d.candidates?.[0])) {
@@ -2605,7 +2615,7 @@ function dropWeakHeadlines(directions, review, ctx = null) {
 // gen-set: at most one type-only design when photos exist (swap for a
 // photo-led look, else drop), no design without a real headline (dropped
 // while another design stands), photo- and cut-out-led designs first.
-function finalSet(directions, { read, assets, review, finish, spares = [] }) {
+function finalSet(directions, { read, assets, review, finish, spares = [], want = directions.length }) {
   if (namedPhotos(read, assets) && directions.filter(d => typeOnly(d, read, assets)).length > 1) {
     ensureImageLed(directions, read, assets).forEach(what => {
       review.fixed.push({ check: 'image-led', what });
@@ -2622,7 +2632,7 @@ function finalSet(directions, { read, assets, review, finish, spares = [] }) {
   const heads = directions.map(d => d.headline);
   fixHeadlines(directions, read, assets, spares, review);
   directions.forEach((d, i) => { if (d.headline !== heads[i]) finish(d); });
-  dropWeakHeadlines(directions, review, { read, assets, finish });
+  dropWeakHeadlines(directions, review, { read, assets, finish, want });
   const rank = d => (typeOnly(d, read, assets) ? 2 : usesPhoto(d.candidates?.[0]) ? 0 : 1);
   const sorted = directions.map((d, i) => ({ d, i })).sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i).map(x => x.d);
   directions.splice(0, directions.length, ...sorted);
@@ -2910,13 +2920,19 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   directions.forEach((d, i) => { if (d.headline !== heads[i]) Object.assign(d, finish(d)); });
   directions = directions.filter(d => d.candidates.length);
   // A design left with a bare name or a cut-off brief makes way (topUp may fill its place).
-  dropWeakHeadlines(directions, review, { read, assets, finish });
+  dropWeakHeadlines(directions, review, { read, assets, finish, want });
   // gen4: the count the person picked is honoured (1-8) when the brief allows.
   // gen-set: never by cloning a design; a short set says why.
   ({ spares } = topUp(directions, { want, read, assets, review, finish, spares }));
   ensureLight(directions, { read, assets, review, finish });
   distinctPhotos(directions, read, assets, { finish, review });
-  finalSet(directions, { read, assets, review, finish, spares });
+  finalSet(directions, { read, assets, review, finish, spares, want });
+  // A design the final checks dropped: refill once (another look, a director
+  // line; the same photo may come back in another look), then re-check.
+  if (directions.length < want) {
+    ({ spares } = topUp(directions, { want, read, assets, review, finish, spares }));
+    finalSet(directions, { read, assets, review, finish, spares, want });
+  }
   review.short = directions.length < want ? { asked: want, made: directions.length, note: shortNote(directions.length, want) } : null;
   designTimeFixes(directions, read, assets, review);
   setCritique(directions, read, assets, review);

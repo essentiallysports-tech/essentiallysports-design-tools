@@ -19,12 +19,14 @@
 //   - a vision check that answers from each photo's ground truth (only for the
 //     photos the text check lets through, as in production);
 //   - the art director: a recorded-style reply per brief (briefs.json
-//     directorHeadlines; looks chosen from what the request offers), and a
+//     directorHeadlines, spare lines = directorHeadlines + directorSpares as
+//     many as the request asks; looks chosen from what the request offers), and a
 //     second run with the director down (the code plan alone);
 //   - the judge (mode 'creative-judge'): varied scores from the design itself
 //     (no photo of a named star -> image 2; tier-3 look -> board 2; a clone -> originality 2).
 //
-// Targets (blocking): photoShare >= 3/4 when the pool has the person; <= 1
+// Targets (blocking): count >= the count asked when the pool has the person
+// or team; photoShare >= 3/4 when the pool has the person; <= 1
 // type-only design when photos exist; 0 duplicates; headlines (no bare
 // entity name, no truncated brief fragment, no raw brief unless the brief
 // gave its headline, distinct); people (no division / team / one-word
@@ -122,6 +124,9 @@ function directorReply(request) {
       ...(stat ? { numberFact: stat.id } : {}), factIds: facts.filter(f => f.story === story.id).map(f => f.id),
       ...(usable[i] ? { photo: usable[i].id } : {}), tone: i % 2 ? 'light' : 'team', kicker: '', note: '',
     })),
+    // The spare lines the request asks for ("Return N directions and M spare
+    // headlines"): the recorded lines plus briefs.json directorSpares.
+    headlines: [...heads, ...(state.kase.directorSpares || [])].slice(0, Number((request.match(/and (\d+) spare headlines/) || [])[1]) || 0).map(text => ({ story: story.id, text })),
   };
 }
 // The mocked judge: varied, from what each design is (not a flat 4/5).
@@ -259,11 +264,11 @@ const failing = [];
 const pending = [];
 const pad = (s, n) => String(s).padEnd(n).slice(0, n);
 console.log(`Creative eval (mocked, $0): ${results.length} runs (${variants.join(' + ')}), director calls ${state.ai.director}, judge calls ${state.ai.judge}, other AI refused ${state.ai.other}`);
-console.log(`${pad('brief/variant', 26)} ${pad('pool', 4)} ${pad('share', 9)} ${pad('type', 4)} ${pad('dups', 4)} ${pad('hl', 3)} ${pad('jMin', 5)} looks`);
+console.log(`${pad('brief/variant', 26)} ${pad('n', 4)} ${pad('pool', 4)} ${pad('share', 9)} ${pad('type', 4)} ${pad('dups', 4)} ${pad('hl', 3)} ${pad('jMin', 5)} looks`);
 results.forEach(r => {
   const key = `${r.id}/${r.variant}`;
   if (r.error) { failing.push({ key: `${key}:error`, detail: r.error }); console.log(`${pad(key, 26)} ERROR ${r.error}`); return; }
-  console.log(`${pad(key, 26)} ${pad(r.poolPhotos, 4)} ${pad(`${r.withSubject}/${r.shown}`, 9)} ${pad(r.typeOnly, 4)} ${pad(r.duplicates.length, 4)} ${pad(r.headlineProblems.length, 3)} ${pad(r.judgeMin ?? '-', 5)} ${r.looks.join(',')}`);
+  console.log(`${pad(key, 26)} ${pad(`${r.count}/${r.asked}`, 4)} ${pad(r.poolPhotos, 4)} ${pad(`${r.withSubject}/${r.shown}`, 9)} ${pad(r.typeOnly, 4)} ${pad(r.duplicates.length, 4)} ${pad(r.headlineProblems.length, 3)} ${pad(r.judgeMin ?? '-', 5)} ${r.looks.join(',')}`);
   r.checks.forEach(c => {
     if (c.ok) return;
     const id = `${key}:${c.check}`;

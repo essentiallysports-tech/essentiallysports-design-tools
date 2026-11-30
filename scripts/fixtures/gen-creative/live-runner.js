@@ -141,7 +141,7 @@
     if (tones.length >= 3 && new Set(tones).size === 1) esFlags.push(`one tone (${tones[0]})`);
     if (kase.kind !== 'team' && kase.subjects.some(s => s.inPool) && typeOnly) esFlags.push(`${typeOnly} type-only with a named star`);
     return {
-      id: kase.id, count: dirs.length, shown: shown.length,
+      id: kase.id, count: dirs.length, asked: Number(reply.budget && reply.budget.count) || Number(kase.count) || 4, note: reply.note || '', directed: !reply.director || ['director', 'sonnet-escalated'].includes(reply.director.source), shown: shown.length,
       poolPhotos: (reply.assets && reply.assets.photos) || 0,
       people: (reply.read && reply.read.people) || [],
       looks, headlines: shown.map(d => d.headline),
@@ -161,6 +161,10 @@
       add('photoShare', m.photoShare >= min, `${m.withSubject}/${m.shown} show ${kase.subjects.map(s => s.name).join(' / ')} (need >= ${min})`);
       add('typeOnly', m.typeOnly <= 1, `${m.typeOnly} type-only (max 1 when photos exist)`);
     }
+    // The count the person picked, whenever the pool has the person or the team (a short set only with nothing usable).
+    // With the director down (code plan only) a set may be one short, with a note.
+    const need = m.directed ? m.asked : Math.max(1, m.asked - 1);
+    if (inPool || m.poolPhotos > 0) add('count', m.count >= need && (m.count >= m.asked || Boolean(m.note)), `${m.count} of ${m.asked} designs (need ${need}${m.directed ? '' : ', director down'})${m.note ? ` ("${m.note}")` : ''}`);
     add('duplicates', m.duplicates.length === 0, m.duplicates.length ? m.duplicates.join('; ') : 'none');
     add('headlines', m.headlineProblems.length === 0, m.headlineProblems.length ? m.headlineProblems.map(h => `${h.id} "${h.headline}": ${h.problems.join('+')}`).join('; ') : 'ok');
     add('people', m.peopleProblems.length === 0, m.peopleProblems.length ? m.peopleProblems.join('; ') : 'ok');

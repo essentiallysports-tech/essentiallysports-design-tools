@@ -130,10 +130,10 @@ try {
     // The live baseline, replayed: the director writes 1 design + spare lines;
     // the code-filled designs take the spares, never "Thunder" x3.
     const cases = [
-      [SGA, 'Thunder roll past the Nuggets', ['SGA drops 45 on Denver', 'Shai takes over in Denver', 'OKC keeps rolling']],
-      [GIANNIS, 'Giannis runs over Boston', ['The Greek Freak bullies Boston', 'Bucks bounce the Celtics', 'Giannis owns the paint']],
+      [SGA, 'Thunder roll past the Nuggets', ['SGA drops 45 on Denver', 'Shai takes over in Denver', 'OKC keeps rolling', 'Denver had no answer', 'Shai owns the night']],
+      [GIANNIS, 'Giannis runs over Boston', ['The Greek Freak bullies Boston', 'Bucks bounce the Celtics', 'Giannis owns the paint', 'Milwaukee rides the Freak']],
       [CLARK, 'Clark joins the 2,000 club', ['Caitlin Clark keeps climbing', 'Another Clark milestone', 'Clark hits a new mark', 'Nobody scores like Clark']],
-      [BRON, 'Bron still runs LA', ['Lakers handle the Suns', 'King James turns back time', 'Forty for the King']],
+      [BRON, 'Bron still runs LA', ['Lakers handle the Suns', 'King James turns back time', 'Forty for the King', 'Vintage Bron in Phoenix']],
     ];
     for (const [brief, lead, extra] of cases) {
       directorReply = () => ({ directions: [{ story: 's1', archetype: 'typographic', headline: lead, tone: 'dark', factIds: ['f1'] }], headlines: extra.map(text => ({ story: 's1', text })) });
@@ -147,6 +147,8 @@ try {
         ok(heads.every((h, i) => heads.slice(0, i).every(o => !C.nearSame(o, h))), `distinct headlines: ${heads}`);
         ok(heads.filter(h => C.echoesBrief(h, r)).length <= (photos ? 0 : 1), `the brief pasted at most once, never while director lines are left: ${heads}`);
         ok(v.review.checks.headlines.ok, `set check: headlines (${v.review.checks.headlines.bad})`);
+        // Photos and enough director lines: the count asked for, never short (one photo may serve several looks).
+        if (photos) ok(v.directions.length === 4 && !v.note, `photos + director lines: 4 of 4 (${v.directions.length}, "${v.note}")`);
         // No photos: the same look at most twice (each with its own headline), never 4x swiss-grid.
         if (!photos) ok(Math.max(...Object.values(v.directions.reduce((m, d) => ({ ...m, [d.archetype]: (m[d.archetype] || 0) + 1 }), {}))) <= 2, `never one look 3-4 times: ${v.directions.map(d => d.archetype)}`);
         if (photos) ok(v.directions.filter(d => !C.usesPhoto(d.candidates[0])).length <= 1, `photos: at most 1 type-only (${v.directions.map(d => d.archetype)})`);
