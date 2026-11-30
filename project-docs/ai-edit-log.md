@@ -4,6 +4,11 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Steps: Text placement in the Text step; cleaner brief composer (owner)
+
+- frameup-panel-ux.js: `section:layout` (Text placement) now belongs to step 2 Text, Style keeps logo + colours (owner asked). test-panel-ux updated. Key steps4.
+- frameup-brief.js/.css: composer cleaned up — visible label dropped (kept for screen readers), shorter placeholder and hint, Photo is an icon button, Design sits inside the field's footer (wraps on narrow docks), one focus ring (the textarea no longer draws its own square outline). check-brief-design placeholder expectation updated. Key composer.
+
 ## 2026-11-30 — Suhail (Claude, QA-EDITOR lane): Design from a brief is AI-first (understand step + validation, never override); a slide's one dash line is never dropped (branch fix/qa-editor)
 - Status: slices 0-1 committed on fix/qa-editor (off origin/main f293324), not pushed. No migration, no env vars, AI caps unchanged. New FEATURE_ROUTES rows `brief-design-plan` (reason, 26 s, latency 24 s) and `brief-design-plan-repair` (reason, 12 s). Cache key: index.html frameup-brief.js -> 20261130-plan1 (it loads frameup-brief-core.js and frameup-brief-apply.js with its own key).
 - Owner, on live: the Wagler / Lendeborg Left/Right brief ("Slide 2: (pic left: …) (pic right: …) / Headline: June 2026 / Left: • … / Right: • …") came back as ONE bullet card titled "(PIC LEFT: KEATON WAGLER …)" with rows "HEADLINE: JUNE 2026", "LEFT:", … overflowing: "this looks so foolish". The AI had read it right ("Photo notes kept off the copy"); the code's verbatim restorers (keepBullets / keepHeadline, fed by the regex readSections) put the raw lines back. Owner: "Every brief will be different; we need to adapt it through AI."

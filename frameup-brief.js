@@ -342,25 +342,25 @@
           </div>
         </section>
         <form class="fu-brief__composer" novalidate>
-          <label class="fu-brief__eyebrow" for="fu-brief-input">Describe what you need</label>
+          <label class="fu-brief__eyebrow fu-brief__sr" for="fu-brief-input">Describe what you need</label>
           <div class="fu-brief__field">
-            <textarea id="fu-brief-input" class="fu-brief__input" rows="3" maxlength="${MAX_BRIEF}" placeholder="Describe what you need… e.g. LeBron drops 41 as the Lakers beat the Suns" aria-describedby="fu-brief-hint fu-brief-count" autocomplete="off" spellcheck="true"></textarea>
+            <textarea id="fu-brief-input" class="fu-brief__input" rows="3" maxlength="${MAX_BRIEF}" placeholder="What should we make? e.g. LeBron drops 41 as the Lakers beat the Suns" aria-describedby="fu-brief-hint fu-brief-count" autocomplete="off" spellcheck="true"></textarea>
             <div class="fu-brief__chip" hidden>
               <img alt="" class="fu-brief__chip-img">
               <span class="fu-brief__chip-text">Your photo</span>
               <button type="button" class="fu-brief__chip-x" data-brief="unattach" aria-label="Remove your photo" title="Remove your photo">${ICON.close}</button>
             </div>
             <div class="fu-brief__field-foot">
-              <button type="button" class="fu-brief__tool" data-brief="attach" aria-label="Add your own photo" title="Add your own photo (or paste / drop one)">${ICON.image}<span>Photo</span></button>
+              <button type="button" class="fu-brief__tool" data-brief="attach" aria-label="Add your own photo" title="Add your own photo (or paste / drop one)">${ICON.image}</button>
               <input type="file" accept="image/*" class="fu-brief__file" tabindex="-1" aria-hidden="true" hidden>
               <span class="fu-brief__count" id="fu-brief-count">0 / ${count(MAX_BRIEF)}</span>
+              <div class="fu-brief__composer-actions">
+                <button type="button" class="fu-brief__btn" data-brief="discard" hidden>Cancel</button>
+                <button type="submit" class="fu-brief__go" data-brief="go" title="Design (Enter). Shift + Enter adds a line.">${ICON.spark}<span class="fu-brief__go-text">Design</span></button>
+              </div>
             </div>
           </div>
-          <p class="fu-brief__hint" id="fu-brief-hint">Words, a stat line, an ES article or X post link. Enter designs it, Shift + Enter adds a line.</p>
-          <div class="fu-brief__composer-actions">
-            <button type="button" class="fu-brief__btn" data-brief="discard" hidden>Cancel</button>
-            <button type="submit" class="fu-brief__go" data-brief="go">${ICON.spark}<span class="fu-brief__go-text">Design</span></button>
-          </div>
+          <p class="fu-brief__hint" id="fu-brief-hint">Paste copy, a stat line, a Google Doc or an article or X link.</p>
         </form>
         <div class="fu-brief__panel" hidden>
           <div class="fu-brief__progress" hidden>

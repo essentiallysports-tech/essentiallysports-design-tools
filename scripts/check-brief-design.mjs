@@ -280,7 +280,7 @@ try {
   // ── Idle.
   await open('instagram');
   expect(await waitFor(`Boolean(document.querySelector('.canvas-stack > .fu-brief:first-child'))`, 8000), 'idle: the brief box sits at the top of the canvas column');
-  expect(await evaluate(`document.getElementById('fu-brief-input').placeholder.startsWith('Describe what you need')`), 'idle: placeholder "Describe what you need…"');
+  expect(await evaluate(`document.getElementById('fu-brief-input').placeholder.startsWith('What should we make?')`), 'idle: placeholder "What should we make?…"');
   // P1 regression: the box is there from the first layout, so it never pushes the canvas down.
   const shiftOn = await evaluate('window.__canvasShift || 0');
   if (process.env.BRIEF_DEBUG) console.log('DEBUG shift', shiftOff, shiftOn);
