@@ -535,7 +535,13 @@
     fitted = true;
   }
   // After the editor's own fit (it resets the transform 180 ms after a resize).
-  const scheduleFit = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { place(); fitCanvas(); }, 240); };
+  // The dock follows the window at once (one frame); only the canvas fit waits
+  // for the resize to settle. (A debounced place() kept being pushed back by
+  // the ResizeObserver while thumbnails loaded, leaving the dock where the old
+  // width had it: off screen after 1440 -> 1024 / 375 under load.)
+  let placeFrame = 0;
+  const placeSoon = () => { if (placeFrame) return; placeFrame = requestAnimationFrame(() => { placeFrame = 0; place(); }); };
+  const scheduleFit = () => { placeSoon(); clearTimeout(fitTimer); fitTimer = setTimeout(() => { place(); fitCanvas(); }, 240); };
 
   // ─── Paint: one place that turns the state into the page ─────────────────
   function paintStrip() {

@@ -235,7 +235,8 @@
     if (research?.quote?.text && !data.quotes.length) data.quotes = [{ text: clean(research.quote.text), by: clean(research.quote.by || research.quote.speaker || '') }];
     // A one-line brief that is a statement (not an instruction) is its own headline, word for word.
     const oneLine = clean(text.replace(/https?:\/\/\S+/g, ' '));
-    if (!data.headline && !/\n/.test(text.trim()) && oneLine.length >= 12 && oneLine.length <= 140
+    // (One sentence only: prose of several sentences is a story, not a headline.)
+    if (!data.headline && !/\n/.test(text.trim()) && oneLine.length >= 12 && oneLine.length <= 140 && (oneLine.match(/[.!?](?:\s|$)/g) || []).length <= 1
       && !/^(?:make|create|design|do|give|build|need|want|show|rank|list|top\s+\d|can you|could you|please|i need|i want)\b/i.test(oneLine)
       && data.stats.length < 2 && !data.quotes.length && !data.rows.length && !data.compare && !data.schedule.length && !data.timeline.length) data.headline = oneLine;
     // A story's own sentences (after a labelled headline), kept word for word.
@@ -686,7 +687,8 @@
       const chars = clean(l.text).length;
       const perLine = Math.max(1, Math.floor((l.w || 0) / (84 * 0.5)));
       const lines = Math.ceil(chars / perLine);
-      if (lines > 4) add('es-headline', `${l.id}: the headline needs ${lines} pill lines in a ${Math.round(l.w || 0)}px column; give it a column of at least ${Math.ceil(chars / 4) * 42}px (2-4 lines)`);
+      // A narrow column only: a full-width headline is the person's words, set as large as it fits.
+      if (lines > 4 && (l.w || 0) < 900) add('es-headline', `${l.id}: the headline needs ${lines} pill lines in a ${Math.round(l.w || 0)}px column; give it a column of at least ${Math.ceil(chars / 4) * 42}px (2-4 lines)`);
     });
     L.filter(l => NAME_SLOTS.test(l.slot || '') && !(l.type === 'pill' || l.box)).forEach(l => add('es-pill', `${l.id}: name tags are ES pills ("type":"pill")`));
     // No dashboard look.
@@ -939,7 +941,8 @@
       const items = d.bullets?.length ? 'bullets' : d.timeline?.length ? 'timeline' : '';
       const list = items ? d[items].slice(0, 6) : [];
       const below = list.length || d.body || d.quotes?.length;
-      const seam = list.length > 4 ? 640 : list.length ? 700 : below ? 780 : H;
+      // Few lines: more photo, the words in the band they need (never an empty paper third).
+      const seam = list.length > 4 ? 640 : list.length > 2 ? 700 : list.length === 2 ? 820 : list.length === 1 ? 900 : below ? 860 : H;
       const headH = d.headline && d.headline.length > 40 ? 250 : 180;
       const startY = seam + 60;
       const step = list.length ? Math.floor((1206 - startY) / list.length) : 0;
