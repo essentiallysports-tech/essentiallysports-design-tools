@@ -1,5 +1,5 @@
 -- Player headshot library index (HEADSHOTS lane, 2026-11-30).
--- NOT APPLIED. Needs the owner's OK. Until it is applied, /api/headshots answers from ESPN's
+-- APPLIED 2026-11-30 (owner approved; sources: ESPN only). Before it was applied, /api/headshots answered from ESPN's
 -- public player search (live, cached per instance) and the sync does nothing.
 --
 -- What it stores: one row per player (names, aliases, team, colours, position, jersey, ESPN id)
@@ -19,7 +19,7 @@
 --   drop table if exists public.frameup_headshots_sync;
 --   drop table if exists public.frameup_headshots;
 
-create extension if not exists pg_trgm;
+create extension if not exists pg_trgm with schema extensions;
 
 create table if not exists public.frameup_headshots (
   id text primary key,                         -- '<league>:<espn id>', e.g. 'nba:3975'
@@ -46,7 +46,7 @@ create table if not exists public.frameup_headshots (
   constraint frameup_headshots_headshots_size check (pg_column_size(headshots) <= 4096)
 );
 
-create index if not exists frameup_headshots_name_trgm_idx on public.frameup_headshots using gin (name_norm gin_trgm_ops);
+create index if not exists frameup_headshots_name_trgm_idx on public.frameup_headshots using gin (name_norm extensions.gin_trgm_ops);
 create index if not exists frameup_headshots_aliases_idx on public.frameup_headshots using gin (aliases);
 create index if not exists frameup_headshots_league_idx on public.frameup_headshots (league, last_seen desc);
 

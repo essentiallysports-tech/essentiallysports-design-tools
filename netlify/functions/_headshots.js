@@ -51,6 +51,13 @@ const IMAGE_SOURCES = {
   mlb: { re: /^https:\/\/img\.mlbstatic\.com\/mlb-photos\/image\/upload\/w_\d+,q_auto:best\/v1\/people\/\d+\/headshot\/silo\/current$/, cors: true, credit: 'MLB', transparent: true },
   nhl: { re: /^https:\/\/assets\.nhle\.com\/mugs\/nhl\/\d{8}\/[A-Z]{3}\/\d+\.png$/, cors: false, credit: 'NHL', transparent: true },
 };
+// Owner decision 2026-11-30: ESPN only for now. MLB (non-commercial terms)
+// and NHL (robots use=reference) stay off until the owner approves them;
+// HEADSHOT_SOURCES=espn,mlb,nhl turns them on without a code change.
+function enabledSources(env = process.env) {
+  const list = String(env.HEADSHOT_SOURCES || 'espn').toLowerCase().split(/[\s,]+/).filter(k => IMAGE_SOURCES[k]);
+  return new Set(list.length ? list : ['espn']);
+}
 function imageSourceOf(url) {
   const value = String(url || '');
   for (const [name, spec] of Object.entries(IMAGE_SOURCES)) if (spec.re.test(value)) return name;
@@ -445,7 +452,8 @@ async function tableCandidates(q, { restRequest, token, service = false }) {
 }
 
 function present(row, extra = {}) {
-  const shots = (row.headshots || []).filter(h => h && IMAGE_SOURCES[h.source] && IMAGE_SOURCES[h.source].re.test(h.url));
+  const on = enabledSources();
+  const shots = (row.headshots || []).filter(h => h && on.has(h.source) && IMAGE_SOURCES[h.source] && IMAGE_SOURCES[h.source].re.test(h.url));
   if (!shots.length) return null;
   const order = ['espn', 'mlb', 'nhl'];
   shots.sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source));
@@ -523,7 +531,7 @@ function toComposeHeadshot(best) {
 }
 
 module.exports = {
-  UA, LEAGUES, ESPN_SLUG, IMAGE_SOURCES, TABLE, DATA_URL,
+  UA, LEAGUES, ESPN_SLUG, IMAGE_SOURCES, TABLE, DATA_URL, enabledSources,
   norm, aliasesFor, parseQuery, resolveTeam, sameTeam, teamsFromLogos, scoreRow, nameForms, jaroWinkler,
   rowsFromEspnRoster, rowsFromEspnRankings, rowsFromEspnField, rowsFromEspnSearch, mergeNhl, mergeMlb, mlbHeadshot,
   isDataUrl, imageSourceOf, proxyUrl, getJson, present, findHeadshot, findHeadshots, toComposeHeadshot,

@@ -48,7 +48,7 @@ function limited(key, now) {
 }
 
 async function proxyImage(url, fetchImpl = fetch) {
-  if (!H.imageSourceOf(url)) return plain(404, 'Not found', 'public, max-age=3600, s-maxage=86400');
+  if (!H.imageSourceOf(url) || !H.enabledSources().has(H.imageSourceOf(url))) return plain(404, 'Not found', 'public, max-age=3600, s-maxage=86400');
   let response;
   try {
     // A redirect means "no photo" (NHL sends its generic silhouette that way): not followed.

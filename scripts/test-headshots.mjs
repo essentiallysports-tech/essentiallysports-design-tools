@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 
+// The suite exercises every source; the default (ESPN only) is checked below.
+process.env.HEADSHOT_SOURCES = 'espn,mlb,nhl';
 const require = createRequire(import.meta.url);
 const H = require('../netlify/functions/_headshots.js');
 const sync = require('../netlify/functions/headshots-sync.js');
@@ -311,9 +313,9 @@ const vercel = JSON.parse(read('vercel.json'));
 ok(vercel.crons.length === 3 && !vercel.crons.some(c => /headshots/.test(c.path)), 'no new cron');
 ok(vercel.functions['api/headshots.js'].maxDuration === 15 && vercel.functions['api/headshots-sync.js'].maxDuration === 60, 'function limits');
 ok(/netlify\/functions\/headshots\.js/.test(read('api/headshots.js')) && /netlify\/functions\/headshots-sync\.js/.test(read('api/headshots-sync.js')), 'Vercel adapters');
-const sql = read('supabase/migrations/2026120100000_frameup_headshots.sql');
+const sql = read('supabase/migrations/20261201000000_frameup_headshots.sql');
 ok(/NOT APPLIED/.test(sql) && /enable row level security/.test(sql) && /is_es_designer_domain_user\(\)/.test(sql), 'migration: RLS, ES staff read, not applied');
-ok(/gin \(name_norm gin_trgm_ops\)/.test(sql) && /gin \(aliases\)/.test(sql) && /\(league, last_seen desc\)/.test(sql), 'indexes on name, alias, league');
+ok(/gin \(name_norm (?:extensions\.)?gin_trgm_ops\)/.test(sql) && /gin \(aliases\)/.test(sql) && /\(league, last_seen desc\)/.test(sql), 'indexes on name, alias, league');
 ok(!/storage\.objects|storage\.buckets/.test(sql) && !/bytea/.test(sql), 'no Storage, no image bytes');
 ok(!/insert|update|delete/i.test(sql.match(/create policy[\s\S]*?;/g).join(' ').replace(/for select/g, '')), 'only a read policy (service role writes)');
 
@@ -339,3 +341,17 @@ ok(/data-image-search-source="headshots"/.test(html) && /data-image-search-sourc
 ok(/FrameUpHeadshots\.toPhoto\(result/.test(html) && /ai-image-picker-credit/.test(html), 'picker places it on team colour and shows the credit');
 
 console.log(`test-headshots: ${passed} checks passed`);
+
+{
+  // Owner decision 2026-11-30: ESPN only by default.
+  const saved = process.env.HEADSHOT_SOURCES;
+  delete process.env.HEADSHOT_SOURCES;
+  assert.deepEqual([...H.enabledSources()], ['espn'], 'default sources: ESPN only');
+  assert.deepEqual([...H.enabledSources({ HEADSHOT_SOURCES: 'espn,mlb' })].sort(), ['espn', 'mlb'], 'HEADSHOT_SOURCES turns a source on');
+  const src = read('netlify/functions/headshots-sync.js');
+  assert.ok(/enabledSources\(\)\.has\(H\.LEAGUES\[key\]\.alt\)/.test(src), 'the sync skips MLB / NHL rosters unless enabled');
+  const res = await api.handler({ httpMethod: 'GET', queryStringParameters: { img: 'https://assets.nhle.com/mugs/nhl/20252026/EDM/8478402.png' }, headers: {} });
+  assert.equal(res.statusCode, 404, 'the proxy refuses a disabled source');
+  process.env.HEADSHOT_SOURCES = saved;
+  console.log('headshots: ESPN-only default ok');
+}

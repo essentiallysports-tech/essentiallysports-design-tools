@@ -60,6 +60,7 @@ async function loadTeams(key, get) {
 
 // Official-source team keys for the alternates (one GET per league pass).
 async function loadAlt(key, get) {
+  if (!H.enabledSources().has(H.LEAGUES[key].alt)) return null; // ESPN only unless the owner turns a source on
   if (H.LEAGUES[key].alt === 'nhl') {
     const data = await get('https://api-web.nhle.com/v1/standings/now');
     return Object.fromEntries((data?.standings || []).map(s => [H.norm(s.teamName?.default), s.teamAbbrev?.default]).filter(([n, a]) => n && /^[A-Z]{3}$/.test(a || '')));
