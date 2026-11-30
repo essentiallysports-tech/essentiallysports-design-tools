@@ -1295,6 +1295,34 @@
     return ROLE_LABEL[item.role] || 'Text';
   }
 
+  // Writes a slot's text into the data (an asked-for copy edit keeps the data
+  // and the design in step, so the word-for-word check follows the new words).
+  function setSlot(data, slot, text) {
+    let parts = String(slot || '').split('.').filter(Boolean);
+    if (parts[0] === 'factsA' || parts[0] === 'factsB') parts = ['versus', parts[0] === 'factsA' ? 'a' : 'b', 'facts', ...parts.slice(1)];
+    if (!parts.length || !data) return false;
+    let cur = data;
+    let coll = '';
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const p = parts[i];
+      if (cur == null) return false;
+      if (Array.isArray(cur)) { cur = cur[Number(p)]; continue; }
+      coll = Array.isArray(cur[p]) ? p : coll;
+      cur = cur[p];
+    }
+    const last = parts[parts.length - 1];
+    if (cur == null) return false;
+    if (Array.isArray(cur)) {
+      const item = cur[Number(last)];
+      if (!item || typeof item !== 'object') return false;
+      item[ITEM_DEFAULT[coll] || 'text'] = clean(text);
+      return true;
+    }
+    if (typeof cur !== 'object') return false;
+    cur[last] = clean(text);
+    return true;
+  }
+
   // ─── 9. Team templates: save and reuse ───────────────────────────────────
   // slotify: the structure with every word replaced by its slot (text the
   // person wrote never stays in a template) and every photo by its slot.
@@ -1359,7 +1387,7 @@
     const d = opts.samples ? withSamples(template, data) : data;
     spec.layers = (spec.layers || []).map(l => {
       if (l.type === 'repeat') {
-        const list = l.over === 'metrics' ? (d.compare?.metrics || []) : (d[l.over] || []);
+        const list = l.over === 'metrics' ? (d.compare?.metrics || []) : l.over === 'factsA' || l.over === 'factsB' ? (d.versus?.[l.over === 'factsA' ? 'a' : 'b']?.facts || []) : (d[l.over] || []);
         const room = Math.max(1, Number(l.count) || list.length);
         return { ...l, count: Math.min(list.length, room + (opts.grow ? 2 : 0)) };
       }
@@ -1370,10 +1398,23 @@
     scene.layout.template = { name: template.name, savedAt: template.savedAt };
     return { scene, issues };
   }
+  // Sample photos for a blank team template (the editor's own template-preview
+  // photos; the person swaps them in the Photo step).
+  const SAMPLE_PHOTOS = [
+    { url: 'assets/infographics/sample-golf.webp', title: 'Sample photo', focus: { x: 0.42, y: 0.3 }, verified: true },
+    { url: 'assets/infographics/sample-tennis.webp', title: 'Sample photo', focus: { x: 0.52, y: 0.3 }, verified: true },
+  ];
   function withSamples(template, data = {}) {
     const d = JSON.parse(JSON.stringify(data || {}));
     const n = k => Math.max(1, template.needs?.[k] || 0);
-    if (!d.headline && template.needs?.headline) d.headline = 'Your headline';
+    if (!d.headline && template.needs?.headline) d.headline = 'Your headline here';
+    if (!d.photos?.length && (template.needs?.photos || 0) > 0) d.photos = SAMPLE_PHOTOS.slice(0, Math.max(1, template.needs.photos)).map(p => ({ ...p }));
+    if (!d.versus && (template.needs?.factsA || template.needs?.factsB)) {
+      d.versus = {
+        a: { name: 'Player one', facts: Array.from({ length: n('factsA') }, (_, i) => ({ text: `Fact ${i + 1}` })) },
+        b: { name: 'Player two', facts: Array.from({ length: n('factsB') }, (_, i) => ({ text: `Fact ${i + 1}` })) },
+      };
+    }
     if (!d.bullets?.length && template.needs?.bullets) d.bullets = Array.from({ length: n('bullets') }, (_, i) => ({ text: `Bullet ${i + 1}` }));
     if (!d.timeline?.length && template.needs?.timeline) d.timeline = Array.from({ length: n('timeline') }, (_, i) => ({ date: `Date ${i + 1}`, text: `Step ${i + 1}` }));
     if (!d.rows?.length && template.needs?.rows) d.rows = Array.from({ length: n('rows') }, (_, i) => ({ rank: String(i + 1), name: `Name ${i + 1}`, team: 'Team', value: '', note: '', photo: '' }));
@@ -1412,6 +1453,6 @@
     clean, norm, digitsIn, num,
     dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
     paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,
-    fallbackSpec, applyOps, retone, applyEditPatch, editable, labelFor, slotify, fillTemplate, rankOptions,
+    fallbackSpec, applyOps, retone, applyEditPatch, editable, labelFor, slotify, fillTemplate, rankOptions, setSlot, withSamples, SAMPLE_PHOTOS,
   };
 }));

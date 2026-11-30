@@ -39,7 +39,8 @@
   const ICON_LOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
 
   function optionGroups(picker, select) {
-    const options = [...select.options];
+    // data-browse="hide": shown in the dropdown as the current design only (an AI layout).
+    const options = [...select.options].filter(option => option.dataset.browse !== 'hide');
     if (picker.groups) {
       const used = new Set();
       const groups = picker.groups.map(([label, values]) => {
@@ -47,8 +48,15 @@
         items.forEach(option => used.add(option));
         return { label, options: items };
       });
+      // The rest: by their own optgroup (Team templates), else "More".
       const rest = options.filter(option => !used.has(option));
-      if (rest.length) groups.push({ label: 'More', options: rest });
+      const byGroup = new Map();
+      rest.forEach(option => {
+        const label = option.parentElement?.tagName === 'OPTGROUP' ? option.parentElement.label : 'More';
+        if (!byGroup.has(label)) byGroup.set(label, []);
+        byGroup.get(label).push(option);
+      });
+      byGroup.forEach((items, label) => groups.push({ label, options: items }));
       return groups.filter(group => group.options.length);
     }
     const groups = [];
@@ -98,7 +106,8 @@
     img.alt = '';
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.src = `${THUMB_DIR}${picker.workspace}-${option.value}.webp?v=${THUMB_VERSION}`;
+    // A saved team template carries its own rendered preview (frameup-layout-ai.js).
+    img.src = option.dataset.thumb || `${THUMB_DIR}${picker.workspace}-${option.value}.webp?v=${THUMB_VERSION}`;
     img.addEventListener('error', () => {
       img.remove();
       thumb.classList.add('is-missing');

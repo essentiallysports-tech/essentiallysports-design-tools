@@ -1221,6 +1221,24 @@ exports.handler = withAiMode(async function handler(event) {
       const result = await editDesign({ ...body, workspace, brief: brief.length >= 3 ? brief : '' }, { canAi: !free && gatewayConfigured() && !inFreeMode(), token, email: auth.user.email });
       return json(result.status, result.body);
     }
+    // LAYOUT-AI lane (start): Edit with AI on an AI layout (frameup-layout-ai.js editPatchFor).
+    if (body.mode === 'layout-edit') {
+      const [gate, overHour] = await Promise.all([aiSpendGate(token, { feature: LAYOUT_AI.EDIT_FEATURE }), userOverHourlyLimit(token)]);
+      const free = freeModeGate(gate);
+      if (gate && !free) return json(gate.status, { error: gate.error, reason: gate.reason });
+      if (overHour && !free) return json(429, { error: "You've made a lot of changes this hour. Take a short break and try again soon.", reason: 'limit' });
+      const track = { feature: LAYOUT_AI.EDIT_FEATURE, email: auth.user.email, token };
+      const result = await LAYOUT_AI.edit({
+        instruction: String(body.instruction || ''), copyMode: String(body.copyMode || 'none'), scene: body.scene, data: body.data, brief: brief.length >= 3 ? brief : '', track,
+        free: free || !gatewayConfigured() || inFreeMode(),
+        deps: {
+          aiCall: args => aiCall({ ...args, fallbackTier: BRIEF_WRITER_TIER }),
+          findPhotos: (args, ctx) => deps.findPhotos({ ...args, track: { ...track, feature: 'brief-design-photo' } }, ctx),
+        },
+      });
+      return json(result.status, result.body);
+    }
+    // LAYOUT-AI lane (end)
     if (brief.length < 3) return json(400, { error: 'Describe what you need in a few words.' });
     const mode = body.mode === 'rewrite' ? 'rewrite' : 'design';
     // LAYOUT-AI lane (start): new layouts; the page sends these only with ?layouts=on.

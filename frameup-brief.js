@@ -406,6 +406,7 @@
               </div>
               <button type="button" class="fu-brief__act" data-brief="swap">${ICON.swap}<span class="fu-brief__act-text">Swap photo</span></button>
               <button type="button" class="fu-brief__act" data-brief="export" title="Export">${ICON.download}<span class="fu-brief__act-text">Export</span></button>
+              <button type="button" class="fu-brief__act" data-brief="save-template" title="Save this AI-made layout as a team template" hidden>${ICON.grid}<span class="fu-brief__act-text">Save as template</span></button>
               <button type="button" class="fu-brief__act" data-brief="restore" title="Undo doesn't cover HTML widgets: this puts back what was there" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
             </div>
             <ul class="fu-brief__notes" aria-label="Notes on this design"></ul>
@@ -743,6 +744,7 @@
         case 'rewrite': toggleMenu(); break;
         case 'swap': swapPhoto(); break;
         case 'export': exportNow(); break;
+        case 'save-template': window.FrameUpLayoutAI?.promptSave?.(); break; // LAYOUT-AI lane
         case 'restore': restoreWidget(); break;
         default: break;
       }
@@ -1103,7 +1105,11 @@
       if (session.thumbs[i] && img && img.src !== session.thumbs[i]) { img.src = session.thumbs[i]; button.classList.remove('is-loading'); }
     });
     const html = Apply().isHtml(session.ws, option.template);
-    const hasPhoto = Boolean(Core()?.templateOf(session.ws, option.template)?.photo) || (html && ['ticker', 'trivia'].includes(option.template) && session.photos.some(p => p.sourceUrl));
+    const hasPhoto = Boolean(Core()?.templateOf(session.ws, option.template)?.photo) || (html && ['ticker', 'trivia'].includes(option.template) && session.photos.some(p => p.sourceUrl))
+      // LAYOUT-AI lane: an AI layout with a photo slot swaps it (frameup-layout-ai.js takes state.photo).
+      || (option.template === 'ai-layout' && (option.scene?.layers || []).some(l => l.type === 'photo'));
+    const saveTpl = dock.querySelector('[data-brief="save-template"]');
+    if (saveTpl) saveTpl.hidden = option.template !== 'ai-layout';
     const swapOff = !hasPhoto || session.photos.length < 2;
     els.swap.dataset.off = String(swapOff);
     els.swap.disabled = swapOff;
@@ -1172,8 +1178,13 @@
   async function rewrite(how) {
     if (!session || running) return;
     const option = session.options[session.current];
-    // LAYOUT-AI lane: a new layout keeps the brief's words exactly; edit them in its panel.
-    if (option?.isNewLayout) { window.showToast?.('New layouts keep your words exactly. Edit them in the AI Layout panel.', 'neutral'); return; }
+    // LAYOUT-AI lane: Rewrite on an AI layout is an asked-for copy edit through Edit with AI.
+    if (option?.template === 'ai-layout' && window.FrameUpBriefEdit?.run) {
+      const ask = { shorter: 'Shorten the headline', punchier: 'Rewrite the headline to be punchier', formal: 'Rewrite the headline in a more formal tone' }[how] || 'Rewrite the headline';
+      window.FrameUpBriefEdit.focus?.();
+      await window.FrameUpBriefEdit.run(ask);
+      return;
+    }
     setBusy(true);
     session.flash = null;
     const label = { shorter: 'Making it shorter', punchier: 'Making it punchier', formal: 'Making it more formal' }[how] || 'Rewriting';
