@@ -281,7 +281,9 @@ function layoutInput(plan, n = 1) {
     b: { name: photoFor('right')?.who || names[1] || '', facts: right },
   } : null;
   const quotes = of('quote').map((text, i) => ({ text, name: of('speaker')[i] || '' }));
-  const ask = { headline: (of('headline')[0] || of('title')[0] || ''), bullets: versus ? [] : [...of('bullet'), ...of('text')], quotes, stats: [] };
+  // "38 PTS" -> { value: 38, label: PTS } (a stat the person wrote, split for the number layouts).
+  const stats = of('stat').map(text => { const m = String(text).match(/^\s*([$£€]?[\d.,]+[%kKmM+]?)\s+(.{1,18})$/) || String(text).match(/^\s*(.{1,18}?)\s+([$£€]?[\d.,]+[%kKmM+]?)\s*$/); return m ? (/\d/.test(m[1]) ? { value: m[1], label: m[2] } : { value: m[2], label: m[1] }) : null; }).filter(Boolean);
+  const ask = { headline: (of('headline')[0] || of('title')[0] || ''), bullets: versus ? [] : [...of('bullet'), ...of('subhead'), ...of('text')], quotes, stats };
   const lead = photoFor('left') || photoFor('main') || plan.photos.find(p => p.slide === n) || null;
   return {
     ask, versus,

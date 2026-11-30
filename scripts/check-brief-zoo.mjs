@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+// The brief zoo: Design from a brief on ~40 messy, real-style briefs in formats
+// nobody coded for (scripts/fixtures/brief-zoo/briefs.json): Google Doc
+// posts, Slack one-liners, emoji and markdown labels, photo notes, Left /
+// Right, Q&A, tables, schedules, prose, multi-post docs. It measures
+// ADAPTIVITY: did the design use the person's copy word for word, never print
+// an instruction, fit, follow the photo notes, and match the brief's shape?
+//
+// MOCKED (default, $0, in the release suite): the real brief-design server
+// with the model stubbed by an oracle plan (what a model that understood the
+// brief returns: its copy, instructions, photos, and a design per slide, or
+// "no template fits" so FrameUp designs a new layout), the ES Image Pool
+// stubbed, the AI judge stubbed (it passes when the code checks pass). Every
+// case must pass the code checks on that path (exit 1 otherwise). The no-AI
+// fallback (both plan attempts down) is reported too; there only "no empty
+// photo slot" and an honest answer are required.
+//   node scripts/check-brief-zoo.mjs
+//   node scripts/check-brief-zoo.mjs --only owner-wagler-left-right --verbose
+//
+// LIVE (opt-in, costs money, never in the suite): each brief goes to a running
+// FrameUp (EVAL_URL, bearer EVAL_TOKEN) with the real model; the code checks run
+// on the reply; the lead design is rendered in the real editor (headless
+// Chrome, the reply served to the page) and judged by Opus vision through the
+// AI Gateway (AI_GATEWAY_API_KEY): "Did it understand what was asked? Is the
+// template right? Would an ES editor post it?" Prints the plan and an estimate,
+// and sends nothing without --yes.
+//   EVAL_URL=https://frameup.essentiallysports.com EVAL_TOKEN=... AI_GATEWAY_API_KEY=... \
+//     node scripts/check-brief-zoo.mjs --live --max 10 --yes
+// Estimate: ~$0.12-0.25 per brief (plan + layouts) + ~$0.02 for the judge.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SUITE = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/brief-zoo/briefs.json'), 'utf8'));
+const fnDir = path.join(ROOT, 'netlify/functions');
+
+const ARGS = (() => {
+  const out = { live: false, yes: false, only: [], max: 0, verbose: false, quiet: false, json: '' };
+  const a = process.argv.slice(2);
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] === '--live') out.live = true;
+    else if (a[i] === '--yes') out.yes = true;
+    else if (a[i] === '--verbose' || a[i] === '-v') out.verbose = true;
+    else if (a[i] === '--quiet' || a[i] === '-q') out.quiet = true;
+    else if (a[i] === '--only') out.only.push(...String(a[++i]).split(','));
+    else if (a[i] === '--max') out.max = Number(a[++i]) || 0;
+    else if (a[i] === '--json') out.json = a[++i];
+  }
+  return out;
+})();
+const cases = SUITE.cases.filter(c => !ARGS.only.length || ARGS.only.includes(c.id)).slice(0, ARGS.max || undefined);
+
+// ─── The fixture is well formed ─────────────────────────────────────────────
+{
+  const ids = new Set();
+  SUITE.cases.forEach(c => {
+    assert.ok(c.id && !ids.has(c.id), `case id missing or repeated: ${c.id}`);
+    ids.add(c.id);
+    assert.ok(String(c.brief || '').trim(), `${c.id}: empty brief`);
+    (c.expect.copy || []).forEach(([text]) => assert.ok(c.brief.toLowerCase().includes(String(text).toLowerCase()), `${c.id}: copy "${text}" is not in the brief`));
+    (c.expect.never || []).forEach(text => assert.ok(c.brief.toLowerCase().includes(String(text).toLowerCase()), `${c.id}: never "${text}" is not in the brief`));
+  });
+  assert.ok(SUITE.cases.length >= 40, `the zoo has ${SUITE.cases.length} briefs; keep 40+`);
+}
+
+// ─── The checks (shared by both modes) ──────────────────────────────────────
+const norm = t => String(t ?? '').normalize('NFKC').replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―−]/g, '-').replace(/\s+/g, ' ').trim().toLowerCase();
+const squash = t => ` ${norm(t).replace(/[^a-z0-9]+/g, ' ').trim()} `;
+function stringsIn(v, out = []) {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) v.forEach(x => stringsIn(x, out));
+  else if (v && typeof v === 'object') Object.values(v).forEach(x => stringsIn(x, out));
+  return out;
+}
+// Everything a design shows: its fields (or rows) and an AI layout's text layers.
+const textsOf = option => [...stringsIn(option?.fields || {}), ...stringsIn(option?.listicle?.rows || []), ...(option?.scene?.layers || []).map(l => (l.type === 'number' ? `${l.prefix || ''}${l.value || ''}${l.suffix || ''} ${l.label || ''}` : l.text)).filter(Boolean)];
+const PHOTO_TEMPLATES = new Set(['cover', 'quote', 'long-quote', 'stats-single-ent', 'player-stat-line', 'team-record', 'asap-template-1']);
+const TWO_SIDED = new Set(['stats-double-ent', 'double-entity-quote']);
+const FAMILY = {
+  quote: o => ['quote', 'long-quote', 'double-entity-quote'].includes(o.template) || (o.template === 'ai-layout' && /quote/.test(o.structure || '')),
+  stats: o => ['player-stat-line', 'stats-single-ent', 'stats-double-ent'].includes(o.template) || (o.template === 'ai-layout' && /stat|number|bars/.test(o.structure || '')),
+  list: o => o.template !== 'cover',
+  comparison: o => TWO_SIDED.has(o.template) || (o.template === 'ai-layout' && Boolean(o.layoutData?.versus || /split-facts|versus|comparison/.test(o.structure || ''))),
+};
+// -> { ok, checks: { name: { ok, why } } }
+function grade(kase, status, body, { photoQueries = null } = {}) {
+  const ex = kase.expect;
+  const checks = {};
+  const options = body?.options || [];
+  const slideOption = n => (n === 1 ? options[0] : (body?.slides || []).find(s => s.n === n)?.option);
+  const all = [...options, ...(body?.slides || []).map(s => s.option)].filter(Boolean);
+  const set = (name, why) => { checks[name] = why.length ? { ok: false, why: why.join('; ') } : { ok: true }; };
+  // An honest answer: designs, or (a research ask) a clear 422.
+  set('answer', status === 200 && options.length ? [] : ex.research && status === 422 ? [] : [`status ${status}, ${options.length} option(s): ${body?.error || ''}`]);
+  // The person's copy on its slide's design, word for word.
+  set('copy', ex.research ? [] : (ex.copy || []).filter(([, role]) => role !== 'caption').flatMap(([text, , slide]) => {
+    const o = slideOption(slide || 1);
+    if (!o) return [`slide ${slide || 1} has no design for "${text}"`];
+    return squash(textsOf(o).join(' ')).includes(squash(text)) ? [] : [`"${text}" is not on slide ${slide || 1}'s design (${o.template}${o.structure ? `:${o.structure}` : ''})`];
+  }));
+  // Instructions are never printed, on any design.
+  set('never', (ex.never || []).flatMap(text => all.filter(o => norm(textsOf(o).join(' \n ')).includes(norm(text))).map(o => `"${text}" printed on ${o.template}`)));
+  // Fits: no photo template with an empty slot; the bullet card holds its words.
+  set('fit', all.flatMap(o => {
+    const why = [];
+    if (PHOTO_TEMPLATES.has(o.template) && !(body?.photos || []).length) why.push(`${o.template} with no photo`);
+    if (o.template === 'asap-template-1') { const n = String(o.fields?.title || '').length + (o.fields?.rows || []).join('').length; if (n > 620) why.push(`the bullet card holds ${n} characters (overflow)`); }
+    return why;
+  }));
+  // The photo notes are followed: one search per named person, never "X and Y".
+  if (photoQueries) {
+    const asked = new Set(photoQueries.map(q => norm(q)));
+    set('photos', [
+      ...(ex.photos || []).filter(([who]) => !asked.has(norm(who))).map(([who]) => `never searched the pool for ${who}`),
+      ...photoQueries.filter(q => / and | & /i.test(q)).map(q => `searched "${q}" as one person`),
+    ]);
+  } else {
+    const shown = new Set([...(body?.photos || []).map(p => norm(p.person || p.title)), ...(body?.sidePhotos || []).map(s => norm(s.who))]);
+    set('photos', (ex.photos || []).filter(([who]) => !(kase.noPhoto || []).includes(who) && ![...shown].some(s => s.includes(norm(who)))).map(([who]) => `no photo of ${who} came back`));
+  }
+  // The shape: two sides stay two sides (with both names), a carousel has its slides.
+  const lead = options[0];
+  const shape = [];
+  if (ex.structure === 'carousel' && Number(body?.slideCount || 0) !== ex.slides) shape.push(`${body?.slideCount || 0} slides, the brief has ${ex.slides}`);
+  if (lead && FAMILY[ex.structure] && !ex.research && !FAMILY[ex.structure](lead)) shape.push(`the lead is ${lead.template}${lead.structure ? `:${lead.structure}` : ''}, not a ${ex.structure} design`);
+  if (lead && ex.structure === 'comparison') (ex.photos || []).forEach(([who]) => { if (!squash(textsOf(lead).join(' ')).includes(squash(who.split(' ').slice(-1)[0]))) shape.push(`${who}'s name is not on the lead`); });
+  set('structure', shape);
+  return { ok: Object.values(checks).every(c => c.ok), checks };
+}
+
+// ─── The oracle plan (what a model that understood the brief returns) ───────
+function oraclePlan(kase, CORE) {
+  const ex = kase.expect;
+  if (ex.research) return { structure: ex.structure || 'ask', copy: [], instructions: [], photos: [], research: [kase.brief], slides: [], notes: [] };
+  const copy = (ex.copy || []).map(([text, role, slide], i) => ({ id: `c${i + 1}`, slide: slide || 1, role, text }));
+  const n = Math.max(1, ...copy.map(c => c.slide));
+  const slides = [];
+  for (let s = 1; s <= n; s += 1) {
+    const mine = copy.filter(c => c.slide === s);
+    const of = role => mine.filter(c => c.role === role);
+    const head = of('headline')[0] || of('title')[0];
+    const rows = [...of('bullet'), ...of('subhead'), ...of('text')];
+    const quotes = of('quote');
+    const uses = mine.filter(c => c.role !== 'speaker' && c.role !== 'caption').map(c => c.id);
+    let designs = [];
+    if (of('left').length && of('right').length) designs = [];
+    else if (quotes.length === 2) {
+      const sp = of('speaker');
+      if (sp.length === 2) designs = [{ template: 'double-entity-quote', uses: [...uses, ...sp.map(c => c.id)], why: 'Both quotes', fields: { a: { quote: quotes[0].text.replace(/[.]+$/, ''), name: sp[0].text, context: '' }, b: { quote: quotes[1].text.replace(/[.]+$/, ''), name: sp[1].text, context: '' } } }];
+    } else if (quotes.length === 1 && !rows.length) {
+      const q = quotes[0].text.replace(/[.,;:!]+$/, '');
+      const lines = CORE.chunkWords(q, 18, 3);
+      designs = [lines.length ? { template: 'quote', uses, why: 'Their words', fields: { lines } } : { template: 'long-quote', uses, why: 'Their words', fields: { text: q } }];
+    } else if (head && rows.length && rows.length <= 6) designs = [{ template: 'asap-template-1', uses, why: 'The headline with its facts', fields: { title: head.text, rows: rows.map(r => r.text) } }];
+    else if (head && !rows.length && !of('stat').length) {
+      const pills = CORE.chunkWords(head.text, 20, 4);
+      if (pills.length) designs = [{ template: 'cover', uses, why: 'The headline over a photo', fields: { pills } }];
+    }
+    slides.push({ n: s, shape: ex.structure, fit: designs.length ? 'good' : 'none', designs });
+  }
+  return {
+    structure: ex.structure, posts: /post 2/i.test(kase.brief) && /post 1/i.test(kase.brief) ? 2 : 1, post: 1, subject: (ex.photos[0] || [''])[0], sport: '', team: '',
+    copy, instructions: (ex.never || []).map(text => ({ text, kind: 'label' })),
+    photos: (ex.photos || []).map(([who, slot, slide]) => ({ slide: slide || 1, slot, who })),
+    research: [], slides, notes: [],
+  };
+}
+
+// ─── Mocked run ─────────────────────────────────────────────────────────────
+async function runMocked() {
+  for (const name of ['AI_USER_WEEKLY_LIMIT_USD', 'AI_TEAM_WEEKLY_LIMIT_USD', 'AI_DISABLE', 'AI_DISABLE_FEATURES', 'AI_ECONOMY', 'AI_FAIL_CLOSED', 'SUPABASE_SERVICE_ROLE_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY', 'ES_MCP_ACCESS_TOKEN', 'ES_MCP_REFRESH_TOKEN', 'ES_MCP_CLIENT_ID', 'SLACK_AI_ALERTS_WEBHOOK_URL', 'GENERATE_AI']) delete process.env[name];
+  process.env.AI_GATEWAY_API_KEY = 'zoo-stub-not-a-key';
+  const authPath = path.join(fnDir, '_supabase-auth.js');
+  const realAuth = require(authPath);
+  require.cache[authPath].exports = { ...realAuth, authConfig: () => ({ url: 'https://db.example.supabase.co', publishableKey: 'pk' }), verifyEsUser: async () => ({ ok: true, user: { id: 'u1', email: 'zoo@essentiallysports.com' } }) };
+  const blocked = [];
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  globalThis.fetch = async url => {
+    const href = String(url);
+    if (href.endsWith('/rpc/frameup_my_ai_spend')) return reply(200, [{ total_usd: 0, by_feature: {}, calls: 1 }]);
+    if (href.endsWith('/rpc/frameup_team_ai_spend')) return reply(200, [{ total_usd: 0 }]);
+    if (href.endsWith('/rpc/frameup_my_ai_calls_last_hour')) return reply(200, 0);
+    if (href.includes('/rest/v1/') || href.includes('/wp-json/wp/v2/')) return reply(200, []);
+    blocked.push(href);
+    throw new Error(`zoo: offline (${href})`);
+  };
+  const quiet = console.error;
+  console.error = () => {};
+  console.warn = () => {};
+  const CORE = require(path.join(ROOT, 'frameup-brief-core.js'));
+  const Brief = require(path.join(fnDir, 'brief-design.js'));
+  const T = Brief._test;
+  let kase = null;
+  let mode = 'plan';
+  let photoQueries = [];
+  T.deps.aiPlan = async () => { if (mode !== 'plan') throw new Error('zoo: the model is down'); return { text: JSON.stringify(oraclePlan(kase, CORE)), cost: 0 }; };
+  T.deps.aiText = async () => { throw new Error('zoo: no writer'); };
+  T.deps.aiLight = async () => ({ text: '{"ok": true, "problem": "", "name": ""}', cost: 0 });
+  T.deps.aiLayout = async () => { throw new Error('zoo: the designer is stubbed (FrameUp\'s own version stands in)'); };
+  T.deps.aiWebResearch = async () => { throw new Error('zoo: no web'); };
+  T.deps.esCoverage = async () => ({ articles: [] });
+  T.deps.esTags = async () => [];
+  T.deps.fetchTweet = async () => null;
+  T.deps.findPhotos = async args => {
+    const who = String(args.person || args.team || args.query || '');
+    if (args.person) photoQueries.push(who);
+    if ((kase.noPhoto || []).some(n => norm(n) === norm(who))) return { ok: true, photos: [] };
+    const slug = encodeURIComponent(who);
+    return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${slug}`, sourceUrl: `https://image-cdn.essentiallysports.com/${slug}.jpg`, title: `${who} photo`, verified: true, kind: 'portrait', source: 'es-agency' }], cutouts: [] };
+  };
+  const call = async body => {
+    const res = await Brief.handler({ httpMethod: 'POST', headers: { authorization: 'Bearer zoo' }, body: JSON.stringify(body) });
+    return { status: res.statusCode, body: JSON.parse(res.body) };
+  };
+  const results = [];
+  for (const c of cases) {
+    kase = c;
+    const runs = {};
+    for (const m of ['plan', 'fallback']) {
+      mode = m;
+      photoQueries = [];
+      T.STATS.at = 0; T.STATS.ttl = 0;
+      const res = await call({ mode: 'design', workspace: 'instagram', brief: c.brief });
+      const g = grade(c, res.status, res.body, { photoQueries });
+      // The judge (stubbed): passes when the code checks pass. Live mode asks Opus.
+      g.judge = { understood: g.ok, template: g.checks.structure.ok, postable: g.ok, source: 'stub' };
+      runs[m] = { ...g, status: res.status, path: res.body?.debug?.path || '', lead: res.body?.options?.[0] ? `${res.body.options[0].template}${res.body.options[0].structure ? `:${res.body.options[0].structure}` : ''}` : '-' };
+    }
+    results.push({ id: c.id, kind: c.kind, plan: runs.plan, fallback: runs.fallback });
+  }
+  console.error = quiet;
+  return { results, blocked };
+}
+
+// ─── Live run ───────────────────────────────────────────────────────────────
+async function runLive() {
+  const url = process.env.EVAL_URL;
+  console.log(`brief zoo LIVE: ${cases.length} brief(s) -> ${url || '(set EVAL_URL)'}; judge: Opus vision via the AI Gateway${process.env.AI_GATEWAY_API_KEY ? '' : ' (set AI_GATEWAY_API_KEY)'}.`);
+  console.log(`estimate: ~$${(cases.length * 0.14).toFixed(2)}-${(cases.length * 0.27).toFixed(2)} (design ~$0.12-0.25 + judge ~$0.02 per brief).`);
+  if (!ARGS.yes || !url) { console.log('dry run: nothing sent (add --yes and EVAL_URL to run).'); return null; }
+  const { findChrome, startServer, startChrome, sleep, FAKE_SESSION } = await import('./_qa-chrome.mjs');
+  const { aiCall } = require(path.join(fnDir, '_ai-call.js'));
+  const CHROME = findChrome();
+  let current = null;
+  const { server, base } = await startServer({ api: async (req, u, body) => (u.pathname === '/api/brief-design' ? (body?.mode === 'design' ? { status: 200, body: current } : { status: 200, body: { layouts: [], verdicts: [] } }) : null) });
+  const chrome = CHROME ? await startChrome(CHROME) : null;
+  const results = [];
+  for (const c of cases) {
+    const t0 = Date.now();
+    const res = await fetch(`${url.replace(/\/$/, '')}/api/brief-design`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(process.env.EVAL_TOKEN ? { Authorization: `Bearer ${process.env.EVAL_TOKEN}` } : {}) }, body: JSON.stringify({ mode: 'design', workspace: 'instagram', brief: c.brief, layouts: true }) });
+    const body = await res.json().catch(() => ({}));
+    const g = grade(c, res.status, body);
+    let judge = { source: 'none' };
+    if (chrome && body?.options?.length && process.env.AI_GATEWAY_API_KEY) {
+      current = body;
+      const { send, evaluate: ev } = chrome;
+      await send('Page.navigate', { url: `${base}/__blank` }); await sleep(150);
+      await ev(FAKE_SESSION);
+      await ev("sessionStorage.setItem('frameup.autosave.skipRestore','1'); sessionStorage.setItem('frameup.tours.offered','1'); true");
+      await send('Page.navigate', { url: `${base}/index.html#instagram` });
+      for (let t = 0; t < 40000; t += 250) { if (await ev('Boolean(window.FrameUpEditorUI?.ready && window.FrameUpBriefApply && window.FrameUpLayoutAI)').catch(() => false)) break; await sleep(250); }
+      await ev(`(() => { document.querySelector('.fu-brief__launch')?.click(); return true; })()`); await sleep(300);
+      await ev(`(() => { const i = document.querySelector('.fu-brief__input'); i.value = ${JSON.stringify(c.brief)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-brief="go"]').click(); return true; })()`);
+      for (let t = 0; t < 30000; t += 250) { if (await ev(`!document.querySelector('.fu-brief__result').hidden`).catch(() => false)) break; await sleep(250); }
+      await sleep(1500);
+      const png = String(await ev(`document.getElementById('preview').toDataURL('image/png')`) || '').split(',')[1] || '';
+      if (png) {
+        const prompt = `You are the EssentiallySports art director. A teammate pasted this brief into FrameUp's "Design from a brief":\n-----\n${c.brief}\n-----\nThe image is the design FrameUp made (option 1). Judge it as an ES editor would. Labels, photo notes and designer notes in the brief are instructions, not copy. Answer: did it understand what was asked; is the template / layout right for this content; would an ES editor post it as is? Reply with JSON only: {"understood": true|false, "template": true|false, "postable": true|false, "score": 0-10, "issues": ["short"]}`;
+        try {
+          const r = await aiCall({ feature: 'brief-zoo-judge', tier: 'vision', context: false, json: true, maxTokens: 500, timeoutMs: 45000, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }] }], track: { feature: 'brief-zoo-judge' } });
+          const m = String(r.text || '').match(/\{[\s\S]*\}/);
+          judge = { ...(m ? JSON.parse(m[0]) : {}), source: 'vision', model: r.model || '', cost: r.cost || 0 };
+        } catch (error) { judge = { source: 'error', error: String(error?.message || error).slice(0, 120) }; }
+      }
+    }
+    results.push({ id: c.id, kind: c.kind, live: { ...g, judge, status: res.status, path: body?.debug?.path || '', ms: Date.now() - t0, costUsd: body?.costUsd || 0, lead: body?.options?.[0] ? `${body.options[0].template}${body.options[0].structure ? `:${body.options[0].structure}` : ''}` : '-' } });
+    if (!ARGS.quiet) console.log(`${g.ok ? 'ok  ' : 'FAIL'} ${c.id.padEnd(28)} ${String(body?.debug?.path || '').padEnd(15)} ${results[results.length - 1].live.lead.padEnd(28)} judge ${judge.source === 'vision' ? `${judge.understood ? 'U' : '-'}${judge.template ? 'T' : '-'}${judge.postable ? 'P' : '-'} ${judge.score ?? ''}` : judge.source}${g.ok ? '' : `  ${Object.entries(g.checks).filter(([, v]) => !v.ok).map(([k, v]) => `${k}: ${v.why}`).join(' | ').slice(0, 220)}`}`);
+  }
+  chrome?.close();
+  server.close();
+  return { results, blocked: [] };
+}
+
+// ─── Report ─────────────────────────────────────────────────────────────────
+const out = ARGS.live ? await runLive() : await runMocked();
+if (!out) process.exit(0);
+const { results, blocked } = out;
+if (ARGS.json) fs.writeFileSync(ARGS.json, JSON.stringify({ at: new Date().toISOString(), mode: ARGS.live ? 'live' : 'mocked', results }, null, 1));
+if (!ARGS.live) {
+  const names = ['answer', 'copy', 'never', 'fit', 'photos', 'structure'];
+  const rate = (key, name) => `${results.filter(r => r[key].checks[name]?.ok).length}/${results.length}`;
+  if (!ARGS.quiet || results.some(r => !r.plan.ok)) {
+    results.forEach(r => {
+      if (!ARGS.verbose && r.plan.ok && ARGS.quiet) return;
+      const bad = Object.entries(r.plan.checks).filter(([, v]) => !v.ok);
+      console.log(`${r.plan.ok ? 'ok  ' : 'FAIL'} ${r.id.padEnd(28)} plan ${r.plan.path.padEnd(15)} ${r.plan.lead.padEnd(30)} fallback ${r.fallback.path.padEnd(15)} ${r.fallback.lead}${bad.length ? `\n       ${bad.map(([k, v]) => `${k}: ${v.why}`).join('\n       ')}` : ''}`);
+    });
+  }
+  console.log(`\nbrief zoo (mocked), ${results.length} briefs. AI path (oracle plan): ${names.map(n => `${n} ${rate('plan', n)}`).join(', ')}.`);
+  console.log(`No-AI fallback (report): ${names.map(n => `${n} ${rate('fallback', n)}`).join(', ')}.`);
+  const planFails = results.filter(r => !r.plan.ok);
+  // The fallback's safety rules: an honest answer and never an empty photo slot.
+  const fallbackFails = results.filter(r => !r.fallback.checks.fit.ok || (!r.fallback.checks.answer.ok && r.fallback.status !== 422));
+  if (blocked.length) console.log(`the mocked run tried the network: ${[...new Set(blocked)].slice(0, 3).join(', ')}`);
+  if (planFails.length || fallbackFails.length || blocked.length) {
+    console.log(`brief zoo: FAIL (${planFails.length} AI-path case(s), ${fallbackFails.length} fallback safety case(s))`);
+    process.exit(1);
+  }
+  console.log('brief zoo: ok');
+} else {
+  const n = results.length;
+  const ok = results.filter(r => r.live.ok).length;
+  const judged = results.filter(r => r.live.judge.source === 'vision');
+  console.log(`\nbrief zoo LIVE: code checks ${ok}/${n}; judge (Opus vision) understood ${judged.filter(r => r.live.judge.understood).length}/${judged.length}, template ${judged.filter(r => r.live.judge.template).length}/${judged.length}, postable ${judged.filter(r => r.live.judge.postable).length}/${judged.length}; cost $${results.reduce((a, r) => a + (r.live.costUsd || 0) + (r.live.judge.cost || 0), 0).toFixed(2)}.`);
+}

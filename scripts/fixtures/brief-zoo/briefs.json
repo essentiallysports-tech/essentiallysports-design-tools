@@ -1,0 +1,1390 @@
+{
+ "about": "Brief zoo: messy, real-style briefs in formats nobody coded for (scripts/check-brief-zoo.mjs). copy = text that must be on the design word for word ([text, role, slide]); never = instruction text that must never be printed; photos = [who, slot, slide] the photo search must look for (one person each); structure / slides = the shape; research = the brief asks for facts it does not give.",
+ "cases": [
+  {
+   "id": "owner-wagler-left-right",
+   "kind": "labels + photo notes + Left/Right",
+   "brief": "Slide 2: (pic left: Keaton Wagler on 2026 draft night) (pic right: Yaxel Lendeborg on 2026 draft night)\nHeadline: June 2026\nLeft:\n• Pick No. 5, Clippers\n• Age 19\n• Cost them Ivica Zubac\nRight:\n• Pick No. 11, Warriors\n• Age 23\n• Oldest first-rounder in the draft",
+   "expect": {
+    "copy": [
+     [
+      "June 2026",
+      "headline",
+      1
+     ],
+     [
+      "Pick No. 5, Clippers",
+      "left",
+      1
+     ],
+     [
+      "Age 19",
+      "left",
+      1
+     ],
+     [
+      "Cost them Ivica Zubac",
+      "left",
+      1
+     ],
+     [
+      "Pick No. 11, Warriors",
+      "right",
+      1
+     ],
+     [
+      "Age 23",
+      "right",
+      1
+     ],
+     [
+      "Oldest first-rounder in the draft",
+      "right",
+      1
+     ]
+    ],
+    "never": [
+     "(pic left: Keaton Wagler on 2026 draft night)",
+     "(pic right: Yaxel Lendeborg on 2026 draft night)",
+     "Headline:",
+     "Left:",
+     "Right:",
+     "Slide 2:"
+    ],
+    "photos": [
+     [
+      "Keaton Wagler",
+      "left",
+      1
+     ],
+     [
+      "Yaxel Lendeborg",
+      "right",
+      1
+     ]
+    ],
+    "structure": "comparison",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "owner-azzi-doc",
+   "kind": "Google Doc: Post / Cover / SLIDE",
+   "brief": "Post 2\nCover: HOW FOSTER CARE CHANGED AZZI FUDD'S LIFE FOREVER\nSLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS\n• When Azzi was a toddler, she was adopted by Tim Fudd, who was married to Katie Smrcka-Duffy.\n• Tim's mother, Georgia Hecker, regularly fostered children at her home outside Atlanta.\n• Before passing away from lung cancer in 2011, she was fostering two boys, Jon and Jose.\n• Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.\nSLIDE 2 - THEY DIDN'T JUST BECOME HER BROTHERS. THEY HELPED BUILD HER GAME.\n• Jon and Jose played pickup with her in the driveway every night.\n• They taught her to finish through contact against bigger kids.",
+   "expect": {
+    "copy": [
+     [
+      "HOW FOSTER CARE CHANGED AZZI FUDD'S LIFE FOREVER",
+      "headline",
+      1
+     ],
+     [
+      "AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS",
+      "headline",
+      2
+     ],
+     [
+      "When Azzi was a toddler, she was adopted by Tim Fudd, who was married to Katie Smrcka-Duffy.",
+      "bullet",
+      2
+     ],
+     [
+      "Tim's mother, Georgia Hecker, regularly fostered children at her home outside Atlanta.",
+      "bullet",
+      2
+     ],
+     [
+      "Before passing away from lung cancer in 2011, she was fostering two boys, Jon and Jose.",
+      "bullet",
+      2
+     ],
+     [
+      "Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.",
+      "bullet",
+      2
+     ],
+     [
+      "THEY DIDN'T JUST BECOME HER BROTHERS. THEY HELPED BUILD HER GAME.",
+      "headline",
+      3
+     ],
+     [
+      "Jon and Jose played pickup with her in the driveway every night.",
+      "bullet",
+      3
+     ],
+     [
+      "They taught her to finish through contact against bigger kids.",
+      "bullet",
+      3
+     ]
+    ],
+    "never": [
+     "Post 2",
+     "Cover:",
+     "SLIDE 1 -",
+     "SLIDE 2 -"
+    ],
+    "photos": [
+     [
+      "Azzi Fudd",
+      "main",
+      1
+     ]
+    ],
+    "structure": "carousel",
+    "slides": 3,
+    "research": false
+   }
+  },
+  {
+   "id": "slack-cover-ask",
+   "kind": "Slack one-liner with a quoted headline",
+   "brief": "@design need a cover for tonight: 'Celtics clinch the 1 seed' thx",
+   "expect": {
+    "copy": [
+     [
+      "Celtics clinch the 1 seed",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "@design need a cover for tonight",
+     "thx"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "slack-headline-inline",
+   "kind": "Slack ask with an inline headline label",
+   "brief": "can we get a graphic for Caitlin Clark passing 2,000 career points tonight? headline: CLARK HITS 2,000",
+   "expect": {
+    "copy": [
+     [
+      "CLARK HITS 2,000",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "can we get a graphic for"
+    ],
+    "photos": [
+     [
+      "Caitlin Clark",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "emoji-labels",
+   "kind": "emoji labels and a photo note",
+   "brief": "📌 Headline: Bills clinch the AFC East\n📸 Josh Allen celebrating\n• 11-3 record\n• 4th straight division title",
+   "expect": {
+    "copy": [
+     [
+      "Bills clinch the AFC East",
+      "headline",
+      1
+     ],
+     [
+      "11-3 record",
+      "bullet",
+      1
+     ],
+     [
+      "4th straight division title",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [
+     "📸 Josh Allen celebrating",
+     "Headline:"
+    ],
+    "photos": [
+     [
+      "Josh Allen",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "qa-format",
+   "kind": "Q and A",
+   "brief": "Q: Who has the most Super Bowl rings as a QB?\nA: Tom Brady, with 7",
+   "expect": {
+    "copy": [
+     [
+      "Who has the most Super Bowl rings as a QB?",
+      "headline",
+      1
+     ],
+     [
+      "Tom Brady, with 7",
+      "text",
+      1
+     ]
+    ],
+    "never": [
+     "Q:",
+     "A:"
+    ],
+    "photos": [
+     [
+      "Tom Brady",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "pipe-table",
+   "kind": "a pasted table with pipes",
+   "brief": "Top 3 rushers this season\nSaquon Barkley | 1,210\nDerrick Henry | 1,100\nJahmyr Gibbs | 1,050",
+   "expect": {
+    "copy": [
+     [
+      "Top 3 rushers this season",
+      "title",
+      1
+     ],
+     [
+      "Saquon Barkley",
+      "bullet",
+      1
+     ],
+     [
+      "Derrick Henry",
+      "bullet",
+      1
+     ],
+     [
+      "Jahmyr Gibbs",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [],
+    "structure": "list",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "headline-subhead",
+   "kind": "Headline / Subhead labels",
+   "brief": "Headline: Wemby's block party\nSubhead: 10 blocks in one night",
+   "expect": {
+    "copy": [
+     [
+      "Wemby's block party",
+      "headline",
+      1
+     ],
+     [
+      "10 blocks in one night",
+      "subhead",
+      1
+     ]
+    ],
+    "never": [
+     "Headline:",
+     "Subhead:"
+    ],
+    "photos": [
+     [
+      "Victor Wembanyama",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "cover-label",
+   "kind": "Cover: label",
+   "brief": "Cover: THE GREATEST COMEBACK IN BILLS HISTORY",
+   "expect": {
+    "copy": [
+     [
+      "THE GREATEST COMEBACK IN BILLS HISTORY",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "Cover:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "photo-colon",
+   "kind": "(photo: X) note",
+   "brief": "(photo: Shohei Ohtani rounding third)\nOhtani goes 50-50",
+   "expect": {
+    "copy": [
+     [
+      "Ohtani goes 50-50",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "(photo: Shohei Ohtani rounding third)"
+    ],
+    "photos": [
+     [
+      "Shohei Ohtani",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "left-right-stats",
+   "kind": "Left/Right with names and stats",
+   "brief": "Left: Patrick Mahomes\n- 320 YDS\n- 3 TD\nRight: Josh Allen\n- 290 YDS\n- 2 TD",
+   "expect": {
+    "copy": [
+     [
+      "320 YDS",
+      "left",
+      1
+     ],
+     [
+      "3 TD",
+      "left",
+      1
+     ],
+     [
+      "290 YDS",
+      "right",
+      1
+     ],
+     [
+      "2 TD",
+      "right",
+      1
+     ]
+    ],
+    "never": [
+     "Left:",
+     "Right:"
+    ],
+    "photos": [
+     [
+      "Patrick Mahomes",
+      "left",
+      1
+     ],
+     [
+      "Josh Allen",
+      "right",
+      1
+     ]
+    ],
+    "structure": "comparison",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "title-numbered",
+   "kind": "Title: + numbered points",
+   "brief": "Title: 3 things we learned\n1) The defense is elite\n2) The rookie QB is ready\n3) The schedule is brutal",
+   "expect": {
+    "copy": [
+     [
+      "3 things we learned",
+      "title",
+      1
+     ],
+     [
+      "The defense is elite",
+      "bullet",
+      1
+     ],
+     [
+      "The rookie QB is ready",
+      "bullet",
+      1
+     ],
+     [
+      "The schedule is brutal",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [
+     "Title:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "mixed-labels",
+   "kind": "POST TYPE / HEADLINE / CAPTION / NOTES",
+   "brief": "POST TYPE: single\nHEADLINE: Lakers go 5-0\nCAPTION: Hot start in LA\nNOTES: use team colours",
+   "expect": {
+    "copy": [
+     [
+      "Lakers go 5-0",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "POST TYPE: single",
+     "NOTES: use team colours",
+     "use team colours",
+     "HEADLINE:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "quote-dash-speaker",
+   "kind": "a quote with a dash credit",
+   "brief": "\"I'm not done yet.\" - LeBron James after Game 7",
+   "expect": {
+    "copy": [
+     [
+      "I'm not done yet.",
+      "quote",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [
+     [
+      "LeBron James",
+      "main",
+      1
+     ]
+    ],
+    "structure": "quote",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "two-quotes",
+   "kind": "two people quoted",
+   "brief": "Kelce: \"We'll be back next year.\"\nMahomes: \"This team never quits.\"",
+   "expect": {
+    "copy": [
+     [
+      "We'll be back next year.",
+      "quote",
+      1
+     ],
+     [
+      "This team never quits.",
+      "quote",
+      1
+     ],
+     [
+      "Kelce",
+      "speaker",
+      1
+     ],
+     [
+      "Mahomes",
+      "speaker",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [],
+    "structure": "quote",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "stat-line",
+   "kind": "one game's stat line",
+   "brief": "Caitlin Clark tonight: 38 PTS, 12 AST, 8 REB",
+   "expect": {
+    "copy": [
+     [
+      "38 PTS",
+      "stat",
+      1
+     ],
+     [
+      "12 AST",
+      "stat",
+      1
+     ],
+     [
+      "8 REB",
+      "stat",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [
+     [
+      "Caitlin Clark",
+      "main",
+      1
+     ]
+    ],
+    "structure": "stats",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "final-score",
+   "kind": "FINAL: score line",
+   "brief": "FINAL: Chiefs 31, Bills 28",
+   "expect": {
+    "copy": [
+     [
+      "Chiefs 31, Bills 28",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "FINAL:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "prose-story",
+   "kind": "a short story in prose",
+   "brief": "Jalen Brunson was told he was too small. He went 33rd in the draft. Tonight he dropped 61 on the Spurs and the Garden chanted his name.",
+   "expect": {
+    "copy": [
+     [
+      "Tonight he dropped 61 on the Spurs and the Garden chanted his name.",
+      "text",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [
+     [
+      "Jalen Brunson",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "power-rankings",
+   "kind": "a numbered ranking",
+   "brief": "Power rankings, week 12:\n1. Lions\n2. Chiefs\n3. Bills\n4. Eagles\n5. Ravens",
+   "expect": {
+    "copy": [
+     [
+      "Lions",
+      "bullet",
+      1
+     ],
+     [
+      "Chiefs",
+      "bullet",
+      1
+     ],
+     [
+      "Bills",
+      "bullet",
+      1
+     ],
+     [
+      "Eagles",
+      "bullet",
+      1
+     ],
+     [
+      "Ravens",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [],
+    "structure": "list",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "slide-colon-carousel",
+   "kind": "Slide 1: / Slide 2: with dashes",
+   "brief": "Slide 1: Curry's 3-point record\n- 4,000 career threes\nSlide 2: What's next\n- 4,500 by 2027",
+   "expect": {
+    "copy": [
+     [
+      "Curry's 3-point record",
+      "headline",
+      1
+     ],
+     [
+      "4,000 career threes",
+      "bullet",
+      1
+     ],
+     [
+      "What's next",
+      "headline",
+      2
+     ],
+     [
+      "4,500 by 2027",
+      "bullet",
+      2
+     ]
+    ],
+    "never": [
+     "Slide 1:",
+     "Slide 2:"
+    ],
+    "photos": [
+     [
+      "Stephen Curry",
+      "main",
+      1
+     ]
+    ],
+    "structure": "carousel",
+    "slides": 2,
+    "research": false
+   }
+  },
+  {
+   "id": "kicker-label",
+   "kind": "Kicker / Headline",
+   "brief": "Kicker: BREAKING\nHeadline: Aaron Rodgers retires",
+   "expect": {
+    "copy": [
+     [
+      "Aaron Rodgers retires",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "Kicker:",
+     "Headline:"
+    ],
+    "photos": [
+     [
+      "Aaron Rodgers",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "bracket-note",
+   "kind": "a [bracket] designer note",
+   "brief": "[use a celebration photo of Messi] Messi wins his 9th Ballon d'Or",
+   "expect": {
+    "copy": [
+     [
+      "Messi wins his 9th Ballon d'Or",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "[use a celebration photo of Messi]",
+     "use a celebration photo"
+    ],
+    "photos": [
+     [
+      "Lionel Messi",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "hashtags",
+   "kind": "a headline with hashtags",
+   "brief": "Headline: Angel Reese's double-double streak hits 20\n#WNBA #ChicagoSky",
+   "expect": {
+    "copy": [
+     [
+      "Angel Reese's double-double streak hits 20",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "#WNBA",
+     "#ChicagoSky",
+     "Headline:"
+    ],
+    "photos": [
+     [
+      "Angel Reese",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "before-after",
+   "kind": "Before / After labels",
+   "brief": "Headline: Azzi's new family\nBefore: an only child\nAfter: two brothers",
+   "expect": {
+    "copy": [
+     [
+      "Azzi's new family",
+      "headline",
+      1
+     ],
+     [
+      "an only child",
+      "text",
+      1
+     ],
+     [
+      "two brothers",
+      "text",
+      1
+     ]
+    ],
+    "never": [
+     "Headline:",
+     "Before:",
+     "After:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "schedule",
+   "kind": "a game schedule",
+   "brief": "This week:\nSat 7:30 PM - Chiefs at Bills\nSun 1:00 PM - Lions at Packers",
+   "expect": {
+    "copy": [
+     [
+      "Chiefs at Bills",
+      "bullet",
+      1
+     ],
+     [
+      "Lions at Packers",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "timeline-years",
+   "kind": "years down a list",
+   "brief": "Brady through the years\n2000 - drafted 199th\n2002 - first Super Bowl\n2021 - seventh ring",
+   "expect": {
+    "copy": [
+     [
+      "Brady through the years",
+      "headline",
+      1
+     ],
+     [
+      "drafted 199th",
+      "bullet",
+      1
+     ],
+     [
+      "first Super Bowl",
+      "bullet",
+      1
+     ],
+     [
+      "seventh ring",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [
+     [
+      "Tom Brady",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "versus-colon",
+   "kind": "X vs Y with a line each",
+   "brief": "Jokic vs Embiid this season\nJokic: 26.4 PPG, 12.4 RPG\nEmbiid: 34.7 PPG, 11.0 RPG",
+   "expect": {
+    "copy": [
+     [
+      "26.4 PPG",
+      "left",
+      1
+     ],
+     [
+      "12.4 RPG",
+      "left",
+      1
+     ],
+     [
+      "34.7 PPG",
+      "right",
+      1
+     ],
+     [
+      "11.0 RPG",
+      "right",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [
+     [
+      "Nikola Jokic",
+      "left",
+      1
+     ],
+     [
+      "Joel Embiid",
+      "right",
+      1
+     ]
+    ],
+    "structure": "comparison",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "instruction-heavy",
+   "kind": "design instructions around one line",
+   "brief": "pls make this a clean graphic, dark bg, big text:\nTHE KING IS BACK\n(pic: LeBron James dunking)",
+   "expect": {
+    "copy": [
+     [
+      "THE KING IS BACK",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "pls make this a clean graphic, dark bg, big text:",
+     "dark bg",
+     "(pic: LeBron James dunking)"
+    ],
+    "photos": [
+     [
+      "LeBron James",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "caps-dash-labels",
+   "kind": "HEADLINE - / BODY - labels",
+   "brief": "HEADLINE - SHEDEUR SANDERS SIGNS HIS ROOKIE DEAL\nBODY - A four-year deal with the Browns.",
+   "expect": {
+    "copy": [
+     [
+      "SHEDEUR SANDERS SIGNS HIS ROOKIE DEAL",
+      "headline",
+      1
+     ],
+     [
+      "A four-year deal with the Browns.",
+      "text",
+      1
+     ]
+    ],
+    "never": [
+     "HEADLINE -",
+     "BODY -"
+    ],
+    "photos": [
+     [
+      "Shedeur Sanders",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "multi-post",
+   "kind": "a doc with two posts",
+   "brief": "Post 1\nCover: Week 1 winners\nPost 2\nCover: Week 1 losers",
+   "expect": {
+    "copy": [
+     [
+      "Week 1 winners",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "Post 1",
+     "Post 2",
+     "Cover:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "stat-pairs",
+   "kind": "a season line",
+   "brief": "Ohtani 2024: 54 HR, 59 SB, 130 RBI",
+   "expect": {
+    "copy": [
+     [
+      "54 HR",
+      "stat",
+      1
+     ],
+     [
+      "59 SB",
+      "stat",
+      1
+     ],
+     [
+      "130 RBI",
+      "stat",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [
+     [
+      "Shohei Ohtani",
+      "main",
+      1
+     ]
+    ],
+    "structure": "stats",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "design-caption",
+   "kind": "Design: / Caption: split",
+   "brief": "Design: Chiefs are 9-0\nCaption: Still perfect. Who stops them?",
+   "expect": {
+    "copy": [
+     [
+      "Chiefs are 9-0",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "Design:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "layout-hint-sides",
+   "kind": "a layout hint + Left side / Right side",
+   "brief": "Layout: split screen\nLeft side: Shai Gilgeous-Alexander\n- 32.7 PPG\nRight side: Luka Doncic\n- 28.2 PPG",
+   "expect": {
+    "copy": [
+     [
+      "32.7 PPG",
+      "left",
+      1
+     ],
+     [
+      "28.2 PPG",
+      "right",
+      1
+     ]
+    ],
+    "never": [
+     "Layout: split screen",
+     "split screen"
+    ],
+    "photos": [
+     [
+      "Shai Gilgeous-Alexander",
+      "left",
+      1
+     ],
+     [
+      "Luka Doncic",
+      "right",
+      1
+     ]
+    ],
+    "structure": "comparison",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "colour-note",
+   "kind": "a colour note",
+   "brief": "Colours: Lakers purple and gold\nHeadline: Lakers retire Kobe's jersey",
+   "expect": {
+    "copy": [
+     [
+      "Lakers retire Kobe's jersey",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "Colours: Lakers purple and gold",
+     "Headline:"
+    ],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "plain-headline",
+   "kind": "a plain headline",
+   "brief": "Bucks fire their head coach",
+   "expect": {
+    "copy": [
+     [
+      "Bucks fire their head coach",
+      "headline",
+      1
+     ]
+    ],
+    "never": [],
+    "photos": [],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "research-ask",
+   "kind": "a ranking to look up",
+   "brief": "top 5 nba scorers rn",
+   "expect": {
+    "copy": [],
+    "never": [
+     "top 5 nba scorers rn"
+    ],
+    "photos": [],
+    "structure": "list",
+    "slides": 0,
+    "research": true
+   }
+  },
+  {
+   "id": "markdown",
+   "kind": "markdown bold labels",
+   "brief": "**Headline:** Steph's 60-point night\n- 12 threes\n- 60 points",
+   "expect": {
+    "copy": [
+     [
+      "Steph's 60-point night",
+      "headline",
+      1
+     ],
+     [
+      "12 threes",
+      "bullet",
+      1
+     ],
+     [
+      "60 points",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [
+     "**Headline:**",
+     "**"
+    ],
+    "photos": [
+     [
+      "Stephen Curry",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "quote-speaker-labels",
+   "kind": "Quote: / Speaker: labels",
+   "brief": "Quote: \"This is the best team I've played on.\"\nSpeaker: Saquon Barkley",
+   "expect": {
+    "copy": [
+     [
+      "This is the best team I've played on.",
+      "quote",
+      1
+     ]
+    ],
+    "never": [
+     "Quote:",
+     "Speaker:"
+    ],
+    "photos": [
+     [
+      "Saquon Barkley",
+      "main",
+      1
+     ]
+    ],
+    "structure": "quote",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "emoji-timeline",
+   "kind": "emoji bullets with years",
+   "brief": "Headline: Steph's rings\n🏆 2015 - first title\n🏆 2017 - second title\n🏆 2018 - third title",
+   "expect": {
+    "copy": [
+     [
+      "Steph's rings",
+      "headline",
+      1
+     ],
+     [
+      "first title",
+      "bullet",
+      1
+     ],
+     [
+      "second title",
+      "bullet",
+      1
+     ],
+     [
+      "third title",
+      "bullet",
+      1
+     ]
+    ],
+    "never": [
+     "Headline:"
+    ],
+    "photos": [
+     [
+      "Stephen Curry",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "player-ab",
+   "kind": "Player A / Player B",
+   "brief": "Headline: Best WR in the league?\nPlayer A: Ja'Marr Chase - 1,708 yards\nPlayer B: Justin Jefferson - 1,533 yards",
+   "expect": {
+    "copy": [
+     [
+      "Best WR in the league?",
+      "headline",
+      1
+     ],
+     [
+      "1,708 yards",
+      "left",
+      1
+     ],
+     [
+      "1,533 yards",
+      "right",
+      1
+     ]
+    ],
+    "never": [
+     "Player A:",
+     "Player B:",
+     "Headline:"
+    ],
+    "photos": [
+     [
+      "Ja'Marr Chase",
+      "left",
+      1
+     ],
+     [
+      "Justin Jefferson",
+      "right",
+      1
+     ]
+    ],
+    "structure": "comparison",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "headline-inline-photo",
+   "kind": "a headline with a photo note at the end",
+   "brief": "Headline: Simone Biles wins her 11th world all-around medal (photo: Biles on the podium)",
+   "expect": {
+    "copy": [
+     [
+      "Simone Biles wins her 11th world all-around medal",
+      "headline",
+      1
+     ]
+    ],
+    "never": [
+     "(photo: Biles on the podium)",
+     "Headline:"
+    ],
+    "photos": [
+     [
+      "Simone Biles",
+      "main",
+      1
+     ]
+    ],
+    "structure": "single",
+    "slides": 0,
+    "research": false
+   }
+  },
+  {
+   "id": "lendeborg-not-found",
+   "kind": "a side the pool doesn't know",
+   "brief": "Left: Cooper Flagg\n- No. 1 pick\nRight: Ace Bailey\n- No. 5 pick",
+   "expect": {
+    "copy": [
+     [
+      "No. 1 pick",
+      "left",
+      1
+     ],
+     [
+      "No. 5 pick",
+      "right",
+      1
+     ]
+    ],
+    "never": [
+     "Left:",
+     "Right:"
+    ],
+    "photos": [
+     [
+      "Cooper Flagg",
+      "left",
+      1
+     ],
+     [
+      "Ace Bailey",
+      "right",
+      1
+     ]
+    ],
+    "structure": "comparison",
+    "slides": 0,
+    "research": false
+   },
+   "noPhoto": [
+    "Ace Bailey"
+   ]
+  }
+ ]
+}

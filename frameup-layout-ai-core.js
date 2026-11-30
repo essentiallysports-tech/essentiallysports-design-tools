@@ -226,6 +226,8 @@
       data.rows = research.items.map((it, i) => ({ rank: String(it.rank || i + 1), name: clean(it.name), team: clean(it.team || ''), value: clean(it.value || it.metric1 || ''), note: clean(it.metric2 || ''), photo: String(it.photo || '') })).filter(r => r.name);
     }
     data.rows = data.rows.slice(0, 10);
+    // Schedule lines handed in as bullets too (the brief's AI plan): one list, the schedule.
+    if (data.schedule.length && data.bullets.length) data.bullets = data.bullets.filter(b => !data.schedule.some(s => norm(s.what) === norm(b.text) || norm(`${s.when} - ${s.what}`) === norm(b.text)));
     data.versus = readVersus(versus);
     if (data.versus) data.bullets = [];
     data.compare = data.versus ? null : readCompare(text, a);
