@@ -1128,6 +1128,12 @@
     const flashHtml = flash ? `<li class="fu-brief__note fu-brief__note--act" data-tone="${flash.tone || 'info'}" role="status"><span class="fu-brief__note-text">${esc(flash.text)}</span>${(flash.actions || []).length ? `<span class="fu-brief__note-acts">${flash.actions.map(a => `<button type="button" class="fu-brief__btn fu-brief__note-btn"${a.how ? ` data-how="${esc(a.how)}"` : ''}${a.note ? ` data-brief-note="${esc(a.note)}"` : ''}>${esc(a.label)}</button>`).join('')}</span>` : ''}</li>` : '';
     els.notes.innerHTML = flashHtml + notes.map(note => `<li class="fu-brief__note" data-tone="${note.tone}">${esc(note.text)}</li>`).join('');
     els.notes.hidden = !notes.length && !flash;
+    // A new note that needs an answer is brought into view once (it sits under
+    // the actions, below the fold on a laptop).
+    if (flash && !flash.seen) {
+      flash.seen = true;
+      requestAnimationFrame(() => { try { els.notes.querySelector('.fu-brief__note--act')?.scrollIntoView({ block: 'nearest' }); } catch (error) { /* older browsers */ } });
+    }
     try { window.FrameUpBriefEdit?.paint?.(); } catch (error) { /* the edit box is optional */ }
     paintStrip();
   }
@@ -1169,6 +1175,7 @@
     // LAYOUT-AI lane: a new layout keeps the brief's words exactly; edit them in its panel.
     if (option?.isNewLayout) { window.showToast?.('New layouts keep your words exactly. Edit them in the AI Layout panel.', 'neutral'); return; }
     setBusy(true);
+    session.flash = null;
     const label = { shorter: 'Making it shorter', punchier: 'Making it punchier', formal: 'Making it more formal' }[how] || 'Rewriting';
     announce(`${label}…`);
     els.why.textContent = `${label}…`;
@@ -1179,7 +1186,15 @@
       await openOption(session.current, { reason: `rewrite-${how}` });
       announce('Rewritten. Undo brings back the previous text.');
     } catch (error) {
-      window.showToast?.(error.message || 'The rewrite failed. Try again.', 'error');
+      // Said in the panel, with the other rewrites one click away (live QA:
+      // Punchier's "no better version" 422 showed nothing anyone noticed).
+      const names = { shorter: 'shorter', punchier: 'punchier', formal: 'more formal' };
+      const others = Object.keys(names).filter(k => k !== how).map(k => ({ label: k === 'formal' ? 'More formal' : k.charAt(0).toUpperCase() + k.slice(1), how: k }));
+      const same = error.reason === 'same' || /^No (?:better|\w+(?: \w+)?) version/i.test(error.message || '');
+      session.flash = same
+        ? { tone: 'warn', text: `No ${names[how] || 'new'} version this time: the AI kept the same words. Try another rewrite.`, actions: others }
+        : { tone: 'warn', text: error.message || 'The rewrite failed.', actions: [{ label: 'Try again', how }, ...others.slice(0, 1)] };
+      announce(session.flash.text);
     }
     setBusy(false);
     paintResult();

@@ -88,6 +88,7 @@ const api = async (req, url, body) => {
   }
   if (body?.mode === 'rewrite') {
     const option = body.option || {};
+    if (body.how === 'punchier') return { status: 422, delay: 200, body: { error: 'No punchier version this time. Try another rewrite.', reason: 'same', how: 'punchier' } };
     if (option.template === 'cover') {
       const pills = ['LeBron 41', 'Vs Suns'];
       return { status: 200, delay: 400, body: { option: { ...option, fields: { pills }, lines: pills }, costUsd: 0.0006 } };
@@ -387,6 +388,16 @@ try {
   expect(await waitFor(`JSON.stringify(state.lines) === '["LeBron 41","Vs Suns"]'`, 8000), 'rewrite: the shorter text is on the design');
   await waitFor(idle, 8000);
   expect(calls.some(c => c.mode === 'rewrite' && c.how === 'shorter' && c.option?.template === 'cover'), 'rewrite: sends the option and how');
+  // Rewrite: punchier with no new version (live QA: the 422 showed nothing).
+  await evaluate(`document.querySelector('[data-brief="rewrite"]').click(), true`);
+  await evaluate(`document.querySelector('[data-how="punchier"]').click(), true`);
+  expect(await waitFor(`/No punchier version this time/.test(document.querySelector('.fu-brief__note--act')?.textContent || '') && Boolean(document.querySelector('.fu-brief__note--act [data-how="shorter"]')) && Boolean(document.querySelector('.fu-brief__note--act [data-how="formal"]'))`, 6000), 'rewrite: "no punchier version" says so in the panel and offers Shorter and More formal');
+  await waitFor(idle, 6000);
+  await sweep('rewrite-same', { widths: [1440, 375] });
+  calls = [];
+  await evaluate(`document.querySelector('.fu-brief__note--act [data-how="shorter"]').click(), true`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__note--act')`, 8000) && calls.some(c => c.mode === 'rewrite' && c.how === 'shorter'), 'rewrite: one click on Shorter runs it and the note goes');
+  await waitFor(idle, 8000);
 
   // Swap photo.
   const before = await evaluate(`state.photo?.src || ''`);
