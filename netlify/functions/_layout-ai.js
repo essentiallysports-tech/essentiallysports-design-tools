@@ -100,6 +100,8 @@ function systemPrompt() {
 ## The ES visual language (match the reference posts you are shown; checked in code)
 - Photo-led: when photos are listed, place them full-bleed (edge to edge, never a small framed box) so photos cover at least ${Math.round(LAYOUT.MIN_PHOTO_SHARE * 100)}% of the canvas. Two people = two halves (left / right, or top / bottom), one photo per person, each on that person's side with their name and facts.
 - One photo layer per image (never a second, faded copy of the same photo). Fade a photo only with a team-colour mist: {"type":"shape","shape":"gradient","mist":true,"color":"$mist","stops":[[0,0],[0.35,0.72],[0.6,0.9],[1,0.9]]} rising from where the words start (peak exactly 0.9).
+- Faces stay clear (checked: es-face). No words (headline, pills, facts) over a person's face. A photo's face zone is its subject box when the photo list gives one ("face box"), else the upper-middle third of the photo layer (middle third across, top third down). In a two-photo split (left / right or top / bottom) NEVER lay the headline pill across the seam over both faces: put it in a band above the faces (start the photos below it), in a band below them (e.g. y ~470-720 on a left / right split whose photos start at y=0), or on the seam only where neither face zone is.
+- Photos stay visible (checked: es-overlay). Over a face the overlays (mist, gradients, see-through rects, a faded photo) average at most ${Math.round(LAYOUT.MAX_FACE_OVERLAY * 100)}% dark, and at least ${Math.round(LAYOUT.MIN_CLEAR_PHOTO * 100)}% of every photo shows through ${Math.round(LAYOUT.MAX_FACE_OVERLAY * 100)}% or less. The 90% mist belongs on the text side only (it starts below the faces); never a dark rect over a whole photo, never a photo faded (opacity) into a dark background. Both options are photo-led and bright: make the second option differ in composition (where the photos, headline and facts go), not by being darker.
 - The headline is ES pills: {"type":"text","role":"headline","font":"pill","box":{"color":"$box"},"color":"$boxInk"} ($white boxes with $black words over a busy photo, $black with $white on paper), 2-4 lines, 84px or more, in a column wide enough for that (a 40+ character headline needs 700px or more).
 - Name tags are pills ({"type":"pill","role":"name"}); dates and labels are small tag pills.
 - Facts and supporting lines: Acumin caps ("font":"display") in white over the mist, or Roboto ("font":"body") for whole sentences. Few, big, left-aligned to the grid.
@@ -140,8 +142,8 @@ ${guideRules()}
 ## Output
 Return ONLY JSON: {"structure":"<the structure id you were given>","name":"<2-4 word layout name>","why":"<one line: why this layout fits this data>","tone":"dark|light|paper|vivid|esblue|editorial","layers":[...]}. At most 26 top-level layers. Coordinates are integers.
 
-## Example (two players, two photos: the ES split)
-{"structure":"split-facts","name":"Side by side","tone":"dark","why":"Each player on their own half: photo, name and facts.","layers":[{"type":"background","fill":{"kind":"solid","colors":["$mist"]}},{"type":"photo","photo":"subject","x":0,"y":0,"w":540,"h":1350,"mask":"rect","focus":{"x":0.5,"y":0.28}},{"type":"photo","photo":"subject.1","x":540,"y":0,"w":540,"h":1350,"mask":"rect","focus":{"x":0.5,"y":0.28}},{"type":"shape","shape":"gradient","mist":true,"x":0,"y":470,"w":1080,"h":880,"color":"$mist","dir":"down","stops":[[0,0],[0.35,0.72],[0.6,0.9],[1,0.9]]},{"type":"shape","shape":"rect","x":537,"y":0,"w":6,"h":1350,"color":"$white"},{"type":"text","role":"headline","x":50,"y":214,"w":980,"h":240,"font":"pill","size":110,"minSize":60,"maxLines":3,"lineHeight":0.9,"color":"$black","align":"center","valign":"top","phrase":true,"box":{"color":"$white"},"bind":"headline"},{"type":"pill","role":"name","bind":"versus.a.name","x":50,"y":720,"h":66,"maxW":440,"color":"$boxInk","bg":"$box","align":"left"},{"type":"repeat","over":"factsA","x":50,"y":816,"dy":130,"layers":[{"type":"text","role":"body","bind":"item.text","x":0,"y":0,"w":440,"h":118,"font":"display","size":50,"minSize":30,"maxLines":3,"lineHeight":0.98,"color":"$white","align":"left","valign":"top","case":"upper"}]},{"type":"pill","role":"name","bind":"versus.b.name","x":580,"y":720,"h":66,"maxW":440,"color":"$boxInk","bg":"$box","align":"left"},{"type":"repeat","over":"factsB","x":580,"y":816,"dy":130,"layers":[{"type":"text","role":"body","bind":"item.text","x":0,"y":0,"w":440,"h":118,"font":"display","size":50,"minSize":30,"maxLines":3,"lineHeight":0.98,"color":"$white","align":"left","valign":"top","case":"upper"}]}]}`;
+## Example (two players, two photos: the ES split; the faces keep the top third, the headline pill sits on the seam in the band below them)
+{"structure":"split-facts","name":"Side by side","tone":"dark","why":"Each player on their own half: photo, name and facts.","layers":[{"type":"background","fill":{"kind":"solid","colors":["$mist"]}},{"type":"photo","photo":"subject","x":0,"y":0,"w":540,"h":1350,"mask":"rect","focus":{"x":0.5,"y":0.28}},{"type":"photo","photo":"subject.1","x":540,"y":0,"w":540,"h":1350,"mask":"rect","focus":{"x":0.5,"y":0.28}},{"type":"shape","shape":"gradient","mist":true,"x":0,"y":400,"w":1080,"h":950,"color":"$mist","dir":"down","stops":[[0,0],[0.35,0.72],[0.6,0.9],[1,0.9]]},{"type":"shape","shape":"rect","x":537,"y":0,"w":6,"h":1350,"color":"$white"},{"type":"text","role":"headline","x":50,"y":470,"w":980,"h":250,"font":"pill","size":100,"minSize":60,"maxLines":3,"lineHeight":0.9,"color":"$black","align":"center","valign":"middle","phrase":true,"box":{"color":"$white"},"bind":"headline"},{"type":"pill","role":"name","bind":"versus.a.name","x":50,"y":750,"h":66,"maxW":440,"color":"$boxInk","bg":"$box","align":"left"},{"type":"repeat","over":"factsA","x":50,"y":846,"dy":120,"layers":[{"type":"text","role":"body","bind":"item.text","x":0,"y":0,"w":440,"h":108,"font":"display","size":50,"minSize":30,"maxLines":3,"lineHeight":0.98,"color":"$white","align":"left","valign":"top","case":"upper"}]},{"type":"pill","role":"name","bind":"versus.b.name","x":580,"y":750,"h":66,"maxW":440,"color":"$boxInk","bg":"$box","align":"left"},{"type":"repeat","over":"factsB","x":580,"y":846,"dy":120,"layers":[{"type":"text","role":"body","bind":"item.text","x":0,"y":0,"w":440,"h":108,"font":"display","size":50,"minSize":30,"maxLines":3,"lineHeight":0.98,"color":"$white","align":"left","valign":"top","case":"upper"}]}]}`;
 }
 
 // ─── The data block (per call) ─────────────────────────────────────────────
@@ -176,7 +178,7 @@ function dataBlock(data, { structure, other, photos }) {
     list('factsB', data.versus.b.facts, ['text']);
   }
   const who = (p, i) => (data.versus ? ` (${i ? 'right side' : 'left side'}${p.person ? `: ${clean(p.person)}` : ''})` : '');
-  lines.push(`## Photos (ES Image Pool, checked as the person named)\n${photos.length ? photos.map((p, i) => `subject${i ? `.${i}` : ''}: ${clean(p.title).slice(0, 90) || 'photo'}${who(p, i)}`).join('\n') : 'none: design without a subject photo layer'}`);
+  lines.push(`## Photos (ES Image Pool, checked as the person named)\n${photos.length ? photos.map((p, i) => `subject${i ? `.${i}` : ''}: ${clean(p.title).slice(0, 90) || 'photo'}${who(p, i)}${faceNote(p)}`).join('\n') : 'none: design without a subject photo layer'}`);
   lines.push(`## Your structure: ${structure} (${S.name})\n${S.about}\nGuide: ${S.guide}`);
   if (other) lines.push(`The other new layout for this brief is "${other}"; make yours clearly different in composition and tone.`);
   lines.push('Design it now. JSON only.');
@@ -198,6 +200,13 @@ function paletteFor(brief) {
 }
 const PHOTO_SHAPES = new Set(['bullets', 'story', 'quote', 'quote-stat', 'hero-stat', 'before-after', 'timeline', 'versus']);
 
+// The checked subject box (photo fractions), so the designer keeps words off the face.
+const faceNote = p => {
+  const f = p && p.focus;
+  if (!(f && Number(f.w) > 0 && Number(f.h) > 0)) return ' (face: assume the upper-middle third of its photo layer)';
+  const pc = v => Math.round(Number(v) * 100);
+  return ` (face box in the photo: x ${pc(f.x)}-${pc(f.x + f.w)}%, y ${pc(f.y)}-${pc(f.y + f.h * 0.45)}%)`;
+};
 // deps: { aiCall(args), subjectPhotos(subject, opts) -> { photos, cost }, resolveSubject(intent) -> name, readIntent(brief) }
 // ask / versus: the brief's AI plan read (brief-design.js, _brief-plan.js
 // layoutInput) instead of the code's readAsk: its headline, bullets, quotes

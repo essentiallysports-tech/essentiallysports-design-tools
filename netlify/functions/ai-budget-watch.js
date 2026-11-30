@@ -62,6 +62,14 @@ exports.handler = async function handler(event) {
   } catch (error) {
     console.warn(JSON.stringify({ event: 'reel-lessons-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
   }
+  // The shared AI cache's expired rows are deleted here (same two-cron rule).
+  // Soft-fail: null when the cache is off or the call failed.
+  try {
+    const purged = await require('./_ai-shared-cache.js').purge();
+    if (purged == null && String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()) console.warn(JSON.stringify({ event: 'ai-cache-purge-in-budget-watch', ok: false }));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'ai-cache-purge-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
+  }
   return json(result.ok ? 200 : 502, result); // the budget answer's shape is unchanged
 };
 

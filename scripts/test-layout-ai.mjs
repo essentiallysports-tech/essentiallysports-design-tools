@@ -27,6 +27,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const dataOf = (c, extra = {}) => L.dataFrom({ brief: c.brief, ask: CORE.readAsk(c.brief), research: c.research || null, subject: c.subject || '', photos: (c.photos || []).map((t, i) => ({ url: `https://img.test/${c.id}-${i}.jpg`, title: t })), ...extra });
 const build = (structure, d, opts = {}) => L.compile(L.fallbackSpec(structure, d), d, opts);
 const rules = v => v.errors.map(e => e.rule);
+const H_ = 1350;
 const AZZI = byId('azzi-slide1');
 const azzi = dataOf(AZZI);
 
@@ -190,10 +191,83 @@ test('validator: placeholders, overlaps, balance, legibility, layer count', () =
       }
     }
   });
+  // Owner, 2026-11-30 (a live side-by-side comparison): the headline pill sat on
+  // the seam over both faces, and the second option was too dark.
+  const longWd = L.dataFrom({ brief: 'x', ask: { headline: 'Did the Clippers draft the wrong rookie in this year\'s draft?' }, versus: vs, photos: two });
+  test('FACE_RULE: in both two-photo splits no words cover a face (short and long headlines)', () => {
+    for (const d of [wd, longWd]) for (const st of ['split-facts', 'versus-cards']) {
+      const { scene } = L.compile(L.fallbackSpec(st, d), d);
+      const v = L.validate(clone(scene), d);
+      assert.deepEqual(v.errors.filter(e => /es-face|es-overlay/.test(e.rule)).map(e => e.msg), [], st);
+      const ph = scene.layers.filter(l => l.type === 'photo');
+      assert.equal(ph.length, 2, `${st}: two photos`);
+      ph.forEach(p => { const z = L.faceZone(p, d); assert.ok(z, `${st}: a face zone`); });
+    }
+  });
+  test('FACE_RULE: a headline pill straddling the seam over the faces is refused (the live flaw)', () => {
+    const { scene } = L.compile(L.fallbackSpec('split-facts', longWd), longWd);
+    const sc = clone(scene);
+    const h = sc.layers.find(l => l.slot === 'headline');
+    Object.assign(h, { y: 214, h: 240, valign: 'top' });
+    const v = L.validate(sc, longWd);
+    assert.ok(v.errors.some(e => e.rule === 'es-face' && /headline covers Keaton Wagler's face/.test(e.msg)), v.errors.map(e => e.msg).join(' | '));
+    assert.ok(v.errors.some(e => e.rule === 'es-face' && /Yaxel Lendeborg's face/.test(e.msg)), 'both faces');
+    // A name pill on a face is refused too.
+    const sc2 = clone(scene);
+    Object.assign(sc2.layers.find(l => l.slot === 'versus.a.name'), { y: 260 });
+    assert.ok(L.validate(sc2, longWd).errors.some(e => e.rule === 'es-face' && /name/.test(e.msg)), 'a name pill on a face');
+  });
+  test('FACE_RULE: a checked subject box is used when the photo has one (else the upper-middle third)', () => {
+    const boxed = two.map((p, i) => ({ ...p, focus: { x: 0.3, y: 0.5, w: 0.4, h: 0.4 }, ...(i ? { width: 1080, height: 1350 } : {}) }));
+    const d = L.dataFrom({ brief: 'x', ask: { headline: 'June 2026' }, versus: vs, photos: boxed });
+    const { scene } = L.compile(L.fallbackSpec('split-facts', d), d);
+    const [pa, pb] = scene.layers.filter(l => l.type === 'photo');
+    assert.deepEqual(pa.focus, boxed[0].focus, 'the checked box beats the spec\'s guessed point');
+    const za = L.faceZone(pa, d); const zb = L.faceZone(pb, d);
+    assert.equal(za.from, 'box'); assert.equal(zb.from, 'box');
+    assert.ok(za.y >= 600 && za.y < 760, `box zone (no size known) is mapped onto the layer: ${Math.round(za.y)}`);
+    assert.ok(zb.y > 0 && zb.y + zb.h <= H_, `box zone (size known, cover crop): ${Math.round(zb.y)}`);
+    // A face lower down: the headline band in the middle now covers it.
+    assert.ok(L.validate(clone(scene), d).errors.some(e => e.rule === 'es-face'), 'a face at mid-height under the headline band is caught');
+    const plain = L.faceZone({ ...pa, focus: { x: 0.5, y: 0.28 } }, wd);
+    assert.deepEqual([plain.from, Math.round(plain.x), Math.round(plain.y), Math.round(plain.w), Math.round(plain.h)], ['third', 180, 0, 180, 450]);
+  });
+  test('OVERLAY_RULE: a heavy dark overlay, a faded photo or a dark mist over the faces is refused', () => {
+    const { scene } = L.compile(L.fallbackSpec('versus-cards', wd), wd);
+    const over = (fn) => { const sc = clone(scene); fn(sc); return L.validate(sc, wd).errors.filter(e => e.rule === 'es-overlay'); };
+    const at = sc => sc.layers.findIndex(l => l.type === 'photo' && l.photoSlot === 'subject.1') + 1;
+    assert.ok(over(sc => sc.layers.splice(at(sc), 0, { id: 'X1', type: 'shape', shape: 'rect', x: 0, y: 0, w: 1080, h: 1350, color: sc.palette.bg, opacity: 0.7 })).length >= 2, 'a 70% full-canvas overlay');
+    assert.ok(over(sc => { sc.layers.filter(l => l.type === 'photo').forEach(l => { l.fx = { opacity: 0.35 }; }); }).length >= 2, 'faded photos on a dark field');
+    assert.ok(over(sc => sc.layers.splice(at(sc), 0, { id: 'X2', type: 'shape', shape: 'gradient', mist: true, x: 0, y: 0, w: 1080, h: 1350, color: sc.palette.mist, dir: 'down', stops: [[0, 0.8], [1, 0.9]] })).length >= 2, 'a 80-90% mist over everything');
+    // A mist on the text side only is fine; so is a 50% scrim.
+    assert.deepEqual(over(sc => sc.layers.splice(at(sc), 0, { id: 'X3', type: 'shape', shape: 'gradient', x: 0, y: 1100, w: 1080, h: 250, color: sc.palette.mist, dir: 'down', stops: [[0, 0], [1, 0.9]] })), [], 'a bottom mist');
+    assert.deepEqual(over(sc => sc.layers.splice(at(sc), 0, { id: 'X4', type: 'shape', shape: 'rect', x: 0, y: 0, w: 1080, h: 1350, color: sc.palette.bg, opacity: 0.4 })), [], 'a 40% scrim');
+  });
+  test('OVERLAY_RULE: the critic\'s darker fixes are skipped when they would hide a face', () => {
+    const { scene } = L.compile(L.fallbackSpec('split-facts', wd), wd);
+    const r = L.applyOps(scene, [{ op: 'fix', name: 'darker-mist' }, { op: 'fix', name: 'darker-mist' }, { op: 'fix', name: 'darker-mist' }], { data: wd });
+    assert.deepEqual(L.validate(clone(r.scene), wd).errors.filter(e => /es-overlay|es-face/.test(e.rule)), [], 'no darker fix lands on the faces');
+  });
 }
 
 // ── The designer (stubbed AI replies) ─────────────────────────────────────
 const stubFrom = d => async ({ messages }) => ({ text: JSON.stringify(L.fallbackSpec((([].concat(messages[0].content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n')).match(/## Your structure: ([a-z-]+)/) || [])[1], d)), cost: 0.05 });
+test('design prompt: the face and overlay rules are in the ES section, with each photo\'s face zone', async () => {
+  const vs = { a: { name: 'Keaton Wagler', facts: ['Pick No. 5, Clippers', 'Age 19'] }, b: { name: 'Yaxel Lendeborg', facts: ['Pick No. 11, Warriors', 'Age 23'] } };
+  const photos = [{ url: 'https://img.test/w.jpg', title: 'Keaton Wagler', person: 'Keaton Wagler', focus: { x: 0.3, y: 0.1, w: 0.4, h: 0.6 } }, { url: 'https://img.test/l.jpg', title: 'Yaxel Lendeborg', person: 'Yaxel Lendeborg' }];
+  const seen = [];
+  const d = L.dataFrom({ brief: 'x', ask: { headline: 'June 2026' }, versus: vs, photos });
+  await AI.design({ brief: 'Wagler vs Lendeborg', ask: { headline: 'June 2026' }, versus: vs, photos, deps: { aiCall: async args => { seen.push(args); return stubFrom(d)(args); } } });
+  const sys = seen[0].system;
+  const es = sys.slice(sys.indexOf('## The ES visual language'), sys.indexOf('## ES guidelines'));
+  assert.ok(/es-face/.test(es) && /seam/.test(es) && /upper-middle third/.test(es), 'face rule in the ES section');
+  assert.ok(/es-overlay/.test(es) && /55%/.test(es) && /text side/.test(es) && /composition/.test(es), 'overlay rule in the ES section');
+  const ex = sys.slice(sys.indexOf('## Example'));
+  assert.ok(/"role":"headline","x":50,"y":470/.test(ex), 'the example split keeps the headline under the faces');
+  const block = [].concat(seen[0].messages[0].content).map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n');
+  assert.ok(/subject: Keaton Wagler.*face box in the photo: x 30-70%, y 10-37%/.test(block), 'the checked face box is listed');
+  assert.ok(/subject\.1: Yaxel Lendeborg.*upper-middle third/.test(block), 'no box: the upper-middle third');
+});
 test('design: two layouts from two parallel calls, prompt carries the data, rules and structure', async () => {
   const photos = [{ url: 'https://img.test/a.jpg', title: 'Azzi Fudd', verified: true }];
   const d = dataOf(AZZI, { photos });

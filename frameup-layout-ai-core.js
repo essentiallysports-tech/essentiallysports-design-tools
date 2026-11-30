@@ -191,7 +191,7 @@
       compare: null,
       schedule: readSchedule(text),
       sides: [],
-      photos: (photos || []).filter(p => p && (p.url || p.src)).map(p => ({ url: String(p.url || p.src), title: clean(p.title || ''), focus: p.focus || null, verified: p.verified !== false, person: clean(p.person || '') })),
+      photos: (photos || []).filter(p => p && (p.url || p.src)).map(p => ({ url: String(p.url || p.src), title: clean(p.title || ''), focus: p.focus || null, verified: p.verified !== false, person: clean(p.person || ''), ...(Number(p.width) > 0 && Number(p.height) > 0 ? { width: Number(p.width), height: Number(p.height) } : {}) })),
       facts: [],
       sources: [],
     };
@@ -526,7 +526,8 @@
         if (!photo?.url) { issues.push({ rule: 'empty-slot', msg: `layer ${i + 1}: photo slot "${slot || 'subject'}" has no checked ES photo` }); return; }
         layer.photoSlot = slot === 'item' && item ? `${item.__of}.${index}` : (slot || 'subject');
         layer.src = photo.url;
-        if (photo.focus && !layer.focus) layer.focus = photo.focus;
+        // A checked photo's own subject box (the vision check) beats a guessed point.
+        if (photo.focus && (!layer.focus || isBox(photo.focus))) layer.focus = photo.focus;
         delete layer.photo;
       }
       delete layer.bind;
@@ -630,6 +631,132 @@
       if (photo) shown += 1;
     }
     return shown / total;
+  }
+  // ─── Faces and overlays (owner, 2026-11-30, the Wagler side-by-side) ─────
+  //   FACE_RULE: no words over a person's face. The face zone of a subject photo
+  //     is its checked subject box (the head: the top of the box), else the
+  //     upper-middle third of the photo layer. In a two-photo split a headline
+  //     pill goes in a band above or below the faces, or on the seam only where
+  //     both faces are clear.
+  //   OVERLAY_RULE: photos stay visible. Over a face the overlays (mists,
+  //     gradients, see-through rects, a faded photo) average at most
+  //     MAX_FACE_OVERLAY; at least MIN_CLEAR_PHOTO of each photo shows at
+  //     <= MAX_FACE_OVERLAY (the 90% mist belongs on the text side only).
+  const MAX_FACE_OVERLAY = 0.55;
+  const MIN_CLEAR_PHOTO = 0.35;
+  const isBox = f => Boolean(f && Number(f.w) > 0 && Number(f.h) > 0);
+  const isSubjectPhoto = l => l.type === 'photo' && /^subject/.test(l.photoSlot || 'subject') && (l.w || 0) * (l.h || 0) >= W * H * 0.06;
+  // Where a subject's face lands inside its photo layer (canvas coordinates).
+  function faceZone(l, data = {}) {
+    const x = l.x || 0; const y = l.y || 0; const w = l.w || 0; const h = l.h || 0;
+    const photo = (data.photos || []).find(p => p && p.url === l.src) || {};
+    const box = isBox(l.focus) ? l.focus : isBox(photo.focus) ? photo.focus : null;
+    const clip = z => {
+      const x0 = Math.max(x, z.x); const y0 = Math.max(y, z.y);
+      const x1 = Math.min(x + w, z.x + z.w); const y1 = Math.min(y + h, z.y + z.h);
+      return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0, from: z.from } : null;
+    };
+    if (box) {
+      // The head: the top 45% of the subject box (at least 15% of the layer tall).
+      const iw = Number(photo.width) || 0; const ih = Number(photo.height) || 0;
+      const bh = Math.max(Number(box.h) * 0.45, 0.15);
+      if (iw && ih) {
+        // Mirrors the composer's cover crop (frameup-compose.js coverRect, box case).
+        const scale = Math.max(w / iw, h / ih);
+        const sw = w / scale; const sh = h / scale;
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const bx = box.x * iw; const bw = box.w * iw; const by = box.y * ih; const bH = box.h * ih;
+        const hx = (Number.isFinite(box.fx) ? box.fx : box.x + box.w / 2) * iw;
+        const hy = (Number.isFinite(box.fy) ? box.fy : box.y + box.h * 0.18) * ih;
+        let sx = hx - sw / 2; if (bw <= sw) sx = clamp(sx, bx + bw - sw, bx);
+        let sy = hy - sh * 0.36; if (bH <= sh) sy = clamp(sy, by + bH - sh, by); else sy = clamp(by - sh * 0.04, hy - sh * 0.45, hy - sh * 0.12);
+        sx = clamp(sx, 0, Math.max(0, iw - sw)); sy = clamp(sy, 0, Math.max(0, ih - sh));
+        return clip({ x: x + (bx - sx) * scale, y: y + (by - sy) * scale, w: bw * scale, h: Math.max(bH * 0.45, sh * 0.15) * scale, from: 'box' });
+      }
+      return clip({ x: x + box.x * w, y: y + box.y * h, w: box.w * w, h: bh * h, from: 'box' });
+    }
+    return clip({ x: x + w / 3, y, w: w / 3, h: h / 3, from: 'third' });
+  }
+  // The words' real extent: a centred or right-aligned headline is narrower than its box.
+  function wordsBox(l) {
+    const b = isWordy(l) ? inkBox(l) : boxOf(l);
+    if (l.type !== 'text' || !l.align || l.align === 'left') return b;
+    const size = Number(l.size) || 60;
+    const font = l.box ? 'pill' : l.font || 'display';
+    const charW = size * (font === 'body' ? 0.5 : font === 'condensed' ? 0.46 : 0.42);
+    const text = clean(l.text);
+    const lineH = size * (l.lineHeight || 0.95);
+    const lines = Math.max(1, Math.min(l.maxLines || 4, Math.round(b.h / lineH) || 1));
+    const wide = Math.min(b.w, Math.ceil(text.length / lines) * charW + (l.box ? size * 0.5 : 0));
+    const x = l.align === 'center' ? b.x + (b.w - wide) / 2 : b.x + b.w - wide;
+    return { x, y: b.y, w: wide, h: b.h };
+  }
+  // How dark the overlays above a photo layer are at a point (0 = clear, 1 = hidden).
+  function overlayAt(L, at, px, py) {
+    const p = L[at];
+    const inside = (l, x, y) => x >= (l.x || 0) && x <= (l.x || 0) + (l.w || 0) && y >= (l.y || 0) && y <= (l.y || 0) + (l.h || 0);
+    let d = 1 - Math.max(0, Math.min(1, p.fx?.opacity ?? 1));
+    for (let k = at + 1; k < L.length; k += 1) {
+      const l = L[k];
+      if (l.type !== 'shape') continue;
+      const op = Math.max(0, Math.min(1, l.opacity ?? l.fx?.opacity ?? 1));
+      let a = 0;
+      if (l.shape === 'vignette') a = op * 0.5;
+      else if (!inside(l, px, py)) continue;
+      else if (l.shape === 'gradient') a = gradientAlpha(l, px, py) * op;
+      else if (['rect', 'circle'].includes(l.shape)) {
+        if (op >= 0.95) return null; // a solid band: no photo shows here (photoShare counts it)
+        a = op;
+      }
+      d = 1 - (1 - d) * (1 - a);
+    }
+    return d;
+  }
+  function facesAndOverlays(scene, data, errors, warnings) {
+    const L = scene.layers || [];
+    const subjects = L.map((l, i) => ({ l, i })).filter(x => isSubjectPhoto(x.l));
+    if (!subjects.length) return;
+    const split = subjects.length >= 2;
+    const who = l => {
+      const ph = (data.photos || []).find(p => p && p.url === l.src);
+      if (ph?.person) return ph.person;
+      if (l.photoSlot === 'subject.1') return versusName(data, 'b');
+      return data.versus ? versusName(data, 'a') : (data.subject || 'the subject');
+    };
+    subjects.forEach(({ l: p, i }) => {
+      const zone = faceZone(p, data);
+      // FACE_RULE: words never cover a face.
+      if (zone) {
+        L.forEach((t, k) => {
+          if (k <= i || !isWordy(t)) return;
+          const b = wordsBox(t);
+          const ov = overlap(b, zone);
+          if (ov <= 0 || ov / (Math.min(b.w * b.h, zone.w * zone.h) || 1) < 0.04) return;
+          const msg = `${t.id || `#${k + 1}`} ${t.role || t.type} covers ${who(p)}'s face (${zone.from === 'box' ? 'the photo\'s subject box' : 'the upper-middle third of the photo'}, y ${Math.round(zone.y)}-${Math.round(zone.y + zone.h)}, x ${Math.round(zone.x)}-${Math.round(zone.x + zone.w)}): ${split ? 'in a two-photo split put the headline in a band above or below the faces, or on the seam only where both faces are clear' : 'move the words below the face or onto a solid band'}`;
+          if (split) errors.push({ rule: 'es-face', msg }); else warnings.push({ rule: 'es-face', msg });
+        });
+      }
+      // OVERLAY_RULE: the photo stays visible; the dark mist belongs on the text side.
+      const x0 = Math.max(0, p.x || 0); const y0 = Math.max(0, p.y || 0);
+      const x1 = Math.min(W, (p.x || 0) + (p.w || 0)); const y1 = Math.min(H, (p.y || 0) + (p.h || 0));
+      if (x1 <= x0 || y1 <= y0) return;
+      let shown = 0; let clear = 0; let faceSum = 0; let faceN = 0;
+      for (let a = 0; a < 12; a += 1) for (let c = 0; c < 16; c += 1) {
+        const px = x0 + (a + 0.5) * (x1 - x0) / 12; const py = y0 + (c + 0.5) * (y1 - y0) / 16;
+        const dk = overlayAt(L, i, px, py);
+        if (dk == null) continue;
+        shown += 1;
+        if (dk <= MAX_FACE_OVERLAY) clear += 1;
+      }
+      if (zone) for (let a = 0; a < 6; a += 1) for (let c = 0; c < 6; c += 1) {
+        const dk = overlayAt(L, i, zone.x + (a + 0.5) * zone.w / 6, zone.y + (c + 0.5) * zone.h / 6);
+        faceSum += dk == null ? 1 : dk; faceN += 1;
+      }
+      const face = faceN ? faceSum / faceN : 0;
+      if (faceN && face > MAX_FACE_OVERLAY + 0.01) errors.push({ rule: 'es-overlay', msg: `${p.id}: the overlay over ${who(p)}'s face is ${Math.round(face * 100)}% dark (max ${Math.round(MAX_FACE_OVERLAY * 100)}%): keep mists and gradients on the text side, start them below the face, no see-through dark rects or faded photos over people` });
+      const share = shown ? clear / shown : 0;
+      if (shown && share < MIN_CLEAR_PHOTO) errors.push({ rule: 'es-overlay', msg: `${p.id}: only ${Math.round(share * 100)}% of ${who(p)}'s photo shows clearly (overlay <= ${Math.round(MAX_FACE_OVERLAY * 100)}%; need ${Math.round(MIN_CLEAR_PHOTO * 100)}%): too dark, lighten or shorten the mist and keep it on the text side` });
+    });
   }
   function fieldColours(scene) {
     const p = scene.palette || {};
@@ -796,6 +923,7 @@
     if (lower < MIN_LOWER_FILL) errors.push({ rule: 'balance', msg: `the lower third is ${Math.round(lower * 100)}% filled (min ${Math.round(MIN_LOWER_FILL * 100)}%): scale type and blocks to fill the canvas, spread rows down to y~1200, or add a photo band` });
     // The ES look (owner, 2026-11-30: "it still didn't come in ES style").
     esLook(scene, data, errors);
+    facesAndOverlays(scene, data, errors, warnings);
     // The person's words: every piece there, exactly as written, once.
     const userText = requiredSlots(data);
     const bound = L.filter(l => l.slot);
@@ -1112,7 +1240,10 @@
       const xs = [SAFE, W / 2 + SAFE - 10];
       const pa = (d.photos || [])[0];
       const pb = (d.photos || [])[1];
-      const nameY = 720;
+      // The faces keep the top third clear (FACE_RULE): the headline pill sits
+      // on the seam in the band under them, the mist starts below the faces.
+      const headY = Math.round(H / 3) + 20;
+      const nameY = headY + 280;
       const top = nameY + 96;
       const rowH = Math.floor((1206 - top) / n);
       const t = listType([...v.a.facts, ...v.b.facts], rowH - 10, 50, 36);
@@ -1120,9 +1251,9 @@
         { type: 'background', fill: { kind: 'solid', colors: ['$mist'] } },
         ...(pa ? [esPhoto('subject', 0, 0, W / 2, H)] : [band(0, H, '$bg2', { w: W / 2 })]),
         ...(pb ? [esPhoto('subject.1', W / 2, 0, W / 2, H)] : [band(0, H, '$deep', { x: W / 2, w: W / 2 })]),
-        esMist(470, H - 470),
+        esMist(headY - 70, H - headY + 70),
         { type: 'shape', shape: 'rect', x: W / 2 - 3, y: 0, w: 6, h: H, color: '$white' },
-        pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 240 }, { size: 110, maxLines: 3, valign: 'top', align: 'center', bg: '$white', ink: '$black' }),
+        pillHead(d, { x: SAFE, y: headY, w: W - SAFE * 2, h: 250 }, { size: 100, maxLines: 3, valign: 'middle', align: 'center', bg: '$white', ink: '$black' }),
       ];
       ['a', 'b'].forEach((k, i) => {
         if (v[k].name) layers.push(namePill(`versus.${k}.name`, xs[i], nameY, { maxW: colW, bg: '$box', ink: '$boxInk' }));
@@ -1139,10 +1270,15 @@
       const pb = (d.photos || [])[1];
       const seam = 675;
       const headH = d.headline ? (d.headline.length > 22 ? 230 : 130) : 0;
+      // The headline pill straddles the seam only in a band clear of faces
+      // (FACE_RULE): photo A runs under it (its lower half, not the face), photo B
+      // starts below it so its face (the top third) stays uncovered.
+      const aEnd = seam + Math.round(headH / 2);
+      const bTop = seam + Math.round(headH / 2) + (headH ? 10 : 0);
       const layers = [
         { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-        ...(pa ? [esPhoto('subject', 0, 0, W / 2, seam)] : [band(0, seam, '$box', { w: W / 2 })]),
-        ...(pb ? [esPhoto('subject.1', W / 2, seam, W / 2, H - seam)] : [band(seam, H - seam, '$box', { x: W / 2, w: W / 2 })]),
+        ...(pa ? [esPhoto('subject', 0, 0, W / 2, aEnd)] : [band(0, aEnd, '$box', { w: W / 2 })]),
+        ...(pb ? [esPhoto('subject.1', W / 2, bTop, W / 2, H - bTop)] : [band(bTop, H - bTop, '$box', { x: W / 2, w: W / 2 })]),
       ];
       const panel = (k, x, y0, y1) => {
         const facts = v[k].facts;
@@ -1597,7 +1733,7 @@
   }
 
   return {
-    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, MIN_PHOTO_SHARE, fillOf, inkBox, photoShare, esLook, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
+    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, MIN_PHOTO_SHARE, MAX_FACE_OVERLAY, MIN_CLEAR_PHOTO, fillOf, inkBox, photoShare, esLook, faceZone, overlayAt, facesAndOverlays, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
     clean, norm, digitsIn, num,
     dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
     paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,

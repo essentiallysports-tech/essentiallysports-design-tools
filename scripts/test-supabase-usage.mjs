@@ -265,7 +265,7 @@ await test('configured: disk from the Management API, egress estimated from edge
   mgmt.forEach(c => assert.equal(c.init.headers.Authorization, `Bearer ${TOKEN}`));
   const logCall = mgmt.find(c => c.url.includes('/analytics/endpoints/logs?'));
   const q = new URL(logCall.url).searchParams;
-  assert.match(q.get('sql'), /source_name = 'edge_logs'/);
+  assert.match(q.get('sql'), /source = 'edge_logs'/);
   assert.match(q.get('iso_timestamp_start'), /T00:00:00Z$/);
   assert.ok(Date.parse(q.get('iso_timestamp_end')) - Date.parse(q.get('iso_timestamp_start')) < DAY, 'under 24 h per call');
   assert.equal(data.summary.metrics.find(m => m.key === 'db_disk').source, 'api');
