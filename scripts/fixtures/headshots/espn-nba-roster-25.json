@@ -1,0 +1,70 @@
+{
+ "team": {
+  "id": "25",
+  "abbreviation": "OKC",
+  "displayName": "Oklahoma City Thunder",
+  "color": "007ac1"
+ },
+ "athletes": [
+  {
+   "id": "4278073",
+   "firstName": "Shai",
+   "lastName": "Gilgeous-Alexander",
+   "fullName": "Shai Gilgeous-Alexander",
+   "displayName": "Shai Gilgeous-Alexander",
+   "shortName": "S. Gilgeous-Alexander",
+   "jersey": "2",
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/4278073.png",
+    "alt": "Shai Gilgeous-Alexander"
+   },
+   "position": {
+    "abbreviation": "G",
+    "displayName": "Guard"
+   },
+   "status": {
+    "type": "active"
+   }
+  },
+  {
+   "id": "4433255",
+   "firstName": "Chet",
+   "lastName": "Holmgren",
+   "fullName": "Chet Holmgren",
+   "displayName": "Chet Holmgren",
+   "shortName": "C. Holmgren",
+   "jersey": "7",
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/4433255.png",
+    "alt": "Chet Holmgren"
+   },
+   "position": {
+    "abbreviation": "C",
+    "displayName": "Center"
+   },
+   "status": {
+    "type": "active"
+   }
+  },
+  {
+   "id": "4593803",
+   "firstName": "Jalen",
+   "lastName": "Williams",
+   "fullName": "Jalen Williams",
+   "displayName": "Jalen Williams",
+   "shortName": "J. Williams",
+   "jersey": "8",
+   "headshot": {
+    "href": "https://a.espncdn.com/i/headshots/nba/players/full/4593803.png",
+    "alt": "Jalen Williams"
+   },
+   "position": {
+    "abbreviation": "G",
+    "displayName": "Guard"
+   },
+   "status": {
+    "type": "active"
+   }
+  }
+ ]
+}

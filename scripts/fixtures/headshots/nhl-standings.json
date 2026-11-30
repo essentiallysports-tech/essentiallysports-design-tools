@@ -1,0 +1,28 @@
+{
+ "standings": [
+  {
+   "teamName": {
+    "default": "Carolina Hurricanes",
+    "fr": "Hurricanes de la Caroline"
+   },
+   "teamAbbrev": {
+    "default": "CAR"
+   },
+   "teamCommonName": {
+    "default": "Hurricanes"
+   }
+  },
+  {
+   "teamName": {
+    "default": "Toronto Maple Leafs",
+    "fr": "Maple Leafs de Toronto"
+   },
+   "teamAbbrev": {
+    "default": "TOR"
+   },
+   "teamCommonName": {
+    "default": "Maple Leafs"
+   }
+  }
+ ]
+}

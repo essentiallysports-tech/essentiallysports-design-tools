@@ -1,0 +1,45 @@
+{
+ "rankings": [
+  {
+   "name": "ATP",
+   "ranks": [
+    {
+     "current": 1,
+     "athlete": {
+      "id": "2375",
+      "firstName": "Alexander",
+      "lastName": "Zverev",
+      "displayName": "Alexander Zverev",
+      "shortname": "A. Zverev",
+      "headshot": "https://a.espncdn.com/i/headshots/tennis/players/full/2375.png",
+      "citizenshipCountry": "GER"
+     }
+    },
+    {
+     "current": 2,
+     "athlete": {
+      "id": "3623",
+      "firstName": "Jannik",
+      "lastName": "Sinner",
+      "displayName": "Jannik Sinner",
+      "shortname": "J. Sinner",
+      "headshot": "https://a.espncdn.com/i/headshots/tennis/players/full/3623.png",
+      "citizenshipCountry": "ITA"
+     }
+    },
+    {
+     "current": 3,
+     "athlete": {
+      "id": "3782",
+      "firstName": "Carlos",
+      "lastName": "Alcaraz",
+      "displayName": "Carlos Alcaraz",
+      "shortname": "C. Alcaraz",
+      "headshot": "https://a.espncdn.com/i/headshots/tennis/players/full/3782.png",
+      "citizenshipCountry": "ESP"
+     }
+    }
+   ]
+  }
+ ]
+}

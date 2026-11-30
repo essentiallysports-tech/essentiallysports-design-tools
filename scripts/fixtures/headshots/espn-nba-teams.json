@@ -1,0 +1,38 @@
+{
+ "sports": [
+  {
+   "leagues": [
+    {
+     "teams": [
+      {
+       "team": {
+        "id": "9",
+        "abbreviation": "GS",
+        "displayName": "Golden State Warriors",
+        "shortDisplayName": "Warriors",
+        "name": "Warriors",
+        "nickname": "Golden State",
+        "location": "Golden State",
+        "color": "fdb927",
+        "alternateColor": "1d428a"
+       }
+      },
+      {
+       "team": {
+        "id": "25",
+        "abbreviation": "OKC",
+        "displayName": "Oklahoma City Thunder",
+        "shortDisplayName": "Thunder",
+        "name": "Thunder",
+        "nickname": "Oklahoma City",
+        "location": "Oklahoma City",
+        "color": "007ac1",
+        "alternateColor": "ef3b24"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

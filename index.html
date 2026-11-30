@@ -4212,6 +4212,19 @@ body[data-current-page="faq"] .faq-cta-art img {
     object-fit: cover;
     background: var(--es-brand-soft);
   }
+  .ai-image-picker-option.is-headshot img {
+    object-fit: contain;
+    object-position: center bottom;
+  }
+  .ai-image-picker-credit {
+    display: block;
+    padding: 0 10px 9px;
+    color: var(--es-ink-3);
+    font-family: var(--es-font-ui);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
   .ai-image-picker-caption {
     display: block;
     min-height: 44px;
@@ -6014,6 +6027,39 @@ body[data-current-page="faq"] .faq-cta-art img {
       cursor: wait;
       opacity: .68;
       transform: none;
+    }
+
+    html[data-studio-shell="on"] .studio-ai-source {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--es-line);
+      border-radius: var(--es-radius-control);
+      background: var(--es-sunk);
+    }
+
+    html[data-studio-shell="on"] .studio-ai-source-btn {
+      min-height: 36px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--es-ink-3);
+      cursor: pointer;
+      font-family: var(--es-font-ui);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    html[data-studio-shell="on"] .studio-ai-source-btn.is-active {
+      background: var(--es-surface);
+      color: var(--es-ink);
+      box-shadow: inset 0 0 0 1px var(--es-line);
+    }
+
+    html[data-studio-shell="on"] .studio-ai-source-btn:focus-visible {
+      outline: 2px solid var(--es-brand);
+      outline-offset: 1px;
     }
 
     html[data-studio-shell="on"] .studio-ai-helper {
@@ -10359,6 +10405,8 @@ let activeWorkspace = 'instagram';
 let activeImageTool = 'move';
 let isImageToolPanelOpen = false;
 let aiImageSearchResults = [];
+// 'pool' = ES Image Pool (ES Storage), 'headshots' = player headshots (/api/headshots, frameup-headshots.js).
+let aiImageSearchSource = 'pool';
 let aiImageLastQuery = '';
 let aiImageLastSource = '';
 let aiImageLastFallbackReason = '';
@@ -11590,6 +11638,15 @@ function initImageToolRail() {
     const input = form.querySelector('[data-ai-image-query-input], [data-canvas-ai-image-query-input]');
     syncAiImageSearchInputs(input?.value || '', input);
     runAiImageSearch(input?.value);
+  });
+
+  document.addEventListener('click', event => {
+    const sourceButton = event.target.closest?.('[data-image-search-source]');
+    if (!sourceButton) return;
+    event.stopPropagation();
+    setAiImageSearchSource(sourceButton.dataset.imageSearchSource);
+    const input = document.querySelector('[data-ai-image-query-input]');
+    if (input?.value.trim()) runAiImageSearch(input.value);
   });
 
   document.addEventListener('input', event => {
@@ -13737,6 +13794,59 @@ async function searchEsStorageImages(query) {
   }
 }
 
+const IMAGE_SEARCH_SOURCE_COPY = {
+  pool: {
+    title: 'ES Image Pool <span class="studio-dock-kicker">ES Storage</span>',
+    helper: 'Search shows the latest ES images for the exact entity, team, topic, or keyword you type.',
+    placeholder: 'Search entity, team, topic...',
+  },
+  headshots: {
+    title: 'Headshots <span class="studio-dock-kicker">ESPN</span>',
+    helper: 'Search a player by name, nickname or team (Steph Curry, SGA, Warriors\u2019 Steph Curry). Each headshot sits on its team colour and keeps its credit.',
+    placeholder: 'Search a player...',
+  },
+};
+
+function syncAiImageSearchSource() {
+  const copy = IMAGE_SEARCH_SOURCE_COPY[aiImageSearchSource] || IMAGE_SEARCH_SOURCE_COPY.pool;
+  document.querySelectorAll('[data-image-search-source]').forEach(button => {
+    const active = button.dataset.imageSearchSource === aiImageSearchSource;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const title = document.querySelector('.studio-ai-section .studio-dock-title');
+  const helper = document.querySelector('.studio-ai-helper');
+  if (title) title.innerHTML = copy.title;
+  if (helper) helper.textContent = copy.helper;
+  document.querySelectorAll('[data-ai-image-query-input], [data-canvas-ai-image-query-input]').forEach(input => { input.placeholder = copy.placeholder; });
+}
+window.ESSyncImageSearchSource = syncAiImageSearchSource;
+
+function setAiImageSearchSource(source) {
+  const next = source === 'headshots' ? 'headshots' : 'pool';
+  if (next === aiImageSearchSource) return;
+  aiImageSearchSource = next;
+  aiImageSearchResults = [];
+  setAiImagePickerOpen(false);
+  syncAiImageSearchSource();
+}
+
+// Player headshots: best match first, then alternates (other players / other sources).
+async function runHeadshotSearch(query) {
+  const api = window.FrameUpHeadshots;
+  if (!api) throw new Error('Headshots are unavailable right now.');
+  const found = await api.search(query);
+  if (!found.ok || !found.results.length) {
+    setAiImagePickerOpen(false);
+    setStatus(found.error || 'No headshot found for this player.', 'err');
+    return;
+  }
+  aiImageLastSource = 'headshots';
+  aiImageLastFallbackReason = '';
+  renderAiImagePicker(found.results.map(result => ({ ...result, isHeadshot: true, title: [result.name, result.teamAbbr || result.team].filter(Boolean).join(' \u00b7 ') })), query);
+  setStatus('');
+}
+
 function normalizeAiImageSearchPayload(payload) {
   if (Array.isArray(payload)) {
     return { source: 'unknown', results: payload };
@@ -13773,9 +13883,9 @@ function renderAiImagePicker(results, query) {
   grid.innerHTML = '';
 
   aiImageSearchResults.forEach((result, index) => {
-    const imageUrl = result.proxyUrl || result.sourceUrl;
+    const imageUrl = result.isHeadshot ? (result.thumbUrl || result.url) : (result.proxyUrl || result.sourceUrl);
     const button = document.createElement('button');
-    button.className = 'ai-image-picker-option';
+    button.className = result.isHeadshot ? 'ai-image-picker-option is-headshot' : 'ai-image-picker-option';
     button.type = 'button';
     button.dataset.aiImageResultIndex = String(index);
     button.setAttribute('aria-label', `Use ES image ${index + 1}: ${result.title || query}`);
@@ -13785,6 +13895,12 @@ function renderAiImagePicker(results, query) {
     image.alt = result.title || `ES image result ${index + 1}`;
     image.loading = 'lazy';
     image.decoding = 'async';
+    if (result.isHeadshot && window.FrameUpHeadshots) {
+      // Transparent cut-out: shown on its team colour, as it will be placed.
+      const tile = window.FrameUpHeadshots.backdrop(result.teamColors);
+      image.style.background = `radial-gradient(circle at 50% 42%, ${tile.inner}, ${tile.outer})`;
+      button.setAttribute('aria-label', `Use headshot ${index + 1}: ${result.title || query}`);
+    }
 
     const caption = document.createElement('span');
     caption.className = 'ai-image-picker-caption';
@@ -13792,6 +13908,12 @@ function renderAiImagePicker(results, query) {
 
     button.appendChild(image);
     button.appendChild(caption);
+    if (result.isHeadshot) {
+      const credit = document.createElement('span');
+      credit.className = 'ai-image-picker-credit';
+      credit.textContent = window.FrameUpHeadshots?.creditLine(result) || result.credit || '';
+      button.appendChild(credit);
+    }
     grid.appendChild(button);
   });
 
@@ -13819,6 +13941,17 @@ async function runAiImageSearch(query) {
   setAiImageButtonLoading(true);
   setStatus('');
 
+  if (aiImageSearchSource === 'headshots') {
+    try {
+      await runHeadshotSearch(cleanQuery);
+    } catch (error) {
+      setStatus(error.message || 'Headshots are unavailable right now.', 'err');
+    } finally {
+      setAiImageButtonLoading(false);
+    }
+    return;
+  }
+
   try {
     const payload = normalizeAiImageSearchPayload(await searchEsStorageImages(cleanQuery));
     const usableResults = payload.results.filter(item => item?.proxyUrl || item?.sourceUrl).slice(0, 45);
@@ -13840,7 +13973,7 @@ async function runAiImageSearch(query) {
 
 async function applySelectedAiImageFromEsStorage(result) {
   const query = aiImageLastQuery || getActiveHeadlineForImageSearch();
-  const imageUrl = result.proxyUrl || result.sourceUrl;
+  const imageUrl = result.isHeadshot ? result.url : (result.proxyUrl || result.sourceUrl);
   if (!imageUrl) {
     setStatus('Selected ES image is missing a usable URL.', 'err');
     return;
@@ -13850,9 +13983,14 @@ async function applySelectedAiImageFromEsStorage(result) {
   setStatus('');
 
   try {
-    const img = await loadImageFromUrl(imageUrl);
+    const workspace = typeof getWorkspace === 'function' ? getWorkspace() : null;
+    const img = result.isHeadshot && window.FrameUpHeadshots
+      ? await window.FrameUpHeadshots.toPhoto(result, { width: workspace?.width || 1080, height: workspace?.height || 1350 })
+      : await loadImageFromUrl(imageUrl);
     state.photo = img;
-    state.photoName = result.title || query || 'ES image';
+    state.photoName = result.isHeadshot
+      ? `${result.name || query} (${window.FrameUpHeadshots?.creditLine(result) || 'Headshot'})`
+      : (result.title || query || 'ES image');
     state.photoOffsetX = 0;
     state.photoOffsetY = 0;
     state.photoScale = 1;
@@ -24275,6 +24413,7 @@ loadFont().then(() => render());
     if (aiTitle) aiTitle.innerHTML = 'ES Image Pool <span class="studio-dock-kicker">ES Storage</span>';
     if (aiHelper) aiHelper.textContent = 'Search shows the latest ES images for the exact entity, team, topic, or keyword you type.';
     if (aiInput) aiInput.placeholder = 'Search entity, team, topic...';
+    window.ESSyncImageSearchSource?.();
     if (typeof syncCanvasNameField === 'function') syncCanvasNameField();
     document.querySelectorAll('[data-studio-card]').forEach(card => {
       const isCurrent = card.dataset.studioCard === workspaceName;
@@ -24956,6 +25095,10 @@ loadFont().then(() => render());
         </div>
         <div class="studio-ai-section">
           <div class="studio-dock-title">ES Image Pool <span class="studio-dock-kicker">ES Storage</span></div>
+          <div class="studio-ai-source" role="group" aria-label="Image source">
+            <button type="button" class="studio-ai-source-btn is-active" data-image-search-source="pool" aria-pressed="true">ES Image Pool</button>
+            <button type="button" class="studio-ai-source-btn" data-image-search-source="headshots" aria-pressed="false">Headshots</button>
+          </div>
           <form class="studio-ai-search" data-ai-image-search-form role="search" aria-label="Search ES images">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
             <input type="search" data-ai-image-query-input placeholder="Search entity, team, topic..." autocomplete="off" spellcheck="false" aria-label="Search ES images">
@@ -25329,6 +25472,7 @@ loadFont().then(() => render());
 <script src="frameup-spec.js?v=20261129-geniq2"></script>
 <script src="frameup-impact.js?v=20261118-rel1"></script>
 <script src="frameup-image-url.js?v=20261130-cdn1"></script>
+<script src="frameup-headshots.js?v=20261130-hs1"></script>
 <script src="frameup-posted.js?v=20261125-tracking"></script>
 <script src="frameup-zip.js?v=20261118-rel1"></script>
 <script src="frameup-size-pack.js?v=20261129-swipe"></script>

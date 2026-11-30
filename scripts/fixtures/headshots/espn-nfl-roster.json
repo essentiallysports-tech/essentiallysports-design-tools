@@ -1,0 +1,100 @@
+{
+ "team": {
+  "id": "12",
+  "abbreviation": "KC",
+  "displayName": "Kansas City Chiefs",
+  "color": "e31837"
+ },
+ "athletes": [
+  {
+   "position": "offense",
+   "items": [
+    {
+     "id": "4912218",
+     "firstName": "Cyrus",
+     "lastName": "Allen",
+     "fullName": "Cyrus Allen",
+     "displayName": "Cyrus Allen",
+     "shortName": "C. Allen",
+     "jersey": "13",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nfl/players/full/4912218.png",
+      "alt": "Cyrus Allen"
+     },
+     "position": {
+      "abbreviation": "WR",
+      "displayName": "Wide Receiver"
+     },
+     "status": {
+      "type": "active"
+     }
+    },
+    {
+     "id": "5093923",
+     "firstName": "Andrew",
+     "lastName": "Armstrong",
+     "fullName": "Andrew Armstrong",
+     "displayName": "Andrew Armstrong",
+     "shortName": "A. Armstrong",
+     "jersey": "85",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nfl/players/full/5093923.png",
+      "alt": "Andrew Armstrong"
+     },
+     "position": {
+      "abbreviation": "WR",
+      "displayName": "Wide Receiver"
+     },
+     "status": {
+      "type": "active"
+     }
+    }
+   ]
+  },
+  {
+   "position": "defense",
+   "items": [
+    {
+     "id": "4612387",
+     "firstName": "Felix",
+     "lastName": "Anudike-Uzomah",
+     "fullName": "Felix Anudike-Uzomah",
+     "displayName": "Felix Anudike-Uzomah",
+     "shortName": "F. Anudike-Uzomah",
+     "jersey": "91",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nfl/players/full/4612387.png",
+      "alt": "Felix Anudike-Uzomah"
+     },
+     "position": {
+      "abbreviation": "DE",
+      "displayName": "Defensive End"
+     },
+     "status": {
+      "type": "active"
+     }
+    },
+    {
+     "id": "4602389",
+     "firstName": "Jeffrey",
+     "lastName": "Bassa",
+     "fullName": "Jeffrey Bassa",
+     "displayName": "Jeffrey Bassa",
+     "shortName": "J. Bassa",
+     "jersey": "31",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nfl/players/full/4602389.png",
+      "alt": "Jeffrey Bassa"
+     },
+     "position": {
+      "abbreviation": "LB",
+      "displayName": "Linebacker"
+     },
+     "status": {
+      "type": "active"
+     }
+    }
+   ]
+  }
+ ]
+}

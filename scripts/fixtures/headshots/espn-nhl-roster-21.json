@@ -1,0 +1,66 @@
+{
+ "team": {
+  "id": "21",
+  "abbreviation": "TOR",
+  "displayName": "Toronto Maple Leafs",
+  "color": "003e7e"
+ },
+ "athletes": [
+  {
+   "position": "Centers",
+   "items": [
+    {
+     "id": "3024916",
+     "firstName": "Teddy",
+     "lastName": "Blueger",
+     "fullName": "Teddy Blueger",
+     "displayName": "Teddy Blueger",
+     "shortName": "T. Blueger",
+     "jersey": "73",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nhl/players/full/3024916.png",
+      "alt": "Teddy Blueger"
+     },
+     "position": {
+      "abbreviation": "C",
+      "displayName": "Center"
+     }
+    },
+    {
+     "id": "4697412",
+     "firstName": "Brendan",
+     "lastName": "Brisson",
+     "fullName": "Brendan Brisson",
+     "displayName": "Brendan Brisson",
+     "shortName": "B. Brisson",
+     "jersey": "90",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nhl/players/full/4697412.png",
+      "alt": "Brendan Brisson"
+     },
+     "position": {
+      "abbreviation": "C",
+      "displayName": "Center"
+     }
+    },
+    {
+     "id": "4588638",
+     "firstName": "Dakota",
+     "lastName": "Joshua",
+     "fullName": "Dakota Joshua",
+     "displayName": "Dakota Joshua",
+     "shortName": "D. Joshua",
+     "jersey": "81",
+     "headshot": {
+      "href": "https://a.espncdn.com/i/headshots/nhl/players/full/4588638.png",
+      "alt": "Dakota Joshua"
+     },
+     "position": {
+      "abbreviation": "C",
+      "displayName": "Center"
+     }
+    }
+   ]
+  }
+ ]
+}

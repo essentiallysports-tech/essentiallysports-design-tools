@@ -1,0 +1,34 @@
+{
+ "roster": [
+  {
+   "person": {
+    "id": 676508,
+    "fullName": "Ben Casparius"
+   },
+   "jerseyNumber": "78",
+   "position": {
+    "abbreviation": "P"
+   }
+  },
+  {
+   "person": {
+    "id": 676263,
+    "fullName": "Jack Dreyer"
+   },
+   "jerseyNumber": "86",
+   "position": {
+    "abbreviation": "P"
+   }
+  },
+  {
+   "person": {
+    "id": 701328,
+    "fullName": "Jackson Ferris"
+   },
+   "jerseyNumber": "",
+   "position": {
+    "abbreviation": "P"
+   }
+  }
+ ]
+}
