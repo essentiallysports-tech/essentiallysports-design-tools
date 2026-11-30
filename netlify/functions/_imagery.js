@@ -33,6 +33,7 @@
 // finds it with a HEAD request and gets the cut-out at $0.
 const crypto = require('crypto');
 const VERIFY = require('./_photo-verify.js');
+const ALIAS = require('./_name-aliases.js');
 
 const clock = { now: () => Date.now() };
 const ES_WP_API = 'https://www.essentiallysports.com/wp-json/wp/v2';
@@ -111,8 +112,23 @@ const NOT_NAME = new Set(('breaking report reports exclusive update news sources
   + 'breaks break broke sets set ties tie hits hit drops drop scores score reaches reach becomes become first last north south east west afc nfc rookie assists points yards record records '
   + 'throws throw threw runs run ran catches catch caught leads lead led stuns stun shocks shock fires fire fired trades trade traded slams slam rips rip blasts blast').split(' '));
 
+// gen-photo: a possessive ends a name ("Steph Curry's", "Warriors'"), and a
+// team before it is the team, not part of the name ("Warriors' Steph Curry"
+// -> { name: 'Steph Curry', team: 'Warriors' }; "Golden State Warriors' ...").
+function splitPossessive(raw) {
+  const toks = clean(raw).split(/\s+/).filter(Boolean);
+  let team = '';
+  let start = 0;
+  for (let i = 0; i < toks.length; i += 1) {
+    if (!/[A-Za-z]'s?$/i.test(toks[i]) || /^[A-Z]'$/.test(toks[i])) continue;
+    const unit = toks.slice(start, i + 1).join(' ').replace(/'s?$/i, '').replace(/^(?:the)\s+/i, '');
+    if (libraryTeam(unit)) { team = unit; start = i + 1; continue; }
+    return { name: unit, team };
+  }
+  return { name: toks.slice(start).join(' '), team };
+}
 function cleanName(raw) {
-  let name = clean(raw).replace(/['’]s$/i, '').replace(/[.,;:!?]+$/g, '').replace(/^(?:the|a|an)\s+/i, '').trim();
+  let name = clean(splitPossessive(raw).name).replace(/['’]s$/i, '').replace(/[.,;:!?]+$/g, '').replace(/^(?:the|a|an)\s+/i, '').trim();
   if (!name) return '';
   // An ALL-CAPS run ("BRYSON DECHAMBEAU JOINS") keeps the leading name words only.
   if (name === name.toUpperCase() && /[A-Z]{3}/.test(name)) {
@@ -145,6 +161,9 @@ function classifyName(name, { teams = [] } = {}) {
   const team = teams.find(t => [t.name, t.full, t.short].filter(Boolean).some(x => norm(x).trim() === n));
   if (team) return team.kind === 'league' ? 'league' : 'team';
   if (PLACE_PHRASES.includes(n) || n.split(' ').every(w => PLACES.has(w))) return 'place';
+  // gen-photo: a division ("AFC West", "NFC North") is not a person; a nickname is ("Bron", "SGA").
+  if (ALIAS.isDivision(name)) return /\s/.test(clean(name)) ? 'event' : '';
+  if (ALIAS.canonical(name)) return /\s/.test(clean(name)) ? 'person' : 'short';
   if (libraryTeam(name)) return 'team';
   if (VENUE_WORD.test(name)) return 'venue';
   if (EVENT_WORD.test(name)) return 'event';
@@ -152,6 +171,8 @@ function classifyName(name, { teams = [] } = {}) {
   const raw = clean(name).split(/\s+/);
   const words = n.split(' ');
   if (words.some(w => NOT_NAME.has(w)) && raw.length <= 2) return '';
+  // "Encouraging Rehab", "Return Timetable": Title Case common words, not a person.
+  if (ALIAS.isPlainPhrase(name)) return '';
   if (raw.length >= 2 && raw.length <= 3) return 'person';
   if (raw.length === 1 && !raw[0].includes('-') && words[0].length >= 3) return 'short'; // "Bryson", "LeBron", "Ohtani": resolve through ES tags
   return '';
@@ -172,18 +193,34 @@ async function esTagFetch(query) {
   const tags = await response.json().catch(() => null);
   return response.ok && Array.isArray(tags) ? tags.map(t => ({ name: clean(t.name), count: Number(t.count) || 0 })) : [];
 }
+// gen-photo: any length. A nickname the alias table knows ("Bron", "SGA",
+// "Steph Curry") is answered at once; a two / three word name is matched to the
+// most used tag with the same surname and the same first name or its nickname /
+// longer form ("Steph Curry" -> "Stephen Curry"), searched as written, then by
+// the surname. '' = no better name (the caller keeps its own), null = offline.
 async function resolveName(name, deps) {
+  const alias = ALIAS.canonical(name);
+  if (alias) return alias;
   const key = name.toLowerCase();
   const hit = TAG_CACHE.get(key);
   if (hit && clock.now() - hit.at < TAG_TTL_MS) return hit.value;
   let value = '';
   try {
-    const tags = await (deps.tags || esTagFetch)(name);
     const want = norm(name);
+    const wantParts = want.trim().split(' ');
+    const multi = wantParts.length >= 2;
     const parts = t => norm(t.name).trim().split(' ');
-    const whole = t => (want.trim().includes(' ') ? norm(t.name) === want || norm(t.name).startsWith(want) : [parts(t)[0], parts(t)[parts(t).length - 1]].includes(want.trim()));
-    const match = tags.filter(t => t.count >= 5 && whole(t) && /^\S+(?:\s+\S+){1,2}$/.test(t.name) && classifyName(t.name) === 'person')
-      .sort((a, b) => b.count - a.count)[0];
+    const whole = t => {
+      if (!multi) return [parts(t)[0], parts(t)[parts(t).length - 1]].includes(want.trim());
+      if (norm(t.name) === want || norm(t.name).startsWith(want)) return true;
+      const p = parts(t);
+      return p[p.length - 1] === wantParts[wantParts.length - 1] && ALIAS.sameFirst(p[0], wantParts[0]);
+    };
+    const pick = tags => tags.filter(t => t.count >= 5 && whole(t) && /^\S+(?:\s+\S+){1,2}$/.test(t.name) && classifyName(t.name) === 'person')
+      .sort((a, b) => (norm(b.name) === want) - (norm(a.name) === want) || b.count - a.count)[0];
+    const fetchTags = deps.tags || esTagFetch;
+    let match = pick(await fetchTags(name));
+    if (!match && multi) match = pick(await fetchTags(clean(name).split(/\s+/).pop()));
     value = match ? match.name : '';
   } catch {
     return null; // ES tags unreachable: not cached, and the caller keeps its best guess
@@ -250,7 +287,7 @@ async function subjectsFor(read = {}, deps = {}) {
     }
     const name = cleanName(original);
     const kind = classifyName(name, { teams });
-    if (kind === 'person') addPerson(name, 'name');
+    if (kind === 'person') addPerson(ALIAS.canonical(name) || name, 'name');
     else if (kind === 'short') {
       pending.push((async () => {
         const resolved = await resolveName(name, deps);
@@ -725,6 +762,8 @@ async function rankFor(subject, pool, deps, ctx, { allowVision = true } = {}) {
       main,
       verified: true,
       verifiedBy: d.verifiedBy,
+      // gen-photo: the text that names them (caption / title / file), '' when only vision did.
+      namedBy: ev.lead === 'subject' ? ev.named || '' : '',
       otherTeam: d.otherTeam || '',
       checked: Boolean(v),
       nameHit: h.nameHit,
@@ -891,9 +930,17 @@ async function findSubjectPhotos(args = {}, ctx = {}, deps = {}) {
   let why = '';
   if (clean(args.person)) {
     const raw = clean(args.person).slice(0, 80);
-    const shouted = raw === raw.toUpperCase() && /[A-Z]{3}/.test(raw);
-    let name = shouted ? '' : cleanName(raw);
+    // "Warriors' Steph Curry": the team before the possessive is the team.
+    const poss = splitPossessive(raw);
+    if (poss.team && !facts.teams.length) facts.teams = [poss.team];
+    const shouted = raw === raw.toUpperCase() && /[A-Z]{3}/.test(raw) && !ALIAS.canonical(raw);
+    let name = shouted ? '' : (ALIAS.canonical(poss.name) || cleanName(raw));
     let kind = shouted ? 'person' : classifyName(name);
+    if (kind === 'person') {
+      // gen-photo: every person by their canonical full name (alias table, else the ES tag).
+      const r = await resolveName(name, deps);
+      if (r) name = r;
+    }
     if (shouted) {
       const r = await resolveShouted(raw, deps);
       if (r.name || r.guess) { name = r.name || r.guess; kind = 'person'; } else { kind = ''; why = 'shouted words that are not a known ES name'; }
@@ -901,7 +948,7 @@ async function findSubjectPhotos(args = {}, ctx = {}, deps = {}) {
       const r = await resolveName(name, deps);
       if (r) { name = r; kind = 'person'; } else { kind = ''; why = 'single word that is not a known ES name'; }
     }
-    if (kind === 'person') subject = { name, kind: 'person', team: teamName, ...facts, others: facts.others.filter(o => o.toLowerCase() !== name.toLowerCase()) };
+    if (kind === 'person') subject = { name, kind: 'person', team: teamName || poss.team, written: raw !== name ? raw : '', ...facts, others: facts.others.filter(o => o.toLowerCase() !== name.toLowerCase()) };
     else if (kind === 'team' || kind === 'league' || kind === 'venue') subject = { name, kind };
     else why = why || (kind ? `a ${kind}, not a person` : 'not a name');
   } else if (teamName) {
@@ -929,7 +976,7 @@ async function findSubjectPhotos(args = {}, ctx = {}, deps = {}) {
     kind: contractKind(p.kind), detail: p.kind, shot: p.kind, ...(p.focal ? { focal: p.focal } : {}), ...(p.focus ? { focus: p.focus } : {}),
     score: p.score, source: p.source, matched: p.matched, rights: p.rights,
     face: p.face, alone: p.alone, main: Boolean(p.main), checked: p.checked, cutoutOk: Boolean(p.cutoutOk), quality: p.quality,
-    verified: Boolean(p.verified), verifiedBy: p.verifiedBy || '', ...(p.otherTeam ? { otherTeam: p.otherTeam } : {}),
+    verified: Boolean(p.verified), verifiedBy: p.verifiedBy || '', namedBy: p.namedBy || '', ...(p.otherTeam ? { otherTeam: p.otherTeam } : {}),
   }));
   // Cut-outs: this subject's best solo photos; already stored ones come back now ($0).
   const plan = isPerson ? picked.filter(p => p.cutoutOk).slice(0, 2).map(p => ({ fromPhoto: p.url, sourceUrl: p.sourceUrl, person: subject.name, path: cutoutPath(p.sourceUrl), width: p.width, height: p.height })) : [];
@@ -993,5 +1040,5 @@ function decodeProxy(url) {
 module.exports = {
   prepareImagery, findSubjectPhotos, inputImagery, resolveName, esTagFetch, subjectsFor, gatherPhotos, probeSizes, rankFor, scorePhoto, heuristics, logosFor, cutoutPath, contractPhoto, diversify,
   LIMITS, PHOTO_RIGHTS,
-  _test: { fullRes, cleanName, classifyName, resolveName, photoStem, fileWords, sizeFromUrl, originalOf, headerSize, kindHint, groupHint, mentions, dedupe, decodeProxy, visionPrompt, defaultVision, TAG_CACHE, SIZE_CACHE, VISION_CACHE, clock },
+  _test: { fullRes, cleanName, splitPossessive, classifyName, resolveName, photoStem, fileWords, sizeFromUrl, originalOf, headerSize, kindHint, groupHint, mentions, dedupe, decodeProxy, visionPrompt, defaultVision, TAG_CACHE, SIZE_CACHE, VISION_CACHE, clock },
 };

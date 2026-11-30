@@ -2843,7 +2843,11 @@
         const word = "[A-Z](?=[A-Za-z'’.-]*[a-z])[A-Za-z'’.-]+";
         const re = new RegExp(`\\b(${word}(?:\\s+${word}){1,2})\\b`, 'g');
         for (const match of text.matchAll(re)) {
-          const words = match[1].split(/\s+/);
+          let words = match[1].split(/\s+/);
+          // A possessive ends a name: "Warriors' Steph Curry" is the team, then the person.
+          const poss = words.findIndex(w => /[a-z]['’]s?$/i.test(w));
+          if (poss >= 0 && poss < words.length - 1) words = words.slice(poss + 1);
+          words = words.map(w => w.replace(/['’]s?$/i, ''));
           while (words.length && NOT_NAME.has(words[0])) words.shift();
           while (words.length && NOT_NAME.has(words.at(-1))) words.pop();
           if (words.length < 2) continue;
