@@ -61,7 +61,7 @@ assert.equal(P.summaryFor('text', { total: 1, filled: 1, lines: 1 }).summary, '1
 assert.deepEqual(P.summaryFor('text', { total: 5, filled: 0 }), { complete: false, summary: 'Not started' });
 assert.equal(P.summaryFor('text', { total: 5, filled: 3 }).summary, '3 of 5 filled');
 assert.equal(P.summaryFor('text', { total: 5, filled: 5 }).summary, 'All filled');
-assert.equal(P.summaryFor('text', { total: 0 }).complete, true);
+assert.deepEqual(P.summaryFor('text', { total: 0 }), { complete: true, summary: 'Checked' });
 assert.deepEqual(P.summaryFor('photo', { count: 0 }), { complete: false, summary: 'No photo yet' });
 assert.equal(P.summaryFor('photo', { count: 1 }).summary, 'Photo added');
 assert.equal(P.summaryFor('photo', { count: 2 }).summary, '2 photos added');
@@ -91,16 +91,38 @@ assert.equal(P.nextIndex(2, 'Home', 4), 0);
 assert.equal(P.nextIndex(1, 'End', 4), 3);
 assert.equal(P.nextIndex(1, 'Enter', 4), -1);
 
-// ─── template quick picks ────────────────────────────────────────────────
-const social = ['cover', 'quote', 'long-quote', 'double-entity-quote', 'stats-single-ent'].map(v => ({ value: v, label: v, group: '' }));
-assert.deepEqual(P.quickPicks('instagram', 'quote', social).picks.map(p => p.value), ['cover', 'quote', 'long-quote', 'double-entity-quote']);
-assert.equal(P.quickPicks('instagram', 'quote', social).label, 'Covers and quotes');
-assert.deepEqual(P.quickPicks('instagram', 'stats-single-ent', social).picks, []); // a group of one: no picks
-const news = Array.from({ length: 9 }, (_, i) => ({ value: 'fi-' + i, label: 'FI ' + i, group: 'Feature images' }));
-const q = P.quickPicks('newsletter', 'fi-8', news);
-assert.equal(q.picks.length, 6);
-assert.ok(q.picks.some(p => p.value === 'fi-8'), 'the current template stays in the picks');
-assert.equal(q.more, true);
+// ─── Step 1 picker groups (one picker: group tabs + cards) ────────────────
+const social = ['cover', 'quote', 'long-quote', 'double-entity-quote', 'stats-single-ent', 'twitter-quote', 'ai-layout'].map(v => ({ value: v, label: v, group: '' }));
+const team = [{ value: 'team-layout:a1', label: 'Week 12 hero', group: 'Team templates' }, { value: 'team-layout:b2', label: 'Derby day', group: 'Team templates' }];
+const sg = P.templateGroups('instagram', [...social, ...team]);
+assert.deepEqual(sg.map(g => g.id), ['covers', 'stats', 'tweets', 'team-templates', 'more'], 'Social groups, then any <optgroup> (team templates), then the rest');
+assert.deepEqual(sg.map(g => g.label), ['Covers & quotes', 'Stats', 'Tweets', 'Team templates', 'More']);
+assert.deepEqual(sg[0].options.map(o => o.value), ['cover', 'quote', 'long-quote', 'double-entity-quote']);
+assert.deepEqual(sg.find(g => g.id === 'team-templates').options.map(o => o.value), ['team-layout:a1', 'team-layout:b2']);
+assert.deepEqual(sg.find(g => g.id === 'more').options.map(o => o.value), ['ai-layout']);
+const everyOption = sg.flatMap(g => g.options.map(o => o.value));
+assert.equal(new Set(everyOption).size, social.length + team.length, 'every option in exactly one group (nothing lost)');
+assert.equal(P.groupOfValue(sg, 'quote'), 'covers');
+assert.equal(P.groupOfValue(sg, 'team-layout:b2'), 'team-templates');
+assert.equal(P.groupOfValue(sg, 'nope'), 'covers', 'unknown value: first group');
+const news = [
+  { value: 'feature-image', label: 'Feature Image', group: 'Feature images' },
+  { value: 'ig-two-photo-split', label: 'Two Photo Split FI', group: 'Infographic FIs' },
+  { value: 'widgets', label: 'Desktop News Layout', group: 'HTML widgets' },
+];
+assert.deepEqual(P.templateGroups('newsletter', news).map(g => g.id), ['feature-images', 'infographic-fis', 'html-widgets'], 'Newsletter: the dropdown optgroups');
+assert.deepEqual(P.templateGroups('newsletter', [{ value: 'a', label: 'A', group: '' }]).map(g => g.label), ['Templates'], 'no groups at all: one "Templates" group');
+
+// ─── no text fields: photo controls join the Photo step, otherwise "Settings" ─
+const collage = P.stepsFor(['template', 'section:content', 'photo', 'pool'], 'newsletter');
+const merged = P.refineSteps(collage, { textFields: 0, textHasPhotos: true });
+assert.deepEqual(merged.map(st => st.id), ['template', 'photo'], 'a photo collage has no Text step');
+assert.deepEqual(merged.find(st => st.id === 'photo').blocks, ['section:content', 'photo', 'pool'], 'its photo controls lead the Photo step');
+const empty = P.refineSteps(P.stepsFor(['template', 'section:content'], 'instagram'), { textFields: 0, textHasPhotos: false });
+assert.equal(empty.find(st => st.id === 'text').label, 'Settings');
+assert.ok(/no text to type/i.test(empty.find(st => st.id === 'text').intro), 'explains instead of "Write the text"');
+assert.deepEqual(P.refineSteps(collage, { textFields: 2 }), collage, 'templates with text fields are unchanged');
+assert.ok(!/Nothing to type/.test(JSON.stringify(P.summaryFor('text', { total: 0 }))), 'no "Nothing to type"');
 
 // ─── wiring ──────────────────────────────────────────────────────────────
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -132,5 +154,10 @@ for (const banned of ['drawCanvas', 'render(', 'exportCanvas', 'toDataURL', 'Fra
 }
 assert.ok(!/setStudioInspectorMode|ESSetStudioInspectorMode/.test(js), 'desktop canvas modes (body[data-studio-inspector]) untouched');
 assert.ok(!/\.cloneNode\(/.test(js), 'no control is cloned');
+
+assert.ok(!/What you.ll make|pux-make/.test(js), 'no "What you\'ll make" card (the stepper already lists the steps)');
+assert.ok(!/Browse all/.test(js), 'one "See all templates" entry only');
+assert.ok(/See all templates/.test(js) && /role="tablist" aria-label="Template groups"/.test(js), 'group tabs + one See all templates entry');
+assert.ok(/:is\(#post-type-control, #newsletter-asset-card\) \{ display: none; \}/.test(fs.readFileSync(path.join(root, 'frameup-panel-ux.css'), 'utf8')), 'the dropdown is hidden in Steps (kept as the data source)');
 
 console.log('test-panel-ux: ok');

@@ -46,7 +46,7 @@
   html[data-panel-ux="steps"][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) .studio-control-dock > .studio-dock-section[data-pux-first] { padding-top: 4px !important; }
 
   html[data-panel-ux="steps"] :is(.pux-stepper, .pux-head, .pux-template, .pux-recap, .pux-foot) button { font: inherit; font-family: var(--es-font-ui, inherit); }
-  html[data-panel-ux="steps"] :is(.pux-step, .pux-pick, .pux-link, .pux-foot__back, .pux-foot__next):focus-visible {
+  html[data-panel-ux="steps"] :is(.pux-step, .pux-link, .pux-foot__back, .pux-foot__next):focus-visible {
     outline: var(--es-focus-outline) !important;
     outline-offset: 2px;
   }
@@ -164,27 +164,44 @@
     font-size: 13px; line-height: 19px;
   }
 
-  /* ── Step 1: template choices + what you'll make ──────────────────────── */
+  /* ── Step 1: one template picker (group tabs + a card grid) ────────────── */
   html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-template {
     order: 0;
-    display: grid; gap: 20px;
+    display: grid; gap: 16px;
     margin: 0 !important;
-    padding: 12px var(--pux-gutter) 24px;
+    padding: 4px var(--pux-gutter) 24px;
   }
-  html[data-panel-ux="steps"] .pux-template__group { display: grid; gap: 8px; }
-  html[data-panel-ux="steps"] .pux-template__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-  html[data-panel-ux="steps"] .pux-picks {
-    display: grid; grid-template-columns: repeat(var(--pux-cols, 3), minmax(0, 1fr)); gap: 8px;
+  /* The dropdown stays in the page as the picker's data source (and for the
+     Browse dialog), out of sight: the cards replace it. */
+  html[data-panel-ux="steps"][data-pux-picker][data-studio-shell="on"]:root body .app[data-workspace] > .panel:not(#fu-pux) :is(#post-type-control, #newsletter-asset-card) { display: none; }
+  html[data-panel-ux="steps"] .pux-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  html[data-panel-ux="steps"] .pux-chip {
+    position: relative;
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 32px; margin: 0; padding: 0 12px;
+    border: 1px solid var(--pux-line); border-radius: var(--es-radius-pill);
+    background: var(--pux-bg);
+    color: var(--pux-ink-2);
+    font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap;
+    cursor: pointer;
   }
-  html[data-panel-ux="steps"] .pux-pick {
-    display: grid; gap: 6px;
+  html[data-panel-ux="steps"] .pux-chip:hover { border-color: var(--pux-line-strong); color: var(--pux-ink); }
+  html[data-panel-ux="steps"] .pux-chip[aria-selected="true"] { border-color: var(--pux-ink); background: var(--pux-ink); color: var(--pux-bg); }
+  html[data-panel-ux="steps"] .pux-chip__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pux-accent); }
+  html[data-panel-ux="steps"] .pux-chip:focus-visible { outline: var(--es-focus-outline); outline-offset: 2px; }
+  html[data-panel-ux="steps"] .pux-cards {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px;
+    margin: 0; padding: 0; list-style: none;
+  }
+  html[data-panel-ux="steps"] .pux-card {
+    display: grid; gap: 8px; align-content: start;
     width: 100%; margin: 0; padding: 0;
     border: 0; background: transparent;
     color: var(--pux-ink-2);
     text-align: left;
     cursor: pointer;
   }
-  html[data-panel-ux="steps"] .pux-pick__thumb {
+  html[data-panel-ux="steps"] .pux-card__thumb {
     position: relative;
     display: grid; place-items: center;
     aspect-ratio: 4 / 5;
@@ -193,46 +210,34 @@
     background: var(--pux-well);
     transition: border-color .15s var(--es-ease), box-shadow .15s var(--es-ease);
   }
-  html[data-panel-ux="steps"] .pux-template[data-ws="newsletter"] .pux-pick__thumb { aspect-ratio: 16 / 10; }
-  html[data-panel-ux="steps"] .pux-pick__thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  html[data-panel-ux="steps"] .pux-pick__fallback { display: none; color: var(--pux-ink-3); }
-  html[data-panel-ux="steps"] .pux-pick__fallback svg { width: 20px; height: 20px; }
-  html[data-panel-ux="steps"] .pux-pick__thumb.is-missing .pux-pick__fallback { display: block; line-height: 0; }
-  html[data-panel-ux="steps"] .pux-pick__tick {
-    position: absolute; top: 6px; right: 6px;
+  html[data-panel-ux="steps"] .pux-template[data-ws="newsletter"] .pux-card__thumb { aspect-ratio: 16 / 10; }
+  html[data-panel-ux="steps"] .pux-card__thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  html[data-panel-ux="steps"] .pux-card__fallback { display: none; color: var(--pux-ink-3); }
+  html[data-panel-ux="steps"] .pux-card__fallback svg { width: 22px; height: 22px; }
+  html[data-panel-ux="steps"] .pux-card__thumb.is-missing .pux-card__fallback { display: block; line-height: 0; }
+  html[data-panel-ux="steps"] .pux-card__tick {
+    position: absolute; top: 8px; right: 8px;
     display: grid; place-items: center;
-    width: 20px; height: 20px; border-radius: var(--es-radius-chip);
+    width: 22px; height: 22px; border-radius: var(--es-radius-chip);
     background: var(--pux-primary); color: white;
   }
-  html[data-panel-ux="steps"] .pux-pick__tick svg { width: 12px; height: 12px; }
-  html[data-panel-ux="steps"] .pux-pick__name {
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: 12px; font-weight: 500; line-height: 16px;
+  html[data-panel-ux="steps"] .pux-card__tick svg { width: 13px; height: 13px; }
+  html[data-panel-ux="steps"] .pux-card__tag {
+    position: absolute; left: 8px; bottom: 8px;
+    padding: 3px 6px; border-radius: var(--es-radius-chip);
+    background: var(--pux-bg); color: var(--pux-ink-2);
+    font-size: 11px; font-weight: 600; line-height: 14px;
   }
-  html[data-panel-ux="steps"] .pux-pick:hover .pux-pick__thumb { border-color: var(--pux-line-strong); }
-  html[data-panel-ux="steps"] .pux-pick[aria-pressed="true"] .pux-pick__thumb { border-color: var(--pux-accent); box-shadow: 0 0 0 1px var(--pux-accent); }
-  html[data-panel-ux="steps"] .pux-pick[aria-pressed="true"] .pux-pick__name { color: var(--pux-accent-text); font-weight: 600; }
-
-  html[data-panel-ux="steps"] .pux-make {
-    display: grid; gap: 10px;
-    padding: 14px 16px;
-    border: 1px solid var(--pux-line); border-radius: var(--es-radius-control);
-    background: var(--pux-well);
+  html[data-panel-ux="steps"] .pux-card__name {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    font-size: 13px; font-weight: 500; line-height: 18px;
   }
-  html[data-theme="dark"][data-panel-ux="steps"] .pux-make { background: transparent; }
-  html[data-panel-ux="steps"] .pux-make__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  html[data-panel-ux="steps"] .pux-make__size { color: var(--pux-ink-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  html[data-panel-ux="steps"] .pux-make__list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  html[data-panel-ux="steps"] .pux-make__list li { display: flex; align-items: center; gap: 10px; color: var(--pux-ink); font-size: 13px; line-height: 18px; }
-  html[data-panel-ux="steps"] .pux-make__n {
-    display: inline-grid; place-items: center; flex: none;
-    width: 20px; height: 20px; border-radius: var(--es-radius-chip);
-    border: 1px solid var(--pux-line-strong);
-    color: var(--pux-ink-3);
-    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
-  }
-  html[data-panel-ux="steps"] .pux-make__ico { display: inline-flex; color: var(--pux-ink-3); }
-  html[data-panel-ux="steps"] .pux-make__ico svg { width: 16px; height: 16px; }
+  html[data-panel-ux="steps"] .pux-card:hover .pux-card__thumb { border-color: var(--pux-line-strong); }
+  html[data-panel-ux="steps"] .pux-card[aria-pressed="true"] .pux-card__thumb { border-color: var(--pux-accent); box-shadow: 0 0 0 1px var(--pux-accent); }
+  html[data-panel-ux="steps"] .pux-card[aria-pressed="true"] .pux-card__name { color: var(--pux-accent-text); font-weight: 600; }
+  html[data-panel-ux="steps"] .pux-card:focus-visible { outline: none; }
+  html[data-panel-ux="steps"] .pux-card:focus-visible .pux-card__thumb { outline: var(--es-focus-outline); outline-offset: 2px; }
+  html[data-panel-ux="steps"] .pux-picker__all { justify-self: start; }
 
   /* ── Last step: recap ─────────────────────────────────────────────────── */
   html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-recap {
@@ -311,6 +316,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   html[data-panel-ux="steps"] [data-pux-in] { animation: none !important; }
-  html[data-panel-ux="steps"] :is(.pux-step__badge, .pux-stepper__item, .pux-pick__thumb, .pux-foot__next) { transition: none !important; }
+  html[data-panel-ux="steps"] :is(.pux-step__badge, .pux-stepper__item, .pux-card__thumb, .pux-foot__next) { transition: none !important; }
   html[data-panel-ux="steps"] .pux-stepper__item + .pux-stepper__item::before { transition: none !important; }
 }
