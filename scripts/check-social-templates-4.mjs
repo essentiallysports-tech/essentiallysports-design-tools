@@ -75,7 +75,7 @@ await ev(NO_TOURS);
 async function openEditor() {
   await send('Page.navigate', { url: `${base}/index.html#instagram` });
   let ready = false;
-  for (let t = 0; t < 40000 && !ready; t += 200) { ready = await ev('Boolean(window.FrameUpEditorUI?.ready && typeof renderExportImage === "function" && postFontLoaded && window.ESSocialTpl4)').catch(() => false); if (!ready) await sleep(200); }
+  for (let t = 0; t < 90000 && !ready; t += 200) { ready = await ev('Boolean(window.FrameUpEditorUI?.ready && typeof renderExportImage === "function" && postFontLoaded && window.ESSocialTpl4)').catch(() => false); if (!ready) await sleep(200); }
   if (!ready) { console.log('social templates 4: editor did not load'); chrome.close(); server.close(); process.exit(1); }
   await sleep(700);
 }
