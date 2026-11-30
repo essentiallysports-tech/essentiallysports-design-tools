@@ -4,6 +4,12 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 7): the Content panel matches the canvas after a restored draft (branch fix/qa-editor)
+- Status: committed on fix/qa-editor, not pushed. index.html only (inline code: no cache key). No migration, no env vars.
+- Cause (live QA: after "Open the newer one" the canvas showed 5 kicker bullets while the panel showed "5th August - 1st workout with Rams" / "7th August - 2nd workout", surviving a reload): `syncAsapTemplate1Controls` only rebuilt the bullet card's row inputs when their count changed (always 6), so after the autosave / cloud-draft restore (frameup-autosave.js applyEditor -> resyncEditor -> syncWorkspaceControls) the inputs kept the template's sample rows. The Rankings Table and Ranked List row inputs had the same gap (rebuilt only when the visible row count changed).
+- Fix: the bullet card's row inputs are set from the state on every sync, and a shared `syncRowInputs` does the same for the listicle-type-1 / -2 row inputs (text and colour values; a focused input is never touched). This also covers Undo / Redo and brief designs.
+- Tests: check-brief-design 0 failures (+2: a bullet card and a ranked list assigned underneath the editor and resynced the way a restored draft is, and the panel's row inputs match), test-listicle-type2-ui, test-listicle-accordion, test-listicle-rank-pill, test-single-stats-controls, test-cloud-drafts ok, inline-syntax ok.
+
 ## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 6): stale carousel slides cleared, with undo and "Put them back" (branch fix/qa-editor)
 - Status: committed on fix/qa-editor, not pushed. Cache keys (index.html): frameup-brief.js and frameup-brief.css -> 20261130-plan6 (frameup-brief.js loads frameup-brief-apply.js). No migration, no env vars.
 - Live QA: a 3-slide carousel brief left slides 4-5 holding the previous draft (they would ship with "Export all"). Chosen behaviour (safer and clearer than asking first): clear them, each as its own undo step, and say so with one-click "Put them back".

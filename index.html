@@ -11967,6 +11967,18 @@ function syncListicleControls() {
   const cards = fields.querySelectorAll('[data-listicle-row-card]');
   const visibleCount = data.rows.filter(row => !row.hidden).length;
   if (cards.length !== visibleCount) buildListicleRowControls();
+  else syncRowInputs(fields, '[data-listicle-row][data-listicle-key]', input => data.rows[Number(input.dataset.listicleRow)]?.[input.dataset.listicleKey]);
+}
+
+// Row inputs that were built once follow the state after a restore, Undo or
+// a brief design (only text / colour values; a focused input is left alone).
+function syncRowInputs(root, selector, valueOf) {
+  root.querySelectorAll(selector).forEach(input => {
+    if (document.activeElement === input || input.type === 'file') return;
+    const value = valueOf(input);
+    if (value == null) return;
+    if (input.value !== String(value)) input.value = String(value);
+  });
 }
 
 function initListicleControls() {
@@ -12279,6 +12291,8 @@ function syncListicleType2Controls() {
   const visibleCount = data.rows.filter(row => !row.hidden).length;
   if (fields.querySelectorAll('[data-listicle-type2-row-card]').length !== visibleCount) {
     buildListicleType2RowControls();
+  } else {
+    syncRowInputs(fields, '[data-listicle-type2-row][data-listicle-type2-key]', input => data.rows[Number(input.dataset.listicleType2Row)]?.[input.dataset.listicleType2Key]);
   }
 }
 
@@ -12319,6 +12333,12 @@ function syncAsapTemplate1Controls() {
   });
   const rows = fields.querySelectorAll('[data-asap-template1-row]');
   if (rows.length !== ESAsapTemplate1.ROW_COUNT) buildAsapTemplate1RowControls();
+  // The row inputs follow the state too (a restored draft, Undo, a brief
+  // design): they were built once and kept the template's sample rows.
+  else rows.forEach(input => {
+    const row = data.rows[Number(input.dataset.asapTemplate1Row)];
+    if (row && document.activeElement !== input && input.value !== row.text) input.value = row.text;
+  });
 }
 
 function initAsapTemplate1Controls() {

@@ -528,6 +528,29 @@ try {
   expect(calls[0]?.ownPhoto === true, 'own photo: the request says so');
   expect(await evaluate(`/^data:image\\/jpeg/.test(state.photo?.src || '')`), 'own photo: it is the photo on the design');
 
+  // ── A draft restored underneath the editor ("Open the newer one", a reload):
+  // the Content panel's row inputs match the canvas (QA 2026-11-30: the panel
+  // kept the template's sample rows while the canvas showed the draft).
+  await evaluate(`(async () => {
+    switchInstagramSlide(0);
+    const A = window.FrameUpAutosave;
+    A.assignState(instagramSlideStates[0], { postType: 'asap-template-1', asapTemplate1Data: ESAsapTemplate1.normalizeData({ title: 'Restored draft headline', rows: ['Kicker one', 'Kicker two', 'Kicker three', 'Kicker four', 'Kicker five'].map(text => ({ text })) }) });
+    A.resyncEditor();
+    await new Promise(r => setTimeout(r, 800));
+    return true;
+  })()`);
+  expect(await evaluate(`state.postType === 'asap-template-1' && [...document.querySelectorAll('[data-asap-template1-row]')].slice(0, 5).map(i => i.value).join('|') === 'Kicker one|Kicker two|Kicker three|Kicker four|Kicker five'`), 'restore: the bullet card rows in the Content panel match the restored draft');
+  await evaluate(`(async () => {
+    const A = window.FrameUpAutosave;
+    const base = ESListicleType2.normalizeListicleData(state.listicleType2Data);
+    const data = ESListicleType2.normalizeListicleData({ ...base, title: 'Restored list', rows: base.rows.map((r, i) => ({ ...r, entity: 'Restored player ' + (i + 1) })) });
+    A.assignState(instagramSlideStates[0], { postType: 'listicle-type-2', listicleType2Data: data });
+    A.resyncEditor();
+    await new Promise(r => setTimeout(r, 800));
+    return true;
+  })()`);
+  expect(await evaluate(`(() => { const inputs = [...document.querySelectorAll('[data-listicle-type2-row][data-listicle-type2-key="entity"]')]; return state.postType === 'listicle-type-2' && inputs.length > 0 && inputs.every(i => i.value === state.listicleType2Data.rows[Number(i.dataset.listicleType2Row)].entity) && /Restored player/.test(inputs[0].value); })()`), 'restore: the ranked list rows in the Content panel match the restored draft');
+
   // ── Free mode.
   mode = 'free';
   await typeBrief('LeBron James is unstoppable');
