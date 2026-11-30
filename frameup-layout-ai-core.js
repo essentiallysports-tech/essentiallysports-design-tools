@@ -288,7 +288,7 @@
     { id: 'quote-stat', name: 'Quote + stat', shapes: ['quote-stat', 'quote'], about: 'The exact quote large with oversized quote marks, the speaker, and a stat box that backs it up.', guide: 'Quote in display type (or pill boxes), oversized quote marks in the accent; speaker name pill; a stat box at the foot with the number and its label.', fits: d => (d.quotes?.length || 0) >= 1 },
     { id: 'quote-card', name: 'Quote card', shapes: ['quote-stat', 'quote'], about: 'The quote centred on a clean card with an accent edge; the stat as a ribbon under it.', guide: 'One large card, the quote centred in display type, the speaker in condensed caps under it, a coloured ribbon with the stat number at the foot.', fits: d => (d.quotes?.length || 0) >= 1 },
     { id: 'schedule-list', name: 'Schedule', shapes: ['schedule'], about: 'One row per game or event: a when-pill, the matchup, the venue.', guide: 'Rows of equal height; the date/time in a pill or a tinted column on the left; the matchup in display caps; the venue in condensed.', fits: d => (d.schedule?.length || 0) >= 2 },
-    { id: 'before-after', name: 'Before / after', shapes: ['before-after', 'bullets'], about: 'Two stacked panels, BEFORE and AFTER, each with the brief\'s own words, an arrow between.', guide: 'Top panel muted, bottom panel in the accent; labels as small pills; the two phrases large. Supporting bullets small under them if room.', fits: d => d.sides?.length === 2 },
+    { id: 'before-after', name: 'Before / after', shapes: ['before-after', 'bullets'], about: 'The photo with a mist; BEFORE and AFTER tag pills, each with the brief\'s own words big under it.', guide: 'Photo full-bleed with a mist from y~360; headline pill at the top; a BEFORE tag pill and the first phrase in display caps; an AFTER tag pill (team colour) and the second phrase in the accent.', fits: d => d.sides?.length === 2 && !d.bullets?.length },
     { id: 'score-hero', name: 'Score hero', shapes: ['result'], about: 'The score as the hero, the teams as labels, the headline under it.', guide: 'Score digits huge across the middle, team names above, headline below.', fits: d => Boolean(d.record) },
     { id: 'editorial-cover', name: 'Editorial cover', shapes: ['story', 'bullets', 'quote'], about: 'Full-bleed photo with a 90% mist and the headline in ES pill boxes, one supporting line.', guide: 'Photo full canvas, team-colour mist rising from the bottom (90%), headline in pill boxes low, inside the safe area.', fits: d => d.photos?.length >= 1 && Boolean(d.headline || d.quotes?.length) && !(d.bullets?.length || d.timeline?.length || d.rows?.length) },
   ];
@@ -451,7 +451,7 @@
           const len = Math.max(12, Math.round(barW * (num(it.value) / max)));
           const group = `${over}-${index}`;
           out.push({ type: 'text', role: 'label', bind: over === 'rows' ? 'item.name' : 'item.label', x, y: ry, w: labelW, h: rowH, font: 'display', size: Math.round(rowH * 0.42), minSize: 24, maxLines: 2, color: layer.labelColor || '$ink', align: 'left', valign: 'middle', group, __item: item, __index: index });
-          out.push({ type: 'shape', shape: 'rect', x: barX, y: ry + rowH * 0.22, w: barW, h: rowH * 0.56, color: layer.track || '$bg2', group });
+          out.push({ type: 'shape', shape: 'rect', x: barX, y: ry + rowH * 0.22, w: barW, h: rowH * 0.56, color: layer.track || '$bg2', group, track: true });
           out.push({ type: 'shape', shape: 'rect', x: barX, y: ry + rowH * 0.22, w: len, h: rowH * 0.56, color: k === 0 && layer.leadColor ? layer.leadColor : (layer.color || '$accent'), group, bar: { of: over, index, value: num(it.value), max } });
           out.push({ type: 'text', role: 'number', bind: 'item.value', x: x + w - valueW, y: ry, w: valueW, h: rowH, font: 'display', size: Math.round(rowH * 0.5), minSize: 24, maxLines: 1, color: layer.valueColor || '$accent', align: 'right', valign: 'middle', group, __item: item, __index: index });
         });
@@ -589,6 +589,122 @@
     }
     return hit / total;
   }
+  // ─── The ES visual language (from our 14 Social templates and the ES board) ──
+  //   photo-led: when checked photos exist they are placed (one per person, on
+  //     that person's side) and cover >= 40% of the canvas, one layer per image
+  //     (no ghost copies), faded only by a mist / gradient, never by opacity;
+  //   headlines are ES pills (Acumin Black on solid boxes); name tags are pills;
+  //   a headline gets a column wide enough for 2-4 pill lines;
+  //   no dashboard look (floating tiles, thin vertical accent bars);
+  //   big fields only in ES or team colours.
+  const MIN_PHOTO_SHARE = 0.4;
+  const NAME_SLOTS = /^(?:versus\.[ab]\.name|compare\.[ab]\.name|quotes\.\d+\.by)$/;
+  function gradientAlpha(l, px, py) {
+    const dir = l.dir || 'down';
+    const t = dir === 'down' ? (py - l.y) / (l.h || 1) : dir === 'up' ? 1 - (py - l.y) / (l.h || 1) : dir === 'right' ? (px - l.x) / (l.w || 1) : 1 - (px - l.x) / (l.w || 1);
+    const stops = (l.stops || [[0, 0], [1, 0.9]]).slice().sort((a, b) => a[0] - b[0]);
+    if (t <= stops[0][0]) return stops[0][1];
+    for (let i = 1; i < stops.length; i += 1) {
+      if (t <= stops[i][0]) { const [a0, v0] = stops[i - 1]; const [a1, v1] = stops[i]; return v0 + (v1 - v0) * ((t - a0) / ((a1 - a0) || 1)); }
+    }
+    return stops[stops.length - 1][1];
+  }
+  // How much of the canvas shows a photo (not covered by an opaque shape or a >= 75% mist).
+  function photoShare(layers) {
+    let shown = 0; let total = 0;
+    const inside = (l, x, y) => x >= (l.x || 0) && x <= (l.x || 0) + (l.w || 0) && y >= (l.y || 0) && y <= (l.y || 0) + (l.h || 0);
+    for (let i = 0; i < 24; i += 1) for (let j = 0; j < 30; j += 1) {
+      const x = (i + 0.5) * W / 24; const y = (j + 0.5) * H / 30;
+      total += 1;
+      let photo = false;
+      layers.forEach(l => {
+        if (l.type === 'photo' && inside(l, x, y)) photo = (l.fx?.opacity ?? 1) >= 0.5;
+        else if (l.type === 'shape' && inside(l, x, y)) {
+          if (l.shape === 'gradient') { if (gradientAlpha(l, x, y) >= 0.75) photo = false; } else if (['rect', 'circle'].includes(l.shape) && (l.opacity ?? l.fx?.opacity ?? 1) >= 0.8) photo = false;
+        } else if (l.type === 'text' && l.box && inside(l, x, y)) { /* pill rows are narrow: ignored */ }
+      });
+      if (photo) shown += 1;
+    }
+    return shown / total;
+  }
+  function fieldColours(scene) {
+    const p = scene.palette || {};
+    const map = tokenMap(p);
+    return new Set([...['bg', 'bg2', 'deep', 'mist', 'paper', 'accent', 'accent2', 'box', 'tag', 'black', 'white', 'es-blue', 'es-navy', 'paperInk', 'ink'].map(k => normHex(map[k])), ...(p.base || []).map(normHex), ...(scene.layout?.base?.colors || []).map(normHex), '#EBEAE6', '#F4F2EE', '#E8E8E8', '#111111', '#0A0807'].filter(Boolean));
+  }
+  function esLook(scene, data, errors) {
+    const L = scene.layers || [];
+    const add = (rule, msg) => errors.push({ rule, msg });
+    const photos = (data.photos || []).filter(p => p && p.url && p.verified !== false);
+    const photoLayers = L.filter(l => l.type === 'photo');
+    const ranked = (data.rows || []).length >= 3 || /^(?:ranked-photo-list|podium)$/.test(scene.layout?.structure || '');
+    // Photos: placed when they exist.
+    if (photos.length && !ranked) {
+      const subjectLayers = photoLayers.filter(l => /^subject/.test(l.photoSlot || 'subject'));
+      if (!subjectLayers.length) add('es-photo', `checked photos of ${photos.map(p => p.person || p.title).filter(Boolean).slice(0, 2).join(' and ') || 'the subject'} are available: place them (photo "subject"${photos.length > 1 && data.versus ? ' and "subject.1"' : ''}), photo-led like our templates`);
+      if (data.versus && photos.length >= 2) {
+        const pa = photoLayers.find(l => l.photoSlot === 'subject');
+        const pb = photoLayers.find(l => l.photoSlot === 'subject.1');
+        if (!pa || !pb) add('es-photo', 'two people, two checked photos: place one per person (photo "subject" on versus.a\'s side, "subject.1" on versus.b\'s side)');
+        else if (pa.src === pb.src) add('es-photo', 'both sides show the same photo: each side shows its own person');
+        else {
+          const ca = { x: pa.x + pa.w / 2, y: pa.y + pa.h / 2 };
+          const cb = { x: pb.x + pb.w / 2, y: pb.y + pb.h / 2 };
+          const horizontal = Math.abs(ca.x - cb.x) >= Math.abs(ca.y - cb.y);
+          const side = (pt) => (horizontal ? (pt.x < (ca.x + cb.x) / 2 ? 'a' : 'b') : (pt.y < (ca.y + cb.y) / 2 ? 'a' : 'b'));
+          const flip = horizontal ? ca.x > cb.x : ca.y > cb.y;
+          ['a', 'b'].forEach(k => {
+            const name = L.find(l => l.slot === `versus.${k}.name`);
+            if (!name) return;
+            const b = boxOf(name);
+            let got = side({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+            if (flip) got = got === 'a' ? 'b' : 'a';
+            if (got !== k) add('es-photo', `${versusName(data, k)}'s name is on the other person's photo side: each name sits on its own photo's side`);
+          });
+        }
+      }
+      const share = photoShare(L);
+      // Two people with one checked photo: that one fills its own side (half the bar).
+      const need = data.versus && photos.length < 2 ? MIN_PHOTO_SHARE / 2 : MIN_PHOTO_SHARE;
+      if (subjectLayers.length && share < need) add('es-photo', `photos cover ${Math.round(share * 100)}% of the canvas (ES posts are photo-led: at least ${Math.round(need * 100)}%; a mist that hides the photo doesn't count)`);
+    }
+    // One layer per image (no ghost copies), no half-faded photo boxes.
+    const seen = new Map();
+    photoLayers.forEach(l => {
+      if (!l.src) return;
+      // Ghost copies: the same subject photo twice (row photos are one person each).
+      if (/^(?:rows|item)/.test(l.photoSlot || '')) return;
+      const other = seen.get(l.src);
+      if (other && !((other.blur || 0) >= 8 || (l.blur || 0) >= 8)) add('es-photo', `${l.id}: the same photo is drawn twice (${other.id} and ${l.id}); use one photo layer with a mist or gradient`);
+      seen.set(l.src, l);
+      const full = (l.w || 0) >= W * 0.95 && (l.h || 0) >= H * 0.6;
+      if ((l.fx?.opacity ?? 1) < 0.85 && !full && !(l.blur >= 8)) add('es-photo', `${l.id}: a half-faded photo box; show the photo fully and fade it with a mist`);
+    });
+    // Headlines and name tags are ES pills; a headline gets room for 2-4 lines.
+    L.filter(l => l.role === 'headline' && l.type === 'text').forEach(l => {
+      if (!l.box) add('es-pill', `${l.id}: headlines are ES pills (Acumin Black on solid boxes: "font":"pill","box":{"color":"$box"}), not plain text`);
+      const chars = clean(l.text).length;
+      const perLine = Math.max(1, Math.floor((l.w || 0) / (84 * 0.5)));
+      const lines = Math.ceil(chars / perLine);
+      if (lines > 4) add('es-headline', `${l.id}: the headline needs ${lines} pill lines in a ${Math.round(l.w || 0)}px column; give it a column of at least ${Math.ceil(chars / 4) * 42}px (2-4 lines)`);
+    });
+    L.filter(l => NAME_SLOTS.test(l.slot || '') && !(l.type === 'pill' || l.box)).forEach(l => add('es-pill', `${l.id}: name tags are ES pills ("type":"pill")`));
+    // No dashboard look.
+    const shapes = L.filter(l => l.type === 'shape' && l.shape === 'rect' && !l.bar && !l.track);
+    const bars = shapes.filter(l => (l.w || 0) <= 16 && (l.h || 0) >= 30 && (l.h || 0) <= 400);
+    const tiles = shapes.filter(l => {
+      const area = (l.w || 0) * (l.h || 0);
+      const edges = [(l.x || 0) <= 1, (l.y || 0) <= 1, (l.x || 0) + (l.w || 0) >= W - 1, (l.y || 0) + (l.h || 0) >= H - 1].filter(Boolean).length;
+      return area >= W * H * 0.02 && area <= W * H * 0.35 && edges < 2 && (l.h || 0) >= 60;
+    });
+    if (bars.length >= 2) add('es-look', `thin accent bars (${bars.map(l => l.id).slice(0, 4).join(', ')}) read as a dashboard, not an ES post: use pills, dots or numerals`);
+    if (tiles.length >= 3) add('es-look', `${tiles.length} floating tiles (${tiles.map(l => l.id).slice(0, 4).join(', ')}) read as a dashboard card: build on full-bleed photos, mists and solid bands`);
+    // Big fields: ES or team colours only.
+    const fields = fieldColours(scene);
+    const big = [...L.filter(l => l.type === 'background').flatMap(l => (l.fill?.colors || []).map(c => ({ l, c }))), ...shapes.filter(l => (l.w || 0) * (l.h || 0) >= W * H * 0.2).map(l => ({ l, c: l.color }))];
+    big.forEach(({ l, c }) => { const h = normHex(c); if (h && fields.size && !fields.has(h)) add('es-colours', `${l.id || l.type}: a big field in ${h}; fields are ES colours or the team's own ($bg, $bg2, $deep, $mist, $paper, $box, $accent)`); });
+  }
+  const versusName = (data, k) => data.versus?.[k]?.name || (k === 'a' ? 'the left player' : 'the right player');
   const tag = (l, i) => `${l.id || `#${i + 1}`} ${l.type}${l.role ? `:${l.role}` : ''}${l.slot ? ` [${l.slot}]` : ''}`;
   // The text the person wrote that must reach the design, each piece exactly once.
   function requiredSlots(data = {}) {
@@ -672,6 +788,8 @@
     // Balance: the whole 1080x1350 is used; no empty lower third.
     const lower = fillOf(L, 0.62 * H, H - SAFE - 30);
     if (lower < MIN_LOWER_FILL) errors.push({ rule: 'balance', msg: `the lower third is ${Math.round(lower * 100)}% filled (min ${Math.round(MIN_LOWER_FILL * 100)}%): scale type and blocks to fill the canvas, spread rows down to y~1200, or add a photo band` });
+    // The ES look (owner, 2026-11-30: "it still didn't come in ES style").
+    esLook(scene, data, errors);
     // The person's words: every piece there, exactly as written, once.
     const userText = requiredSlots(data);
     const bound = L.filter(l => l.slot);
@@ -736,88 +854,108 @@
     if (data.subject) return data.subject;
     return '';
   }
+  // ─── The ES kit (code-built layouts and the designer's examples) ─────────
+  // Photo-led like our templates: full-bleed photos (one per person, a half
+  // each for two), a team-colour mist rising into the words (peak 90%), the
+  // headline in ES pills, name tags as pills, facts in Acumin caps.
+  const MIST_STOPS = [[0, 0], [0.35, 0.72], [0.6, 0.9], [1, 0.9]];
+  const esMist = (y, h, o = {}) => ({ type: 'shape', shape: 'gradient', mist: true, x: o.x ?? 0, y, w: o.w ?? W, h, color: o.color || '$mist', dir: o.dir || 'down', stops: MIST_STOPS });
+  const band = (y, h, color = '$mist', o = {}) => ({ type: 'shape', shape: 'rect', x: o.x ?? 0, y, w: o.w ?? W, h, color });
+  const esPhoto = (slot, x, y, w, h, o = {}) => ({ type: 'photo', photo: slot, x, y, w, h, mask: 'rect', focus: o.focus || { x: 0.5, y: 0.28 }, ...(o.grayscale ? { grayscale: true, levels: true } : {}) });
+  function pillHead(d, box, o = {}) {
+    const base = { type: 'text', role: 'headline', ...box, font: 'pill', size: o.size || 116, minSize: o.minSize || 60, maxLines: o.maxLines || 4, lineHeight: 0.9, color: o.ink || '$boxInk', align: o.align || 'left', valign: o.valign || 'bottom', phrase: true, box: { color: o.bg || '$box', ...(o.cascade ? { cascade: o.cascade } : {}) } };
+    if (d.headline) return { ...base, bind: 'headline' };
+    const t = o.title !== undefined ? o.title : titleFor(d);
+    return t ? { ...base, text: t } : null;
+  }
+  const namePill = (bind, x, y, o = {}) => ({ type: 'pill', role: 'name', bind, x, y, h: o.h || 66, maxW: o.maxW || 460, color: o.ink || '$black', bg: o.bg || '$white', align: o.align || 'left' });
+  const tagPill = (what, x, y, o = {}) => ({ type: 'pill', role: 'label', ...(o.text ? { text: what } : { bind: what }), x, y, h: o.h || 50, maxW: o.maxW || 420, color: o.ink || '$tagInk', bg: o.bg || '$tag', align: o.align || 'left' });
+  const isLong = list => list.some(it => clean(it.text || it.what || '').length > 60);
+  // A list's type size: as big as its rows allow (Acumin caps for short lines, Roboto for sentences).
+  const listType = (list, rowH, maxShort = 60, maxLong = 44) => {
+    const long = isLong(list);
+    return { font: long ? 'body' : 'display', size: Math.round(Math.max(MIN_BODY, Math.min(long ? maxLong : maxShort, rowH / (long ? 2.6 : 1.5)))), long };
+  };
+  const hasPhoto = d => (d.photos || []).length > 0;
+  // A photo-led top: the subject full-bleed from the top, a mist from `mistY` into
+  // the team colour, solid under the words.
+  const photoTop = (d, mistY, o = {}) => (hasPhoto(d) ? [esPhoto('subject', 0, 0, W, o.photoH || H, o), esMist(mistY, (o.photoH || H) - mistY)] : []);
+
   const BUILD = {
     'vertical-timeline'(d) {
       const items = d.timeline?.length >= 2 ? 'timeline' : 'bullets';
       const list = d[items].slice(0, 7);
       const dated = items === 'timeline';
-      const short = list.every(it => clean(it.text).length < 60);
-      // A photo band only when the steps keep room for phone-size type.
-      const usePhoto = d.photos?.length && list.length <= 5;
-      const photo = usePhoto ? [{ type: 'photo', photo: 'subject', x: 0, y: 0, w: W, h: 400, mask: 'rect' }, { type: 'shape', shape: 'gradient', x: 0, y: 170, w: W, h: 232, color: '$bg', stops: [[0, 0], [1, 1]] }] : [];
-      const top = usePhoto ? 290 : CONTENT_TOP;
-      const headH = d.headline && d.headline.length > 40 ? 250 : 180;
-      const startY = top + headH + 36;
+      const photo = hasPhoto(d);
+      const many = list.length > 5;
+      const headTop = photo && !many ? 300 : CONTENT_TOP;
+      const headH = photo && !many ? 330 : (d.headline && d.headline.length > 40 ? 260 : 190);
+      const startY = headTop + headH + 30;
       const step = Math.floor((1206 - startY) / list.length);
-      const textH = step - (dated ? 70 : 24);
-      const size = Math.round(Math.max(MIN_BODY, Math.min(short ? 66 : 46, textH / (short ? 1.3 : 2.5))));
+      const textH = step - (dated ? 66 : 20);
+      const t = listType(list, textH, 64, 44);
       return {
-        structure: 'vertical-timeline', name: 'Vertical timeline', tone: 'dark', why: 'Each line becomes a step on a timeline, in order.',
+        structure: 'vertical-timeline', name: 'Story timeline', tone: 'dark', why: 'The photo leads; each line becomes a step, in order.',
         layers: [
           { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
-          ...photo,
-          head(d, top, headH, { size: 84, box: '$box', font: 'pill', title: titleFor(d) }),
-          { type: 'shape', shape: 'rect', x: 107, y: startY + 22, w: 6, h: step * (list.length - 1), color: '$rule' },
+          ...(photo ? photoTop(d, many ? 200 : 260, { photoH: H }) : []),
+          pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: photo && !many ? 104 : 96, valign: photo && !many ? 'bottom' : 'top' }),
+          { type: 'shape', shape: 'rect', x: 103, y: startY + 22, w: 6, h: step * (list.length - 1), color: '$accent' },
           { type: 'repeat', over: items, x: 0, y: startY, dy: step, layers: [
-            { type: 'shape', shape: 'circle', x: 88, y: 4, w: 44, h: 44, color: '$accent' },
-            ...(dated ? [{ type: 'pill', role: 'label', bind: 'item.date', x: 160, y: 0, h: 50, maxW: 460, color: '$tagInk', bg: '$tag' }] : []),
-            { type: 'text', role: 'body', bind: 'item.text', x: 160, y: dated ? 62 : 0, w: W - SAFE - 160, h: textH, font: short ? 'display' : 'body', size, minSize: 28, maxLines: short ? 2 : 4, lineHeight: short ? 1.02 : 1.16, color: '$ink', align: 'left', valign: 'top', case: 'as-is' },
+            { type: 'shape', shape: 'circle', x: 84, y: 4, w: 44, h: 44, color: '$accent' },
+            ...(dated ? [tagPill('item.date', 160, 0, { h: 50, maxW: 460, bg: '$box', ink: '$boxInk' })] : []),
+            { type: 'text', role: 'body', bind: 'item.text', x: 160, y: dated ? 62 : 0, w: W - SAFE - 160, h: textH, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
           ] },
         ],
       };
     },
+    // A numbered list (no cards): big numerals in the accent, hairlines between rows.
     'numbered-cards'(d) {
       const items = d.schedule?.length >= 2 ? 'schedule' : d.timeline?.length >= 2 ? 'timeline' : 'bullets';
       const list = d[items].slice(0, 6);
-      const cols = list.length >= 4 && list.every(it => clean(it.text || it.what).length < 28) ? 2 : 1;
-      const top = CONTENT_TOP + (d.headline || titleFor(d) ? 230 : 0);
-      const rows = Math.ceil(list.length / cols);
-      const gap = 24;
-      const cardW = (W - SAFE * 2 - gap * (cols - 1)) / cols;
-      // The cards share all the room down to y~1206 (never a blank lower third).
-      const cardH = Math.floor((1206 - top - gap * (rows - 1)) / rows);
-      const ordW = Math.round(Math.min(cols > 1 ? 110 : 150, cardH * 0.6));
-      const textW = cardW - ordW - 70;
-      const longest = Math.max(...list.map(it => clean(it.text || it.what).length));
-      const lines = Math.max(1, Math.ceil((longest * 0.5 * 56) / textW));
-      const size = Math.round(Math.max(MIN_BODY, Math.min(cols > 1 ? 54 : 64, (cardH - 56) / (lines * 1.2))));
+      const photo = hasPhoto(d);
+      const headTop = photo ? 330 : CONTENT_TOP;
+      const headH = photo ? 300 : 210;
+      const top = headTop + headH + 30;
+      const rowH = Math.floor((1206 - top) / list.length);
+      const t = listType(list, rowH - 20, 84, 44);
+      const ord = Math.round(Math.min(170, rowH * 0.8));
       return {
-        structure: 'numbered-cards', name: 'Numbered cards', tone: 'light', why: 'One card per line, numbered, so each fact reads on its own.',
+        structure: 'numbered-cards', name: 'Numbered list', tone: photo ? 'dark' : 'paper', why: 'One numbered line per fact, big and clear.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 200, { size: 96, color: '$ink', title: titleFor(d) }),
-          { type: 'repeat', over: items, x: SAFE, y: top, cols, dx: cols > 1 ? cardW + gap : 0, dy: cardH + gap, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 0, w: cardW, h: cardH, color: '$bg2', radius: 12 },
-            { type: 'shape', shape: 'rect', x: 0, y: 0, w: 10, h: cardH, color: '$accent' },
-            { type: 'text', role: 'number', bind: 'item.n', x: 34, y: 20, w: ordW, h: Math.min(ordW * 1.1, cardH - 40), font: 'display', size: Math.round(ordW * 1.05), minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'top' },
-            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ordW + 50, y: 24, w: textW, h: cardH - 48, font: lines <= 2 ? 'display' : 'body', size, minSize: 28, maxLines: 6, lineHeight: lines <= 2 ? 1.02 : 1.16, color: '$ink', align: 'left', valign: 'middle', case: 'as-is' },
+          ...(photo ? photoTop(d, 300, { photoH: H }) : []),
+          pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: 100, valign: photo ? 'bottom' : 'top', ...(photo ? {} : { bg: '$black', ink: '$white' }) }),
+          { type: 'repeat', over: items, x: SAFE, y: top, dy: rowH, layers: [
+            { type: 'text', role: 'number', bind: 'item.n', x: 0, y: 6, w: ord, h: rowH - 12, font: 'display', size: ord, minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
+            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ord + 30, y: 8, w: W - SAFE * 2 - ord - 30, h: rowH - 18, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'middle', case: t.long ? 'as-is' : 'upper' },
+            { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
           ] },
         ],
       };
     },
+    // Photo on top, a paper panel with the story under it, the headline pill on the seam.
     'photo-split'(d) {
       const items = d.bullets?.length ? 'bullets' : d.timeline?.length ? 'timeline' : '';
-      const list = items ? d[items].slice(0, 8) : [];
-      const long = (d.headline || '').length > 40 || list.length > 0;
-      const px = long ? 400 : 520;
-      const tx = px + 44;
-      const tw = W - SAFE - tx;
-      const pill = (d.headline || '').length > 40 ? 62 : 84;
-      const headH = d.headline ? Math.min(380, Math.ceil(d.headline.length / Math.max(8, Math.floor(tw / (pill * 0.5)))) * pill * 1.02 + 20) : 0;
-      const startY = CONTENT_TOP + headH + 36;
+      const list = items ? d[items].slice(0, 6) : [];
+      const below = list.length || d.body || d.quotes?.length;
+      const seam = list.length > 4 ? 640 : list.length ? 700 : below ? 780 : H;
+      const headH = d.headline && d.headline.length > 40 ? 250 : 180;
+      const startY = seam + 60;
       const step = list.length ? Math.floor((1206 - startY) / list.length) : 0;
+      const t = list.length ? listType(list, step - 16, 52, 38) : null;
       return {
-        structure: 'photo-split', name: 'Photo split', tone: 'paper', why: 'The photo on one side, the story on a clean panel beside it.',
+        structure: 'photo-split', name: 'Photo and story', tone: 'paper', why: 'The photo on top, the story on a clean panel under it.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          { type: 'photo', photo: 'subject', x: 0, y: 0, w: px, h: H, mask: 'rect' },
-          { type: 'shape', shape: 'rect', x: px, y: 0, w: 12, h: H, color: '$accent' },
-          ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: tx, y: CONTENT_TOP, w: tw, h: headH, font: 'pill', size: pill, minSize: 40, maxLines: 6, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
-          ...(d.body && !list.length ? [{ type: 'text', role: 'body', bind: 'body', x: tx, y: startY, w: tw, h: 1206 - startY, font: 'body', size: 46, minSize: 30, maxLines: 14, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
-          ...(d.quotes?.length && !list.length && !d.body ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: tx, y: startY, w: tw, h: 1206 - startY, font: 'display', size: 84, minSize: 34, maxLines: 10, color: '$ink', align: 'left', valign: 'top' }] : []),
-          ...(list.length ? [{ type: 'repeat', over: items, x: tx, y: startY, dy: step, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 6, w: 10, h: Math.max(30, step - 34), color: '$accent' },
-            { type: 'text', role: 'body', bind: 'item.text', x: 30, y: 0, w: tw - 30, h: step - 18, font: 'body', size: Math.round(Math.max(MIN_BODY, Math.min(44, step / 4))), minSize: 28, maxLines: 6, lineHeight: 1.14, color: '$ink', align: 'left', valign: 'top' },
+          esPhoto('subject', 0, 0, W, seam),
+          esMist(seam - (below ? 160 : 520), below ? 160 : 520, { color: '$deep' }),
+          pillHead(d, below ? { x: SAFE, y: seam - headH + 24, w: W - SAFE * 2, h: headH } : { x: SAFE, y: 760, w: W - SAFE * 2, h: 440 }, { size: below ? 100 : 124, valign: 'bottom' }),
+          ...(d.body && !list.length ? [{ type: 'text', role: 'body', bind: 'body', x: SAFE, y: startY, w: W - SAFE * 2, h: 1206 - startY, font: 'body', size: 46, minSize: 30, maxLines: 10, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(d.quotes?.length && !list.length && !d.body ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: startY, w: W - SAFE * 2, h: 1206 - startY, font: 'display', size: 84, minSize: 34, maxLines: 8, color: '$ink', align: 'left', valign: 'top' }] : []),
+          ...(list.length ? [{ type: 'repeat', over: items, x: SAFE, y: startY, dy: step, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 12, w: 18, h: 18, color: '$accent' },
+            { type: 'text', role: 'body', bind: 'item.text', x: 40, y: 0, w: W - SAFE * 2 - 40, h: step - 14, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
           ] }] : []),
         ],
       };
@@ -828,303 +966,306 @@
       const top = CONTENT_TOP + 170;
       const rowH = Math.floor((1210 - top) / n);
       const sq = Math.min(84, rowH - 24);
-      const hasPhoto = d.rows.slice(0, n).every(r => r.photo);
+      const hasRowPhoto = d.rows.slice(0, n).every(r => r.photo);
       const hasTeam = d.rows.slice(0, n).every(r => r.team);
-      const nameX = SAFE + sq + 24 + (hasPhoto ? sq + 20 : 0);
+      const nameX = sq + 24;
+      const photoW = hasRowPhoto ? Math.round(rowH * 1.05) : 0;
       return {
-        structure: 'ranked-photo-list', name: 'Ranked list with photos', tone: 'paper', why: 'The ranking in order, a photo and the key number on every row.',
+        structure: 'ranked-photo-list', name: 'Ranked list', tone: 'paper', why: 'Our listicle: the ranking in order, a photo and the number on every row.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 150, { size: 88, title, maxLines: 2 }),
-          { type: 'shape', shape: 'rect', x: SAFE, y: top - 14, w: W - SAFE * 2, h: 5, color: '$ink' },
+          pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 150 }, { size: 84, maxLines: 2, valign: 'top', title }),
           { type: 'repeat', over: 'rows', count: n, x: SAFE, y: top, dy: rowH, layers: [
             { type: 'pill', role: 'label', bind: 'item.rank', x: 0, y: (rowH - sq * 0.8) / 2, h: Math.round(sq * 0.8), maxW: sq, color: '$boxInk', bg: '$box', align: 'left' },
-            ...(hasPhoto ? [{ type: 'photo', photo: 'item', x: sq + 20, y: (rowH - sq) / 2, w: sq, h: sq, mask: 'circle', focus: { x: 0.5, y: 0.25 } }] : []),
-            { type: 'text', role: 'name', bind: 'item.name', x: nameX - SAFE, y: hasTeam ? 8 : 12, w: 560 - (nameX - SAFE - 130), h: hasTeam ? rowH * 0.55 : rowH - 24, font: 'display', size: Math.round(rowH * (hasTeam ? 0.36 : 0.42)), minSize: 24, maxLines: 1, color: '$ink', align: 'left', valign: hasTeam ? 'bottom' : 'middle' },
-            ...(hasTeam ? [{ type: 'text', role: 'label', bind: 'item.team', x: nameX - SAFE, y: rowH * 0.55 + 6, w: 520, h: rowH * 0.4 - 10, font: 'condensed', size: Math.round(rowH * 0.22), minSize: 22, maxLines: 1, color: '$inkSoft', align: 'left', valign: 'top' }] : []),
+            { type: 'text', role: 'name', bind: 'item.name', x: nameX, y: hasTeam ? 8 : 12, w: 480 - (hasRowPhoto ? 60 : 0), h: hasTeam ? rowH * 0.55 : rowH - 24, font: 'display', size: Math.round(rowH * (hasTeam ? 0.36 : 0.42)), minSize: 24, maxLines: 1, color: '$ink', align: 'left', valign: hasTeam ? 'bottom' : 'middle' },
+            ...(hasTeam ? [{ type: 'text', role: 'label', bind: 'item.team', x: nameX, y: rowH * 0.55 + 6, w: 520, h: rowH * 0.4 - 10, font: 'condensed', size: Math.round(rowH * 0.22), minSize: 22, maxLines: 1, color: '$inkSoft', align: 'left', valign: 'top', case: 'upper' }] : []),
+            ...(hasRowPhoto ? [{ type: 'photo', photo: 'item', x: W - SAFE * 2 - photoW, y: 4, w: photoW, h: rowH - 8, mask: 'rect', focus: { x: 0.5, y: 0.25 } }] : []),
+            { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
           ] },
           ...(d.rows.slice(0, n).every(r => r.value) ? [{ type: 'repeat', over: 'rows', count: n, x: SAFE, y: top, dy: rowH, layers: [
-            { type: 'text', role: 'number', bind: 'item.value', x: W - SAFE * 2 - 260, y: 10, w: 260, h: rowH - 20, font: 'display', size: Math.round(rowH * 0.4), minSize: 24, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' },
+            { type: 'text', role: 'number', bind: 'item.value', x: W - SAFE * 2 - photoW - 250, y: 10, w: 230, h: rowH - 20, font: 'display', size: Math.round(rowH * 0.38), minSize: 24, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' },
           ] }] : []),
-          ...Array.from({ length: n - 1 }, (_, k) => ({ type: 'shape', shape: 'rect', x: SAFE, y: top + (k + 1) * rowH - 1, w: W - SAFE * 2, h: 2, color: '$rule' })),
         ].filter(Boolean),
       };
     },
+    // The top three as full-bleed photo columns (No. 1 in the middle, widest), the rest listed under them.
     podium(d) {
       const title = titleFor(d);
-      const cardY = CONTENT_TOP + 170;
-      const rest = d.rows.slice(3, 8);
+      const rest = d.rows.slice(3, 9);
       const photos = d.rows.slice(0, 3).every(r => r.photo);
-      // No. 1 is the focal point: the widest, tallest card in the accent.
-      const gap = 20;
-      const w1 = Math.round((W - SAFE * 2 - gap * 2) * 0.4);
-      const w2 = Math.round((W - SAFE * 2 - gap * 2 - w1) / 2);
-      const ch = rest.length >= 3 ? 460 : rest.length ? 620 : 1206 - cardY;
-      const listY = cardY + ch + 30;
-      // Three or more after the podium: a two-column grid, so each row stays big.
+      const stripH = !rest.length ? 1350 : rest.length <= 2 ? 1000 : 760;
+      const w1 = 440;
+      const w2 = (W - w1) / 2;
+      const cols = [{ k: 1, x: 0, w: w2 }, { k: 0, x: w2, w: w1 }, { k: 2, x: w2 + w1, w: w2 }];
+      const listY = stripH + 30;
       const listCols = rest.length >= 3 ? 2 : 1;
       const listRows = Math.ceil(rest.length / listCols);
-      const rowH = rest.length ? Math.floor((1206 - listY - 12 * (listRows - 1)) / listRows) : 0;
-      const rowW = listCols > 1 ? (W - SAFE * 2 - 16) / 2 : W - SAFE * 2 - 240;
-      const card = (k, x, w) => {
-        const drop = k === 0 ? 0 : 70;
-        const y = cardY + drop;
-        const h = ch - drop;
-        const photoH = photos ? Math.round(h * 0.52) : 0;
-        return [
-          { type: 'shape', shape: 'rect', x, y, w, h, color: k === 0 ? '$accent' : '$bg2', radius: 12 },
-          ...(photos ? [{ type: 'photo', photo: `rows.${k}`, x: x + 14, y: y + 14, w: w - 28, h: photoH, mask: 'round', radius: 8, focus: { x: 0.5, y: 0.25 } }] : []),
-          photos
-            ? { type: 'pill', role: 'label', bind: `rows.${k}.rank`, x: x + 28, y: y + 28, h: k === 0 ? 96 : 72, maxW: 140, color: k === 0 ? '$boxInk' : '$tagInk', bg: k === 0 ? '$box' : '$tag' }
-            : { type: 'text', role: 'number', bind: `rows.${k}.rank`, x: x + 20, y: y + 20, w: w - 40, h: Math.round(h * 0.42), font: 'display', size: Math.round(h * (k === 0 ? 0.42 : 0.36)), minSize: 40, maxLines: 1, color: k === 0 ? '$onAccent' : '$accent', align: 'left', valign: 'top' },
-          { type: 'text', role: 'name', bind: `rows.${k}.name`, x: x + 20, y: y + h - (d.rows[k].value ? 176 : 130), w: w - 40, h: 110, font: 'display', size: k === 0 ? 64 : 48, minSize: 26, maxLines: 2, color: k === 0 ? '$onAccent' : '$ink', align: 'left', valign: 'bottom' },
-          ...(d.rows[k].value ? [{ type: 'text', role: 'number', bind: `rows.${k}.value`, x: x + 20, y: y + h - 62, w: w - 40, h: 46, font: 'condensed', size: k === 0 ? 42 : 34, minSize: 24, maxLines: 1, color: k === 0 ? '$onAccent' : '$inkSoft', align: 'left', valign: 'top', case: 'upper' }] : []),
-        ];
-      };
-      return {
-        structure: 'podium', name: 'Top 3 podium + list', tone: 'dark', why: 'The top three get the big cards, No. 1 the biggest; the rest follow in order.',
-        layers: [
-          { type: 'background', fill: { kind: 'radial', colors: ['$bg2', '$bg'], at: { x: 0.5, y: 0.3 } } },
-          head(d, CONTENT_TOP, 150, { size: 88, title, maxLines: 2 }),
-          ...card(1, SAFE, w2), ...card(0, SAFE + w2 + gap, w1), ...card(2, SAFE + w2 + gap + w1 + gap, w2),
-          ...(rest.length ? [{ type: 'repeat', over: 'rows', from: 3, count: rest.length, x: SAFE, y: listY, cols: listCols, dx: listCols > 1 ? rowW + 16 : 0, dy: rowH + 12, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 0, w: rowW, h: rowH, color: '$bg2', radius: 10 },
-            { type: 'text', role: 'label', bind: 'item.rank', x: 24, y: 8, w: 80, h: rowH - 16, font: 'display', size: Math.min(80, Math.round(rowH * 0.5)), minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
-            { type: 'text', role: 'name', bind: 'item.name', x: 110, y: 8, w: rowW - 130, h: rowH - 16, font: 'display', size: Math.min(58, Math.round(rowH * 0.4)), minSize: 24, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
-          ] }] : []),
-        ],
-      };
+      const rowH = rest.length ? Math.floor((1206 - listY) / listRows) : 0;
+      const colW = listCols > 1 ? (W - SAFE * 2 - 30) / 2 : W - SAFE * 2 - 240;
+      const layers = [
+        { type: 'background', fill: { kind: 'solid', colors: ['$mist'] } },
+        ...cols.map(c => (photos ? esPhoto(`rows.${c.k}`, c.x, 0, c.w, stripH, { focus: { x: 0.5, y: 0.22 } }) : band(0, stripH, c.k === 0 ? '$box' : '$bg2', { x: c.x, w: c.w }))),
+        esMist(stripH - 330, 330),
+        { type: 'shape', shape: 'rect', x: w2 - 3, y: 0, w: 6, h: stripH, color: '$white' },
+        { type: 'shape', shape: 'rect', x: w2 + w1 - 3, y: 0, w: 6, h: stripH, color: '$white' },
+        pillHead(d, { x: 230, y: CONTENT_TOP - 4, w: 620, h: 140 }, { size: 80, maxLines: 2, valign: 'top', align: 'center', title }),
+        ...cols.flatMap(c => {
+          const x = Math.max(c.x + 24, SAFE);
+          const w = Math.min(c.x + c.w - 24, W - SAFE) - x;
+          return [
+            ...(photos ? [] : [{ type: 'text', role: 'number', bind: `rows.${c.k}.rank`, x, y: 380, w, h: 220, font: 'display', size: c.k === 0 ? 240 : 180, minSize: 60, maxLines: 1, color: c.k === 0 ? '$boxInk' : '$accent', align: 'left', valign: 'top' }]),
+            ...(photos ? [{ type: 'pill', role: 'label', bind: `rows.${c.k}.rank`, x, y: stripH - 250, h: c.k === 0 ? 96 : 72, maxW: 120, color: c.k === 0 ? '$boxInk' : '$tagInk', bg: c.k === 0 ? '$box' : '$tag' }] : []),
+            { type: 'text', role: 'name', bind: `rows.${c.k}.name`, x, y: stripH - 150, w, h: 120, font: 'display', size: c.k === 0 ? 64 : 48, minSize: 26, maxLines: 2, lineHeight: 0.95, color: '$white', align: 'left', valign: 'bottom' },
+          ];
+        }),
+      ];
+      if (rest.length) layers.push({ type: 'repeat', over: 'rows', from: 3, count: rest.length, x: SAFE, y: listY, cols: listCols, dx: listCols > 1 ? colW + 30 : 0, dy: rowH, layers: [
+        { type: 'text', role: 'label', bind: 'item.rank', x: 0, y: 6, w: 80, h: rowH - 12, font: 'display', size: Math.min(80, Math.round(rowH * 0.55)), minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
+        { type: 'text', role: 'name', bind: 'item.name', x: 96, y: 6, w: colW - 110, h: rowH - 12, font: 'display', size: Math.min(58, Math.round(rowH * 0.4)), minSize: 24, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
+        { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: colW, h: 2, color: '$rule' },
+      ] });
+      return { structure: 'podium', name: 'Top 3 podium', tone: 'dark', why: 'The top three as big photos, No. 1 the biggest; the rest follow in order.', layers };
     },
     'hero-stat'(d) {
       const stats = d.stats.length ? d.stats : [];
       const rest = stats.slice(1, 4);
       const title = titleFor(d);
-      const hasPhoto = d.photos?.length;
+      const photo = hasPhoto(d);
       const cellW = rest.length ? (W - SAFE * 2 - 24 * (rest.length - 1)) / rest.length : 0;
+      const bg = { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } };
       if (!stats.length && d.record) {
-        // A score: the number fills the middle, the headline sits under it in ES boxes.
         return {
-          structure: 'hero-stat', name: 'Score card', tone: 'esblue', why: 'The score fills the canvas; the story reads under it.',
+          structure: 'hero-stat', name: 'Score card', tone: photo ? 'dark' : 'vivid', why: 'The score fills the canvas; the story reads under it.',
           layers: [
-            { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } },
-            { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 6, color: '$ink' },
-            { type: 'text', role: 'number', bind: 'record', x: SAFE, y: CONTENT_TOP + 60, w: W - SAFE * 2, h: 560, font: 'display', size: 520, minSize: 140, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' },
-            ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: SAFE, y: 880, w: W - SAFE * 2, h: 330, font: 'pill', size: 110, minSize: 50, maxLines: 3, color: '$boxInk', align: 'left', valign: 'top', box: { color: '$box' } }] : []),
+            bg, ...photoTop(d, 420, { photoH: H }),
+            { type: 'text', role: 'number', bind: 'record', x: SAFE, y: 560, w: W - SAFE * 2, h: 380, font: 'display', size: 400, minSize: 140, maxLines: 1, color: '$white', align: 'left', valign: 'bottom' },
+            ...(d.headline ? [pillHead(d, { x: SAFE, y: 960, w: W - SAFE * 2, h: 250 }, { size: 96, maxLines: 2, valign: 'top' })] : []),
           ],
         };
       }
       return {
-        structure: 'hero-stat', name: 'Hero stat', tone: 'esblue', why: 'One number leads; the others back it up.',
+        structure: 'hero-stat', name: 'Hero stat', tone: photo ? 'dark' : 'vivid', why: 'One big number over the photo; the others back it up.',
         layers: [
-          { type: 'background', fill: { kind: 'linear', colors: ['$bg', '$bg2'], angle: 90 } },
-          ...(hasPhoto ? [{ type: 'photo', photo: 'subject', x: 500, y: 0, w: 580, h: 900, mask: 'rect', grayscale: true }, { type: 'shape', shape: 'gradient', x: 500, y: 0, w: 580, h: 900, color: '$bg', dir: 'left', stops: [[0, 0], [0.7, 0.9], [1, 0.9]] }, { type: 'shape', shape: 'gradient', x: 0, y: 700, w: W, h: 200, color: '$bg', stops: [[0, 0], [1, 0.9]] }] : []),
-          head(d, CONTENT_TOP, 180, { size: 90, title, maxLines: 2, color: '$ink' }),
-          ...(stats[0] ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: 400, w: hasPhoto ? 620 : W - SAFE * 2, h: 560, size: 500, labelSize: 60, color: '$ink', labelColor: '$ink', align: 'left' }] : []),
-          ...(rest.length ? [{ type: 'shape', shape: 'rect', x: SAFE, y: 990, w: W - SAFE * 2, h: 5, color: '$ink' }] : []),
-          ...rest.map((s, k) => ({ type: 'number', bind: `stats.${k + 1}.value`, labelBind: `stats.${k + 1}.label`, x: SAFE + k * (cellW + 24), y: 1015, w: cellW - (k === rest.length - 1 && cellW > 300 ? 230 : 0), h: 200, size: 190, labelSize: 36, color: '$ink', labelColor: '$ink', align: 'left' })),
+          bg, ...photoTop(d, 470, { photoH: H }),
+          pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 200 }, { size: 90, maxLines: 2, valign: 'top', bg: '$white', ink: '$black', title }),
+          ...(stats[0] ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: 560, w: W - SAFE * 2, h: 440, size: 420, labelSize: 56, color: '$white', labelColor: '$white', align: 'left' }] : []),
+          ...(rest.length ? [{ type: 'shape', shape: 'rect', x: SAFE, y: 1010, w: W - SAFE * 2, h: 4, color: '$accent' }] : []),
+          ...rest.map((s, k) => ({ type: 'number', bind: `stats.${k + 1}.value`, labelBind: `stats.${k + 1}.label`, x: SAFE + k * (cellW + 24), y: 1030, w: cellW - (k === rest.length - 1 && cellW > 300 ? 230 : 0), h: 180, size: 170, labelSize: 34, color: '$white', labelColor: '$white', align: 'left' })),
         ],
       };
     },
+    // Our bar graph: paper, a black title pill, bars in the team colour, the photo in black and white at the foot.
     'stat-bars'(d) {
       const over = (d.rows || []).filter(r => !Number.isNaN(num(r.value))).length >= 3 ? 'rows' : 'stats';
       const title = titleFor(d);
+      const photo = hasPhoto(d);
+      const barsH = photo ? 400 : 760;
       return {
-        structure: 'stat-bars', name: 'Mini bar chart', tone: 'light', why: 'Bars sized from the real numbers make the gap obvious.',
+        structure: 'stat-bars', name: 'Bar graph', tone: 'paper', why: 'Bars sized from the real numbers make the gap obvious.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 200, { size: 92, title, maxLines: 2 }),
-          { type: 'bars', over, x: SAFE, y: 480, w: W - SAFE * 2, h: 720, color: '$accent', track: '$bg2', labelColor: '$ink', valueColor: '$ink' },
+          ...(photo ? [esPhoto('subject', 0, 790, W, H - 790, { grayscale: true, focus: { x: 0.5, y: 0.2 } })] : []),
+          pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 130 }, { size: 84, maxLines: 2, valign: 'top', bg: '$black', ink: '$white', title }),
+          { type: 'bars', over, x: SAFE, y: 370, w: W - SAFE * 2, h: barsH, color: '$box', track: '$white', labelColor: '$ink', valueColor: '$ink' },
         ],
       };
     },
+    // Two names and their numbers on a team-colour field under their photos.
     'comparison-grid'(d) {
       const m = d.compare.metrics.slice(0, 6);
-      const top = CONTENT_TOP + 330;
-      const rowH = Math.min(150, Math.floor((1210 - top) / m.length));
+      const two = (d.photos || []).length >= 2;
+      const one = (d.photos || []).length === 1;
+      const bandH = two || one ? 700 : 0;
+      const top = (bandH || 480) + 40;
+      const rowH = Math.min(bandH ? 160 : 240, Math.floor((1206 - top) / m.length));
       const colW = 300;
       return {
-        structure: 'comparison-grid', name: 'Comparison grid', tone: 'dark', why: 'Side by side, metric by metric.',
+        structure: 'comparison-grid', name: 'Head-to-head', tone: 'dark', why: 'Both players up top, the numbers side by side under them.',
         layers: [
-          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 110, { size: 70, title: titleFor(d), maxLines: 1 }),
-          { type: 'pill', role: 'name', bind: 'compare.a.name', x: SAFE, y: CONTENT_TOP + 150, h: 70, maxW: 440, color: '$boxInk', bg: '$box', align: 'left' },
-          { type: 'pill', role: 'name', bind: 'compare.b.name', x: W - SAFE - 440, y: CONTENT_TOP + 150, h: 70, maxW: 440, color: '$tagInk', bg: '$tag', align: 'right' },
+          { type: 'background', fill: { kind: 'solid', colors: ['$mist'] } },
+          ...(two ? [esPhoto('subject', 0, 0, W / 2, bandH), esPhoto('subject.1', W / 2, 0, W / 2, bandH), { type: 'shape', shape: 'rect', x: W / 2 - 3, y: 0, w: 6, h: bandH, color: '$white' }] : one ? [esPhoto('subject', 0, 0, W, bandH)] : []),
+          ...(bandH ? [esMist(bandH - 300, 300)] : []),
+          pillHead(d, { x: 230, y: CONTENT_TOP - 4, w: 620, h: 140 }, { size: 84, maxLines: 2, valign: 'top', align: 'center' }),
+          namePill('compare.a.name', SAFE, (bandH || 500) - 110, { maxW: 440, bg: '$box', ink: '$boxInk' }),
+          namePill('compare.b.name', W - SAFE - 440, (bandH || 500) - 110, { maxW: 440, align: 'right' }),
           { type: 'repeat', over: 'metrics', x: SAFE, y: top, dy: rowH, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 0, w: W - SAFE * 2, h: rowH - 12, color: '$bg2', radius: 6 },
-            { type: 'text', role: 'number', bind: 'item.a', x: 24, y: 8, w: colW, h: rowH - 28, font: 'display', size: Math.round(rowH * 0.6), minSize: 30, maxLines: 1, color: '$ink', align: 'left', valign: 'middle' },
-            { type: 'text', role: 'label', bind: 'item.label', x: (W - SAFE * 2) / 2 - 140, y: 8, w: 280, h: rowH - 28, font: 'condensed', size: 36, minSize: 22, maxLines: 1, color: '$inkSoft', align: 'center', valign: 'middle' },
-            { type: 'text', role: 'number', bind: 'item.b', x: W - SAFE * 2 - 24 - colW, y: 8, w: colW, h: rowH - 28, font: 'display', size: Math.round(rowH * 0.6), minSize: 30, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' },
+            { type: 'text', role: 'number', bind: 'item.a', x: 0, y: 8, w: colW, h: rowH - 24, font: 'display', size: Math.round(rowH * 0.66), minSize: 30, maxLines: 1, color: '$white', align: 'left', valign: 'middle' },
+            tagPill('item.label', (W - SAFE * 2) / 2 - 130, (rowH - 50) / 2, { maxW: 260, align: 'center' }),
+            { type: 'text', role: 'number', bind: 'item.b', x: W - SAFE * 2 - colW, y: 8, w: colW, h: rowH - 24, font: 'display', size: Math.round(rowH * 0.66), minSize: 30, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' },
+            { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
           ] },
         ],
       };
     },
-    // Two sides with their own facts (the AI plan's Left / Right): a photo
-    // per side when the pool has one, the name, the facts word for word.
+    // Two people side by side: a full-height photo each, a mist, the name pill and that side's facts.
     'split-facts'(d) {
       const v = d.versus;
       const n = Math.max(v.a.facts.length, v.b.facts.length);
-      const colW = 465;
-      const xs = [SAFE, W - SAFE - colW];
-      const photoTop = d.headline ? 350 : CONTENT_TOP;
+      const colW = 440;
+      const xs = [SAFE, W / 2 + SAFE - 10];
+      const pa = (d.photos || [])[0];
+      const pb = (d.photos || [])[1];
+      const nameY = 720;
+      const top = nameY + 96;
+      const rowH = Math.floor((1206 - top) / n);
+      const t = listType([...v.a.facts, ...v.b.facts], rowH - 10, 50, 36);
       const layers = [
-        { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-        { type: 'shape', shape: 'rect', x: W / 2, y: 0, w: W / 2, h: H, color: '$bg2' },
-        head(d, CONTENT_TOP, 110, { size: 104, maxLines: 1, align: 'center' }),
+        { type: 'background', fill: { kind: 'solid', colors: ['$mist'] } },
+        ...(pa ? [esPhoto('subject', 0, 0, W / 2, H)] : [band(0, H, '$bg2', { w: W / 2 })]),
+        ...(pb ? [esPhoto('subject.1', W / 2, 0, W / 2, H)] : [band(0, H, '$deep', { x: W / 2, w: W / 2 })]),
+        esMist(470, H - 470),
+        { type: 'shape', shape: 'rect', x: W / 2 - 3, y: 0, w: 6, h: H, color: '$white' },
+        pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 240 }, { size: 110, maxLines: 3, valign: 'top', align: 'center', bg: '$white', ink: '$black' }),
       ];
       ['a', 'b'].forEach((k, i) => {
-        const photo = d.photos?.[i];
-        const nameY = photo ? photoTop + 420 : photoTop;
-        if (photo) layers.push({ type: 'photo', photo: i ? 'subject.1' : 'subject', x: xs[i], y: photoTop, w: colW, h: 400, mask: 'round', radius: 24 });
-        if (v[k].name) layers.push({ type: 'text', role: 'name', bind: `versus.${k}.name`, x: xs[i], y: nameY, w: colW, h: 100, font: 'display', size: 64, minSize: 36, maxLines: 2, lineHeight: 0.92, color: '$ink', align: 'left', valign: 'top' });
-        const top = nameY + (v[k].name ? 120 : 0);
-        const rowH = Math.floor((1200 - top) / n);
+        if (v[k].name) layers.push(namePill(`versus.${k}.name`, xs[i], nameY, { maxW: colW, bg: '$box', ink: '$boxInk' }));
         layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x: xs[i], y: top, dy: rowH, layers: [
-          { type: 'shape', shape: 'rect', x: 0, y: 8, w: 8, h: Math.max(24, rowH - 34), color: '$accent' },
-          { type: 'text', role: 'body', bind: 'item.text', x: 26, y: 0, w: colW - 26, h: rowH - 18, font: 'body', size: 38, minSize: 34, maxLines: 3, lineHeight: 1.12, color: '$ink', align: 'left', valign: 'top' },
+          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: colW, h: rowH - 12, font: t.font, size: t.size, minSize: 30, maxLines: t.long ? 4 : 3, lineHeight: t.long ? 1.14 : 0.98, color: '$white', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
         ] });
       });
-      return { structure: 'split-facts', name: 'Side by side', tone: 'dark', why: 'Each player on their own side: photo, name and facts.', layers };
+      return { structure: 'split-facts', name: 'Side by side', tone: 'dark', why: 'Each player on their own half: photo, name and facts.', layers };
     },
+    // Our two-person grid: photo | panel on top, panel | photo below, the headline pill on the seam.
     'versus-cards'(d) {
       const v = d.versus;
-      const cardH = 390;
-      const ys = [d.headline ? 350 : CONTENT_TOP, (d.headline ? 350 : CONTENT_TOP) + cardH + 40];
+      const pa = (d.photos || [])[0];
+      const pb = (d.photos || [])[1];
+      const seam = 675;
+      const headH = d.headline ? (d.headline.length > 22 ? 230 : 130) : 0;
       const layers = [
-        { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
-        head(d, CONTENT_TOP, 110, { size: 104, maxLines: 1 }),
+        { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+        ...(pa ? [esPhoto('subject', 0, 0, W / 2, seam)] : [band(0, seam, '$box', { w: W / 2 })]),
+        ...(pb ? [esPhoto('subject.1', W / 2, seam, W / 2, H - seam)] : [band(seam, H - seam, '$box', { x: W / 2, w: W / 2 })]),
       ];
-      ['a', 'b'].forEach((k, i) => {
-        const y = ys[i];
-        const photo = d.photos?.[i];
-        const tx = photo ? SAFE + 340 : SAFE + 30;
-        const tw = W - SAFE - 30 - tx;
-        layers.push({ type: 'shape', shape: 'rect', x: SAFE, y, w: W - SAFE * 2, h: cardH, color: '$deep', radius: 16 });
-        if (photo) layers.push({ type: 'photo', photo: i ? 'subject.1' : 'subject', x: SAFE, y, w: 310, h: cardH, mask: 'round', radius: 16 });
-        if (v[k].name) layers.push({ type: 'text', role: 'name', bind: `versus.${k}.name`, x: tx, y: y + 24, w: tw, h: 80, font: 'display', size: 64, minSize: 36, maxLines: 1, color: '$ink', align: 'left', valign: 'top' });
-        const top = y + (v[k].name ? 120 : 30);
-        const rowH = Math.floor((y + cardH - 16 - top) / v[k].facts.length);
-        layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x: tx, y: top, dy: rowH, layers: [
-          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: tw, h: rowH - 8, font: 'body', size: 36, minSize: 34, maxLines: 2, lineHeight: 1.1, color: '$ink', align: 'left', valign: 'top' },
+      const panel = (k, x, y0, y1) => {
+        const facts = v[k].facts;
+        const nameY = y0;
+        const top = nameY + (v[k].name ? 96 : 0);
+        const rowH = Math.floor((y1 - top) / facts.length);
+        const t = listType(facts, rowH - 10, 52, 34);
+        if (v[k].name) layers.push(namePill(`versus.${k}.name`, x, nameY, { maxW: 440, bg: '$box', ink: '$boxInk' }));
+        layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x, y: top, dy: rowH, layers: [
+          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: 440, h: rowH - 10, font: t.font, size: t.size, minSize: 30, maxLines: t.long ? 4 : 3, lineHeight: t.long ? 1.14 : 0.98, color: '$ink', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
         ] });
-      });
-      return { structure: 'versus-cards', name: 'Versus cards', tone: 'dark', why: 'One card per player, their facts beside their photo.', layers };
+      };
+      panel('a', W / 2 + SAFE - 10, CONTENT_TOP + 20, seam - headH / 2 - 30);
+      panel('b', SAFE, seam + headH / 2 + 30, 1206);
+      if (d.headline) layers.push(pillHead(d, { x: SAFE, y: seam - headH / 2, w: W - SAFE * 2, h: headH }, { size: 100, maxLines: 2, valign: 'middle', align: 'center', bg: '$black', ink: '$white' }));
+      return { structure: 'versus-cards', name: 'Two-up grid', tone: 'paper', why: 'Our two-person grid: each player\'s photo beside their own facts.', layers };
     },
+    // Two halves: each player's photo up top, then that side's numbers stacked.
     'split-versus'(d) {
       const m = d.compare.metrics.slice(0, 4);
-      const top = CONTENT_TOP + 200;
-      const cell = Math.floor((1180 - top) / m.length);
+      const two = (d.photos || []).length >= 2;
+      const bandH = two ? 620 : 0;
+      const top = (two ? bandH : 330) + 30;
+      const cell = Math.floor((1206 - top) / m.length);
       return {
-        structure: 'split-versus', name: 'Split versus', tone: 'vivid', why: 'Two fields, one per side, the numbers stacked.',
+        structure: 'split-versus', name: 'Split versus', tone: 'vivid', why: 'Two halves, one per player, the numbers stacked under each.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          { type: 'shape', shape: 'rect', x: 540, y: 0, w: 540, h: H, color: '$deep' },
-          { type: 'text', role: 'name', bind: 'compare.a.name', x: SAFE, y: CONTENT_TOP, w: 440, h: 160, font: 'display', size: 80, minSize: 36, maxLines: 2, color: '$ink', align: 'left', valign: 'top' },
-          { type: 'text', role: 'name', bind: 'compare.b.name', x: 590, y: CONTENT_TOP, w: 440, h: 160, font: 'display', size: 80, minSize: 36, maxLines: 2, color: '$ink', align: 'left', valign: 'top' },
+          { type: 'shape', shape: 'rect', x: W / 2, y: 0, w: W / 2, h: H, color: '$deep' },
+          ...(two ? [esPhoto('subject', 0, 0, W / 2, bandH), esPhoto('subject.1', W / 2, 0, W / 2, bandH), esMist(bandH - 260, 260, { color: '$deep' })] : []),
+          { type: 'shape', shape: 'rect', x: W / 2 - 3, y: 0, w: 6, h: H, color: '$white' },
+          namePill('compare.a.name', SAFE, (two ? bandH : 330) - 100, { maxW: 440 }),
+          namePill('compare.b.name', W / 2 + SAFE - 10, (two ? bandH : 330) - 100, { maxW: 440 }),
           { type: 'repeat', over: 'metrics', count: m.length, x: 0, y: top, dy: cell, layers: [
-            { type: 'number', bind: 'item.a', labelBind: 'item.label', x: SAFE, y: 0, w: 440, h: cell - 30, size: 170, labelSize: 32, color: '$ink', labelColor: '$ink', align: 'left' },
-            { type: 'number', bind: 'item.b', labelBind: 'item.label', x: 590, y: 0, w: 380, h: cell - 30, size: 170, labelSize: 32, color: '$ink', labelColor: '$ink', align: 'left' },
+            { type: 'number', bind: 'item.a', labelBind: 'item.label', x: SAFE, y: 0, w: 440, h: cell - 24, size: 160, labelSize: 32, color: '$white', labelColor: '$white', align: 'left' },
+            { type: 'number', bind: 'item.b', labelBind: 'item.label', x: W / 2 + SAFE - 10, y: 0, w: 380, h: cell - 24, size: 160, labelSize: 32, color: '$white', labelColor: '$white', align: 'left' },
           ] },
         ],
       };
     },
+    // Our quote post: the photo, a dark mist, the exact words in white pill boxes, the speaker's tag.
     'quote-stat'(d) {
       const hasStat = d.stats?.length;
-      const quoteH = hasStat ? 520 : 760;
+      const photo = hasPhoto(d);
       return {
-        structure: 'quote-stat', name: 'Quote + stat', tone: 'dark', why: 'The exact words, large, with the number that backs them.',
+        structure: 'quote-stat', name: 'Quote and stat', tone: 'dark', why: 'The exact words in ES boxes over the photo, with the number that backs them.',
         layers: [
           { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
-          { type: 'text', role: 'label', text: '“', x: SAFE, y: CONTENT_TOP - 10, w: 220, h: 220, font: 'display', size: 300, minSize: 120, maxLines: 1, color: '$accent', align: 'left', valign: 'top', guard: false },
-          { type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: CONTENT_TOP + 200, w: W - SAFE * 2, h: quoteH, font: 'display', size: 130, minSize: 40, maxLines: 8, lineHeight: 0.96, color: '$ink', align: 'left', valign: 'bottom' },
-          ...(d.quotes[0].by ? [{ type: 'pill', role: 'name', bind: 'quotes.0.by', x: SAFE, y: CONTENT_TOP + 220 + quoteH, h: 56, maxW: 600, color: '$boxInk', bg: '$box' }] : []),
-          ...(hasStat ? [
-            { type: 'shape', shape: 'rect', x: SAFE, y: 1040, w: 700, h: 170, color: '$bg2', radius: 8 },
-            { type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE + 30, y: 1055, w: 640, h: 140, size: 110, labelSize: 30, color: '$accent', labelColor: '$ink', align: 'left' },
-          ] : []),
+          ...(photo ? photoTop(d, 380, { photoH: H }) : []),
+          { type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: photo ? 520 : CONTENT_TOP + 40, w: W - SAFE * 2, h: hasStat ? 470 : 580, font: 'pill', size: 92, minSize: 44, maxLines: 6, color: '$black', align: 'left', valign: 'bottom', box: { color: '$white' }, quoteMarks: true },
+          ...(d.quotes[0].by ? [namePill('quotes.0.by', SAFE + 6, photo ? (hasStat ? 1010 : 1120) : (hasStat ? 830 : 940), { h: 56, maxW: 600, bg: '$box', ink: '$boxInk' })] : []),
+          ...(hasStat ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: photo ? 1080 : 930, w: 700, h: photo ? 130 : 270, size: photo ? 110 : 240, labelSize: 32, color: '$accent', labelColor: '$white', align: 'left' }] : []),
         ],
       };
     },
+    // Photo on top, the words on a paper panel under it, the speaker in caps, the stat in the team colour.
     'quote-card'(d) {
       const hasStat = d.stats?.length;
+      const seam = 640;
       return {
-        structure: 'quote-card', name: 'Quote card', tone: 'light', why: 'The words centred on a clean card, the number as a ribbon under them.',
+        structure: 'quote-card', name: 'Quote panel', tone: 'paper', why: 'The photo up top, the exact words big on a clean panel under it.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: hasStat ? 760 : 940, color: '$bg2', radius: 12 },
-          { type: 'shape', shape: 'rect', x: SAFE, y: CONTENT_TOP, w: 14, h: hasStat ? 760 : 940, color: '$accent' },
-          { type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE + 70, y: CONTENT_TOP + 70, w: W - SAFE * 2 - 140, h: hasStat ? 520 : 700, font: 'display', size: 88, minSize: 40, maxLines: 8, lineHeight: 0.98, color: '$ink', align: 'center', valign: 'middle' },
-          ...(d.quotes[0].by ? [{ type: 'text', role: 'name', bind: 'quotes.0.by', x: SAFE + 70, y: CONTENT_TOP + (hasStat ? 620 : 800), w: W - SAFE * 2 - 140, h: 70, font: 'condensed', size: 40, minSize: 24, maxLines: 1, color: '$inkSoft', align: 'center', valign: 'middle', case: 'upper' }] : []),
-          ...(hasStat ? [
-            { type: 'shape', shape: 'rect', x: SAFE, y: 1010, w: W - SAFE * 2 - 250, h: 190, color: '$accent', radius: 12 },
-            { type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE + 36, y: 1025, w: W - SAFE * 2 - 320, h: 160, size: 120, labelSize: 32, color: '$onAccent', labelColor: '$onAccent', align: 'left' },
-          ] : []),
+          esPhoto('subject', 0, 0, W, seam),
+          { type: 'text', role: 'label', text: '“', x: SAFE, y: seam + 10, w: 200, h: 170, font: 'display', size: 260, minSize: 120, maxLines: 1, color: '$box', align: 'left', valign: 'top', guard: false },
+          { type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: seam + 150, w: W - SAFE * 2, h: hasStat ? 270 : 340, font: 'display', size: 84, minSize: 36, maxLines: 5, lineHeight: 0.96, color: '$ink', align: 'left', valign: 'top' },
+          ...(d.quotes[0].by ? [namePill('quotes.0.by', SAFE, hasStat ? seam + 440 : seam + 510, { h: 56, maxW: 600, bg: '$black', ink: '$white' })] : []),
+          ...(hasStat ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: seam + 510, w: 700, h: 1206 - seam - 510, size: 120, labelSize: 30, color: '$box', labelColor: '$ink', align: 'left' }] : []),
         ],
       };
     },
     'schedule-list'(d) {
       const list = d.schedule.slice(0, 7);
-      const top = CONTENT_TOP + (d.headline || titleFor(d) ? 200 : 0);
-      const rowH = Math.floor((1210 - top) / list.length);
+      const photo = hasPhoto(d);
+      const headTop = photo ? 360 : CONTENT_TOP;
+      const headH = photo ? 250 : 180;
+      const top = headTop + headH + 30;
+      const rowH = Math.floor((1206 - top) / list.length);
       return {
-        structure: 'schedule-list', name: 'Schedule', tone: 'paper', why: 'One row per game: when, who, where.',
+        structure: 'schedule-list', name: 'Schedule', tone: photo ? 'dark' : 'vivid', why: 'One row per game: when, who, where.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 170, { size: 92, title: titleFor(d) || '', maxLines: 2 }),
+          ...(photo ? photoTop(d, 330, { photoH: H }) : []),
+          pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: 96, maxLines: 2, valign: photo ? 'bottom' : 'top', bg: '$white', ink: '$black', title: titleFor(d) || '' }),
           { type: 'repeat', over: 'schedule', x: SAFE, y: top, dy: rowH, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 0, w: 300, h: rowH - 14, color: '$accent' },
-            { type: 'text', role: 'label', bind: 'item.when', x: 18, y: 10, w: 264, h: rowH - 34, font: 'condensed', size: 44, minSize: 22, maxLines: 2, color: '$onAccent', align: 'left', valign: 'middle', case: 'upper' },
-            { type: 'text', role: 'name', bind: 'item.what', x: 324, y: 6, w: 656, h: (rowH - 14) * 0.6, font: 'display', size: 76, minSize: 24, maxLines: 1, color: '$ink', align: 'left', valign: 'bottom' },
-            ...(list.every(it => it.where) ? [{ type: 'text', role: 'label', bind: 'item.where', x: 324, y: (rowH - 14) * 0.6 + 8, w: 656, h: (rowH - 14) * 0.4 - 8, font: 'condensed', size: 36, minSize: 22, maxLines: 1, color: '$inkSoft', align: 'left', valign: 'top' }] : []),
+            tagPill('item.when', 0, Math.max(6, (rowH - 54) / 2 - 24), { h: 54, maxW: 330, bg: '$box', ink: '$boxInk' }),
+            { type: 'text', role: 'name', bind: 'item.what', x: 350, y: 6, w: W - SAFE * 2 - 350, h: (rowH - 14) * 0.6, font: 'display', size: Math.min(80, Math.round(rowH * 0.42)), minSize: 26, maxLines: 1, color: '$white', align: 'left', valign: 'bottom' },
+            ...(list.every(it => it.where) ? [{ type: 'text', role: 'label', bind: 'item.where', x: 350, y: (rowH - 14) * 0.6 + 8, w: W - SAFE * 2 - 350, h: (rowH - 14) * 0.4 - 8, font: 'condensed', size: 34, minSize: 22, maxLines: 1, color: '$white', align: 'left', valign: 'top', case: 'upper' }] : []),
+            { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
           ] },
         ],
       };
     },
     'before-after'(d) {
-      const bullets = (d.bullets || []).slice(0, 4);
-      const y1 = CONTENT_TOP + (d.headline ? 230 : 0);
-      const panelH = bullets.length ? 260 : Math.min(380, Math.floor((1200 - y1 - 60) / 2));
-      const y2 = y1 + panelH + 60;
-      const by = y2 + panelH + 30;
-      const step = bullets.length ? Math.floor((1210 - by) / bullets.length) : 0;
+      const photo = hasPhoto(d);
       return {
-        structure: 'before-after', name: 'Before / after', tone: 'dark', why: 'The change in the headline, then the steps that made it.',
+        structure: 'before-after', name: 'Before and after', tone: 'dark', why: 'The change in the headline, said big over the photo.',
         layers: [
-          { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          head(d, CONTENT_TOP, 210, { size: 70, maxLines: 3 }),
-          { type: 'shape', shape: 'rect', x: SAFE, y: y1, w: W - SAFE * 2, h: panelH, color: '$bg2', radius: 10 },
-          { type: 'pill', role: 'label', bind: 'sides.0.label', x: SAFE + 30, y: y1 + 28, h: 46, maxW: 300, color: '$tagInk', bg: '$tag' },
-          { type: 'text', role: 'highlight', bind: 'sides.0.text', x: SAFE + 30, y: y1 + 92, w: W - SAFE * 2 - 60, h: panelH - 120, font: 'display', size: 120, minSize: 40, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
-          { type: 'shape', shape: 'rect', x: W / 2 - 4, y: y1 + panelH + 8, w: 8, h: 44, color: '$accent' },
-          { type: 'shape', shape: 'rect', x: SAFE, y: y2, w: W - SAFE * 2, h: panelH, color: '$accent', radius: 10 },
-          { type: 'pill', role: 'label', bind: 'sides.1.label', x: SAFE + 30, y: y2 + 28, h: 46, maxW: 300, color: '$boxInk', bg: '$box' },
-          { type: 'text', role: 'highlight', bind: 'sides.1.text', x: SAFE + 30, y: y2 + 92, w: W - SAFE * 2 - 60, h: panelH - 120, font: 'display', size: 120, minSize: 40, maxLines: 2, color: '$onAccent', align: 'left', valign: 'middle' },
-          ...(bullets.length ? [{ type: 'repeat', over: 'bullets', count: bullets.length, x: SAFE, y: by, dy: step, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 10, w: 8, h: 26, color: '$accent' },
-            { type: 'text', role: 'body', bind: 'item.text', x: 24, y: 0, w: W - SAFE * 2 - 24 - 230, h: step - 8, font: 'body', size: 26, minSize: 22, maxLines: 3, lineHeight: 1.12, color: '$ink', align: 'left', valign: 'top' },
-          ] }] : []),
+          { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
+          ...(photo ? photoTop(d, 360, { photoH: H }) : []),
+          pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 250 }, { size: 80, maxLines: 3, valign: 'top', bg: '$white', ink: '$black' }),
+          tagPill('sides.0.label', SAFE, 650, { h: 54, maxW: 300, bg: '$white', ink: '$black' }),
+          { type: 'text', role: 'highlight', bind: 'sides.0.text', x: SAFE, y: 720, w: W - SAFE * 2, h: 190, font: 'display', size: 130, minSize: 50, maxLines: 2, color: '$white', align: 'left', valign: 'top' },
+          tagPill('sides.1.label', SAFE, 930, { h: 54, maxW: 300, bg: '$box', ink: '$boxInk' }),
+          { type: 'text', role: 'highlight', bind: 'sides.1.text', x: SAFE, y: 1000, w: W - SAFE * 2 - 240, h: 206, font: 'display', size: 130, minSize: 50, maxLines: 2, color: '$accent', align: 'left', valign: 'top' },
         ],
       };
     },
     'score-hero'(d) {
+      const photo = hasPhoto(d);
       return {
-        structure: 'score-hero', name: 'Score hero', tone: 'vivid', why: 'The score is the story.',
+        structure: 'score-hero', name: 'Score hero', tone: photo ? 'dark' : 'vivid', why: 'The score is the story.',
         layers: [
           { type: 'background', fill: { kind: 'radial', colors: ['$bg2', '$bg'], at: { x: 0.5, y: 0.45 } } },
-          { type: 'text', role: 'number', bind: 'record', x: SAFE, y: 420, w: W - SAFE * 2, h: 420, font: 'display', size: 400, minSize: 120, maxLines: 1, color: '$ink', align: 'center', valign: 'middle' },
-          head(d, 900, 260, { size: 90, title: d.subject || '', align: 'center', maxLines: 3 }),
+          ...(photo ? photoTop(d, 380, { photoH: H }) : []),
+          { type: 'text', role: 'number', bind: 'record', x: SAFE, y: photo ? 560 : 400, w: W - SAFE * 2, h: 420, font: 'display', size: 420, minSize: 120, maxLines: 1, color: '$white', align: 'center', valign: 'middle' },
+          pillHead(d, { x: SAFE, y: photo ? 990 : 860, w: W - SAFE * 2, h: photo ? 216 : 330 }, { size: 96, align: 'center', maxLines: 3, valign: 'top', title: d.subject || '' }),
         ],
       };
     },
     'editorial-cover'(d) {
       return {
-        structure: 'editorial-cover', name: 'Editorial cover', tone: 'dark', why: 'A big photo with the headline in ES boxes.',
+        structure: 'editorial-cover', name: 'Cover', tone: 'dark', why: 'Our cover: the photo with the headline in ES boxes over a team-colour mist.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
-          { type: 'photo', photo: 'subject', x: 0, y: 0, w: W, h: H, mask: 'rect' },
-          { type: 'shape', shape: 'gradient', x: 0, y: 600, w: W, h: 750, color: '$mist', stops: [[0, 0], [0.42, 0.56], [0.7, 0.83], [1, 0.9]] },
-          ...(d.body ? [{ type: 'text', role: 'body', bind: 'body', x: SAFE, y: 980, w: W - SAFE * 2 - 230, h: 220, font: 'body', size: 34, minSize: 24, maxLines: 5, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
-          ...(d.headline ? [{ type: 'text', role: 'headline', bind: 'headline', x: SAFE, y: d.body ? 560 : 760, w: W - SAFE * 2, h: d.body ? 390 : 440, font: 'pill', size: 120, minSize: 60, maxLines: 4, color: '$boxInk', align: 'left', valign: 'bottom', box: { color: '$box' } }]
-            : d.quotes?.length ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: 760, w: W - SAFE * 2, h: 440, font: 'display', size: 90, minSize: 40, maxLines: 6, color: '$ink', align: 'left', valign: 'bottom' }] : []),
+          esPhoto('subject', 0, 0, W, H),
+          esMist(560, 790),
+          ...(d.body ? [{ type: 'text', role: 'body', bind: 'body', x: SAFE, y: 980, w: W - SAFE * 2 - 230, h: 226, font: 'body', size: 36, minSize: 28, maxLines: 5, lineHeight: 1.2, color: '$white', align: 'left', valign: 'top' }] : []),
+          ...(d.headline ? [pillHead(d, { x: SAFE, y: d.body ? 560 : 760, w: W - SAFE * 2, h: d.body ? 400 : 440 }, { size: 130, maxLines: 4, valign: 'bottom', cascade: [0, 0, 0.9, 1.25] })]
+            : d.quotes?.length ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: 760, w: W - SAFE * 2, h: 440, font: 'pill', size: 96, minSize: 44, maxLines: 6, color: '$black', align: 'left', valign: 'bottom', box: { color: '$white' }, quoteMarks: true }] : []),
         ],
       };
     },
@@ -1449,7 +1590,7 @@
   }
 
   return {
-    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, fillOf, inkBox, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
+    VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, MIN_PHOTO_SHARE, fillOf, inkBox, photoShare, esLook, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
     clean, norm, digitsIn, num,
     dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
     paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,

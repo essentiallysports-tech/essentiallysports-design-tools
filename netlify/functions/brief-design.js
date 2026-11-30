@@ -1264,7 +1264,7 @@ exports.handler = withAiMode(async function handler(event) {
       };
       if (layoutMode === 'layout-critic') {
         if (free || !gatewayConfigured()) return json(200, { verdicts: [], source: 'heuristic', mode: free ? 'free' : 'off' });
-        return json(200, await LAYOUT_AI.critic({ brief, layouts: Array.isArray(body.layouts) ? body.layouts : [], track, deps: layoutDeps }));
+        return json(200, await LAYOUT_AI.critic({ brief, layouts: Array.isArray(body.layouts) ? body.layouts : [], shape: cut(body.shape, 24), track, deps: layoutDeps }));
       }
       const research = body.research && typeof body.research === 'object' ? { items: (Array.isArray(body.research.items) ? body.research.items : []).slice(0, 10), sources: (Array.isArray(body.research.sources) ? body.research.sources : []).slice(0, 3), facts: (Array.isArray(body.research.facts) ? body.research.facts : []).slice(0, 12), quote: body.research.quote || null } : null;
       const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && /^(?:https:\/\/|\/api\/)/.test(String(p.url || ''))).slice(0, 6);

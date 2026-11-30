@@ -33,7 +33,7 @@ for (const c of cases) {
   const rows = c.rowPhotos && c.research?.items ? c.research.items.map((it, i) => ({ rank: String(it.rank), name: it.name, team: it.team, value: it.value, photo: `https://img.test/${c.id}-r${i}.jpg` })) : null;
   const data = L.dataFrom({ brief: c.brief, ask: CORE.readAsk(c.brief), research: c.research || null, rows, subject: c.subject || '', photos });
   const args = { brief: c.brief, research: c.research || null, rows, photos, subject: c.subject || '' };
-  const good = async ({ messages }) => ({ text: JSON.stringify(L.fallbackSpec(structureOf(messages[0].content), data)), cost: 0 });
+  const good = async ({ messages }) => ({ text: JSON.stringify(L.fallbackSpec(structureOf([].concat(messages[0].content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n')), data)), cost: 0 });
   const out = await AI.design({ ...args, deps: { aiCall: good } });
   mark('layout.shape', out.data.shape === c.expect.shape, `${c.id}: ${out.data.shape} (want ${c.expect.shape})`);
   const structs = out.layouts.map(l => l.structure);
@@ -51,7 +51,7 @@ for (const c of cases) {
   }
   // A lazy model: retypes the first user text, adds an invented number and a corner label.
   const lazy = async ({ messages, feature }) => {
-    const spec = L.fallbackSpec(structureOf(messages[0].content), data);
+    const spec = L.fallbackSpec(structureOf([].concat(messages[0].content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n')), data);
     if (feature === 'brief-design-layout') {
       const first = spec.layers.find(x => x.bind && /^(headline|bullets|timeline|quotes|rows)/.test(x.bind)) || spec.layers.find(x => x.type === 'repeat');
       if (first?.bind) { delete first.bind; first.text = 'A SHORTER VERSION OF YOUR WORDS'; }

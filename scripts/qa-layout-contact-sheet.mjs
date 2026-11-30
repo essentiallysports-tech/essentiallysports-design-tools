@@ -6,7 +6,9 @@
 // No Gateway key here, so the AI replies are STUBBED: the designer stub answers
 // each structure with FrameUp's own code-built spec for it (fallbackSpec), and
 // the critic stub answers with no vision verdicts, so the score is compose's
-// free heuristic (x2). Photos are plain SVG figures (no photo rights involved).
+// free heuristic (x2). Photos are STAND-INS: the editor's own sample photos
+// (assets/infographics/sample-golf.webp, sample-tennis.webp), not the brief's
+// subjects. Three of our real templates lead the sheet for comparison.
 // Run: node scripts/qa-layout-contact-sheet.mjs [outDir]   (skips without Chrome)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,20 +31,31 @@ const COLOURS = ['#1D428A', '#C8102E', '#00338D', '#E31837', '#004C54', '#FDBB30
 // The stubbed designer: whatever structure the prompt asks for, the code's spec for it.
 function stubAi(data) {
   return async ({ messages }) => {
-    const ask = String(messages?.[0]?.content || '');
+    const ask = [].concat(messages?.[0]?.content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n');
     const structure = (ask.match(/## Your structure: ([a-z-]+)/) || [])[1];
     const spec = LAYOUT.fallbackSpec(structure, data);
     return { text: JSON.stringify(spec), cost: 0, model: 'stub' };
   };
 }
 
+const STAND_INS = ['/assets/infographics/sample-tennis.webp', '/assets/infographics/sample-golf.webp'];
+const WAGLER = {
+  id: 'wagler-lendeborg', brief: 'Slide 2: (pic left: Keaton Wagler on 2026 draft night) (pic right: Yaxel Lendeborg on 2026 draft night)\nHeadline: June 2026\nLeft:\n• Pick No. 5, Clippers\n• Age 19\n• Cost them Ivica Zubac\nRight:\n• Pick No. 11, Warriors\n• Age 23\n• Oldest first-rounder in the draft',
+  ask: { headline: 'June 2026' }, versus: { a: { name: 'Keaton Wagler', facts: ['Pick No. 5, Clippers', 'Age 19', 'Cost them Ivica Zubac'] }, b: { name: 'Yaxel Lendeborg', facts: ['Pick No. 11, Warriors', 'Age 23', 'Oldest first-rounder in the draft'] } },
+  photos: ['Keaton Wagler on 2026 draft night', 'Yaxel Lendeborg on 2026 draft night'], people: ['Keaton Wagler', 'Yaxel Lendeborg'], subject: 'Keaton Wagler', expect: { shape: 'versus' },
+};
+const ROOKIE = {
+  id: 'wrong-rookie', brief: 'Headline: Did the Clippers draft the wrong rookie?\nLeft:\n• Keaton Wagler went No. 5\n• 19 years old\nRight:\n• Yaxel Lendeborg went No. 11\n• Ready to play now',
+  ask: { headline: 'Did the Clippers draft the wrong rookie?' }, versus: { a: { name: 'Keaton Wagler', facts: ['Keaton Wagler went No. 5', '19 years old'] }, b: { name: 'Yaxel Lendeborg', facts: ['Yaxel Lendeborg went No. 11', 'Ready to play now'] } },
+  photos: ['Keaton Wagler', 'Yaxel Lendeborg'], people: ['Keaton Wagler', 'Yaxel Lendeborg'], subject: 'Keaton Wagler', expect: { shape: 'versus' },
+};
 const runs = [];
-for (const c of cases) {
-  const photos = (c.photos || []).map((title, i) => ({ url: `/__qa/photo/${c.id}-${i}.svg`, title, verified: true }));
-  const rows = c.rowPhotos && c.research?.items ? c.research.items.map((it, i) => ({ rank: String(it.rank), name: it.name, team: it.team, value: it.value, photo: `/__qa/photo/${c.id}-row${i}.svg` })) : null;
-  const data = LAYOUT.dataFrom({ brief: c.brief, ask: CORE.readAsk(c.brief), research: c.research || null, rows, subject: c.subject || '', photos });
+for (const c of [WAGLER, ROOKIE, ...cases]) {
+  const photos = (c.photos || []).map((title, i) => ({ url: STAND_INS[i % 2], title, verified: true, person: c.people?.[i] || c.subject || '' }));
+  const rows = c.rowPhotos && c.research?.items ? c.research.items.map((it, i) => ({ rank: String(it.rank), name: it.name, team: it.team, value: it.value, photo: STAND_INS[i % 2] })) : null;
+  const data = LAYOUT.dataFrom({ brief: c.brief, ask: c.ask ? { ...CORE.readAsk(''), ...c.ask } : CORE.readAsk(c.brief), research: c.research || null, rows, subject: c.subject || '', photos, versus: c.versus || null });
   const t0 = Date.now();
-  const designed = await LAYOUT_AI.design({ brief: c.brief, research: c.research || null, rows, photos, subject: c.subject || '', deps: { aiCall: stubAi(data) } });
+  const designed = await LAYOUT_AI.design({ brief: c.brief, research: c.research || null, rows, photos, subject: c.subject || '', deps: { aiCall: stubAi(data) }, ...(c.versus ? { ask: c.ask, versus: c.versus } : {}) });
   runs.push({ c, designed, serverMs: Date.now() - t0 });
 }
 
@@ -68,6 +81,11 @@ for (let i = 0; i < 100; i += 1) { if (await chrome.evaluate('Boolean(window.Fra
 
 const summary = [];
 const tiles = [];
+// Three of our real templates first, for comparison.
+for (const [file, label] of [['instagram-cover', 'Our template · Cover Image'], ['instagram-double-entity-quote', 'Our template · Two-Person Quote'], ['instagram-listicle-type-2', 'Our template · Ranked List']]) {
+  const png = await chrome.evaluate(`(async () => { const img = new Image(); img.src = '/assets/template-thumbs/${file}.webp'; await img.decode(); const c = document.createElement('canvas'); c.width = 540; c.height = 675; c.getContext('2d').drawImage(img, 0, 0, 540, 675); return c.toDataURL('image/jpeg', 0.85); })()`);
+  tiles.push({ caseId: 'reference', label, sub: 'reference: a real FrameUp template', image: png });
+}
 for (const { c, designed, serverMs } of runs) {
   const input = { layouts: designed.layouts.map(l => ({ id: l.id, scene: l.scene, name: l.name, structure: l.structure, source: l.source })), brief: c.brief, data: designed.dataModel };
   const out = await chrome.evaluate(`(async () => {
@@ -105,7 +123,7 @@ const sheet = await chrome.evaluate(`(async () => {
     c.height = 70 + r * (th + labelH + pad);
     const g = c.getContext('2d');
     g.fillStyle = '#F4F5F7'; g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = '#111'; g.font = '600 22px Roboto, Arial'; g.fillText('FrameUp Layout AI · contact sheet ' + (p + 1) + ' (stubbed AI replies: code-built specs through the real pipeline)', pad, 42);
+    g.fillStyle = '#111'; g.font = '600 22px Roboto, Arial'; g.fillText('FrameUp AI layouts in the ES look · sheet ' + (p + 1) + ' (stubbed AI replies; STAND-IN sample photos, not the subjects)', pad, 42);
     for (const [i, t] of list.entries()) {
       const x = pad + (i % cols) * (tw + pad);
       const y = 70 + Math.floor(i / cols) * (th + labelH + pad);

@@ -39,6 +39,8 @@ let COMPOSER = null;
 try { COMPOSER = require('./_composer.js'); } catch (error) { COMPOSER = null; }
 let BOARD = null;
 try { BOARD = require('./_board-refs.js'); } catch (error) { BOARD = null; }
+let REFS = null;
+try { REFS = require('./_layout-refs.js'); } catch (error) { REFS = null; }
 
 const FEATURE = 'brief-design-layout';
 const CRITIC_FEATURE = 'brief-design-layout-critic';
@@ -95,8 +97,15 @@ function systemPrompt() {
 - Use the WHOLE canvas: content (words, panels, photo) runs down to about y=1200; the lower third is never empty (checked: at least ${Math.round(LAYOUT.MIN_LOWER_FILL * 100)}% filled). Distribute rows over the full height, grow cards to fill, or add a photo band when a photo exists.
 - Long headlines in narrow columns become towers of tiny pills: give a long headline a wide column (2-4 lines), or a smaller pill size.
 
-## ES style references (our templates and the ES board)
-- ${STYLE_REFS}
+## The ES visual language (match the reference posts you are shown; checked in code)
+- Photo-led: when photos are listed, place them full-bleed (edge to edge, never a small framed box) so photos cover at least ${Math.round(LAYOUT.MIN_PHOTO_SHARE * 100)}% of the canvas. Two people = two halves (left / right, or top / bottom), one photo per person, each on that person's side with their name and facts.
+- One photo layer per image (never a second, faded copy of the same photo). Fade a photo only with a team-colour mist: {"type":"shape","shape":"gradient","mist":true,"color":"$mist","stops":[[0,0],[0.35,0.72],[0.6,0.9],[1,0.9]]} rising from where the words start (peak exactly 0.9).
+- The headline is ES pills: {"type":"text","role":"headline","font":"pill","box":{"color":"$box"},"color":"$boxInk"} ($white boxes with $black words over a busy photo, $black with $white on paper), 2-4 lines, 84px or more, in a column wide enough for that (a 40+ character headline needs 700px or more).
+- Name tags are pills ({"type":"pill","role":"name"}); dates and labels are small tag pills.
+- Facts and supporting lines: Acumin caps ("font":"display") in white over the mist, or Roboto ("font":"body") for whole sentences. Few, big, left-aligned to the grid.
+- Team colours are the accents ($box, $accent, $mist); large fields only in $bg, $bg2, $deep, $mist, $paper, $box.
+- Never a dashboard card: no floating rounded tiles as the structure, no thin vertical accent bars beside text, no rows of small grey boxes.
+- Our templates and board, in words: ${STYLE_REFS}
 
 ## ES guidelines (enforced in code; a spec that breaks them is sent back)
 ${guideRules()}
@@ -131,8 +140,8 @@ ${guideRules()}
 ## Output
 Return ONLY JSON: {"structure":"<the structure id you were given>","name":"<2-4 word layout name>","why":"<one line: why this layout fits this data>","tone":"dark|light|paper|vivid|esblue|editorial","layers":[...]}. At most 26 top-level layers. Coordinates are integers.
 
-## Example (a 4-bullet story, vertical timeline)
-{"structure":"vertical-timeline","name":"Story timeline","why":"Four steps in order read as a journey.","tone":"dark","layers":[{"type":"background","fill":{"kind":"linear","colors":["$bg2","$bg"],"angle":90}},{"type":"text","role":"headline","bind":"headline","x":50,"y":214,"w":980,"h":250,"font":"pill","size":88,"minSize":44,"maxLines":4,"color":"$boxInk","box":{"color":"$box"},"align":"left","valign":"top"},{"type":"shape","shape":"rect","x":117,"y":520,"w":6,"h":640,"color":"$rule"},{"type":"repeat","over":"bullets","x":0,"y":500,"dy":175,"layers":[{"type":"shape","shape":"circle","x":100,"y":6,"w":40,"h":40,"color":"$accent"},{"type":"text","role":"body","bind":"item.text","x":170,"y":0,"w":860,"h":155,"font":"body","size":36,"minSize":24,"maxLines":4,"lineHeight":1.18,"color":"$ink","align":"left","valign":"top"}]}]}`;
+## Example (two players, two photos: the ES split)
+{"structure":"split-facts","name":"Side by side","tone":"dark","why":"Each player on their own half: photo, name and facts.","layers":[{"type":"background","fill":{"kind":"solid","colors":["$mist"]}},{"type":"photo","photo":"subject","x":0,"y":0,"w":540,"h":1350,"mask":"rect","focus":{"x":0.5,"y":0.28}},{"type":"photo","photo":"subject.1","x":540,"y":0,"w":540,"h":1350,"mask":"rect","focus":{"x":0.5,"y":0.28}},{"type":"shape","shape":"gradient","mist":true,"x":0,"y":470,"w":1080,"h":880,"color":"$mist","dir":"down","stops":[[0,0],[0.35,0.72],[0.6,0.9],[1,0.9]]},{"type":"shape","shape":"rect","x":537,"y":0,"w":6,"h":1350,"color":"$white"},{"type":"text","role":"headline","x":50,"y":214,"w":980,"h":240,"font":"pill","size":110,"minSize":60,"maxLines":3,"lineHeight":0.9,"color":"$black","align":"center","valign":"top","phrase":true,"box":{"color":"$white"},"bind":"headline"},{"type":"pill","role":"name","bind":"versus.a.name","x":50,"y":720,"h":66,"maxW":440,"color":"$boxInk","bg":"$box","align":"left"},{"type":"repeat","over":"factsA","x":50,"y":816,"dy":130,"layers":[{"type":"text","role":"body","bind":"item.text","x":0,"y":0,"w":440,"h":118,"font":"display","size":50,"minSize":30,"maxLines":3,"lineHeight":0.98,"color":"$white","align":"left","valign":"top","case":"upper"}]},{"type":"pill","role":"name","bind":"versus.b.name","x":580,"y":720,"h":66,"maxW":440,"color":"$boxInk","bg":"$box","align":"left"},{"type":"repeat","over":"factsB","x":580,"y":816,"dy":130,"layers":[{"type":"text","role":"body","bind":"item.text","x":0,"y":0,"w":440,"h":118,"font":"display","size":50,"minSize":30,"maxLines":3,"lineHeight":0.98,"color":"$white","align":"left","valign":"top","case":"upper"}]}]}`;
 }
 
 // ─── The data block (per call) ─────────────────────────────────────────────
@@ -235,7 +244,9 @@ async function design({ brief, research = null, rows = null, photos = null, subj
     let repaired = false;
     let error = '';
     if (!free && deps.aiCall) {
-      const messages = [{ role: 'user', content: dataBlock(data, { structure, other, photos: data.photos }) }];
+      // The data, then 3-4 of our own posts as visual references ("match this visual language").
+      const refs = REFS ? REFS.contentFor(shape, 'Reference ES posts. Match this visual language (photo-led, full-bleed photos, team-colour mist, ES pill headlines and name tags, Acumin caps). Do not copy their words or numbers.', 4) : [];
+      const messages = [{ role: 'user', content: refs.length ? [{ type: 'text', text: dataBlock(data, { structure, other, photos: data.photos }) }, ...refs] : dataBlock(data, { structure, other, photos: data.photos }) }];
       try {
         const reply = await deps.aiCall({ feature: FEATURE, system: systemPrompt(), messages, json: true, maxTokens: MAX_TOKENS.design, timeoutMs: designMs, track: { ...track, task: FEATURE }, workspace: 'instagram' });
         cost += Number(reply?.cost) || 0;
@@ -292,24 +303,27 @@ function summary(data, shape) {
 }
 
 // ─── The visual critic ────────────────────────────────────────────────────
-const RUBRIC = ['hierarchy', 'balance', 'brand', 'data', 'clean'];
+const RUBRIC = ['hierarchy', 'balance', 'brand', 'eslook', 'data', 'clean'];
+// A layout the critic scores under this on the ES look is repaired once, else dropped (the page).
+const ES_LOOK_MIN = 6;
 function criticPrompt(brief, items) {
   return `You are the ES art director. Judge each rendered 1080x1350 Social layout (shown small) for a phone feed. Score 1-10 on:
 - hierarchy: one clear focal point; headline and key numbers legible at phone size (390px wide); sentences at least ${LAYOUT.MIN_BODY}px on the 1080 canvas, type scaled to its box (no tiny text in big cards);
 - balance: the whole canvas used (no empty lower third or dead half), grid, alignment, whitespace, no crowding; a long headline reads in 2-4 lines, not a tower of narrow pills;
-- brand: ES look (Acumin condensed caps, ES pill boxes, team / ES palette, 90% mist), modern, not generic;
+- brand: Acumin condensed caps, ES pill boxes, team / ES palette, 90% mist, modern, not generic;
+- eslook: does it look unmistakably like the reference ES posts (photo-led with full-bleed photos, one per person on their side; pill headline and name tags; mist into the words)? A dark dashboard card of tiles and thin accent bars, a missing photo, or a duplicated / ghost photo scores 3 or less;
 - data: shows the brief's data correctly and completely (compare with the brief and the layer list), word for word;
 - clean: no overlaps, nothing clipped or cut off, nothing in the logo corners or the bottom-right swipe zone.
 Then give up to 5 improvement ops for the ONE improvement round, using only these (layer ids from the list):
 {"op":"move","id":"L4","x":50,"y":300} | {"op":"resize","id":"L4","w":980,"h":200} | {"op":"size","id":"L4","size":80,"minSize":36,"maxLines":3} | {"op":"color","id":"L4","color":"$accent"} | {"op":"align","id":"L4","align":"center"} | {"op":"valign","id":"L4","valign":"middle"} | {"op":"remove","id":"L7"} (decorative shapes only) | {"op":"tone","tone":"dark|light|paper|vivid|esblue|editorial"} | {"op":"fix","name":"add-scrim|more-contrast|bigger-headline|darker-mist"}.
-Never change words. Return ONLY JSON: {"layouts":[{"id":"<id>","score":<0-10 overall>,"scores":{"hierarchy":n,"balance":n,"brand":n,"data":n,"clean":n},"issues":["<short>"],"ops":[...]}]}
+Never change words. Return ONLY JSON: {"layouts":[{"id":"<id>","score":<0-10 overall>,"scores":{"hierarchy":n,"balance":n,"brand":n,"eslook":n,"data":n,"clean":n},"issues":["<short>"],"ops":[...]}]}
 
 The brief:
 ${String(brief || '').slice(0, 1200)}
 
 ${items.map(it => `${it.id} (${it.name}): layers ${it.layers.map(l => `${l.id} ${l.type}${l.role ? `:${l.role}` : ''} @${Math.round(l.x || 0)},${Math.round(l.y || 0)} ${Math.round(l.w || 0)}x${Math.round(l.h || 0)}${l.text ? ` "${clean(l.text).slice(0, 50)}"` : ''}`).join('; ')}${it.measured?.length ? `. Measured problems: ${it.measured.join('; ')}` : ''}`).join('\n')}`;
 }
-async function critic({ brief, layouts = [], track = {}, deps = {} } = {}) {
+async function critic({ brief, layouts = [], shape = '', track = {}, deps = {} } = {}) {
   const started = clock.now();
   const items = layouts.slice(0, 3).filter(l => l && /^data:image\/(?:jpeg|png|webp);base64,/.test(String(l.image || '')) && String(l.image).length < 600000).map(l => ({
     id: String(l.id).slice(0, 60), name: clean(l.name).slice(0, 40), image: l.image,
@@ -318,9 +332,13 @@ async function critic({ brief, layouts = [], track = {}, deps = {} } = {}) {
   }));
   if (!items.length) return { verdicts: [], costUsd: 0, ms: 0, source: 'none' };
   const content = [{ type: 'text', text: criticPrompt(brief, items) }];
-  // One real ES post as the bar (not scored).
-  const ref = BOARD?.refsFor ? (BOARD.refsFor(['stats'], 1) || [])[0] : null;
-  if (ref?.data) content.push({ type: 'text', text: 'Reference: a real ES post (the bar, not scored):' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: ref.data } });
+  // Our own posts as the bar for the ES look (not scored).
+  const refs = REFS ? REFS.contentFor(shape || 'default', 'References: our own ES posts (the bar for "eslook", not scored).', 3) : [];
+  if (refs.length) content.push(...refs);
+  else {
+    const ref = BOARD?.refsFor ? (BOARD.refsFor(['stats'], 1) || [])[0] : null;
+    if (ref?.data) content.push({ type: 'text', text: 'Reference: a real ES post (the bar, not scored):' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: ref.data } });
+  }
   items.forEach(it => {
     const [, mediaType, data] = it.image.match(/^data:(image\/[a-z]+);base64,(.*)$/) || [];
     content.push({ type: 'text', text: `${it.id}:` }, { type: 'image', source: { type: 'base64', media_type: mediaType, data } });
@@ -332,7 +350,7 @@ async function critic({ brief, layouts = [], track = {}, deps = {} } = {}) {
     const scores = Object.fromEntries(RUBRIC.map(k => [k, Math.max(1, Math.min(10, Number(v.scores?.[k]) || 5))]));
     const avg = RUBRIC.reduce((a, k) => a + scores[k], 0) / RUBRIC.length;
     const score = Math.max(0, Math.min(10, Number(v.score) || avg));
-    return { id: it.id, score: Number(score.toFixed(1)), scores, issues: (Array.isArray(v.issues) ? v.issues : []).slice(0, 5).map(x => clean(x).slice(0, 140)), ops: (Array.isArray(v.ops) ? v.ops : []).slice(0, 5).filter(o => o && LAYOUT.OPS.includes(o.op)) };
+    return { id: it.id, score: Number(score.toFixed(1)), scores, esFail: scores.eslook < ES_LOOK_MIN, issues: (Array.isArray(v.issues) ? v.issues : []).slice(0, 5).map(x => clean(x).slice(0, 140)), ops: (Array.isArray(v.ops) ? v.ops : []).slice(0, 5).filter(o => o && LAYOUT.OPS.includes(o.op)) };
   });
   return { verdicts, costUsd: Number((Number(reply?.cost) || 0).toFixed(5)), ms: clock.now() - started, source: 'vision', model: reply?.model || '' };
 }
@@ -462,4 +480,4 @@ async function edit({ instruction, copyMode = 'none', scene: rawScene, data: raw
   return { status: 200, body: { scene: out.scene, data: out.data, reply: out.words || 'Done.', costUsd: Number(cost.toFixed(5)), ms: clock.now() - started, structural } };
 }
 
-module.exports = { EDIT_FEATURE, EDIT_LIMITS, edit, editPrompt, editUser, FEATURE, CRITIC_FEATURE, LIMITS, MAX_TOKENS, clock, systemPrompt, dataBlock, design, critic, criticPrompt, check, paletteFor, extractJson, summary, RUBRIC };
+module.exports = { ES_LOOK_MIN, EDIT_FEATURE, EDIT_LIMITS, edit, editPrompt, editUser, FEATURE, CRITIC_FEATURE, LIMITS, MAX_TOKENS, clock, systemPrompt, dataBlock, design, critic, criticPrompt, check, paletteFor, extractJson, summary, RUBRIC };

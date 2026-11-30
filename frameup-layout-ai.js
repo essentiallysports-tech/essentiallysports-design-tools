@@ -540,7 +540,7 @@
     let critic = { source: 'heuristic', costUsd: 0 };
     try {
       const ask = critique || (body => post(body, signal));
-      const reply = await ask({ mode: 'layout-critic', workspace: 'instagram', brief, layouts: drawn.map(d => ({ id: d.id, name: d.name, image: d.image, scene: { layers: d.scene.layers }, measured: d.measured })) });
+      const reply = await ask({ mode: 'layout-critic', workspace: 'instagram', brief, shape: C.shapeOf(data || {}), layouts: drawn.map(d => ({ id: d.id, name: d.name, image: d.image, scene: { layers: d.scene.layers }, measured: d.measured })) });
       verdicts = reply?.verdicts || [];
       critic = { source: reply?.source || 'heuristic', costUsd: reply?.costUsd || 0, ms: reply?.ms || 0 };
     } catch (error) { if (error?.name === 'AbortError') throw error; }
@@ -559,10 +559,22 @@
         scene = r.scene;
         applied = r.applied;
       }
+      // Not ES-looking (the critic's "eslook" under its bar): FrameUp's own ES
+      // version of the same structure stands in, else the layout is dropped.
+      let replaced = false;
+      if (v?.esFail) {
+        const spec = C.fallbackSpec(d.structure || scene.layout?.structure, data || {});
+        const built = spec ? C.compile(spec, data || {}, { palette: scene.layout?.base || {} }) : null;
+        const ok = built && !built.issues.length && C.validate(JSON.parse(JSON.stringify(built.scene)), data || {}).ok;
+        if (!ok) continue;
+        scene = built.scene;
+        applied = [];
+        replaced = true;
+      }
       const thumb = await snapshot(scene, THUMB_W);
       const heuristic = thumb.report.heuristic?.score || d.heuristic?.score || 3;
       const score = v ? Number(v.score) : Number((heuristic * 2).toFixed(1));
-      out.push({ ...d, scene, score, verdict: v, applied, thumb: thumb.dataUrl, heuristic, image: undefined, report: undefined });
+      out.push({ ...d, scene, score: replaced ? Math.max(6, Number((heuristic * 2).toFixed(1))) : score, verdict: v, applied, replaced, source: replaced ? 'code-eslook' : d.source, thumb: thumb.dataUrl, heuristic, image: undefined, report: undefined });
     }
     return { layouts: out, critic };
   }

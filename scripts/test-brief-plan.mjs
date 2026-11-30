@@ -267,7 +267,7 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   reset();
   const LAYOUT = require(path.join(root, 'frameup-layout-ai-core.js'));
   T.deps.aiLayout = async args => {
-    const content = String(args.messages?.[0]?.content || '');
+    const content = [].concat(args.messages?.[0]?.content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n'); // text parts (reference images follow)
     if (!/Your structure: split-facts/.test(content)) throw new Error('only one');
     ok(/versus\.a\.name: "Keaton Wagler" \(left\)/.test(content) && /factsB\.2: text="Oldest first-rounder in the draft"/.test(content), 'designer: told the two sides and each side\'s facts');
     const d = LAYOUT.dataFrom({ brief: WAGLER, ask: { headline: 'June 2026' }, versus: { a: { name: 'Keaton Wagler', facts: ['x'] }, b: { name: 'Yaxel Lendeborg', facts: ['y'] } }, photos: [{ url: 'u1' }, { url: 'u2' }] });

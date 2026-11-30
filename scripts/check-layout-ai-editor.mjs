@@ -32,7 +32,7 @@ const AZZI = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/layout
 const photoUrl = '/__qa/photo/azzi.svg';
 const photos = [{ url: photoUrl, title: 'Azzi Fudd', verified: true }, { url: '/__qa/photo/azzi2.svg', title: 'Azzi Fudd 2', verified: true }];
 const data = LAYOUT.dataFrom({ brief: AZZI.brief, ask: CORE.readAsk(AZZI.brief), subject: 'Azzi Fudd', photos });
-const stub = async ({ messages }) => ({ text: JSON.stringify(LAYOUT.fallbackSpec((String(messages[0].content).match(/## Your structure: ([a-z-]+)/) || [])[1], data)), cost: 0 });
+const stub = async ({ messages }) => ({ text: JSON.stringify(LAYOUT.fallbackSpec((([].concat(messages[0].content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n')).match(/## Your structure: ([a-z-]+)/) || [])[1], data)), cost: 0 });
 const designed = await LAYOUT_AI.design({ brief: AZZI.brief, photos, subject: 'Azzi Fudd', deps: { aiCall: stub } });
 const calls = [];
 

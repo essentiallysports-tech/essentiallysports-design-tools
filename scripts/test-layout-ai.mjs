@@ -131,13 +131,69 @@ test('validator: numbers only from the brief or the research; ordinals are fine'
 test('validator: placeholders, overlaps, balance, legibility, layer count', () => {
   assert.ok(rules(mutate(sc => { sc.layers.push({ id: 'L95', type: 'text', role: 'label', free: true, text: 'Your headline here', x: 250, y: 1100, w: 300, h: 60, font: 'display', size: 40, color: '#FFFFFF' }); })).includes('placeholder'));
   assert.ok(rules(mutate(sc => { const a = sc.layers.find(l => l.slot === 'bullets.0.text'); const b = sc.layers.find(l => l.slot === 'bullets.1.text'); b.y = a.y; })).includes('overlap'));
-  assert.ok(rules(mutate(sc => { sc.layers = sc.layers.filter(l => !l.group || !/bullets-[23]/.test(l.group)).map(l => l); sc.layers.forEach(l => { if (l.y > 800 && l.type !== 'background') l.y -= 400; }); })).includes('balance'), 'an empty lower third');
+  assert.ok(rules(mutate(sc => { sc.layers = sc.layers.filter(l => (!l.group || !/bullets-[23]/.test(l.group)) && l.type !== 'photo' && l.shape !== 'gradient'); sc.layers.forEach(l => { if (l.y > 800 && l.type !== 'background') l.y -= 400; }); })).includes('balance'), 'an empty lower third');
   assert.ok(rules(mutate(sc => { sc.layers.find(l => l.slot === 'bullets.0.text').size = 24; })).includes('legibility'), 'sentences under 34px');
   assert.ok(rules(mutate(sc => { for (let i = 0; i < 40; i += 1) sc.layers.push({ type: 'shape', shape: 'rect', x: 60, y: 300, w: 10, h: 10, color: sc.palette.bg }); })).includes('schema'), 'too many layers');
 });
 
+// ── The ES look (owner: "it still didn't come in ES style") ──────────────
+{
+  const vs = { a: { name: 'Keaton Wagler', facts: ['Pick No. 5, Clippers', 'Age 19', 'Cost them Ivica Zubac'] }, b: { name: 'Yaxel Lendeborg', facts: ['Pick No. 11, Warriors', 'Age 23', 'Oldest first-rounder in the draft'] } };
+  const two = [{ url: 'https://img.test/wagler.jpg', title: 'Keaton Wagler', person: 'Keaton Wagler' }, { url: 'https://img.test/lendeborg.jpg', title: 'Yaxel Lendeborg', person: 'Yaxel Lendeborg' }];
+  const wd = L.dataFrom({ brief: 'Headline: June 2026\nLeft: Pick No. 5, Clippers. Age 19. Right: Pick No. 11, Warriors. Age 23.', ask: { headline: 'June 2026' }, versus: vs, photos: two });
+  const esRules = v => v.errors.filter(e => /^es-/.test(e.rule)).map(e => e.rule);
+  test('ES look: both code-built two-person layouts are photo-led, one photo per person on their side', () => {
+    for (const st of ['split-facts', 'versus-cards']) {
+      const { scene } = L.compile(L.fallbackSpec(st, wd), wd);
+      const v = L.validate(clone(scene), wd);
+      assert.deepEqual(esRules(v), [], `${st}: ${v.errors.map(e => e.msg)}`);
+      assert.ok(L.photoShare(scene.layers) >= L.MIN_PHOTO_SHARE, `${st}: photo share`);
+      assert.ok(scene.layers.some(l => l.slot === 'headline' && l.box), `${st}: pill headline`);
+      assert.ok(['a', 'b'].every(k => scene.layers.some(l => l.slot === `versus.${k}.name` && l.type === 'pill')), `${st}: name pills`);
+    }
+  });
+  test('ES look: the live "dashboard card" (no photos, tiles, thin bars, plain headline) is refused', () => {
+    const dash = { structure: 'split-facts', tone: 'dark', layers: [
+      { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+      { type: 'pill', role: 'kicker', bind: 'headline', x: 300, y: 214, h: 50, maxW: 400, color: '$tagInk', bg: '$tag' },
+      { type: 'text', role: 'name', bind: 'versus.a.name', x: 60, y: 320, w: 440, h: 70, font: 'display', size: 50, color: '$ink' },
+      { type: 'text', role: 'name', bind: 'versus.b.name', x: 580, y: 320, w: 440, h: 70, font: 'display', size: 50, color: '$ink' },
+      { type: 'repeat', over: 'factsA', x: 60, y: 420, dy: 200, layers: [{ type: 'shape', shape: 'rect', x: 0, y: 0, w: 440, h: 170, color: '$bg2', radius: 12 }, { type: 'shape', shape: 'rect', x: 0, y: 0, w: 8, h: 170, color: '$accent' }, { type: 'text', role: 'body', bind: 'item.text', x: 30, y: 20, w: 390, h: 130, font: 'display', size: 44, color: '$ink' }] },
+      { type: 'repeat', over: 'factsB', x: 580, y: 420, dy: 200, layers: [{ type: 'shape', shape: 'rect', x: 0, y: 0, w: 440, h: 170, color: '$bg2', radius: 12 }, { type: 'shape', shape: 'rect', x: 0, y: 0, w: 8, h: 170, color: '$accent' }, { type: 'text', role: 'body', bind: 'item.text', x: 30, y: 20, w: 390, h: 130, font: 'display', size: 44, color: '$ink' }] },
+    ] };
+    const { scene } = L.compile(dash, wd);
+    const v = L.validate(clone(scene), wd);
+    const r = esRules(v);
+    assert.ok(r.includes('es-photo'), 'photos available but not placed');
+    assert.ok(r.includes('es-look'), 'tiles / thin bars');
+    assert.ok(r.includes('es-pill'), 'name tags not pills');
+  });
+  test('ES look: ghost photo, same photo on both sides, plain headline, narrow headline column, off-palette field', () => {
+    const base = () => clone(L.compile(L.fallbackSpec('split-facts', wd), wd).scene);
+    const check = fn => { const sc = base(); fn(sc); return esRules(L.validate(sc, wd)).concat(L.validate(sc, wd).errors.filter(e => e.rule === 'es-colours').map(() => 'es-colours')); };
+    assert.ok(check(sc => { const p = sc.layers.find(l => l.photoSlot === 'subject'); sc.layers.splice(2, 0, { ...p, id: 'L90', y: 400, fx: { opacity: 0.5 } }); }).includes('es-photo'), 'a second, half-faded copy of the same photo');
+    assert.ok(check(sc => { const a = sc.layers.find(l => l.photoSlot === 'subject'); sc.layers.find(l => l.photoSlot === 'subject.1').src = a.src; }).includes('es-photo'), 'the same photo on both sides');
+    assert.ok(check(sc => { const h = sc.layers.find(l => l.slot === 'headline'); delete h.box; h.font = 'display'; }).includes('es-pill'), 'a plain-text headline');
+    const longD = L.dataFrom({ brief: 'x', ask: { headline: 'Did the Clippers draft the wrong rookie in this year\'s draft?' }, versus: vs, photos: two });
+    const narrow = clone(L.compile(L.fallbackSpec('split-facts', longD), longD).scene);
+    const h = narrow.layers.find(l => l.slot === 'headline'); h.w = 300; h.x = 590;
+    assert.ok(L.validate(narrow, longD).errors.some(e => e.rule === 'es-headline'), 'a long headline in a 300px column');
+    assert.ok(check(sc => { sc.layers[0].fill.colors = ['#7B2FBE']; }).includes('es-colours'), 'a purple field');
+  });
+  test('ES look: every code-built layout for every eval case is photo-led when photos exist', () => {
+    for (const c of cases) {
+      const d = dataOf(c, c.rowPhotos ? { rows: c.research.items.map((it, i) => ({ ...it, photo: `https://img.test/r${i}.jpg` })) } : {});
+      if (!d.photos.length || d.rows.length) continue;
+      for (const st of L.structuresFor(d)) {
+        const { scene } = L.compile(L.fallbackSpec(st, d), d);
+        assert.ok(L.photoShare(scene.layers) >= L.MIN_PHOTO_SHARE, `${c.id}/${st}: ${Math.round(L.photoShare(scene.layers) * 100)}%`);
+      }
+    }
+  });
+}
+
 // ── The designer (stubbed AI replies) ─────────────────────────────────────
-const stubFrom = d => async ({ messages }) => ({ text: JSON.stringify(L.fallbackSpec((String(messages[0].content).match(/## Your structure: ([a-z-]+)/) || [])[1], d)), cost: 0.05 });
+const stubFrom = d => async ({ messages }) => ({ text: JSON.stringify(L.fallbackSpec((([].concat(messages[0].content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n')).match(/## Your structure: ([a-z-]+)/) || [])[1], d)), cost: 0.05 });
 test('design: two layouts from two parallel calls, prompt carries the data, rules and structure', async () => {
   const photos = [{ url: 'https://img.test/a.jpg', title: 'Azzi Fudd', verified: true }];
   const d = dataOf(AZZI, { photos });
@@ -149,7 +205,7 @@ test('design: two layouts from two parallel calls, prompt carries the data, rule
   assert.ok(seen.every(a => a.feature === 'brief-design-layout' && a.json && a.workspace === 'instagram'));
   const sys = seen[0].system;
   assert.ok(/WORD FOR WORD/.test(sys) && /swipe/i.test(sys) && /lower third/.test(sys) && /Ranked List/.test(sys), 'rules, zones, balance and template references in the prompt');
-  assert.ok(seen[0].messages[0].content.includes('bullets.3: text="Tim and Katie eventually brought'), 'the data slots');
+  assert.ok(([].concat(seen[0].messages[0].content || '').map(x => (typeof x === 'string' ? x : x?.text || '')).join('\n')).includes('bullets.3: text="Tim and Katie eventually brought'), 'the data slots');
   assert.ok(out.layouts.every(l => l.source === 'ai' && l.ok));
   assert.ok(out.dataModel && out.dataModel.bullets.length === 4);
   assert.ok(Math.abs(out.costUsd - 0.1) < 1e-6, 'cost adds up');
@@ -199,6 +255,35 @@ test('critic: images to the vision route, verdicts and whitelisted ops back', as
   assert.ok(/lower third/.test(got.messages[0].content[0].text) && /body text is cut off/.test(got.messages[0].content[0].text));
   assert.equal(res.verdicts[0].score, 8.4);
   assert.deepEqual(res.verdicts[0].ops, [{ op: 'size', id: 'L3', size: 80 }]);
+});
+
+test('designer and critic get our own posts as visual references; the critic scores the ES look', async () => {
+  let designArgs = null;
+  const d = dataOf(AZZI, { photos: [{ url: 'https://img.test/a.jpg' }] });
+  await AI.design({ brief: AZZI.brief, photos: [{ url: 'https://img.test/a.jpg', title: 'Azzi Fudd', verified: true }], subject: 'Azzi Fudd', count: 1, deps: { aiCall: async args => { designArgs = args; return stubFrom(d)(args); } } });
+  const parts = designArgs.messages[0].content;
+  assert.ok(Array.isArray(parts) && parts.filter(p => p.type === 'image').length >= 3, 'reference images in the designer call');
+  assert.ok(parts.some(p => p.type === 'text' && /Match this visual language/.test(p.text)));
+  assert.ok(/ES visual language/.test(designArgs.system) && /full-bleed/.test(designArgs.system));
+  let got = null;
+  const res = await AI.critic({ brief: AZZI.brief, shape: 'versus', layouts: [{ id: 'a', name: 'T', image: 'data:image/jpeg;base64,AAAA', scene: base() }], deps: { aiCall: async args => { got = args; return { text: JSON.stringify({ layouts: [{ id: 'a', score: 6, scores: { hierarchy: 7, balance: 7, brand: 6, eslook: 3, data: 9, clean: 8 }, issues: ['dashboard card'], ops: [] }] }), cost: 0.03 }; } } });
+  assert.ok(/eslook/.test(got.messages[0].content[0].text));
+  assert.ok(got.messages[0].content.filter(p => p.type === 'image').length >= 3, 'references plus the layout');
+  assert.equal(res.verdicts[0].esFail, true, 'an ES-look score under 6 is flagged (repaired or dropped in the page)');
+});
+test('layout edit (server): copy rule, an asked-for headline edit, a described photo', async () => {
+  const sc = build('vertical-timeline', azzi).scene;
+  const head = sc.layers.find(l => l.slot === 'headline');
+  const textReply = { text: JSON.stringify({ reply: 'Shortened it.', ops: [{ op: 'text', id: head.id, text: 'Azzi gained two brothers' }] }) };
+  const refused = await AI.edit({ instruction: 'make it darker and shorter words', copyMode: 'none', scene: sc, data: azzi, deps: { aiCall: async () => textReply } });
+  assert.ok(!refused.body.scene, 'no text op without an ask to change the words');
+  const asked = await AI.edit({ instruction: 'Shorten the headline', copyMode: 'edit', scene: sc, data: azzi, deps: { aiCall: async () => textReply } });
+  assert.equal(asked.body.scene.layers.find(l => l.slot === 'headline').text, 'AZZI GAINED TWO BROTHERS');
+  assert.equal(asked.body.data.headline, 'Azzi gained two brothers', 'the data follows the asked-for words');
+  const photo = await AI.edit({ instruction: 'use a celebration photo', scene: sc, data: { ...azzi, subject: 'Azzi Fudd' }, deps: { findPhotos: async args => ({ photos: [{ url: 'https://img.test/celebrate.jpg', verified: true, title: 'Azzi Fudd celebrates' }], cost: 0 }) } });
+  assert.ok(photo.body.scene.layers.some(l => l.type === 'photo' && l.src === 'https://img.test/celebrate.jpg'), 'a described photo from the pool');
+  const free = await AI.edit({ instruction: 'a different arrangement', scene: sc, data: azzi, free: true, deps: {} });
+  assert.equal(free.status, 503);
 });
 
 // ── The improvement round and edits ───────────────────────────────────────

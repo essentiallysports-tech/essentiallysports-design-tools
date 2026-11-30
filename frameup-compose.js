@@ -3361,7 +3361,9 @@
       return { vm, track, avail, lines };
     };
     const finish = (sz, a, overflow) => {
-      let lines = a.lines || [text];
+      // No empty or space-padded lines: in a pill stack they draw a stray strip of box.
+      let lines = (a.lines || [text]).map(line => String(line).trim()).filter(Boolean);
+      if (!lines.length) lines = [text];
       if (!overflow && a.phrased) return { size: sz, lines, lh: a.vm.lh, vm: a.vm, track: a.track, overflow };
       if (!overflow) lines = layer.role === 'body' || font === 'body' ? unwidow(g, lines, a.avail, a.track) : (layer.balance === false ? lines : balance(g, lines, a.avail, a.track));
       return { size: sz, lines, lh: a.vm.lh, vm: a.vm, track: a.track, overflow };
