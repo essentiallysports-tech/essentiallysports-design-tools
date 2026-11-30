@@ -440,6 +440,11 @@
     const ws = design.workspace || 'instagram';
     const key = keyOf(design);
     const out = [];
+    // LAYOUT-AI lane: an AI layout (frameup-layout-ai.js editPatchFor).
+    if (design.template === 'ai-layout') {
+      const photo = (design.scene?.layers || []).some(l => l.type === 'photo');
+      return ['Darker', 'Team colours', ...(photo ? ['Different photo'] : []), 'Bigger headline', 'A different arrangement'].slice(0, 5);
+    }
     if (PILLS.has(key)) out.push('Bigger headline');
     if (core()?.templateOf?.(ws, design.template)?.photo) out.push(photos > 1 ? 'Different photo' : 'Celebration photo');
     if (PALETTED.has(ws) && design.team) out.push('Team colours');

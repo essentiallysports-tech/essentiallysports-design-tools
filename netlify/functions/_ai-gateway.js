@@ -323,6 +323,7 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'brief-design-photo', tier: 'vision', timeoutMs: 20000, why: 'Photo pick for a brief design' },
   // Layout AI (_layout-ai.js via brief-design modes 'layout' / 'layout-critic', flag ?layouts=on)
   { feature: 'brief-design-layout', tier: 'reason', timeoutMs: 38000, why: 'Designs a new layout (scene spec) for the brief\'s data; one repair turn' },
+  { feature: 'brief-design-layout-edit', tier: 'reason', timeoutMs: 34000, why: 'Edit with AI on an AI layout: a new arrangement on Opus; small edits pin the fast tier' },
   { feature: 'brief-design-layout-critic', tier: 'vision', timeoutMs: 28000, why: 'Judges the rendered new layouts (images) and suggests one improvement round' },
   { feature: 'brief-design-edit', tier: 'reason', timeoutMs: 18000, latencyMs: 14000, why: 'Edit with AI on a brief design: structural edits on reason, small ones pass tier fast' },
   // Generate + brief: the read of the ask, the web fact check, the critic

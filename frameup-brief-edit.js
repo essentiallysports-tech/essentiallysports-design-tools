@@ -305,6 +305,8 @@
     const { design, fromCanvas } = now;
     offer = null;
     els.input.value = instruction;
+    // LAYOUT-AI lane: an AI layout edits its own scene (frameup-layout-ai.js editPatchFor).
+    if (design.template === 'ai-layout') { await runLayout(instruction, design, fromCanvas); return; }
     // 1. Local: no AI.
     const local = Core().localPatch(instruction, design, { teams: editorTeams(), pillFits, options: s.fromCanvas ? [] : s.options.map(o => ({ template: o.template, label: o.label })), current: s.current });
     const needsServer = local?.ops.some(op => op.op === 'photo' && !(op.next && s.photos.length > 1));
@@ -347,6 +349,36 @@
     await applyPatch({ instruction, design, fromCanvas, patch: data, ms });
   }
 
+  // LAYOUT-AI lane: Edit with AI on an AI layout. Simple asks are done in the
+  // page, the rest by /api/brief-design mode 'layout-edit'; the result is one
+  // 'scene' op applied through applyPatch (one undo step, in the edit list).
+  async function runLayout(instruction, design, fromCanvas) {
+    const L = window.FrameUpLayoutAI;
+    const s = session();
+    if (!L?.editPatchFor) { setStatus('warn', 'The layout editor is still loading. Try again in a moment.'); return; }
+    busy = true;
+    controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS + 10000);
+    setStatus('busy', 'Working on it…');
+    Brief()?.announce?.('Working on your edit.');
+    let res;
+    const started = performance.now();
+    try {
+      res = await L.editPatchFor(instruction, design, { post: body => Brief().post(body, controller.signal), brief: s?.brief || '', photos: s?.photos || [] });
+    } catch (error) {
+      res = { ops: [], reply: error.name === 'AbortError' ? 'That took too long, so nothing changed. Try again.' : (error.message || 'The AI edit failed. Try again.'), tone: 'warn' };
+    } finally {
+      clearTimeout(timer);
+      busy = false;
+      controller = null;
+    }
+    if (session() !== s) return;
+    if (!res?.ops?.length) { setStatus(res?.tone || 'info', res?.reply || 'Nothing changed.'); return; }
+    const photo = res.ops.find(op => op.photo)?.photo;
+    if (photo?.url && s && !s.photos.some(p => p.url === photo.url)) s.photos.push(photo);
+    await applyPatch({ instruction, design, fromCanvas, patch: res, ms: Math.round(performance.now() - started) });
+  }
+
   // Applies one checked patch as one undo step and records it.
   async function applyPatch({ instruction, design, fromCanvas, patch, ms = 0 }) {
     const s = session();
@@ -386,7 +418,8 @@
           if (op.next) photoIndex = (s.photoIndex + 1) % Math.max(1, s.photos.length);
           if (op.photo) { photos.push(op.photo, ...(op.more || [])); }
         });
-        const after = E.applyOps(design, ops.filter(op => op.op !== 'photo'));
+        // A post type with its own applier (LAYOUT-AI 'ai-layout') applies its own ops.
+        const after = E.applyEditPatch(design.template, design, ops.filter(op => op.op !== 'photo'));
         // The copy rule, again here: nothing applies that changes the person's words.
         const kept = E.copyCheck({ before: design, after, mode, fromCanvas, own: [s.intent?.headline].filter(Boolean), sameTemplate: design.template === after.template });
         if (!kept.ok) throw Object.assign(new Error(`That would change your words ("${kept.missing[0]}"), so nothing changed. Ask to change the text if you want it reworded.`), { copy: true });
@@ -479,13 +512,13 @@
         restoreSession(entry.before);
       } else {
         const later = live.slice(live.indexOf(entry) + 1);
-        const structural = op => ['template', 'option', 'slides'].includes(op.op);
+        const structural = op => ['template', 'option', 'slides', 'scene'].includes(op.op);
         const replay = !later.length || (!entry.ops.some(structural) && !later.some(e => e.ops.some(structural) || e.slidesBefore));
         let design = clone(entry.before.option);
         let photoIndex = entry.before.photoIndex;
         if (replay) {
           later.forEach(e => {
-            design = Core().applyOps(design, e.ops.filter(op => op.op !== 'photo'));
+            design = Core().applyEditPatch(design.template, design, e.ops.filter(op => op.op !== 'photo'));
             if (e.after && e.ops.some(op => op.op === 'photo')) photoIndex = e.after.photoIndex;
           });
         } else {

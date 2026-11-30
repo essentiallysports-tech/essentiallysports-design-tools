@@ -337,4 +337,129 @@ async function critic({ brief, layouts = [], track = {}, deps = {} } = {}) {
   return { verdicts, costUsd: Number((Number(reply?.cost) || 0).toFixed(5)), ms: clock.now() - started, source: 'vision', model: reply?.model || '' };
 }
 
-module.exports = { FEATURE, CRITIC_FEATURE, LIMITS, MAX_TOKENS, clock, systemPrompt, dataBlock, design, critic, criticPrompt, check, paletteFor, extractJson, summary, RUBRIC };
+// ─── Edit with AI on an AI layout ─────────────────────────────────────────
+// The page does the simple asks itself (colours, team colours, headline size
+// and position, the next photo). This answers the rest:
+//   a described photo ("a celebration photo")  one ES Image Pool search for the subject
+//   a copy edit the person asked for           ("shorten the headline"): text ops on the slots they name
+//   everything else                            ops on the scene (move / resize / size / colour / remove /
+//                                              add a block / tone) or a whole new arrangement (a spec)
+// Copy rule: with copyMode 'none' no text op applies and the person's words
+// are checked word for word after the edit. Every result is validated
+// (frameup-layout-ai-core validate); an edit that breaks an ES rule changes nothing.
+const EDIT_FEATURE = 'brief-design-layout-edit';
+const EDIT_LIMITS = { photoMs: 9000, aiMs: 26000, structuralMs: 34000 };
+const EDIT_TOKENS = { ops: 1200, spec: 3400 };
+const STRUCTURAL_EDIT = /\b(?:arrangement|rearrange|re-?arrange|layout|redesign|re-?do|restructure|different (?:design|look|structure|style)|another (?:design|look|structure|arrangement)|swap (?:the )?sides|mirror|flip|split|stack|grid|columns?|add (?:a |an |the )?(?:block|panel|section|band|stat|photo|row)|remove (?:the |a )?(?:block|panel|section|band|row|photo))\b/i;
+function editPrompt() {
+  return `${systemPrompt()}
+
+## Editing an existing layout
+You are editing the layout below, not starting over. Make the smallest change that does exactly what the person asked, keeping the ES look.
+Return ONLY JSON, one of:
+- {"reply":"<one short line: what you changed>","ops":[...]} with ops from: {"op":"move","id":"L4","x":..,"y":..} | {"op":"resize","id":"L4","w":..,"h":..} | {"op":"size","id":"L4","size":..,"minSize":..,"maxLines":..} | {"op":"color","id":"L4","color":"$token"} (add "key":"bg" for a pill's box) | {"op":"align","id":"L4","align":"left|center|right"} | {"op":"valign","id":"L4","valign":"top|middle|bottom"} | {"op":"remove","id":"L7"} (decorative layers, or a whole block: {"op":"remove","group":"factsA-2"} only when asked) | {"op":"add","layer":{...one layer in the spec format...}} | {"op":"tone","tone":"dark|light|paper|vivid|esblue|editorial"} | {"op":"text","id":"L4","text":"..."} (ONLY when the person asked to change those words);
+- {"reply":"...","spec":{...a whole new spec in the spec format...}} only for a different arrangement / structure; keep every slot bound, the tone unless asked.
+If the ask can't be done inside the ES rules, return {"reply":"<why, and what would work>","ops":[]}.`;
+}
+function editUser({ scene, data, instruction, copyMode, problems = '' }) {
+  const layers = (scene.layers || []).map(l => {
+    const out = { id: l.id, type: l.type };
+    ['role', 'slot', 'photoSlot', 'group', 'shape', 'font', 'size', 'minSize', 'maxLines', 'align', 'valign', 'color', 'bg'].forEach(k => { if (l[k] != null && l[k] !== '') out[k] = l[k]; });
+    ['x', 'y', 'w', 'h'].forEach(k => { if (Number.isFinite(Number(l[k]))) out[k] = Math.round(Number(l[k])); });
+    if (l.text) out.text = clean(l.text).slice(0, 160);
+    if (l.type === 'number') out.value = `${l.prefix || ''}${l.value || ''}${l.suffix || ''} ${l.label || ''}`.trim();
+    if (l.box?.color) out.box = l.box.color;
+    return out;
+  });
+  const copyLine = copyMode === 'edit' ? 'The person asked to change words: change ONLY the words they name, keep everything else word for word.'
+    : copyMode === 'add' ? 'The person asked to add something: keep every existing word as it is.'
+      : 'The person did NOT ask to change any words: no text ops; every word stays exactly as it is.';
+  return `## The layout now (${scene.layout?.name || 'AI layout'}, structure ${scene.layout?.structure || 'custom'}, tone ${scene.tone || 'dark'})
+${JSON.stringify(layers)}
+
+## Data slots
+${dataBlock(data, { structure: scene.layout?.structure && LAYOUT.STRUCTURE_BY_ID[scene.layout.structure] ? scene.layout.structure : (LAYOUT.structuresFor(data, 1)[0] || 'photo-split'), other: '', photos: data.photos || [] }).replace(/\nDesign it now\. JSON only\.$/, '')}
+
+## The person's ask
+"${clean(instruction).slice(0, 300)}"
+${copyLine}${problems ? `\n\nYour last answer broke these rules; fix them:\n${problems}` : ''}`;
+}
+async function edit({ instruction, copyMode = 'none', scene: rawScene, data: rawData, brief = '', track = {}, deps = {}, free = false } = {}) {
+  const started = clock.now();
+  const said = clean(instruction).slice(0, 300);
+  if (said.length < 2) return { status: 400, body: { error: 'Type what to change.' } };
+  if (!rawScene || !Array.isArray(rawScene.layers) || !rawScene.layers.length) return { status: 400, body: { error: 'There is no AI layout to edit.' } };
+  const scene = JSON.parse(JSON.stringify(rawScene));
+  const data = LAYOUT.dataFrom({ brief: rawData?.brief || brief, ask: { headline: rawData?.headline || '', bullets: (rawData?.bullets || []).map(b => b.text) }, subject: rawData?.subject || '', photos: rawData?.photos || [] });
+  // The page's data model as it is (slots and facts), on top of a fresh base.
+  Object.assign(data, JSON.parse(JSON.stringify(rawData || {})));
+  const mode = ['edit', 'add'].includes(copyMode) ? copyMode : 'none';
+  const before = LAYOUT.validate(JSON.parse(JSON.stringify(scene)), data).errors.length;
+  let cost = 0;
+  // 1. A described photo: one ES Image Pool search, no AI.
+  const photoAsk = /\b(?:photo|picture|pic|image|shot)\b/i.test(said) && !/\b(?:brighter|darker|bigger|smaller|move|crop|zoom|remove|delete|drop)\b/i.test(said);
+  if (photoAsk && deps.findPhotos && data.subject) {
+    const query = said.toLowerCase().replace(/\b(?:use|try|give me|get|find|pick|show|put|a|an|the|different|another|other|new|next|change|swap|replace|photo|picture|pic|image|shot|please|of|him|her|them|his|their|with|one|instead|it|to|for|me|i|want|need|can|you|could|make|this|that|in|on|from|es|pool|better)\b/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const args = { person: data.subject, query, count: 4, exclude: (scene.layers || []).filter(l => l.type === 'photo').map(l => l.src) };
+    const found = await timebox(deps.findPhotos(args), EDIT_LIMITS.photoMs, null);
+    cost += Number(found?.cost) || 0;
+    const photo = (found?.photos || []).find(p => p && (p.url || p.src) && p.verified !== false && !args.exclude.includes(String(p.url || p.src)));
+    if (!photo) return { status: 200, body: { reply: `No ES photo of ${data.subject}${query ? ` matched "${query}"` : ''} passed the check, so the photo stays as it is.`, ops: [], costUsd: cost, ms: clock.now() - started } };
+    const main = scene.layers.find(l => l.type === 'photo' && /^subject$/.test(l.photoSlot || 'subject')) || scene.layers.find(l => l.type === 'photo');
+    if (!main) return { status: 200, body: { reply: 'This layout has no photo to swap.', ops: [], costUsd: cost, ms: clock.now() - started } };
+    const next = LAYOUT.applyEditPatch(scene, { op: 'photo', id: main.id, url: String(photo.url || photo.src), focus: photo.focus || null }, { data }).scene;
+    return { status: 200, body: { scene: next, data, photo: { url: String(photo.url || photo.src), title: clean(photo.title || data.subject).slice(0, 120), sourceUrl: String(photo.sourceUrl || '') }, reply: `Swapped in a${query ? ` ${query}` : 'nother'} photo of ${data.subject} from the ES Image Pool.`, costUsd: Number(cost.toFixed(5)), ms: clock.now() - started } };
+  }
+  if (free || !deps.aiCall) return { status: 503, body: { error: 'AI edits are paused right now (free mode). Simple ones still work: darker, lighter, team colours, bigger headline, headline to the top, another photo.', reason: 'free' } };
+  // 2. One AI call (Opus for a new arrangement, Sonnet for a small change), one repair turn.
+  const structural = STRUCTURAL_EDIT.test(said);
+  const ask = problems => deps.aiCall({
+    feature: EDIT_FEATURE, system: editPrompt(), messages: [{ role: 'user', content: editUser({ scene, data, instruction: said, copyMode: mode, problems }) }],
+    json: true, maxTokens: structural ? EDIT_TOKENS.spec : EDIT_TOKENS.ops, timeoutMs: structural ? EDIT_LIMITS.structuralMs : EDIT_LIMITS.aiMs,
+    tier: structural ? undefined : 'fast', track: { ...track, task: EDIT_FEATURE }, workspace: 'instagram',
+  });
+  const tryReply = reply => {
+    const parsed = extractJson(reply?.text) || {};
+    const words = clean(parsed.reply).slice(0, 200);
+    const nextData = JSON.parse(JSON.stringify(data));
+    let next = null;
+    if (parsed.spec && Array.isArray(parsed.spec.layers)) {
+      const compiled = LAYOUT.compile({ ...parsed.spec, tone: parsed.spec.tone || scene.tone }, nextData, { palette: scene.layout?.base || {} });
+      if (compiled.issues.length) return { words, problems: compiled.issues.map(i => `- [${i.rule}] ${i.msg}`).join('\n') };
+      next = compiled.scene;
+    } else {
+      const ops = (Array.isArray(parsed.ops) ? parsed.ops : []).slice(0, 10);
+      if (!ops.length) return { words, none: true };
+      const textOps = ops.filter(o => o && o.op === 'text');
+      if (textOps.length && mode === 'none') return { words, problems: '- [user-text] The person did not ask to change any words: no text ops.' };
+      const r = LAYOUT.applyEditPatch(scene, { ops }, { data: nextData });
+      if (!r.applied.length) return { words, problems: r.skipped.map(x => `- ${x.why}`).join('\n') || '- nothing applied' };
+      next = r.scene;
+      // An asked-for copy edit: the data follows the new words.
+      textOps.forEach(o => {
+        const layer = next.layers.find(l => l.id === o.id);
+        if (layer?.slot && !/\.(?:n|rank)$/.test(layer.slot)) LAYOUT.setSlot(nextData, layer.slot, o.text);
+      });
+    }
+    next.layout = { ...(next.layout || {}), base: scene.layout?.base || next.layout?.base || null, ...(next.layout?.name ? {} : { name: scene.layout?.name }) };
+    const v = LAYOUT.validate(JSON.parse(JSON.stringify(next)), nextData);
+    if (v.errors.length > before) return { words, problems: v.errors.slice(0, 10).map(e => `- [${e.rule}] ${e.msg}`).join('\n') };
+    return { words, scene: v.scene, data: nextData };
+  };
+  let first;
+  try { first = await ask(''); } catch (error) { return { status: 200, body: { reply: 'The AI edit failed, so nothing changed. Try again.', ops: [], error: true, ms: clock.now() - started } }; }
+  cost += Number(first?.cost) || 0;
+  let out = tryReply(first);
+  if (out.problems && clock.now() - started < 30000) {
+    try {
+      const second = await ask(out.problems);
+      cost += Number(second?.cost) || 0;
+      const again = tryReply(second);
+      if (again.scene || again.none) out = again;
+    } catch (error) { /* keep the first answer's outcome */ }
+  }
+  if (!out.scene) return { status: 200, body: { reply: out.none ? (out.words || 'Nothing to change for that.') : `That change would break an ES rule, so nothing changed.${out.words ? ` (${out.words})` : ''}`, ops: [], costUsd: Number(cost.toFixed(5)), ms: clock.now() - started } };
+  return { status: 200, body: { scene: out.scene, data: out.data, reply: out.words || 'Done.', costUsd: Number(cost.toFixed(5)), ms: clock.now() - started, structural } };
+}
+
+module.exports = { EDIT_FEATURE, EDIT_LIMITS, edit, editPrompt, editUser, FEATURE, CRITIC_FEATURE, LIMITS, MAX_TOKENS, clock, systemPrompt, dataBlock, design, critic, criticPrompt, check, paletteFor, extractJson, summary, RUBRIC };
