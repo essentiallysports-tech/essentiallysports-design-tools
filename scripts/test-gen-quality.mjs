@@ -35,7 +35,10 @@ let designs = 0;
 for (const brief of [...BRIEFS, ...extra]) {
   for (const want of brief.id === 'manfred' || brief.id === 'trade' ? [1, 2, 3, 4, 5, 6, 7, 8] : [4]) {
     const plan = await buildPlan(brief.text, { want });
-    assert.equal(plan.directions.length, want, `${brief.id}: asked for ${want}, got ${plan.directions.length}`);
+    // gen-set (2026-11-30): the count is honoured unless the only way to reach
+    // it is a clone or a bare-name / cut-off headline (code-only runs here, no
+    // director lines); then the set is at most one short and says why.
+    assert.ok(plan.directions.length === want || (plan.directions.length >= want - 1 && /would repeat one/.test(plan.note)), `${brief.id}: asked for ${want}, got ${plan.directions.length} (${plan.note || 'no note'})`);
     const read = P.readCreative(brief.text, {});
     plan.directions.forEach(d => {
       assert.ok(d.review && Array.isArray(d.review.autoFixed) && Array.isArray(d.review.suggestions), `${brief.id} ${d.id}: review shape`);
