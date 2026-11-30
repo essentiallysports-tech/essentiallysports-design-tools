@@ -349,18 +349,23 @@
     }
 
     const PICKER_SELECT = { instagram: 'instagram-post-type-select', newsletter: 'newsletter-asset-select' };
+    // The dropdown's options. A disabled option is skipped, except the one on
+    // the slide (an AI layout shows there by name, not pickable again): it
+    // leads the picker as "On this slide".
     function pickerOptions(sel) {
-      return [...sel.options].filter(o => !o.disabled && !o.hidden).map(o => ({
+      return [...sel.options].filter(o => !o.hidden && (!o.disabled || o.selected)).map(o => ({
         value: o.value,
         label: o.textContent.trim(),
-        group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '',
+        group: o.disabled ? 'On this slide' : (o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : ''),
         thumb: o.dataset.thumb || '',
         locked: o.dataset.tag === 'locked',
+        fixed: o.disabled,
       }));
     }
     function thumbFor(ws, o) {
       if (o.thumb) return o.thumb;
-      if (o.value.includes(':')) return ''; // a saved team template without a picture
+      if (o.value.includes(':')) { try { return win.FrameUpLayoutAI?.thumbFor?.(o.value) || ''; } catch (e) { return ''; } } // a saved team template
+      if (o.fixed) return '';
       return THUMB(ws, o.value);
     }
     function showGroup(id, focus = false) {
@@ -383,6 +388,8 @@
       doc.documentElement.setAttribute('data-pux-picker', '');
       const options = pickerOptions(sel);
       const groups = templateGroups(ws, options);
+      const onSlide = groups.findIndex(g => g.id === 'on-this-slide');
+      if (onSlide > 0) groups.unshift(...groups.splice(onSlide, 1));
       const current = sel.value;
       // Open on the current template's group; a group the person chose stays
       // open until the template changes.
@@ -405,7 +412,7 @@
       const cards = (group?.options || []).map(o => {
         const on = o.value === current;
         const src = thumbFor(ws, o);
-        return `<li><button type="button" class="pux-card" data-pux-pick="${esc(o.value)}" aria-pressed="${on}" aria-label="${esc(o.label)}${on ? ', current template' : ''}${o.locked ? ', view only' : ''}">
+        return `<li><button type="button" class="pux-card" data-pux-pick="${esc(o.value)}" aria-pressed="${on}"${o.fixed ? ' aria-disabled="true"' : ''} aria-label="${esc(o.label)}${on ? ', current template' : ''}${o.locked ? ', view only' : ''}">
           <span class="pux-card__thumb${src ? '' : ' is-missing'}">${src ? `<img alt="" loading="lazy" decoding="async" src="${esc(src)}">` : ''}<span class="pux-card__fallback" aria-hidden="true">${ICON.template}</span>${on ? `<span class="pux-card__tick" aria-hidden="true">${ICON.check}</span>` : ''}${o.locked ? '<span class="pux-card__tag" aria-hidden="true">View only</span>' : ''}</span>
           <span class="pux-card__name">${esc(o.label)}</span></button></li>`;
       }).join('');

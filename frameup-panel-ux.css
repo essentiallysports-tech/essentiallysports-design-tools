@@ -238,6 +238,7 @@
   html[data-panel-ux="steps"] .pux-card:focus-visible { outline: none; }
   html[data-panel-ux="steps"] .pux-card:focus-visible .pux-card__thumb { outline: var(--es-focus-outline); outline-offset: 2px; }
   html[data-panel-ux="steps"] .pux-picker__all { justify-self: start; }
+  html[data-panel-ux="steps"] .pux-card[aria-disabled="true"] { cursor: default; }
 
   /* ── Last step: recap ─────────────────────────────────────────────────── */
   html[data-panel-ux="steps"]:root body .app[data-workspace] > .panel:not(#fu-pux) .pux-recap {

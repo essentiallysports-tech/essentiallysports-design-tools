@@ -26,6 +26,12 @@ const RULES = require('../../frameup-rules.js');
 const { lintSpec, applyPatch, findTeam } = require('./_lint-spec.js');
 const TREND = require('./_trend-context.js');
 const INTENT = require('./_brief-intent.js');
+// AI-first understanding shared with Design from a brief (QA-EDITOR lane): the
+// plan reads copy vs instructions; the code validates against it, never overrides.
+const PLAN = require('./_brief-plan.js');
+const BRIEF_CORE = require('../../frameup-brief-core.js');
+// The understand step's time (Opus, then Sonnet after planHedgeMs); Generate's function has 180 s.
+const PLAN_LIMITS = { planMs: 34000, planFastMs: 20000, planHedgeMs: 20000, doneBy: 150000 };
 
 // Marks where buildPrompt's unchanging part (rules, templates, model answers) ends and the
 // per-request part begins. The Gateway call caches everything before it; Groq just drops it.
@@ -1618,6 +1624,8 @@ const intentDeps = {
   aiWebResearch: args => aiCall({ feature: args.track?.feature || 'design-research', research: true, tier: 'fast', system: args.system, prompt: args.prompt, maxUses: args.maxUses, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, maxCostUsd: args.maxCostUsd, track: args.track || {}, fallbackTier: 'best', context: false, deps: { aiWebResearch } }),
   // ES tags for a first name or nickname ("Azzi" -> "Azzi Fudd").
   esTags: name => require('./_imagery.js').esTagFetch(name),
+  // The understand step (generate-plan: reason = Opus 5.5 with the context pack; -fast = Sonnet 5.5).
+  aiPlan: args => aiCall({ feature: args.track?.feature || 'generate-plan', ...(args.tier ? { tier: args.tier } : {}), system: args.system, messages: args.messages, json: true, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: 'instagram', fallbackTier: 'best' }),
 };
 async function understandBrief({ brief, formats, token, email }) {
   const canAi = gatewayConfigured() && !inFreeMode();
@@ -1799,8 +1807,21 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const elapsed = () => clock.now() - started;
   const runId = newRunId();
   let want = Math.min(Math.max(parseInt(count, 10) || MAX_DESIGNS, 1), MAX_DESIGNS);
+  // The understand step (shared with Design from a brief) runs beside the
+  // research: copy vs instructions, the shape, who the photos show. Not for a
+  // brief the code wrote (Bring it on-brand).
+  let planCost = 0;
+  // GENERATE_PLAN=off switches it off (an ops kill switch; the writer-count tests use it).
+  const planWork = userText && intentDeps.aiPlan && process.env.GENERATE_PLAN !== 'off' && gatewayConfigured() && !inFreeMode()
+    ? PLAN.runPlan({ workspace: 'instagram', brief, elapsed, onCost: c => { planCost += c; }, limits: PLAN_LIMITS, now: clock.now, templates: TEMPLATES, aiPlan: intentDeps.aiPlan, isBudgetError, feature: 'generate-plan', track: { email, token, runId }, log: (tier, error) => console.error(`generate plan (${tier}) failed:`, String(error?.message || error).slice(0, 200)) }).catch(() => null)
+    : Promise.resolve(null);
   // Past team posts (the brain's memory) and the director's memory load alongside the research.
   const { mcp, tools, toolNames, error: mcpError, notes, allowedTypes, found, corpus, signals, read, pastPosts, picked, recent, intent, web, intentCost } = await prepare({ brief, formats, token, email, trend });
+  const planned = await planWork;
+  const plan = planned?.plan || null;
+  // The plan's copy is the person's words: the code checks designs against it
+  // (no regex restorer rewrites them).
+  const planCopy = Boolean(plan && plan.copy.length);
   const researchMs = elapsed();
   const steerIn = director.normalizeSteer(steer);
   // Before the corpus migration is applied (legacy source) the writer sees the
@@ -1813,7 +1834,10 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   // A list or a league-wide ask has no single person on it.
   // A nickname or no name ("wemby", "golf post this weekend"): the person the
   // research is about (the ES articles' own names).
-  const person = intent.format === 'listicle' ? '' : (INTENT.subjectFrom(intent, found) || found.tags?.[0]?.name || nameCandidates(brief)[0] || '');
+  let person = intent.format === 'listicle' ? '' : (INTENT.subjectFrom(intent, found) || found.tags?.[0]?.name || nameCandidates(brief)[0] || '');
+  // The plan's photo note wins ("(pic left: X)"), one person ("X and Y" is two).
+  const planLead = plan?.photos.find(p => p.slide === 1 && p.slot !== 'right') || plan?.photos[0];
+  if (planLead && intent.format !== 'listicle') person = BRIEF_CORE.peopleIn(planLead.who)[0] || person;
   const wantsPhoto = !allowedTypes.length || allowedTypes.some(type => TEMPLATES[type].photo);
   // The verified photo (classicPhotos) runs while the designs are written.
   const photoTrack = { email, token, runId };
@@ -1881,7 +1905,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const concepts = direction.concepts;
   const prompt = buildPrompt(brief, found, allowedTypes, want, pastExamples, avoidLines,
     concepts.length ? { concepts, houseStyle: styleLines, perConcept: direction.perConcept, steer: steerIn }
-      : (director.steerIsEmpty(steerIn) ? null : { concepts: [], steer: steerIn }), INTENT.promptBlock(intent, web));
+      : (director.steerIsEmpty(steerIn) ? null : { concepts: [], steer: steerIn }), [INTENT.promptBlock(intent, web), PLAN.writerBlock(plan)].filter(Boolean).join('\n'));
   const designs = [];
   const seen = new Set();
   const leads = new Set();
@@ -1910,7 +1934,15 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
       // The headline (a carousel's: slide 1's title) goes on the first Cover
       // only: two Covers with the same words would fail the repeat check and
       // cost a repair round. Not for a brief the code wrote (Bring it on-brand).
-      if (userText && raw && raw.fields && typeof raw.fields === 'object' && intent) {
+      if (userText && planCopy && raw && raw.fields && typeof raw.fields === 'object') {
+        // The plan read the brief: a design that prints an instruction, puts a
+        // fact in a quote slot or rewords the brief's headline / bullets goes
+        // to the repair round with the exact problem (never rebuilt from lines).
+        const headlineHere = (raw.postType === 'cover' || raw.postType === 'asap-template-1') && !headlineUsed;
+        const planProblems = PLAN.generateProblems(raw.postType, raw.fields, plan, { headlineHere });
+        if (planProblems.length) return problems.push({ error: `design ${index + offset + 1} (${raw.postType}): ${planProblems.map(p => p.msg).join(' | ')}`, raw });
+        if (headlineHere) headlineUsed = true;
+      } else if (userText && raw && raw.fields && typeof raw.fields === 'object' && intent) {
         const headlineHere = raw.postType === 'cover' && !headlineUsed;
         if (headlineHere && intent.headline) headlineUsed = true;
         const fits = headlineHere ? INTENT.keepUserText(raw.postType, raw.fields, intent) : INTENT.keepQuotes(raw.postType, raw.fields, intent) !== 'unfit';
@@ -2281,9 +2313,9 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     ai: { fallback: provider?.fallback || '', failed: aiFailed },
     photo: { person, candidates: candidates.length, picked: pick.picked, rejected: pick.rejected },
     checks: { ...lintStats, rules: RULES.VERSION },
-    intent: intentOut(intent, web, iq),
+    intent: { ...intentOut(intent, web, iq), ...(planned ? { plan: { used: planCopy, structure: plan?.structure || '', copy: plan?.copy || [], instructions: plan?.instructions || [], photos: plan?.photos || [], attempts: planned.attempts || [], tier: planned.tier || '' } } : {}) },
     quality: { reviewed: quality.reviewed, improved: quality.improved },
-    meta: { ms: { research: researchMs, direction: direction.ms, ai: aiMs, total: Date.now() - started }, costUsd: Number(((provider?.cost || 0) + (pick.cost || 0) + quality.cost + direction.cost + iq.cost + (web?.cost || 0)).toFixed(5)) },
+    meta: { ms: { research: researchMs, direction: direction.ms, ai: aiMs, total: Date.now() - started }, costUsd: Number(((provider?.cost || 0) + (pick.cost || 0) + quality.cost + direction.cost + iq.cost + (web?.cost || 0) + planCost).toFixed(5)) },
     learning: { pastDesigns: pastDesigns.length, examplesUsed: pastExamples ? pastExamples.split('\n').length : 0, corpus: corpus.source },
     notes,
   };
@@ -2609,7 +2641,7 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 // Pure helpers, exported for scripts/test-es-generate.mjs.
-exports._test = { briefIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
+exports._test = { intentDeps, briefIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
 
 // ── Reels 2.0: lane B ── ES data for the Reels ideas room and news reels
 // (netlify/functions/_reel-ideas.js). Additive: the same functions Generate

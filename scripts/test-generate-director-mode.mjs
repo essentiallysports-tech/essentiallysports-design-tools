@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+// Generate's understand step (generate-plan) is tested in test-brief-plan; this file counts the writer's own calls.
+process.env.GENERATE_PLAN = 'off';
 
 const require = createRequire(import.meta.url);
 const fnDir = path.resolve('netlify/functions');

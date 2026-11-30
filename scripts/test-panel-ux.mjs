@@ -113,6 +113,10 @@ const news = [
 assert.deepEqual(P.templateGroups('newsletter', news).map(g => g.id), ['feature-images', 'infographic-fis', 'html-widgets'], 'Newsletter: the dropdown optgroups');
 assert.deepEqual(P.templateGroups('newsletter', [{ value: 'a', label: 'A', group: '' }]).map(g => g.label), ['Templates'], 'no groups at all: one "Templates" group');
 
+const slide = P.templateGroups('instagram', [{ value: 'ai-layout', label: 'AI layout · Derby day', group: 'On this slide' }, ...social.filter(o => o.value !== 'ai-layout'), ...team]);
+assert.ok(slide.some(g => g.id === 'on-this-slide' && g.options[0].value === 'ai-layout'), 'the AI layout on the slide gets its own group (renderPicker puts it first)');
+assert.ok(!slide.some(g => g.id === 'more'), 'no "More" once the blank AI Layout option is gone');
+
 // ─── no text fields: photo controls join the Photo step, otherwise "Settings" ─
 const collage = P.stepsFor(['template', 'section:content', 'photo', 'pool'], 'newsletter');
 const merged = P.refineSteps(collage, { textFields: 0, textHasPhotos: true });

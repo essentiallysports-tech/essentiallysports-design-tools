@@ -175,35 +175,61 @@
     return true;
   }
 
-  // ─── The picker: "AI Layout" and "Team layouts" ──────────────────────────
+  // ─── The picker: the current AI layout by name, and "Team templates" ─────
+  // Owner (2026-11-30): no blank "AI Layout" to pick. An AI layout exists only
+  // when it comes from a brief, Edit with AI or a saved team template; while
+  // one is on the slide the picker shows its name (not pickable again).
+  const thumbs = new Map(); // team template id -> data URL
   function syncPicker() {
     const select = document.getElementById('instagram-post-type-select');
     if (!select) return;
-    const hasLayout = Boolean(sceneOf(state));
-    const want = enabled() || hasLayout;
+    const scene = sceneOf(state);
+    const onLayout = Boolean(scene) && (state.postType || 'cover') === TYPE;
     let opt = select.querySelector(`option[value="${TYPE}"]`);
-    if (want && !opt) {
-      opt = document.createElement('option');
-      opt.value = TYPE;
-      opt.textContent = 'AI Layout';
-      select.appendChild(opt);
-    } else if (!want && opt && select.value !== TYPE) opt.remove();
+    if (onLayout) {
+      if (!opt) { opt = document.createElement('option'); opt.value = TYPE; select.appendChild(opt); }
+      opt.textContent = `AI layout · ${scene.layout?.template?.name || scene.layout?.name || 'New layout'}`;
+      opt.disabled = true;
+      opt.dataset.browse = 'hide';
+    } else if (opt) opt.remove();
     let group = select.querySelector('optgroup[data-team-layouts]');
-    const list = enabled() ? TeamLayouts.cachedList() : [];
+    const list = TeamLayouts.cachedList();
     if (!list.length) group?.remove();
     else {
       if (!group) {
         group = document.createElement('optgroup');
-        group.label = 'Team layouts';
         group.dataset.teamLayouts = '';
         select.appendChild(group);
       }
-      const html = list.map(t => `<option value="${TEAM_PREFIX}${esc(t.id)}">${esc(t.name)}</option>`).join('');
+      group.label = 'Team templates';
+      const html = list.map(t => `<option value="${TEAM_PREFIX}${esc(t.id)}"${thumbs.get(t.id) ? ` data-thumb="${esc(thumbs.get(t.id))}"` : ''}>${esc(t.name)}</option>`).join('');
       if (group.innerHTML !== html) group.innerHTML = html;
     }
-    if (select.value !== (state.postType || 'cover')) select.value = state.postType || 'cover';
+    const want = state.postType || 'cover';
+    if (select.value !== want && (want !== TYPE || onLayout)) select.value = want;
     call('syncCustomSelect', select, true);
   }
+  // Real thumbnails for the team templates: the saved structure with sample content.
+  let thumbJob = null;
+  function renderTeamThumbs() {
+    if (thumbJob) return thumbJob;
+    const list = TeamLayouts.cachedList().filter(t => !thumbs.has(t.id));
+    if (!list.length) return Promise.resolve();
+    thumbJob = (async () => {
+      await libs();
+      for (const t of list.slice(0, 24)) {
+        try {
+          const { scene } = Core().fillTemplate(t, Core().dataFrom({ brief: '' }), { samples: true });
+          const shot = await snapshot(scene, 270);
+          thumbs.set(t.id, shot.dataUrl);
+        } catch (error) { /* a card without a preview shows its name */ }
+      }
+      syncPicker();
+    })().finally(() => { thumbJob = null; });
+    return thumbJob;
+  }
+  // The template picker (frameup-templates.js) and the Steps panel read data-thumb.
+  const thumbFor = id => thumbs.get(String(id).replace(TEAM_PREFIX, '')) || '';
   function wirePicker() {
     const select = document.getElementById('instagram-post-type-select');
     if (!select || select.dataset.layoutAiWired) return;
@@ -267,11 +293,8 @@
         <select id="fu-layout-tone" data-layout-tone aria-label="Layout colours">${C.TONES.map(t => `<option value="${t}"${t === tone ? ' selected' : ''}>${TONE_LABELS[t] || t}</option>`).join('')}</select>
       </label>
       <div class="fu-layout-save">
-        <label class="listicle-field-label" for="fu-layout-name">Template name
-          <input id="fu-layout-name" class="pill-entry" type="text" maxlength="60" value="${esc(scene.layout?.name || '')}" data-layout-name>
-        </label>
         <button type="button" class="es-btn es-btn--sm" data-layout-save>Save as template</button>
-        <p class="listicle-note" data-layout-save-note>${esc(TeamLayouts.note())}</p>
+        <p class="listicle-note" data-layout-save-note>Saves this layout for the whole team (not your words or photos). It shows in the template picker under Team templates.</p>
       </div>`;
   }
   function syncValues(items) {
@@ -312,7 +335,7 @@
       edit({ op: 'photo', id: layer.id, url: photo.url, focus: photo.focus || null });
       return;
     }
-    if (event.target.closest?.('[data-layout-save]')) saveCurrent();
+    if (event.target.closest?.('[data-layout-save]')) promptSave();
   }
   // One edit: the scene changes, the canvas re-renders (history and autosave follow render()).
   function edit(patch) {
@@ -351,8 +374,9 @@
       if (select) select.value = TYPE;
       call('switchInstagramPostType', TYPE);
     }
-    state.aiLayout = { scene, data: data ? slimData(data) : null, photos: (photos || []).slice(0, 6).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })) };
+    state.aiLayout = { scene, data: data ? slimData(data) : null, photos: (photos || []).slice(0, 6).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })), styleKey: styleKey() };
     call('saveTextContext');
+    syncPicker();
     paintPanel(true);
     call('render');
     call('flushPendingRender');
@@ -443,18 +467,36 @@
       note: () => cloudNote || (CLOUD_TEAM_LAYOUTS ? '' : 'Saved in this browser for now; team sharing comes with the team storage update.'),
     };
   })();
-  async function saveCurrent() {
+  // "Save as template" from anywhere (the panel section, the brief panel's ready
+  // state): asks for a name, then saves for the team.
+  function promptSave() {
     const scene = sceneOf(state);
+    if (!scene) { toast('Open an AI-made design first.', 'info'); return; }
+    if (typeof window.showEsDialog !== 'function') { saveCurrent(scene.layout?.name || 'Team template'); return; }
+    window.showEsDialog({
+      title: 'Save as a team template',
+      body: 'Everyone at ES can start from it in the template picker. Your words and photos are not saved, only the layout.',
+      field: { label: 'Template name', value: scene.layout?.template?.name || scene.layout?.name || '', placeholder: 'For example: Draft night split', maxLength: 60 },
+      actions: [
+        { label: 'Cancel', variant: 'quiet' },
+        { label: 'Save for the team', variant: 'primary', onClick: value => saveCurrent(String(value || '').trim() || scene.layout?.name || 'Team template') },
+      ],
+    });
+  }
+  async function saveCurrent(givenName) {
+    const scene = sceneOf(state);
+    await libs();
     const C = Core();
     if (!scene || !C) return;
-    const name = section?.querySelector('[data-layout-name]')?.value || scene.layout?.name || 'Team layout';
+    const name = (typeof givenName === 'string' && givenName) || section?.querySelector('[data-layout-name]')?.value || scene.layout?.name || 'Team template';
     let by = '';
     try { by = window.ESAuth?.getCachedUser?.()?.email || ''; } catch (error) { by = ''; }
     const template = C.slotify(scene, { name, by });
     try {
       const where = await TeamLayouts.save(template);
       syncPicker();
-      toast(where.where === 'team' ? `Saved "${template.name}" to Team layouts.` : `Saved "${template.name}" to Team layouts in this browser.`, 'success');
+      renderTeamThumbs();
+      toast(where.where === 'team' ? `Saved for the team: "${template.name}" is in Team templates.` : `Saved "${template.name}" in this browser (team storage wasn't reachable).`, 'success');
     } catch (error) { toast(error.message || 'The layout could not be saved.', 'error'); }
   }
   async function openTeamLayout(id) {
@@ -463,10 +505,11 @@
     if (!template) throw new Error('That team layout is no longer saved here.');
     const C = Core();
     const lines = (state.lines || []).map(l => String(l || '').trim()).filter(Boolean);
-    const data = C.dataFrom({ brief: lines.join('\n'), ask: { headline: lines.join(' ') } });
-    const { scene } = C.fillTemplate(template, data, { samples: true });
-    await put({ scene, data });
-    toast(`Opened "${template.name}". Edit the words in the panel.`, 'neutral');
+    const base = C.dataFrom({ brief: lines.join('\n'), ask: { headline: lines.join(' ') } });
+    const data = C.withSamples(template, base);
+    const { scene } = C.fillTemplate(template, data);
+    await put({ scene, data, photos: data.photos || [] });
+    toast(`Opened "${template.name}" with sample words and photos. Edit them in the Text and Photo steps.`, 'neutral');
   }
 
   // ─── Server calls ─────────────────────────────────────────────────────────
@@ -679,13 +722,177 @@
     });
   }
 
+
+  // ─── Edit with AI on an AI layout (frameup-brief-edit.js) ────────────────
+  // editPatchFor(instruction, design, ctx) -> { ops: [{ op: 'scene', scene, data, photo? }], reply, engine }
+  //                                        | { ops: [{ op: 'undo' }] } | { ops: [], reply, tone }
+  // Simple asks here, no AI: darker / lighter / other colours, team colours
+  // (named, or the layout's own team), bigger / smaller headline, headline to
+  // the top / bottom / middle, the next checked photo. The rest (shorten the
+  // headline, a different arrangement, add / remove a block, a described
+  // photo) go to /api/brief-design mode 'layout-edit'. The person's words stay
+  // word for word unless they asked to change them (re-checked here).
+  const TONE_ORDER = ['paper', 'light', 'editorial', 'esblue', 'vivid', 'dark']; // lightest -> darkest
+  const cloneJ = v => (v == null ? v : JSON.parse(JSON.stringify(v)));
+  const clean = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+  function teamsList() {
+    try { return getSports().filter(sp => !/^(?:neutral|tennis|golf)$/i.test(sp)).flatMap(sp => getTeams(sp).map(team => ({ sport: sp, team }))); } catch (error) { return []; }
+  }
+  // A team's colours from the editor's brand kit: { colors, name, pair, pairs, sport }.
+  function teamBase(sport, team, pairIndex = 0) {
+    let entry = null;
+    try { entry = getBrandEntry(sport, team); } catch (error) { entry = null; }
+    if (!entry) return null;
+    const pairs = (entry.palette || []).filter(p => p && p.background);
+    const pair = pairs[Math.max(0, Math.min(pairs.length - 1, Number(pairIndex) || 0))] || null;
+    const colors = [...new Set([pair?.background, pair?.foreground, entry.primary?.background, entry.primary?.foreground, ...pairs.map(p => p.background)].filter(Boolean))].slice(0, 4);
+    return { colors, name: team, sport, pair, pairs: pairs.slice(0, 8) };
+  }
+  function rebase(scene, base, tone) {
+    const next = cloneJ(scene);
+    next.layout = { ...(next.layout || {}), base };
+    return Core().retone(next, tone || (next.tone === 'esblue' ? 'dark' : next.tone) || 'dark');
+  }
+  const errorCount = (scene, data) => Core().validate(cloneJ(scene), data || {}).errors.length;
+  // The scene to send: no uploaded photo bytes (put back by layer id after).
+  function slimScene(scene) {
+    const kept = {};
+    const out = cloneJ(scene);
+    out.layers.forEach(l => { if (l.type === 'photo' && /^data:/.test(String(l.src || ''))) { kept[l.id] = l.src; l.src = '/upload'; } });
+    delete out.facts;
+    out.palette = { ...out.palette, allowed: (out.palette?.allowed || []).slice(0, 200) };
+    return { out, kept };
+  }
+  async function editPatchFor(instruction, design = {}, ctx = {}) {
+    await libs();
+    const C = Core();
+    const E = window.FrameUpBriefEditCore;
+    const said = clean(instruction).slice(0, 300);
+    const text = said.toLowerCase();
+    const onCanvas = (state?.postType || 'cover') === TYPE ? sceneOf(state) : null;
+    const scene = onCanvas || design.scene;
+    const data = cloneJ((onCanvas ? state.aiLayout?.data : design.layoutData) || briefContext.data || {});
+    const no = (reply, tone = 'info') => ({ ops: [], reply, tone });
+    if (!scene) return no('There is no AI layout on the canvas to edit.');
+    const done = (next, reply, extra = {}) => ({ ops: [{ op: 'scene', scene: next, data: extra.data || data, ...(extra.photo ? { photo: extra.photo } : {}) }], reply, engine: extra.engine || 'rules' });
+    const mode = E?.copyMode ? E.copyMode(said) : 'none';
+    if (/^(?:undo|undo (?:that|it|the last (?:one|edit|change))|go back|revert(?: that| it)?|put it back)$/.test(text)) return { ops: [{ op: 'undo' }], reply: 'Undid the last AI edit.' };
+    const before = errorCount(scene, data);
+    const guard = (next, reply) => (errorCount(next, data) <= before ? done(next, reply) : no('That change would break an ES rule on this layout, so nothing changed.', 'warn'));
+    if (mode === 'none') {
+      // Colours.
+      const colourWord = /\b(?:colou?rs?|palette|kit|scheme)\b/.test(text);
+      const named = colourWord && E?.findTeam ? E.findTeam(said, teamsList(), scene.layout?.base?.sport || '') : null;
+      if (named) {
+        const base = teamBase(named.sport, named.team);
+        if (base) return guard(rebase(scene, base), `Switched to the ${named.team} colours.`);
+      }
+      if (/\b(?:darker|lighter|brighter)\b|^(?:dark|light)(?: mode| version)?$/.test(text) && !/\b(?:photo|picture|image)\b/.test(text)) {
+        const at = Math.max(0, TONE_ORDER.indexOf(scene.tone || 'dark'));
+        const darker = /\bdark/.test(text);
+        const tone = darker ? TONE_ORDER.slice(at + 1)[0] : TONE_ORDER.slice(0, at).pop();
+        if (!tone) return no(darker ? 'It is already on the darkest ES colours.' : 'It is already on the lightest ES colours.');
+        return guard(C.retone(scene, tone), darker ? 'Made it darker.' : 'Made it lighter.');
+      }
+      if (colourWord && /\b(?:team|their|his|her|own)\b/.test(text)) {
+        const base = scene.layout?.base;
+        const hit = base?.name && base.name !== 'ES' && E?.findTeam ? E.findTeam(base.name, teamsList(), base.sport || '') : null;
+        const kit = hit ? teamBase(hit.sport, hit.team) : null;
+        if (kit) return guard(rebase(scene, kit, scene.tone === 'esblue' || scene.tone === 'paper' || scene.tone === 'light' ? 'vivid' : scene.tone), `On the ${hit.team} colours.`);
+        return no('This layout is on the ES colours. Name a team to switch, for example "Clippers colours".');
+      }
+      if (colourWord && /\b(?:other|another|different|new|next|swap|change|try)\b/.test(text)) {
+        const list = C.TONES;
+        return guard(C.retone(scene, list[(list.indexOf(scene.tone) + 1) % list.length]), 'Switched to another ES colour mood.');
+      }
+      // Headline size.
+      const head = scene.layers.find(l => l.role === 'headline' && (l.type === 'text' || l.type === 'pill'));
+      const bigger = /\b(?:bigger|larger|huge|enlarge|increase|more prominent)\b[^.]{0,24}\b(?:headline|title|text|pills?|type)\b|\b(?:headline|title)\b[^.]{0,16}\bbigger\b/.test(text);
+      const smaller = /\b(?:smaller|shrink|reduce|tone down)\b[^.]{0,24}\b(?:headline|title|text|pills?|type)\b|\b(?:headline|title)\b[^.]{0,16}\bsmaller\b/.test(text);
+      if ((bigger || smaller) && head) {
+        const k = bigger ? 1.18 : 0.85;
+        const r = C.applyEditPatch(scene, { op: 'size', id: head.id, size: Math.round((head.size || 100) * k), minSize: Math.max(C.MIN_TYPE, Math.round((head.minSize || 48) * k)) }, { data });
+        const next = r.scene;
+        const h = next.layers.find(l => l.id === head.id);
+        if (bigger) { h.h = Math.round(h.h * 1.12); }
+        return r.applied.length ? guard(next, bigger ? 'Made the headline bigger. Same words.' : 'Made the headline smaller. Same words.') : no('The headline is already as big as this layout allows.');
+      }
+      // Headline position.
+      const at = /\b(?:to|at|on|towards?) the top\b|\bmove (?:it |the text |the headline )?up\b/.test(text) ? 'top'
+        : /\b(?:to|at|on|towards?) the bottom\b|\bmove (?:it |the text |the headline )?down\b/.test(text) ? 'bottom'
+          : /\b(?:to|in) the (?:middle|centre|center)\b/.test(text) ? 'middle' : '';
+      if (at && head && /\b(?:text|headline|title|pills?|it|move)\b/.test(text)) {
+        const y = at === 'top' ? C.CONTENT_TOP : at === 'bottom' ? C.H - 120 - head.h : Math.round((C.H - head.h) / 2);
+        const next = C.applyEditPatch(scene, { op: 'move', id: head.id, y }, { data }).scene;
+        if (errorCount(next, data) <= before) return done(next, `Moved the headline to the ${at}.`);
+        return no(`The headline can't move to the ${at} on this layout without covering other words. Try "a different arrangement".`);
+      }
+      // The next checked photo (no description).
+      if (/\b(?:photo|picture|pic|image|shot)\b/.test(text) && /\b(?:different|another|other|new|next|change|swap|replace)\b/.test(text)) {
+        const described = text.replace(/\b(?:use|try|give me|get|find|pick|show|put|a|an|the|different|another|other|new|next|change|swap|replace|photo|picture|pic|image|shot|please|of|him|her|them|his|their|with|one|instead|it|to|for|me|i|want|need|can|you|could|make|this|that|in|on|from|es|pool|better)\b/g, ' ').replace(/[^a-z ]/g, ' ').trim();
+        const pool = [...(ctx.photos || []), ...(state?.aiLayout?.photos || [])].filter(p => p?.url);
+        const main = scene.layers.find(l => l.type === 'photo' && /^subject$/.test(l.photoSlot || 'subject'));
+        const used = new Set(scene.layers.filter(l => l.type === 'photo').map(l => l.src));
+        const nextPhoto = pool.find(p => !used.has(p.url));
+        if (!described && main && nextPhoto) return done(C.applyEditPatch(scene, { op: 'photo', id: main.id, url: nextPhoto.url, focus: nextPhoto.focus || null }, { data }).scene, 'Swapped in the next checked photo.', { photo: nextPhoto });
+        if (!described && main && !nextPhoto && !ctx.post) return no('There is no other checked photo for this brief yet. Try "a celebration photo".');
+      }
+    }
+    // The server: copy edits, new arrangements, blocks, described photos.
+    if (!ctx.post) return no('AI edits are not available here.', 'warn');
+    const { out, kept } = slimScene(scene);
+    const reply = await ctx.post({ mode: 'layout-edit', workspace: 'instagram', brief: ctx.brief || data.brief || '', instruction: said, copyMode: mode, scene: out, data: { ...data, brief: String(data.brief || '').slice(0, 1600) } });
+    if (!reply?.scene) return no(reply?.reply || reply?.error || 'Nothing changed.', reply?.error ? 'warn' : 'info');
+    const next = reply.scene;
+    next.layers.forEach(l => { if (kept[l.id] && l.src === '/upload') l.src = kept[l.id]; });
+    next.facts = scene.facts;
+    const nextData = reply.data || data;
+    const v = C.validate(cloneJ(next), nextData);
+    if (v.errors.length > before) return no(`That change would break an ES rule (${v.errors[0].msg}), so nothing changed.`, 'warn');
+    // The copy rule, again here: no words change unless the person asked.
+    if (mode === 'none') {
+      const words = sc => sc.layers.filter(l => l.user).map(l => C.norm(l.text)).sort().join('|');
+      if (words(next) !== words(scene)) return no('That would change your words, so nothing changed. Ask to change the text if you want it reworded.', 'warn');
+    }
+    return done(v.scene, reply.reply || 'Done.', { data: nextData, engine: 'ai', photo: reply.photo || null });
+  }
+  // The Edit with AI hook (frameup-brief-edit-core.js registerApplier): a
+  // 'scene' op puts the edited scene (and its data) on the design.
+  function sceneApplier(design, ops = []) {
+    let next = design;
+    (ops || []).forEach(op => { if (op?.op === 'scene' && op.scene) next = { ...next, scene: op.scene, layoutData: op.data || next.layoutData }; });
+    return next;
+  }
+  function hookEditCore() {
+    const E = window.FrameUpBriefEditCore;
+    if (!E?.registerApplier) return false;
+    E.registerApplier(TYPE, sceneApplier);
+    return true;
+  }
+  // The Style step's colours (team + colour pair) drive the AI layout on screen.
+  function styleKey() { try { return `${state.sport || ''}|${state.team || ''}|${Number.isInteger(state.pillPaletteIdx) ? state.pillPaletteIdx : ''}`; } catch (error) { return ''; } }
+  function followStyle() {
+    const scene = sceneOf(state);
+    if (!scene || !state.aiLayout || !Core()) return;
+    const key = styleKey();
+    if (state.aiLayout.styleKey == null) { state.aiLayout.styleKey = key; return; }
+    if (state.aiLayout.styleKey === key) return;
+    state.aiLayout.styleKey = key;
+    const base = teamBase(state.sport, state.team, state.pillPaletteIdx || 0);
+    if (!base) return;
+    const next = rebase(scene, base);
+    if (errorCount(next, state.aiLayout.data) > errorCount(scene, state.aiLayout.data)) return;
+    state.aiLayout = { ...state.aiLayout, scene: next };
+    renderScene(next).then(() => call('render')).catch(() => {});
+  }
+
   // ─── Boot ─────────────────────────────────────────────────────────────────
   function boot() {
     if (!register()) return false;
     wirePicker();
     syncPicker();
     if (enabled()) {
-      TeamLayouts.refresh().then(syncPicker).then(() => TeamLayouts.offerUpload(askUpload)).then(r => { if (r?.uploaded) { syncPicker(); toast(`Shared ${r.uploaded === 1 ? '1 layout' : `${r.uploaded} layouts`} with the team.`, 'success'); } }).catch(() => {});
+      TeamLayouts.refresh().then(syncPicker).then(() => setTimeout(() => renderTeamThumbs().catch(() => {}), 2500)).then(() => TeamLayouts.offerUpload(askUpload)).then(r => { if (r?.uploaded) { syncPicker(); toast(`Shared ${r.uploaded === 1 ? '1 layout' : `${r.uploaded} layouts`} with the team.`, 'success'); } }).catch(() => {});
     }
     warmAll();
     return true;
@@ -699,6 +906,10 @@
     if (hookBriefApply()) return;
     setTimeout(waitApply, 200);
   })();
+  (function waitEdit(n = 0) {
+    if (hookEditCore() || n > 600) return;
+    setTimeout(() => waitEdit(n + 1), 250);
+  })();
   // The canvas dock's Upload Image / ES Image Pool set state.photo: on an AI
   // layout that photo replaces the layout's main photo slot.
   let lastPhoto = null;
@@ -709,11 +920,14 @@
       const layer = sceneOf(state)?.layers.find(l => l.type === 'photo' && /^subject/.test(l.photoSlot || 'subject'));
       if (layer && layer.src !== state.photo.src) edit({ op: 'photo', id: layer.id, url: state.photo.src });
     }
+    followStyle();
     if (section?.classList.contains('is-visible')) paintPanel();
   });
 
   window.FrameUpLayoutAI = Object.freeze({
-    VERSION, TYPE, enabled, libs, renderScene, snapshot, improve, startBrief, put, edit, warmAll, syncControls, syncPicker, TeamLayouts, openTeamLayout, saveCurrent,
+    VERSION, TYPE, enabled, libs, renderScene, snapshot, improve, startBrief, put, edit, warmAll, syncControls, syncPicker, TeamLayouts, openTeamLayout, saveCurrent, promptSave, renderTeamThumbs, thumbFor,
+    editPatchFor, sceneApplier,
+    isLayoutOn: () => Boolean(sceneOf(state)) && (state?.postType || 'cover') === TYPE,
     // For the "Edit with AI" box (AI-EDIT lane): structured patches on the AI layout on the canvas.
     applyEditPatch: patch => edit(patch),
     current: () => { const s = sceneOf(state); return s && Core() ? { scene: s, editable: Core().editable(s) } : null; },
