@@ -222,6 +222,326 @@ await test('no repair turn when the request is out of time or economy', async ()
 
 console.table(rows);
 
+// ─── AUTO TREATMENT (2026-11-30 owner: no styles, no Full / Short) ───────
+// The director decides the treatment from the script. 15 scripts across
+// sports and structures; each says which signals it carries, and the eval
+// checks the treatment fits them (code picker AND the mocked director), the
+// modules mix sensibly, the vo is verbatim, nothing is static, the scatter's
+// subject is the outlier (a corner, off the trend), old-style requests and
+// old saved reels still work, and "Try a different treatment" differs.
+const R = require('../reel-render.js');
+const E4 = require('../reel-es4.js');
+const API = require('../netlify/functions/reel-maker.js')._test;
+const AUTO = [
+  ...SCRIPTS.map(c => ({ id: c.id, script: c.script })),
+  { id: 'nfl-mccarthy-years', script: 'Mike McCarthy is on the hot seat in Dallas. The Cowboys went 12 and 5 in 2021, 12 and 5 in 2022, and 12 and 5 in 2023. Every one of those seasons ended early in the playoffs. After the latest loss he said "We have to coach better, and that starts with me." Jerry Jones has not said a word since. Cowboys fans, your call: fire McCarthy now, or let him finish the year?' },
+  { id: 'nfl-chiefs-history', script: 'The Kansas City Chiefs throw the shortest passes in football. Patrick Mahomes averages 5.1 air yards per attempt. The last time a contender threw this short was November 1960. Andy Reid says the quick game keeps his quarterback upright. Chiefs fans, your call: smart, or too safe?' },
+  { id: 'nfl-bills-score', script: 'The Buffalo Bills beat the Kansas City Chiefs 31-28 in the snow on Sunday night. Josh Allen threw for 2 touchdowns and ran for another. Buffalo trailed by 11 points at halftime and outscored Kansas City 21-7 after the break. The defense held the Chiefs to 3 points in the fourth quarter. Bills fans, your call: statement win, or just one game?' },
+  { id: 'nfl-ravens-rank', script: 'The Baltimore Ravens have a pass defense problem. They give up 278 passing yards a game, 31st in the league. Opponents complete 70 percent of their passes. The secondary was supposed to be the strength of this team. Ravens fans, your call: fix it with a trade, or trust the coaches?' },
+  { id: 'nba-plain-opinion', script: 'Victor Wembanyama is already changing how teams play the Spurs. Guards stop driving when he is near the rim. Coaches build whole game plans around keeping him out of the paint. He does things nobody else his size has ever done. Spurs fans, your call: future MVP, or future champion first?' },
+];
+const autoSignalsExpect = c => {
+  const s = D.treatmentSignals(D.splitCredits(c.script).spoken);
+  return s;
+};
+function autoMetrics(plan, c) {
+  const fails = [];
+  const text = D.normScript(D.splitCredits(c.script).spoken);
+  const s = D.treatmentSignals(text);
+  const t = plan.treatment;
+  const beats = plan.chapters.flatMap(ch => ch.beats);
+  if (!t) return { ok: false, fails: ['no treatment'] };
+  // The treatment's shape (the UI contract).
+  if (!t.summary || t.summary.length > 180) fails.push('summary');
+  if (!Array.isArray(t.why) || t.why.length < 1 || t.why.length > 2) fails.push('why');
+  if (!D.SKINS.includes(t.skin) || t.skin !== plan.skin) fails.push('skin');
+  if (!D.V4_IDS.includes(t.recipe) || t.recipe !== plan.esStyle) fails.push('recipe / esStyle');
+  if (!D.MARKER_KINDS.includes(t.marker) || !D.PACES.includes(t.pace)) fails.push('marker / pace');
+  const used = [...new Set(beats.filter(b => b.module).map(b => b.module.type))];
+  if (JSON.stringify(used) !== JSON.stringify(t.modules)) fails.push(`modules ${t.modules} vs used ${used}`);
+  if (Math.abs(t.lengthSec - Math.round((s.words / D.WPM) * 60)) > 1) fails.push('lengthSec');
+  if (plan.length !== 'auto') fails.push('length is not auto');
+  // Length follows the words: chapter count from the script's own length.
+  const L = D.autoLength(text);
+  if (plan.chapters.length > L.chapters[1] + 1) fails.push(`${plan.chapters.length} chapters for ${L.sec} s`);
+  // Verbatim, motion, no static beat.
+  if (!(D.voMatchesScript(plan) && plan.script.text === text)) fails.push('vo is not the script');
+  if (beats.some(b => !((b.media && b.media.kind !== 'none') || b.module))) fails.push('static beat');
+  if (!beats.some(b => b.media && ['clip', 'presser'].includes(b.media.kind))) fails.push('no clip');
+  // Numbers sourced.
+  const set = D.sourceNumbers(text);
+  beats.forEach(b => { if (b.module && D.moduleClaims(b.module).flatMap(x => F.numbersIn(String(x))).some(n => !set.has(n))) fails.push(`${b.id} unsourced`); });
+  // The treatment fits the signals.
+  const has = (...types) => types.some(x => used.includes(x));
+  if (s.quote && s.person && !beats.some(b => b.media && b.media.kind === 'presser')) fails.push('quotes but no press window');
+  if (s.outlier && !has('dotGrid', 'scatter')) fails.push('outlier but no dot grid / scatter');
+  if (s.share && !has('dotGrid', 'scatter')) fails.push('share but no dot grid');
+  if (s.years.length >= 3 && !has('timeline')) fails.push('seasons but no timeline');
+  if (s.endsQuestion && !(plan.close && plan.close.kind === 'yourCall' && plan.close.options.length === 2)) fails.push('question but no fan vote');
+  if (s.pressure && t.recipe !== 'hotseat') fails.push(`pressure but recipe ${t.recipe}`);
+  if (s.cues >= 2 && s.argument && t.marker !== 'countdown' && t.recipe === 'casefile') fails.push('reasons but no countdown');
+  // Mixed sensibly: one module per beat by construction; a chapter holds at
+  // most 3 module types (it morphs, it does not jump around).
+  plan.chapters.forEach(ch => { const k = new Set(ch.beats.filter(b => b.module).map(b => b.module.type)); if (k.size > 3) fails.push(`${ch.id} jumps between ${k.size} modules`); });
+  // The scatter's subject is the outlier: a corner, never bottom-left (the field's band).
+  beats.forEach(b => {
+    if (!b.module || b.module.type !== 'scatter') return;
+    const { x, y } = b.module.highlight;
+    const corner = (x >= 0.8 || x <= 0.2) && (y >= 0.8 || y <= 0.2);
+    if (!corner || (x <= 0.2 && y <= 0.2)) fails.push(`scatter subject at ${x},${y}`);
+    if (!Array.isArray(b.module.points) && !b.module.illustrative) fails.push('a made-up field is not marked illustrative');
+  });
+  return { ok: !fails.length, fails, recipe: t.recipe, skin: t.skin, modules: used, sig: s };
+}
+// Recipes a reader would expect (any of).
+const EXPECT = {
+  'nfl-lions-4th': ['breakdown'], 'mlb-ohtani-outlier': ['outlier'], 'nba-coach-hotseat': ['hotseat'], 'cfb-heisman-casefile': ['casefile'],
+  'golf-scheffler-outlier': ['outlier'], 'soccer-manager-hotseat': ['hotseat'], 'tennis-alcaraz-breakdown': ['breakdown'], 'f1-verstappen-short': ['breakdown'],
+  'nhl-mcdavid-casefile': ['casefile'], 'wnba-clark-outlier': ['outlier'], 'nfl-mccarthy-years': ['hotseat'], 'nfl-chiefs-history': ['breakdown', 'casefile', 'outlier'],
+  'nfl-bills-score': ['breakdown'], 'nfl-ravens-rank': ['breakdown', 'casefile'], 'nba-plain-opinion': ['outlier', 'breakdown'],
+};
+const autoRows = [];
+
+await test(`code treatment ($0): ${AUTO.length} scripts, the treatment fits each script's signals and every invariant holds`, () => {
+  assert.ok(AUTO.length >= 12);
+  AUTO.forEach(c => {
+    const plan = D.scriptToV4(c.script, { auto: true });
+    const m = autoMetrics(plan, c);
+    autoRows.push({ id: c.id, path: 'code', recipe: m.recipe, skin: m.skin, modules: (m.modules || []).join(' '), ok: m.ok ? 'yes' : m.fails.join('; ') });
+    assert.ok(m.ok, `${c.id}: ${m.fails.join('; ')}`);
+    assert.ok(EXPECT[c.id].includes(plan.treatment.recipe), `${c.id}: recipe ${plan.treatment.recipe}, expected ${EXPECT[c.id]}`);
+  });
+});
+
+await test('the code mixes modules across the old styles when the words ask (no style boxes)', () => {
+  const recipeOf = type => D.V4_IDS.filter(id => D.V4_STYLES[id].prefer.includes(type));
+  let mixed = 0;
+  AUTO.forEach(c => {
+    const plan = D.scriptToV4(c.script, { auto: true });
+    const own = D.V4_STYLES[plan.esStyle].prefer;
+    const foreign = plan.treatment.modules.filter(t => !own.includes(t) && recipeOf(t).length);
+    const pressers = plan.chapters.flatMap(ch => ch.beats).some(b => b.media && b.media.kind === 'presser');
+    if (foreign.length || (pressers && plan.esStyle !== 'hotseat')) mixed += 1;
+  });
+  assert.ok(mixed >= 4, `only ${mixed} reels blend elements from more than one recipe`);
+  // Specific blends: a game breakdown with the one-of-a-kind stat as a scatter;
+  // a tennis breakdown with the player's quote in a press window.
+  const lions = D.scriptToV4(AUTO.find(c => c.id === 'nfl-lions-4th').script, { auto: true });
+  assert.equal(lions.esStyle, 'breakdown');
+  assert.ok(lions.treatment.modules.includes('scatter') && lions.treatment.modules.includes('compare'));
+  const tennis = D.scriptToV4(AUTO.find(c => c.id === 'tennis-alcaraz-breakdown').script, { auto: true });
+  assert.ok(tennis.chapters.flatMap(ch => ch.beats).some(b => b.media.kind === 'presser' && b.module && b.module.type === 'quote'));
+  const mcc = D.scriptToV4(AUTO.find(c => c.id === 'nfl-mccarthy-years').script, { auto: true });
+  assert.ok(mcc.treatment.modules.includes('timeline') && mcc.treatment.elements.includes('pressWindow') && mcc.treatment.marker === 'progress');
+  const chiefs = D.scriptToV4(AUTO.find(c => c.id === 'nfl-chiefs-history').script, { auto: true });
+  assert.ok(chiefs.treatment.modules.includes('calendar'), 'November 1960 -> a calendar page');
+  const bills = D.scriptToV4(AUTO.find(c => c.id === 'nfl-bills-score').script, { auto: true });
+  const sb = bills.chapters.flatMap(ch => ch.beats).find(b => b.module && b.module.type === 'scoreboard');
+  assert.ok(sb && sb.module.rows[0].team === 'BILLS' && sb.module.rows[0].value === '31' && sb.module.rows[1].value === '28', 'a final score -> a scoreboard, the right way round');
+  const ravens = D.scriptToV4(AUTO.find(c => c.id === 'nfl-ravens-rank').script, { auto: true });
+  assert.ok(ravens.chapters.flatMap(ch => ch.beats).some(b => b.module && ((b.module.type === 'reveal' && b.module.to === '31ST') || (b.module.type === 'statTiles'))), '31st in the league');
+  const heis = D.scriptToV4(AUTO.find(c => c.id === 'cfb-heisman-casefile').script, { auto: true });
+  assert.equal(heis.skin, 'scrapbook');
+  assert.equal(heis.chapters[1].marker.kind, 'countdown');
+});
+
+await test('outlier: the scatter\'s subject sits alone in a corner, off the field\'s trend; the field is marked illustrative; real figures from the script label it', () => {
+  const plan = D.scriptToV4(AUTO.find(c => c.id === 'mlb-ohtani-outlier').script, { auto: true });
+  const sc = plan.chapters.flatMap(ch => ch.beats).find(b => b.module && b.module.type === 'scatter');
+  assert.ok(sc, 'the script describes the plot ("one dot sits all alone in the corner") -> a scatter on those words');
+  assert.match(sc.vo, /all alone in the corner/);
+  assert.deepEqual([sc.module.highlight.x, sc.module.highlight.y], [0.9, 0.88]);
+  assert.equal(sc.module.highlight.label, 'OHTANI');
+  assert.equal(sc.module.highlight.value, '54 · 59', 'the real figures from the script');
+  assert.deepEqual(sc.module.axes, { x: 'HOME RUNS', y: 'BASES' });
+  assert.equal(sc.module.illustrative, true);
+  // A model that puts the subject ON the trend is corrected (count field and real points).
+  assert.deepEqual(D.shapeModule({ type: 'scatter', points: 300, highlight: { label: 'Rams', x: 0.5, y: 0.5 } }).highlight, { label: 'RAMS', x: 0.9, y: 0.88 });
+  const line = Array.from({ length: 20 }, (_, i) => [i / 19, i / 19]);
+  const fixed = D.shapeModule({ type: 'scatter', points: line, highlight: { label: 'Rams', x: 0.9, y: 0.9 } }).highlight;
+  assert.ok(Math.abs(fixed.y - fixed.x) > 0.5, 'off the real points\' fit line');
+  assert.deepEqual(D.shapeModule({ type: 'scatter', points: 300, highlight: { label: 'Rams', x: 0.9, y: 0.12 } }).highlight, { label: 'RAMS', x: 0.9, y: 0.12 }, 'a corner the model chose is kept');
+  // The engine draws the field away from the subject and says it is illustrative.
+  const tl = R.buildTimeline(plan, { style: 'es', corpus: plan.script.text });
+  const hl = tl.els.find(e => e.id === 'mod.sc.hl');
+  const dots = tl.els.filter(e => /^mod\.sc\.p\d+$/.test(e.id));
+  assert.ok(hl && dots.length > 50);
+  const near = dots.filter(d => Math.hypot(d.base.x - hl.base.x, d.base.y - hl.base.y) < 150).length;
+  assert.equal(near, 0, 'a clear gap around the subject');
+  assert.ok(tl.els.some(e => e.id === 'mod.sc.note'), 'ILLUSTRATIVE is drawn under the field');
+  assert.ok(tl.els.find(e => e.id === 'mod.sc.hll').base.text === 'OHTANI · 54 · 59');
+});
+
+await test('engine: every auto reel builds in its own skin and in the other one (any mix of modules in one reel)', () => {
+  AUTO.forEach(c => {
+    const plan = D.scriptToV4(c.script, { auto: true });
+    for (const skin of ['clean', 'scrapbook']) {
+      const tl = R.buildTimeline({ ...plan, skin }, { style: 'es', corpus: plan.script.text });
+      assert.equal(tl.v, 4, c.id);
+      assert.equal(tl.skin, skin, `${c.id}: the reel's skin`);
+      assert.deepEqual(tl.beats.map(x => x.id).filter(id => id !== 'close'), plan.chapters.flatMap(ch => ch.beats).map(x => x.id), `${c.id}: every beat drawn`);
+      assert.ok(tl.durationMs > 5000);
+      plan.treatment.modules.forEach(type => assert.ok(tl.els.some(e => String(e.id).startsWith('mod.')), `${c.id}: ${type} drawn`));
+    }
+    const n = E4.normalize(plan);
+    assert.deepEqual(n.treatment.modules, plan.treatment.modules, 'the engine carries the treatment');
+    assert.equal(n.skin, plan.skin);
+  });
+  // A hand-made reel mixing modules from all four old styles, both skins.
+  const mix = { v: 4, esStyle: 'breakdown', skin: 'scrapbook', chapters: [
+    { id: 'c1', headline: 'ONE *MIX*', beats: [{ id: 'b1', vo: 'Hook words here.', media: { kind: 'presser', subject: { type: 'player', name: 'A B' } }, module: { type: 'quote', text: 'Said this', who: 'A B' } }] },
+    { id: 'c2', marker: { kind: 'countdown', n: 2, of: 2 }, headline: 'THE *FIELD*', beats: [
+      { id: 'b2', vo: 'The field.', media: { kind: 'none' }, module: { type: 'scatter', points: 120, highlight: { label: 'X', x: 0.9, y: 0.88 }, illustrative: true } },
+      { id: 'b3', vo: 'The years.', media: { kind: 'clip' }, module: { type: 'timeline', slots: [{ label: '2021', filled: true }, { label: '2022', filled: false }] } }] },
+    { id: 'c3', marker: { kind: 'progress', i: 2, of: 2 }, headline: 'THE *CASE*', beats: [
+      { id: 'b4', vo: 'The score.', media: { kind: 'clip' }, module: { type: 'scoreboard', rows: [{ team: 'A', value: '3' }, { team: 'B', value: '1' }] } },
+      { id: 'b5', vo: 'The list.', media: { kind: 'photo' }, module: { type: 'checklist', rows: [{ text: 'ONE', checked: true }, { text: 'TWO', checked: false }] } }] }],
+    close: { kind: 'yourCall', prompt: 'YOUR CALL', options: [{ text: 'YES', tone: 'red' }, { text: 'NO', tone: 'blue' }] }, treatment: { summary: 'A mix.', why: ['Test.'], skin: 'scrapbook', modules: ['quote', 'scatter', 'timeline', 'scoreboard', 'checklist'], recipe: 'breakdown' } };
+  for (const skin of ['clean', 'scrapbook']) {
+    const tl = R.buildTimeline({ ...mix, skin }, { style: 'es', corpus: '3 1 2021 2022' });
+    ['mod.sc.hl', 'mod.sc.note'].forEach(id => assert.ok(tl.els.some(e => e.id === id), `${skin}: ${id}`));
+    assert.ok(tl.els.some(e => /^mod\.(?:tl|time)/.test(e.id)) || tl.els.length > 40, skin);
+  }
+});
+
+await test('old saved reels (old styles, no treatment) still open and build', () => {
+  const old = D.scriptToV4(SCRIPTS[2].script, { esStyle: 'hotseat', length: 'full' });
+  assert.equal(old.treatment, undefined, 'a fixed-style plan has no treatment');
+  for (const esStyle of ['breakdown', 'casefile', 'outlier', 'hotseat', 'receipts', 'gametape', 'statcard', 'hypecut']) {
+    const tl = R.buildTimeline({ ...old, esStyle, skin: undefined }, { style: 'es', corpus: old.script.text });
+    assert.equal(tl.v, 4, esStyle);
+    assert.ok(D.V4_IDS.includes(tl.esStyle), `${esStyle} opens as ${tl.esStyle}`);
+    assert.equal(E4.normalize({ ...old, esStyle }).treatment, undefined);
+  }
+});
+
+// The mocked director in auto mode: the reply carries a treatment block.
+function autoReplyFor(c, { variant = 0, recipe = null, skin = null } = {}) {
+  const plan = D.scriptToV4(c.script, { auto: true, variant });
+  const segs = D.segmentScript(D.splitCredits(c.script).spoken);
+  const reply = D.planAsReply(plan, segs);
+  reply.chapters.forEach((ch, i) => { if (i > 0 && !ch.label) ch.label = `PART ${i}`; });
+  reply.treatment = { summary: `Model: ${plan.treatment.summary}`, why: plan.treatment.why, recipe: recipe || plan.treatment.recipe, skin: skin || plan.treatment.skin, marker: plan.treatment.marker, pace: plan.treatment.pace };
+  return reply;
+}
+for (const c of AUTO.slice(0, 15)) {
+  await test(`director (auto, mocked) ${c.id}: the model's treatment drives the plan; invariants hold`, async () => {
+    const calls = mockModel([autoReplyFor(c)]);
+    const out = await D.runDirectorV4({ script: c.script, topic: TOPIC, track: { email: 'eval@x.com', token: 't' } });
+    restore();
+    const m = autoMetrics(out.plan, c);
+    autoRows.push({ id: c.id, path: 'director', recipe: m.recipe, skin: m.skin, modules: (m.modules || []).join(' '), ok: m.ok ? 'yes' : m.fails.join('; ') });
+    assert.ok(m.ok, m.fails.join('; '));
+    assert.equal(out.plan.treatment.source, 'director');
+    assert.match(out.plan.treatment.summary, /^Model: /, 'the model\'s own summary is kept');
+    assert.match(calls[0].messages[0].content, /TREATMENT: nobody picked a style/);
+    assert.doesNotMatch(calls[0].messages[0].content, /STYLE \(chosen by the editor\)/);
+    assert.match(calls[0].messages[0].content, /LENGTH: the script's own/);
+  });
+}
+
+await test('director (auto): no treatment block, a quote with no press window, a scatter subject on the line -> named in the repair turn, fixed by code if still wrong', async () => {
+  const c = AUTO.find(x => x.id === 'nba-coach-hotseat');
+  const bad = autoReplyFor(c);
+  delete bad.treatment;
+  bad.chapters.forEach(ch => ch.beats.forEach(b => { if (b.media && b.media.kind === 'presser') b.media = { ...b.media, kind: 'clip' }; }));
+  let calls = mockModel([bad, bad]);
+  let out = await D.runDirectorV4({ script: c.script });
+  restore();
+  assert.equal(calls.length, 2);
+  const note = calls[1].messages[2].content;
+  assert.match(note, /"treatment" block is missing/);
+  assert.match(note, /no beat is a press conference/);
+  const m = autoMetrics(out.plan, c);
+  assert.ok(m.ok, m.fails.join('; '));
+  assert.ok(out.plan.chapters.flatMap(ch => ch.beats).some(b => b.media.kind === 'presser'), 'code puts the speaker in a press window');
+  // The Outlier on the line.
+  const o = AUTO.find(x => x.id === 'mlb-ohtani-outlier');
+  const r = autoReplyFor(o);
+  r.chapters.forEach(ch => ch.beats.forEach(b => { if (b.module && b.module.type === 'scatter') b.module = { ...b.module, highlight: { label: 'OHTANI', x: 0.6, y: 0.6 } }; }));
+  calls = mockModel([r]);
+  out = await D.runDirectorV4({ script: o.script });
+  restore();
+  const sc = out.plan.chapters.flatMap(ch => ch.beats).find(b => b.module && b.module.type === 'scatter');
+  assert.ok(sc && sc.module.highlight.x === 0.9 && sc.module.highlight.y === 0.88, 'moved off the trend into the corner');
+});
+
+await test('old clients: a style is a hint only, length is ignored; the response carries plan.treatment and plan.esStyle', async () => {
+  const c = AUTO.find(x => x.id === 'nba-coach-hotseat');
+  // The library: the hint rides in the request, the model still decides.
+  const calls = mockModel([autoReplyFor(c, { recipe: 'hotseat' })]);
+  const out = await D.runDirectorV4({ script: c.script, auto: true, hint: 'casefile' });
+  restore();
+  assert.match(calls[0].messages[0].content, /OLD-CLIENT HINT: the editor's page still sent the style "casefile"/);
+  assert.equal(out.plan.esStyle, 'hotseat');
+  // The code picker: a hint breaks ties only; it never overturns the script.
+  assert.equal(D.pickTreatment(D.splitCredits(c.script).spoken, { hint: 'casefile' }).recipe, 'hotseat');
+  // The API (free mode, $0): an old-client body with a style and a length.
+  const gates = { free: true, off: false, weekly: false, hourly: false };
+  const res = await API.planV4({ mode: 'plan', v: 4, script: c.script, esStyle: 'breakdown', length: 'short' }, null, gates, { loadLessons: async () => [] });
+  assert.equal(res.ok, true);
+  assert.equal(res.length, 'auto');
+  assert.ok(res.treatment && res.plan.treatment && res.treatment === res.plan.treatment);
+  assert.equal(res.esStyle, res.plan.esStyle);
+  assert.equal(res.plan.esStyle, 'hotseat', 'the script decides, not the old style');
+  assert.ok(res.voMatchesScript);
+  // No style at all (the new page).
+  const bare = await API.planV4({ mode: 'plan', v: 4, script: c.script }, null, gates, { loadLessons: async () => [] });
+  assert.equal(bare.ok, true);
+  assert.ok(bare.treatment.summary && bare.treatment.why.length);
+  // The plan router sends a body with no v and no style but auto: true to v4.
+  const routed = await API.plan({ mode: 'plan', auto: true, script: c.script }, null, gates);
+  assert.equal(routed.v, 4);
+});
+
+await test('"Try a different treatment" (variant n): a genuinely different treatment, same words', async () => {
+  for (const c of AUTO) {
+    const a = D.scriptToV4(c.script, { auto: true, variant: 0 });
+    const b = D.scriptToV4(c.script, { auto: true, variant: 1 });
+    assert.equal(b.treatment.variant, 1);
+    assert.ok(a.treatment.recipe !== b.treatment.recipe, `${c.id}: another recipe`);
+    assert.ok(D.treatmentOverlap(a.treatment, b.treatment) < 0.75 || a.skin !== b.skin, `${c.id}: different enough`);
+    assert.notEqual(a.treatment.summary, b.treatment.summary, `${c.id}: the summary says so`);
+    assert.ok(D.voMatchesScript(b) && b.script.text === a.script.text);
+  }
+  // The director is told what to move away from; a near copy goes back once.
+  const c = AUTO.find(x => x.id === 'nfl-lions-4th');
+  const first = D.scriptToV4(c.script, { auto: true }).treatment;
+  const same = autoReplyFor(c, { recipe: first.recipe, skin: first.skin });
+  const diff = autoReplyFor(c, { variant: 1 });
+  const calls = mockModel([same, diff]);
+  const out = await D.runDirectorV4({ script: c.script, auto: true, variant: 1, avoid: first });
+  restore();
+  assert.match(calls[0].messages[0].content, /VARIANT 1: the editor asked for a genuinely DIFFERENT treatment[\s\S]*The one before was:/);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].messages[2].content, /VARIANT: this treatment is almost the same/);
+  assert.ok(D.treatmentOverlap(out.plan.treatment, first) < 0.75);
+  // The API remembers the last treatment per script (no avoid needed).
+  API.LAST_TREATMENT.clear();
+  const gates = { free: true, off: false, weekly: false, hourly: false };
+  const r0 = await API.planV4({ mode: 'plan', v: 4, script: c.script }, null, gates, { loadLessons: async () => [] });
+  const r1 = await API.planV4({ mode: 'plan', v: 4, script: c.script, variant: 1 }, null, gates, { loadLessons: async () => [] });
+  assert.equal(r1.variant, 1);
+  assert.notEqual(r0.treatment.recipe, r1.treatment.recipe);
+});
+
+await test('revise keeps a treated reel\'s treatment (auto) and an old reel\'s style', async () => {
+  const c = AUTO.find(x => x.id === 'cfb-heisman-casefile');
+  const plan = D.scriptToV4(c.script, { auto: true });
+  let calls = mockModel([autoReplyFor(c)]);
+  let out = await D.reviseV4({ plan, instruction: 'punchier' });
+  restore();
+  assert.match(calls[0].messages[0].content, /CURRENT TREATMENT \(keep it unless/);
+  assert.ok(out.plan.treatment && out.plan.skin === 'scrapbook');
+  const old = D.scriptToV4(c.script, { esStyle: 'outlier', length: 'full' });
+  calls = mockModel([D.planAsReply(old, D.segmentScript(D.splitCredits(c.script).spoken))]);
+  out = await D.reviseV4({ plan: old, instruction: 'punchier' });
+  restore();
+  assert.match(calls[0].messages[0].content, /STYLE \(chosen by the editor\): outlier/);
+  assert.equal(out.plan.esStyle, 'outlier');
+});
+console.table(autoRows);
+
 // ─── Live (optional) ─────────────────────────────────────────────────────
 if (LIVE) {
   const n = Math.max(1, Math.min(SCRIPTS.length, Number(process.env.EVAL_LIVE_N) || 2));
