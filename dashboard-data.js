@@ -976,14 +976,20 @@
     if ('publishAt' in fields) patch.publish_at = safeDate(fields.publishAt);
     patch.updated_at = new Date().toISOString();
 
+    // The list columns, not '*': '*' sent back the whole metadata, preview
+    // image included (hundreds of KB), on every admin edit. A preview already
+    // loaded for this task is kept.
     const { data, error } = await client
       .from(SUPABASE_TASKS_TABLE)
       .update(patch)
       .eq('id', id)
-      .select('*')
+      .select(TASK_LIST_COLUMNS)
       .single();
     if (error) throw error;
-    return normalizeSupabaseTask(data);
+    const saved = normalizeSupabaseTask(data);
+    const shown = cloudTasksCache.find(task => task.id === saved.id);
+    if (!saved.previewDataUrl && shown?.previewDataUrl) saved.previewDataUrl = shown.previewDataUrl;
+    return saved;
   }
 
   // ── Delta sync (scale, 2026-11-30) ─────────────────────────────────────
@@ -2085,25 +2091,65 @@
   // migration has been applied.
   // measured is true once the 20261118120000_ai_guardrails migration added the
   // cache-token, task and run-id columns; before that the basic columns load.
-  const AI_USAGE_BASIC = 'created_at,user_email,feature,model,ok,input_tokens,output_tokens,images,cost_usd';
+  // Scale (2026-11-30): the Dashboard re-reads AI usage (up to 5,000 rows)
+  // and error reports (up to 2,000, with stacks) every 60 s. Both tables are
+  // append-only logs with an identity id, so after one full read for a given
+  // window only rows created since the newest one seen (minus LOG_DELTA_SLACK_MS
+  // for rows committed late) are read and merged by id. A full read again
+  // every LOG_FULL_MS, when the window changes, or after a failure.
+  const LOG_FULL_MS = 10 * 60 * 1000;
+  const LOG_DELTA_SLACK_MS = 2 * 60 * 1000;
+  const logMemo = new Map(); // table -> { email, sinceIso, fullAt, rows }
+  async function readLogDelta(table, sinceIso, limit, read) {
+    const email = normalizeEmail((await getAuthenticatedSession())?.user?.email);
+    const memo = logMemo.get(table);
+    // A window that only moved forward (the errors view asks for "the last 7
+    // days" each time) is the same read with the oldest rows dropped.
+    const since = sinceIso || '';
+    const usable = memo && memo.email === email && Date.now() - memo.fullAt < LOG_FULL_MS
+      && (since === memo.sinceIso || (memo.sinceIso && since && Date.parse(since) > Date.parse(memo.sinceIso)));
+    if (!usable) {
+      const { data, error } = await read(sinceIso);
+      if (error) { logMemo.delete(table); return { data, error }; }
+      const rows = Array.isArray(data) ? data : [];
+      // Only a complete window can be topped up (a capped read is re-read).
+      if (rows.length < limit) logMemo.set(table, { email, sinceIso: sinceIso || '', fullAt: Date.now(), rows });
+      else logMemo.delete(table);
+      return { data: rows, error: null };
+    }
+    const newest = memo.rows.reduce((max, row) => Math.max(max, Date.parse(row.created_at || '') || 0), 0);
+    const from = newest ? new Date(newest - LOG_DELTA_SLACK_MS).toISOString() : sinceIso;
+    const { data, error } = await read(sinceIso && from < sinceIso ? sinceIso : from);
+    if (error) { logMemo.delete(table); return { data, error }; }
+    const byId = new Map(memo.rows.map(row => [row.id, row]));
+    (Array.isArray(data) ? data : []).forEach(row => byId.set(row.id, row));
+    const rows = Array.from(byId.values())
+      .filter(row => !since || (Date.parse(row.created_at || '') || 0) >= Date.parse(since))
+      .sort((a, b) => ((Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0)) || (Number(b.id) || 0) - (Number(a.id) || 0))
+      .slice(0, limit);
+    if (rows.length < limit) logMemo.set(table, { ...memo, sinceIso: since, rows }); else logMemo.delete(table);
+    return { data: rows, error: null };
+  }
+
+  const AI_USAGE_BASIC = 'id,created_at,user_email,feature,model,ok,input_tokens,output_tokens,images,cost_usd';
   const AI_USAGE_MEASURED = `${AI_USAGE_BASIC},cache_read_tokens,cache_write_tokens,task,run_id`;
   let aiUsageMeasured = true;
   async function fetchAiUsage({ sinceIso } = {}) {
     const client = getSupabaseClient();
     const session = await getAuthenticatedSession();
     if (!client || !session?.user?.email) return { rows: [], ready: false };
-    const read = columns => {
+    const read = (columns, from) => {
       let query = client.from('frameup_ai_usage')
         .select(columns)
         .order('created_at', { ascending: false })
         .limit(5000);
-      if (sinceIso) query = query.gte('created_at', sinceIso);
+      if (from) query = query.gte('created_at', from);
       return query;
     };
-    let { data, error } = await read(aiUsageMeasured ? AI_USAGE_MEASURED : AI_USAGE_BASIC);
+    let { data, error } = await readLogDelta('frameup_ai_usage', sinceIso, 5000, from => read(aiUsageMeasured ? AI_USAGE_MEASURED : AI_USAGE_BASIC, from));
     if (error && aiUsageMeasured && /column|42703|PGRST/i.test(`${error.code || ''} ${error.message || ''}`)) {
       aiUsageMeasured = false;
-      ({ data, error } = await read(AI_USAGE_BASIC));
+      ({ data, error } = await readLogDelta('frameup_ai_usage', sinceIso, 5000, from => read(AI_USAGE_BASIC, from)));
     }
     if (error) {
       console.warn('[ai spend] frameup_ai_usage read failed:', error.message || error);
@@ -2119,12 +2165,14 @@
     const client = getSupabaseClient();
     const session = await getAuthenticatedSession();
     if (!client || !session?.user?.email) return { rows: [], ready: false };
-    let query = client.from('frameup_client_errors')
-      .select('created_at,user_email,kind,message,stack,page,source,line,col,status,fingerprint,occurrences,release')
-      .order('created_at', { ascending: false })
-      .limit(2000);
-    if (sinceIso) query = query.gte('created_at', sinceIso);
-    const { data, error } = await query;
+    const { data, error } = await readLogDelta('frameup_client_errors', sinceIso, 2000, from => {
+      let query = client.from('frameup_client_errors')
+        .select('id,created_at,user_email,kind,message,stack,page,source,line,col,status,fingerprint,occurrences,release')
+        .order('created_at', { ascending: false })
+        .limit(2000);
+      if (from) query = query.gte('created_at', from);
+      return query;
+    });
     if (error) {
       console.warn('[client errors] frameup_client_errors read failed:', error.message || error);
       return { rows: [], ready: false };

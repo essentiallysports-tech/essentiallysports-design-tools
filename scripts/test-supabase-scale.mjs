@@ -36,15 +36,21 @@ function createDb(tables) {
     const api = {
       select(cols = '*') { q.cols = cols; return api; },
       gte(col, value) { q.gte = [col, value]; return api; },
-      eq() { return api; },
+      eq(col, value) { (q.eq ||= []).push([col, value]); return api; },
       order(col, opts = {}) { q.order = [col, opts.ascending !== false]; return api; },
       range(from, to) { q.range = [from, to]; return api; },
       limit(n) { q.limit = n; return api; },
       upsert(row, options) { writes.push({ table, row: { ...row }, options }); return Promise.resolve({ error: null }); },
+      update(patch) { q.update = patch; return api; },
+      single() { return run().then(r => ({ ...r, data: (r.data || [])[0] || null })); },
       then(resolve, reject) { return run().then(resolve, reject); },
     };
     async function run() {
       reads.push({ ...q });
+      if (q.update) {
+        const row = (tables[table] || []).find(r => q.eq?.every?.(([c, v]) => r[c] === v) ?? true);
+        if (row) Object.assign(row, q.update);
+      }
       if (db.fail?.(q)) return { data: null, error: { message: 'boom' } };
       let rows = (tables[table] || []).map(row => ({ ...row }));
       if (q.gte) rows = rows.filter(row => String(row[q.gte[0]] || '') >= q.gte[1]);
@@ -299,6 +305,54 @@ await test('thumbnails: migration file adds a write-once, own-folder bucket and 
   assert.match(sql, /storage\.foldername\(name\)\)\[1\] = \(select auth\.uid\(\)\)::text/);
   assert.doesNotMatch(sql, /^\s*(update|delete)\s+(from\s+)?public\./im, 'no data changes (the backfill is a separate script)');
   assert.doesNotMatch(sql, /for (update|delete)/i, 'write-once from the browser');
+});
+
+// ── 4. AI usage and error logs on the Dashboard (60 s) ──────────────────────
+await test('logs: after a full read only new rows are read; same rows as a full read', async () => {
+  let clock = T0;
+  const usage = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, created_at: iso(clock - (40 - i) * 60e3), user_email: person('ana'), feature: 'generate', model: 'm', ok: true, input_tokens: 1, output_tokens: 1, images: 0, cost_usd: 0.01 }));
+  const errors = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, created_at: iso(clock - (5 - i) * 3600e3), kind: 'error', message: `E${i}`, stack: 'x'.repeat(500) }));
+  const tables = { frameup_ai_usage: usage, frameup_client_errors: errors };
+  const db = createDb(tables);
+  const { api } = loadDashboard(db, { now: () => clock });
+  const week = iso(T0 - 3 * 86400e3);
+  const first = await api.fetchAiUsage({ sinceIso: week });
+  assert.equal(first.rows.length, 40);
+  clock += 60e3;
+  usage.push({ id: 41, created_at: iso(clock - 5e3), user_email: person('bo'), feature: 'trend-enrich', model: 'm', ok: true, input_tokens: 1, output_tokens: 1, images: 0, cost_usd: 0.02 });
+  db.reads.length = 0;
+  const second = await api.fetchAiUsage({ sinceIso: week });
+  const read = db.reads.find(r => r.table === 'frameup_ai_usage');
+  assert.ok(read.gte[1] > week, 'only rows since the newest seen (minus slack)');
+  const full = await loadDashboard(createDb(tables), { now: () => clock }).api.fetchAiUsage({ sinceIso: week });
+  assert.deepEqual(Array.from(second.rows, r => r.id), Array.from(full.rows, r => r.id), 'same rows, same order');
+
+  // Errors: "last 7 days" moves forward each call; still a delta, old rows drop out.
+  const e1 = await api.fetchClientErrors({ sinceIso: iso(clock - 7 * 86400e3) });
+  assert.equal(e1.rows.length, 5);
+  clock += 60e3;
+  errors.push({ id: 6, created_at: iso(clock - 1e3), kind: 'api', message: 'E new', stack: '' });
+  db.reads.length = 0;
+  const e2 = await api.fetchClientErrors({ sinceIso: iso(clock - 7 * 86400e3) });
+  assert.ok(db.reads.find(r => r.table === 'frameup_client_errors').gte[1] > iso(clock - 2 * 3600e3), 'errors: delta read');
+  assert.deepEqual(Array.from(e2.rows, r => r.id), [6, 5, 4, 3, 2, 1]);
+  const e3 = await api.fetchClientErrors({ sinceIso: iso(clock - 2.5 * 3600e3) });
+  assert.deepEqual(Array.from(e3.rows, r => r.id), [6, 5, 4], 'a narrower window drops older rows');
+
+  clock += 10 * 60e3;
+  db.reads.length = 0;
+  await api.fetchAiUsage({ sinceIso: week });
+  assert.equal(db.reads.find(r => r.table === 'frameup_ai_usage').gte[1], week, 'full read again after 10 min');
+});
+
+await test('admin edit: the update sends back the list columns, not the whole row', async () => {
+  const clock = T0;
+  const tables = seed(clock);
+  const db = createDb(tables);
+  const { api } = loadDashboard(db, { now: () => clock });
+  await api.refreshCloudDashboardData({ fetchPeople: true, presence: false });
+  assert.match(read('dashboard-data.js'), /\.update\(patch\)\s*\.eq\('id', id\)\s*\.select\(TASK_LIST_COLUMNS\)/);
+  assert.doesNotMatch(read('dashboard-data.js'), /\.update\(patch\)\s*\.eq\('id', id\)\s*\.select\('\*'\)/);
 });
 
 console.log(`supabase scale: ${passed} tests passed`);
