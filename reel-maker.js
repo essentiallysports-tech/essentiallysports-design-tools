@@ -96,11 +96,11 @@
     work: document.querySelector('.rm-work'), sourceStep: $('rm-source-step'),
     // ── Reels Studio v3 (UI) ── Create: one prompt card, four style cards, one button, trends, "Need an idea?".
     prompt: $('rm-prompt'), promptCard: $('rm-prompt-card'), scriptMode: $('rm-script-mode'), promptHint: $('rm-prompt-hint'),
-    styles4: $('rm-styles4'), styleWhy: $('rm-style-why'), makeHint: $('rm-make-hint'), trendrow: $('rm-trendrow'),
+    compose: $('rm-compose'), createTitle: $('rm-create-title'), createLede: $('rm-create-lede'), makeHint: $('rm-make-hint'), trendrow: $('rm-trendrow'),
     inspireLink: $('rm-inspire-link'), ideasDialog: $('rm-ideas'), inspoSoon: $('rm-inspo-soon'), radarHost: $('rm-radar-host'), ideasHost: $('rm-ideas-host'),
-    makingCard: $('rm-makingcard'), makingTime: $('rm-making-time'), makingAbout: $('rm-making-about'), makingTitle: $('rm-making-title'),
+    makingCard: $('rm-makingcard'), makingTime: $('rm-making-time'), makingAbout: $('rm-making-about'), makingTitle: $('rm-making-title'), makingPlan: $('rm-making-plan'),
     // Review: the scene strip, the picked scene, the Ready to post badge, one panel with folds.
-    scenes: $('rm-scenes'), sceneEdit: $('rm-scene-edit'), ready: $('rm-ready'), readyText: $('rm-ready-text'), details: $('rm-details'), detailsMeta: $('rm-details-meta'), admin: $('rm-admin'),
+    scenes: $('rm-scenes'), sceneEdit: $('rm-scene-edit'), treatment: $('rm-treatment'), ready: $('rm-ready'), readyText: $('rm-ready-text'), details: $('rm-details'), detailsMeta: $('rm-details-meta'), admin: $('rm-admin'),
     sources: $('rm-sources'), costMeta: $('rm-cost-meta'), captionsMeta: $('rm-captions-meta'), captionsNote: $('rm-captions-note'),
     addBeat: $('rm-add-beat'), sbScroll: $('rm-sb-scroll'), exportWhat: $('rm-export-what'),
     // Export: one MP4, plus "Also export" (4:5, captions, carousel).
@@ -121,7 +121,7 @@
     back: $('rm-back'), next: $('rm-next'), nextText: $('rm-next-text'),
     photos: $('rm-photos'), photosForm: $('rm-photos-search'), photosQ: $('rm-photos-q'), photosGrid: $('rm-photos-grid'), photosNone: $('rm-photos-none'),
     toasts: $('rm-toasts'),
-    topic: $('rm-topic'), length: $('rm-length'), voiceChoice: $('rm-voicechoice'), voiceChoiceHint: $('rm-voicechoice-hint'),
+    topic: $('rm-topic'), voiceChoice: $('rm-voicechoice'), voiceChoiceHint: $('rm-voicechoice-hint'),
     meterWords: $('rm-meter-words'), meterSec: $('rm-meter-sec'), meterTarget: $('rm-meter-target'), meter: $('rm-script-meter'), makingChapters: $('rm-making-chapters'),
     making: $('rm-making'), makingLive: $('rm-making-live'),
     voiceEdit: $('rm-voice-edit'), voiceState: $('rm-voice-state'),
@@ -177,9 +177,10 @@
   const beatName = beat => (v4Beat(beat) ? (beat.module && MODULE_LABEL[beat.module.type]) || MEDIA_LABEL[beat.media && beat.media.kind] || 'Scene' : (esOn() ? ES.BLOCKS[ES.blockOf(beat).type].label : (KIND_NAME[beat.kind] || beat.kind)));
   // ── Reels 2.0: D (interface) ── what the reel starts from (a Start tile), the words tab last used,
   // the recipe ('' = Auto), the versions of this reel and a calm (cuts, no wipes) preview.
-  Object.assign(state, { start: 'words', words: 'brief', inspo: 'radar', recipe: '', lookPicked: false, versions: null, version: 0, versionsBusy: false, calm: false, scene: -1 });
+  Object.assign(state, { start: 'words', words: 'brief', inspo: 'stories', recipe: '', lookPicked: false, versions: null, version: 0, versionsBusy: false, calm: false, scene: -1 });
   // ── Reels Studio v4 (UI) ── the style picked on Create (Breakdown by default), the scene being edited, the AI review.
-  Object.assign(state, { esStyle: 'breakdown', stylePicked: false, review: null, swapOpen: '' });
+  // No style picker any more (2026-11-30): the AI decides the treatment; plan.esStyle is kept for old reels and the engine.
+  Object.assign(state, { esStyle: 'auto', review: null, swapOpen: '', variant: 0 });
   state.source = 'brief';
   const mods = () => (window.ReelMakerCtx ? window.ReelMakerCtx.modules : {});
   const emit = (event, data) => { if (window.ReelMakerCtx) window.ReelMakerCtx.emit(event, data); };
@@ -380,14 +381,7 @@
     els.work.dataset.step = step;
     els.work.classList.toggle('is-picking', step === 'source');
     els.work.classList.toggle('has-reel', Boolean(state.plan));
-    const navStep = starting ? 'topic' : step;
-    els.steps.querySelectorAll('.rm-step').forEach(btn => {
-      const id = btn.dataset.step;
-      btn.toggleAttribute('aria-current', id === navStep);
-      if (id === navStep) btn.setAttribute('aria-current', 'step');
-      btn.disabled = id === 'topic' ? false : !state.plan || state.flow.making;
-      btn.classList.toggle('is-done', NAV_STEPS.indexOf(id) < NAV_STEPS.indexOf(navStep) && Boolean(state.plan));
-    });
+    paintSteps();
     els.back.hidden = starting || step === 'edit';
     els.backText.textContent = 'Back to Review';
     els.next.hidden = step !== 'edit';
@@ -395,12 +389,24 @@
     els.next.classList.toggle('es-btn--primary', step === 'edit');
     if (step === 'export') renderExport();
     if (step === 'edit') renderSceneEditor();
-    previewsRun(step === 'topic');
+    if (step === 'topic') requestAnimationFrame(fitPrompt);
     renderResume();
     if (G && TL) { if (step === 'source') syncLive(); else stopLive(); }
     renderRail();
     if (focus) focusStep(step);
     if (was !== step) emit('step', { step, from: was });
+  }
+  // The step bar: Write, Make (current while the reel is being made), Review, Export.
+  const NAV_ORDER = ['topic', 'make', 'edit', 'export'];
+  function paintSteps() {
+    const making = Boolean(state.flow.making);
+    const navStep = making ? 'make' : (state.step === 'source' ? 'topic' : state.step);
+    els.steps.querySelectorAll('.rm-step').forEach(btn => {
+      const id = btn.dataset.step;
+      if (id === navStep) btn.setAttribute('aria-current', 'step'); else btn.removeAttribute('aria-current');
+      if (btn.tagName === 'BUTTON') btn.disabled = id === 'topic' ? making : (!state.plan || making);
+      btn.classList.toggle('is-done', NAV_ORDER.indexOf(id) < NAV_ORDER.indexOf(navStep) && (Boolean(state.plan) || (making && id === 'topic')));
+    });
   }
   // Where the keyboard lands on each step: the prompt, the picked scene, the export button.
   function focusStep(step) {
@@ -447,163 +453,85 @@
     document.querySelectorAll('.rm-page [data-admin]').forEach(el => { el.hidden = !on; });
   }
 
-  // ─── Styles v4: Breakdown, Case File, The Outlier, Hot Seat ──────────────
-  // The engine lane publishes ReelES.STYLES (reel-es-themes.js) with a
-  // previewPlan per style. Until it lands a local stand-in with the same ids,
-  // labels and blurbs draws each card from the v3 blocks. The v4 styles
-  // replace Game Tape / Stat Card / Receipts / Hype Cut; old reels open in the
-  // closest one (contract legacy map).
+  // ─── Styles: the AI decides (2026-11-30) ─────────────────────────────────
+  // There is no style picker. The director picks the treatment for each
+  // script (plan.treatment: summary, why, skin, modules, pace, lengthSec) and
+  // keeps plan.esStyle for the engine and old reels ('auto' or the closest
+  // v4 style). Reels saved in Breakdown, Case File, The Outlier or Hot Seat,
+  // or in a v3 style, still open: the engine's styleOf maps them.
   const STYLE_IDS = ['breakdown', 'casefile', 'outlier', 'hotseat'];
   const DEFAULT_STYLE_ID = 'breakdown';
-  const STYLE_MEDIA = { breakdown: 'Clips + data', casefile: 'Scrapbook', outlier: 'Dot grid · scatter', hotseat: 'Press clips + vote' };
   const STUB_LOOK = { breakdown: 'paper', casefile: 'paper', outlier: 'data', hotseat: 'paper' };
-  const sb = (type, fields, vo) => ({ type, fields, vo });
-  const STYLE_STUB = {
-    breakdown: { id: 'breakdown', label: 'Breakdown', skin: 'clean', blurb: 'A contradiction up front, then the chapters that explain it and a payoff number.', media: { clips: 0.7, photos: 0.2 }, seconds: 90,
-      preview: [sb('hook', { pills: [{ text: 'THEY BLEW A', color: 'ink' }, { text: '21-POINT LEAD.', color: 'blue' }] }, 'They blew a twenty-one point lead.'), sb('compare', { kicker: 'Win chance', items: [{ label: 'Before', display: '47%', value: 47 }, { label: 'After', display: '57%', value: 57, color: 'blue' }] }, 'Forty-seven to fifty-seven.')] },
-    casefile: { id: 'casefile', label: 'Case File', skin: 'scrapbook', blurb: 'An argument built from evidence: a 3·2·1 countdown and a checklist close.', media: { clips: 0.4, photos: 0.4 }, seconds: 90,
-      preview: [sb('statement', { lines: [{ text: 'WHO SHOULD', color: 'ink' }, { text: 'CALL IT?', color: 'blue' }] }, 'Who should call it?'), sb('number', { kicker: 'EXHIBIT', value: 3, prefix: '#', label: 'Reason three', color: 'blue' }, 'Reason number three.')] },
-    outlier: { id: 'outlier', label: 'The Outlier', skin: 'clean', blurb: 'One player against the data: a dot grid or a scatter where they should not exist.', media: { clips: 0.4, photos: 0.3 }, seconds: 90,
-      preview: [sb('dots', { count: 67, highlight: 1, label: 'Comebacks', note: 'One should not exist' }, 'One in sixty-seven.'), sb('statement', { lines: [{ text: 'SHOULDN’T', color: 'ink' }, { text: 'EXIST.', color: 'blue' }] }, 'He should not exist.')] },
-    hotseat: { id: 'hotseat', label: 'Hot Seat', skin: 'clean', blurb: 'A person under pressure: press-conference clips, a timeline and a fan vote close.', media: { clips: 0.8, photos: 0.1 }, seconds: 90,
-      preview: [sb('hook', { pills: [{ text: 'FANS:', color: 'ink' }, { text: 'YOUR CALL.', color: 'blue' }], stamp: { text: 'HOT SEAT' } }, 'Fans, your call.'), sb('statement', { lines: [{ text: 'ONE MORE', color: 'ink' }, { text: 'OFFSEASON?', color: 'red' }] }, 'One more offseason?')] },
-  };
   const realStyles = () => Boolean(ES && ES.STYLES && STYLE_IDS.every(id => ES.STYLES[id]));
+  // A style's engine definition (blocks, skin), for the scene editor's block list.
   const styleDef = id => {
     const sid = STYLE_IDS.includes(id) ? id : DEFAULT_STYLE_ID;
-    const real = realStyles() ? ES.STYLES[sid] : null;
-    return { ...STYLE_STUB[sid], ...(real || {}), id: sid };
+    return { id: sid, label: '', skin: 'clean', ...((realStyles() && ES.STYLES[sid]) || {}) };
   };
-  // Length: Full (80–100 s, the reference reels) or Short (30–45 s). With your
-  // script the words set the real length; the target guides the meter.
-  const LENGTHS = { full: { label: 'Full', min: 80, max: 100, about: 90 }, short: { label: 'Short', min: 30, max: 45, about: 40 } };
+  // Seconds of voiceover per word for the meter (the reel's length follows the script).
   const WORDS_PER_SEC = 2.6;
-  state.length = 'full';
-  // The style a plan is in: the engine's styleOf, else the plan's own field,
-  // else the contract's legacy map (v3 styles, Reels 2.0 looks and recipes).
+  const METER_RANGE = { label: 'reel', min: 30, max: 100 };
   const DATA_BLOCKS = ['dots', 'dotGrid'];
   function planHasClips(plan) { return Boolean(plan && plan.beats && plan.beats.some(b => (state.photos[b.id] || []).some(a => state.assets[a] && state.assets[a].kind === 'clip'))); }
   // receipts / statcard -> The Outlier when the plan has a dot grid or a scatter, else Breakdown; everything else -> Breakdown.
   function legacyStyle(plan) {
-    if (!plan) return state.esStyle;
+    if (!plan) return DEFAULT_STYLE_ID;
     if (ES && typeof ES.legacyStyle === 'function') { try { const id = ES.legacyStyle(plan.look, plan.recipe, plan); if (STYLE_IDS.includes(id)) return id; } catch { /* fall through */ } }
     const old = plan.esStyle || ({ data: 'receipts', photo: 'statcard' }[plan.look]) || '';
     const dotty = (plan.beats || []).some(b => (b.block && DATA_BLOCKS.includes(b.block.type)) || b.kind === 'dotrank' || (b.module && ['dotGrid', 'scatter'].includes(b.module.type)));
     return ['receipts', 'statcard'].includes(old) && dotty ? 'outlier' : DEFAULT_STYLE_ID;
   }
+  // The style the engine draws a plan in: the engine's own styleOf (it knows
+  // 'auto' and the treatment once the director lane lands), else the plan's field.
   function styleOfPlan(plan) {
     if (!plan) return state.esStyle;
-    if (ES && typeof ES.styleOf === 'function') { try { const id = ES.styleOf(plan); if (STYLE_IDS.includes(id)) return id; } catch { /* fall through */ } }
+    if (ES && typeof ES.styleOf === 'function') { try { const id = ES.styleOf(plan); if (id) return id; } catch { /* fall through */ } }
     return STYLE_IDS.includes(plan.esStyle) ? plan.esStyle : legacyStyle(plan);
   }
-  // Puts a style on a plan. plan.style stays 'es'; the style rides on
-  // plan.esStyle (and, until the engine lane lands, on the closest look).
-  // reshape: a plan made by code takes the style's blocks by code ($0, words unchanged).
+  // Puts a v4 style on a plan built by code (the page's own builder, an old
+  // reel): plan.style stays 'es'. reshape: the style's blocks by code ($0, words unchanged).
   function applyStyle(plan, id, { reshape = false } = {}) {
     if (!plan) return;
     if (reshape && realStyles() && window.ReelRecipes && typeof window.ReelRecipes.applyStyle === 'function') {
       try { const out = window.ReelRecipes.applyStyle(plan, id); if (out && out.plan && Array.isArray(out.plan.beats)) { plan.beats = out.plan.beats; delete plan.recipe; } } catch (error) { window.FrameUpErrors?.report?.(error, 'reels applyStyle'); }
     }
     plan.esStyle = STYLE_IDS.includes(id) ? id : DEFAULT_STYLE_ID;
-    plan.skin = styleDef(plan.esStyle).skin || 'clean';
+    plan.skin = plan.skin || styleDef(plan.esStyle).skin || 'clean';
     if (!realStyles() && ES && ES.LOOKS && ES.LOOKS[STUB_LOOK[plan.esStyle]]) plan.look = STUB_LOOK[plan.esStyle];
   }
   const curStyle = () => (state.plan ? styleOfPlan(state.plan) : state.esStyle);
-  // The style's preview plan: the engine's previewPlan, else the stand-in's blocks.
-  const previewCache = new Map();
-  function previewTimeline(id) {
-    if (previewCache.has(id)) return previewCache.get(id);
-    const def = styleDef(id);
-    let plan = def.previewPlan ? ensureV4(JSON.parse(JSON.stringify(def.previewPlan))) : null;
-    if (!plan && ES) plan = { format: 'explainer', title: def.label, sourceLine: 'Source: ES', beats: def.preview.map((x, i) => ({ id: `p${i}`, ...ES.legacyFields(ES.cleanBlock ? ES.cleanBlock({ type: x.type, ...x.fields }) : { type: x.type, ...x.fields }), vo: x.vo, emphasis: '', photo: '' })) };
-    if (!plan) return null;
-    applyStyle(plan, id);
-    let tl = null;
-    try { tl = R.buildTimeline(plan, { style: 'es', look: plan.look, esStyle: id, team: SAMPLE_TEAM, photos: {}, assets: {}, voiceMode: 'off', captionStyle: 'highlight' }); } catch (error) { window.FrameUpErrors?.report?.(error, 'reels style preview'); }
-    previewCache.set(id, tl);
-    return tl;
-  }
-  const SAMPLE_TEAM = { name: 'Sample', colors: ['#0A2342', '#0A6FDE'] };
-  // The cards' previews show the ES safe frame (where every word sits): y 290 to 1650.
-  const CROP = { y: 290, h: 1360 };
-  function drawPreview(canvas, id, t) {
-    const tl = previewTimeline(id);
-    if (!tl || !canvas) return;
-    const c = canvas.getContext('2d');
-    const k = canvas.width / 1080;
-    c.save();
-    c.setTransform(k, 0, 0, k, 0, -CROP.y * k);
-    // Loop the style's own scenes, not the shared end card.
-    const scenes = (tl.beats || []).filter(b => b.kind !== 'cta');
-    const loop = scenes.length ? scenes[scenes.length - 1].outMs : tl.durationMs;
-    try { R.drawFrame(c, tl, t % Math.max(1, loop), { measure, images: state.images, videos: {}, cutouts: {}, grain }); } catch (error) { /* a preview never breaks the page */ }
-    c.restore();
-  }
-  function renderStyles4() {
-    const cur = state.esStyle;
-    const refocus = els.styles4.contains(document.activeElement) ? document.activeElement.dataset.style4 : '';
-    const sig = `${realStyles()}|${cur}`;
-    if (els.styles4.dataset.sig !== sig || !els.styles4.childElementCount) {
-      els.styles4.dataset.sig = sig;
-      els.styles4.innerHTML = STYLE_IDS.map(id => {
-        const def = styleDef(id);
-        const on = id === cur;
-        return `<button class="rm-style4 ais-card" type="button" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-style4="${id}" aria-describedby="rm-style4-${id}-blurb">
-          <span class="rm-style4__frame"><canvas class="rm-style4__preview" width="432" height="544" data-preview="${id}" aria-hidden="true"></canvas>${on ? `<span class="rm-style4__check" aria-hidden="true">${ICON.check}</span>` : ''}</span>
-          <span class="rm-style4__body"><span class="rm-style4__name">${esc(def.label)}</span>
-          <span class="rm-style4__blurb" id="rm-style4-${id}-blurb">${esc(def.blurb)}</span>
-          <span class="rm-style4__media">${esc(STYLE_MEDIA[id])}</span></span></button>`;
-      }).join('');
-      els.styles4.querySelectorAll('[data-preview]').forEach(cv => drawPreview(cv, cv.dataset.preview, 1500));
-    }
-    if (els.styleWhy) els.styleWhy.textContent = '';
-    if (refocus) els.styles4.querySelector(`[data-style4="${refocus}"]`)?.focus({ preventScroll: true });
-    renderMakeHint();
-  }
-  // Looping previews: one clock, about 24 frames a second, only while Create
-  // shows and the cards are on screen; a still frame with reduced motion.
-  let previewRaf = 0;
-  let previewOn = false;
-  let previewSeen = true;
-  const previewT0 = performance.now();
-  let previewLast = 0;
-  function previewTick(now) {
-    previewRaf = 0;
-    if (!previewOn || document.hidden || !previewSeen) return;
-    if (now - previewLast > 40) {
-      previewLast = now;
-      els.styles4.querySelectorAll('[data-preview]').forEach((cv, i) => drawPreview(cv, cv.dataset.preview, now - previewT0 + i * 700));
-    }
-    previewRaf = requestAnimationFrame(previewTick);
-  }
-  function previewsRun(on) {
-    previewOn = Boolean(on) && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (previewOn && !previewRaf) previewRaf = requestAnimationFrame(previewTick);
-  }
-  if (window.IntersectionObserver) new IntersectionObserver(entries => { previewSeen = entries.some(e => e.isIntersecting); if (previewSeen) previewsRun(state.step === 'topic'); }).observe(els.styles4);
-  document.addEventListener('visibilitychange', () => previewsRun(state.step === 'topic'));
-  function setStyle4(id, { quiet = false } = {}) {
-    if (!STYLE_IDS.includes(id)) return;
-    const was = curStyle();
-    state.esStyle = id;
-    state.stylePicked = true;
-    if (state.plan && was !== id) {
-      applyStyle(state.plan, id);
-      rebuild();
-      if (!quiet) logEvent('edit', { what: 'style', style: id });
-    }
-    renderStyles4();
-    if (was !== id) emit('style', { style: id });
-  }
-  els.styles4.addEventListener('click', event => {
-    const btn = event.target.closest('[data-style4]');
-    if (!btn || state.flow.making) return;
-    setStyle4(btn.dataset.style4);
-    els.styles4.querySelector(`[data-style4="${btn.dataset.style4}"]`)?.focus({ preventScroll: true });
-  });
-  // Kept for the modules and the data formats (one name, the v3 picker).
-  function renderStyles() { renderStyles4(); }
+  // Kept for the modules (one name, the old picker).
+  function renderStyles() { renderMakeHint(); }
   function renderAutoline() { renderRail(); }
+
+  // ─── What the AI planned and why ─────────────────────────────────────────
+  // plan.treatment from the director: { summary, why: [..], skin, modules: [..], pace, lengthSec }.
+  // Until the director sends it (or for a code layout, an old reel), the card
+  // says what the plan holds, from its chapters and modules: facts, never a
+  // reason the AI did not give.
+  const PACE_LABEL = { brisk: 'Brisk pace', steady: 'Steady pace', slow: 'Slow build', fast: 'Fast pace' };
+  function treatmentOf(plan = state.plan) {
+    if (!plan) return null;
+    const t = plan.treatment && typeof plan.treatment === 'object' ? plan.treatment : null;
+    const summary = t && typeof t.summary === 'string' ? t.summary.trim() : '';
+    const why = t && Array.isArray(t.why) ? t.why.map(x => String(x || '').trim()).filter(Boolean).slice(0, 5) : [];
+    const beats = plan.beats || [];
+    const modules = (t && Array.isArray(t.modules) && t.modules.length ? t.modules : beats.map(b => b.module && b.module.type).filter(Boolean)).map(String);
+    const moduleNames = [...new Set(modules.map(m => MODULE_LABEL[m] || m.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase())))].slice(0, 5);
+    const sec = Math.round((t && Number(t.lengthSec)) || (state.timeline ? state.timeline.durationMs / 1000 : 0));
+    const groups = SBC ? SBC.chaptersOf(plan).filter(g => g.headline) : [];
+    const clipScenes = beats.filter(b => b.media && ['clip', 'presser'].includes(b.media.kind)).length;
+    if (summary) return { given: true, summary, why, modules: moduleNames, pace: t.pace ? (PACE_LABEL[t.pace] || String(t.pace)) : '', sec };
+    // Derived: what the plan holds, in plain words.
+    const cap = h => h.toLowerCase().replace(/^./, c => c.toUpperCase());
+    const lead = groups.length > 1 ? `${groups.length} chapters: ${groups.slice(0, 3).map(g => cap(g.headline)).join(', ')}${groups.length > 3 ? ' and more' : ''}.` : `${beats.length} scene${beats.length === 1 ? '' : 's'} built from your script.`;
+    const facts = [
+      groups.length ? `Opens on the hook: ${cap(groups[0].headline)}.` : '',
+      moduleNames.length ? `Data on screen: ${moduleNames.join(', ')}.` : '',
+      clipScenes ? `${clipScenes} scene${clipScenes === 1 ? '' : 's'} call for a clip.` : '',
+    ].filter(Boolean);
+    return { given: false, summary: lead, why: facts, modules: moduleNames, pace: '', sec };
+  }
 
   // ─── The prompt: topic, trend, link or script ────────────────────────────
   // "Use my exact words" makes it a script (never rewritten); a picked trend
@@ -617,33 +545,21 @@
   }
   const startOf = () => { const f = G && TL ? dataFmt() : ''; return f ? ({ gameswing: 'game', replay: 'clip', archive: 'player' }[f] || f) : state.start; };
   function renderMakeHint() {
-    const def = styleDef(state.esStyle);
     const ai = state.config.ai && !state.config.offline;
-    const bits = [def.label, 'your words as written'];
-    if (!ai) bits.push('AI is off, visuals by code');
-    els.makeHint.textContent = bits.join(' · ');
-    els.promptHint.textContent = 'Wrap a key word in *asterisks* to make it pop in the captions.';
+    els.makeHint.textContent = ai ? 'The AI picks the scenes, clips and pace. Your words stay as written.' : 'AI is off: the scenes are laid out by code. Your words stay as written.';
     renderMeter();
   }
-  // The script meter: words, seconds at 2.6 words a second, and the length target.
+  // The script meter: words and the length at 2.6 words a second. The reel is
+  // as long as the script; a note shows only when it is very short or long.
   function renderMeter() {
     if (!els.meterWords || !SBC) return;
-    const L = LENGTHS[state.length] || LENGTHS.full;
-    const m = SBC.scriptMeter(els.prompt.value, L, WORDS_PER_SEC);
+    const m = SBC.scriptMeter(els.prompt.value, METER_RANGE, WORDS_PER_SEC);
     els.meterWords.textContent = `${m.words.toLocaleString('en-US')} word${m.words === 1 ? '' : 's'}`;
     els.meterSec.textContent = m.words ? `about ${m.sec >= 60 ? `${Math.floor(m.sec / 60)}:${String(m.sec % 60).padStart(2, '0')}` : `${m.sec} s`}` : '0 s';
-    els.meterTarget.textContent = m.state === 'empty' ? `${L.label}: ${L.min}–${L.max} s is ${m.need.min}–${m.need.max} words` : m.state === 'ok' ? `On target for ${L.label.toLowerCase()}` : m.state === 'short' ? `Short of ${L.label.toLowerCase()} (${L.min}–${L.max} s)` : `Longer than ${L.label.toLowerCase()} (${L.min}–${L.max} s)`;
+    els.meterTarget.textContent = m.state === 'short' ? 'Short for a reel' : m.state === 'long' ? `Long for a reel (over ${METER_RANGE.max} s)` : '';
+    els.meterTarget.hidden = !els.meterTarget.textContent;
     els.meter.dataset.state = m.state;
   }
-  // Full or Short: the target the meter (and the AI's pacing) aims for.
-  els.length?.addEventListener('click', event => {
-    const btn = event.target.closest('[data-length]');
-    if (!btn) return;
-    state.length = btn.dataset.length === 'short' ? 'short' : 'full';
-    radios(els.length, 'length', state.length);
-    renderMeter();
-    logEvent('edit', { what: 'length', length: state.length });
-  });
   // Voice: an ES AI voice reads the script, or the person records their own.
   state.voiceChoice = 'ai';
   els.voiceChoice?.addEventListener('click', event => {
@@ -651,9 +567,9 @@
     if (!btn) return;
     state.voiceChoice = btn.dataset.voicechoice === 'own' ? 'own' : 'ai';
     radios(els.voiceChoice, 'voicechoice', state.voiceChoice);
-    if (state.voiceChoice === 'own') { const vi = mods().voiceInput; if (vi && typeof vi.open === 'function') vi.open(); else toast('Recording opens on Review, under Voice & music.'); }
+    if (state.voiceChoice === 'own') { const vi = mods().voiceInput; if (vi && typeof vi.open === 'function') vi.open(); else toast('Recording opens in Review, under Voice and music.'); }
     else state.voiceOn = true;
-    els.voiceChoiceHint.textContent = state.voiceChoice === 'own' ? 'Record or upload your read; the captions follow your timing.' : 'An ES voice reads your script. Captions are always on.';
+    els.voiceChoiceHint.textContent = state.voiceChoice === 'own' ? 'Record or upload your read. Captions follow your timing.' : 'An ES voice reads it. Captions are always on.';
   });
   // With a reel open, Create offers the way back to it.
   function renderResume() {
@@ -706,24 +622,37 @@
   }
   function renderStart() { syncStart(); }
   els.prompt.addEventListener('input', debounce(() => { renderCost(); renderMeter(); }, 120));
+  // The script box grows with the words (up to most of the window), so a long script reads in one view.
+  function fitPrompt() {
+    const el = els.prompt;
+    if (!el || !el.isConnected || el.offsetParent === null) return;
+    const max = Math.max(280, Math.round(window.innerHeight * 0.62));
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(max, Math.max(el.scrollHeight + 2, 0))}px`;
+  }
+  els.prompt.addEventListener('input', fitPrompt);
+  window.addEventListener('resize', debounce(fitPrompt, 150));
   els.prompt.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); makeReel(); } });
 
   // ─── Need an idea? (lane B's radar and ideas room, in one dialog) ────────
   const inspoMounted = { radar: false, ideas: false };
   const inspoTabs = $('rm-inspo-tabs');
+  // Tabs: Stories (always), Doing well (lane B's radar) and Angles (the ideas room) when they load.
   function mountInspo(show = '') {
     const { radar, ideas } = mods();
-    els.inspoSoon.hidden = Boolean(radar || ideas);
     if (radar && !inspoMounted.radar) { inspoMounted.radar = true; radar.mount(els.radarHost); }
     if (ideas && !inspoMounted.ideas) { inspoMounted.ideas = true; ideas.mount(els.ideasHost); }
     if (show) state.inspo = show;
-    if (!mods()[state.inspo]) state.inspo = radar ? 'radar' : 'ideas';
-    inspoTabs.hidden = !(radar && ideas);
+    if (!['stories', 'radar', 'ideas'].includes(state.inspo) || (state.inspo !== 'stories' && !mods()[state.inspo])) state.inspo = 'stories';
+    inspoTabs.querySelector('[data-inspo="radar"]').hidden = !radar;
+    inspoTabs.querySelector('[data-inspo="ideas"]').hidden = !ideas;
     radios(inspoTabs, 'inspo', state.inspo);
+    els.trendrow.hidden = state.inspo !== 'stories';
     els.radarHost.hidden = !radar || state.inspo !== 'radar';
     els.ideasHost.hidden = !ideas || state.inspo !== 'ideas';
+    els.inspoSoon.hidden = state.inspo === 'stories' || Boolean(mods()[state.inspo]);
   }
-  // The ideas room starts from what is on Create: the picked trend, else the words in the prompt.
+  // The ideas room starts from what is on Write: the picked story, else the words in the prompt.
   function seedIdeas() {
     const ideas = mods().ideas;
     if (!ideas) return;
@@ -736,10 +665,12 @@
     if (!btn) return;
     mountInspo(btn.dataset.inspo);
     if (btn.dataset.inspo === 'ideas') seedIdeas();
+    else if (btn.dataset.inspo === 'radar' && state.trend && mods().radar) mods().radar.open({ trend: state.trend });
   });
   function openInspo(show = '') {
     mountInspo(show);
     if (!els.ideasDialog.open) els.ideasDialog.showModal();
+    els.inspireLink.setAttribute('aria-expanded', 'true');
     if (state.inspo === 'ideas') seedIdeas();
     else if (state.inspo === 'radar' && state.trend && mods().radar) mods().radar.open({ trend: state.trend });
     logEvent('edit', { what: 'inspiration' });
@@ -755,26 +686,28 @@
     if (state.busy || state.flow.making) return;
     const typed = els.prompt.value.trim();
     const topic = [els.topic ? els.topic.value.trim() : '', typed].filter(Boolean).join('\n');
-    if (!topic && !state.trend) { draftStatus.textContent = 'Say what the reel is about first: type a topic above, add sources, or pick a story below.'; els.prompt.focus(); return; }
-    if (!aiOn()) { draftStatus.textContent = 'Drafting needs AI, which is off right now. Write your script above.'; return; }
+    if (!topic && !state.trend) { draftStatus.textContent = 'Pick a story above, or type a topic or sources on Write first.'; return; }
+    if (!aiOn()) { draftStatus.textContent = 'Drafting needs AI, which is off right now. Write your script yourself.'; return; }
     state.busy = 'draft';
     draftBtn.disabled = true;
     draftBtn.setAttribute('aria-busy', 'true');
     draftStatus.textContent = 'Drafting a script from your topic…';
     try {
-      const data = await api({ mode: 'script-draft', topic, trend: state.trend || null, length: state.length });
+      const data = await api({ mode: 'script-draft', topic, trend: state.trend || null });
       const text = String(data.script || '').trim();
       if (!text) throw new Error('No draft came back. Try a more specific topic.');
       state.spent.director += Number(data.cost) || 0;
       els.prompt.value = text;
       els.prompt.dispatchEvent(new Event('input', { bubbles: true }));
       renderMeter();
-      els.prompt.focus({ preventScroll: true });
       draftStatus.textContent = (data.issues || []).length ? `Draft ready. ${data.issues.length} line${data.issues.length > 1 ? 's were' : ' was'} left out: ${data.issues[0]}` : 'Draft ready. Edit it into your own words; it is your script from here.';
-      toast('A first draft is in the editor. Change anything before you build.', typed ? { action: { label: 'Undo', run: () => { els.prompt.value = typed; renderMeter(); } } } : {});
+      // The draft lands in the script box: the drawer closes so they can edit it.
+      draftLanded = true;
+      if (els.ideasDialog.open) els.ideasDialog.close(); else els.prompt.focus({ preventScroll: true });
+      toast('A first draft is in your script. Change anything before you make the reel.', typed ? { action: { label: 'Undo', run: () => { els.prompt.value = typed; renderMeter(); } } } : {});
       logEvent('edit', { what: 'script-draft', cost: data.cost || 0 });
     } catch (error) {
-      draftStatus.textContent = error.message || 'Drafting is unavailable right now. Write your script above.';
+      draftStatus.textContent = error.message || 'Drafting is unavailable right now. Write your script yourself.';
     } finally {
       state.busy = '';
       draftBtn.disabled = false;
@@ -784,7 +717,13 @@
   draftBtn?.addEventListener('click', draftScript);
   els.ideasDialog.addEventListener('click', event => { if (event.target === els.ideasDialog) els.ideasDialog.close(); });
   // Esc, the close button or a backdrop click: focus goes back to "Need an idea?".
-  els.ideasDialog.addEventListener('close', () => { if (state.step === 'topic') els.inspireLink.focus({ preventScroll: true }); });
+  // Closing: focus goes to the script when a draft just landed there, else back to "Need an idea?".
+  let draftLanded = false;
+  els.ideasDialog.addEventListener('close', () => {
+    els.inspireLink.setAttribute('aria-expanded', 'false');
+    if (state.step === 'topic' && !state.flow.making) (draftLanded ? els.prompt : els.inspireLink).focus({ preventScroll: true });
+    draftLanded = false;
+  });
 
   // ─── Start from a trend ──────────────────────────────────────────────────
   function leagueTile(sport, size = 20) {
@@ -854,7 +793,7 @@
     state.trend = state.trend?.id === item.id ? null : item;
     syncStart();
     renderTrends();
-    if (state.trend) { els.promptCard.scrollIntoView?.({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
+    if (draftStatus) draftStatus.textContent = state.trend ? 'Added as a source. Draft a script from it, or write your own.' : 'Story removed from your sources.';
     logEvent('edit', { what: 'trend', picked: Boolean(state.trend) });
   });
   els.trends.addEventListener('keydown', event => {
@@ -905,19 +844,12 @@
         beat.kind = ES.KIND_FOR[block.type];
       });
     }
+    // A reel the AI planned ('auto' plus a treatment) or saved in a v4 style opens as it was.
     if (STYLE_IDS.includes(plan.esStyle)) { applyStyle(plan, plan.esStyle); return ''; }
-    const id = legacyStyle(plan);
-    applyStyle(plan, id);
-    return `This reel was made before the four styles. It now opens in ${styleDef(id).label}.`;
+    if (plan.esStyle === 'auto' || plan.treatment) return '';
+    applyStyle(plan, legacyStyle(plan));
+    return '';
   }
-  // Published as ctx.modules.styles (registered where the page context is made).
-  const stylesApi = {
-    list: () => STYLE_IDS.map(id => { const d = styleDef(id); return { id, label: d.label, blurb: d.blurb, media: d.media }; }),
-    set: id => setStyle4(id),
-    current: () => curStyle(),
-    preview: (canvas, id, t = 1500) => drawPreview(canvas, id || curStyle(), t),
-  };
-
   // ── Details fold (Review): size, sources, and the admin rows. The rail of
   // Reels 2.0 is gone; renderRail keeps its name for the modules.
   function renderRail() {
@@ -1089,13 +1021,16 @@
     if (!busy) els.writeText.textContent = writeLabel();
   }
   const STATE_WORD = { done: 'done', active: 'in progress', todo: 'to do', failed: 'needs a look', skipped: 'skipped' };
-  // ── Reels Studio v3 (UI) ── a news reel ends with the AI review ("approved
-  // in one go"); the data formats keep their own stages.
-  const STAGE_LABEL = { script: 'Planning chapters around your script', voice: 'Recording the voiceover', visuals: 'Finding clips and photos', build: 'Building your reel' };
+  // ── Make (2026-11-30) ── a news reel's steps, in the order they really run:
+  // reading the script (on this page), planning (the director), the voice,
+  // the clips, then the checks (the AI review and the critic, side by side).
+  // Building the timeline is instant, so it is part of the checks. The data
+  // formats keep their own stages.
+  const STAGE_LABEL = { script: 'Planning the scenes', voice: 'Recording the voice', visuals: 'Finding clips', build: 'Building your reel' };
   function withReview(flow) {
     if (flow.format || flow.stages.some(x => x.id === 'review')) return flow;
-    if (els.makingChapters) { els.makingChapters.hidden = true; els.makingChapters.innerHTML = ''; }
-    return { ...flow, stages: [...flow.stages.map(x => (STAGE_LABEL[x.id] ? { ...x, label: STAGE_LABEL[x.id] } : x)), { id: 'review', label: 'Checking every scene', state: 'todo', note: '' }] };
+    const stages = flow.stages.filter(x => x.id !== 'build').map(x => (STAGE_LABEL[x.id] ? { ...x, label: STAGE_LABEL[x.id], state: 'todo' } : x));
+    return { ...flow, stages: [{ id: 'read', label: 'Reading your script', state: 'active', note: '' }, ...stages, { id: 'review', label: 'Checking every scene', state: 'todo', note: '' }] };
   }
   let makingClock = 0;
   let makingT0 = 0;
@@ -1104,17 +1039,17 @@
     els.makingCard.hidden = !f.making;
     els.panes.topic.classList.toggle('is-making', f.making);
     els.prompt.readOnly = f.making;
-    els.steps.querySelectorAll('.rm-step:not([data-step="topic"])').forEach(btn => { btn.disabled = f.making || !state.plan; });
+    paintSteps();
     if (f.making && !makingClock) {
       makingT0 = Date.now();
-      makingClock = setInterval(() => { els.makingTime.textContent = `${Math.round((Date.now() - makingT0) / 1000)} s`; }, 1000);
-      els.makingTime.textContent = '0 s';
+      makingClock = setInterval(() => { els.makingTime.textContent = fmtTime(Date.now() - makingT0); }, 1000);
+      els.makingTime.textContent = '0:00';
     } else if (!f.making && makingClock) { clearInterval(makingClock); makingClock = 0; }
     const fmt = G && TL ? dataFmt() : '';
-    els.makingTitle.textContent = fmt ? `Making your ${F.FORMATS[fmt].label} reel` : `Building your ${styleDef(state.esStyle).label} reel`;
-    const about = els.prompt.value.trim();
-    els.makingAbout.textContent = fmt ? '' : F.trimWords ? F.trimWords(about.replace(/\s+/g, ' '), 18) : about.slice(0, 120);
-    els.makingAbout.hidden = !els.makingAbout.textContent;
+    const at = f.stages.findIndex(x => x.state === 'active');
+    els.makingTitle.textContent = fmt ? `Making your ${F.FORMATS[fmt].label} reel` : (at >= 0 ? `Step ${at + 1} of ${f.stages.length}` : 'Making your reel');
+    if (els.createTitle) els.createTitle.textContent = f.making && !fmt ? 'Making your reel' : 'Write your script';
+    if (els.createLede) els.createLede.textContent = f.making && !fmt ? 'This takes a minute or two. You can watch each step.' : 'This is your voiceover, word for word. The AI plans the scenes, clips and pace around it.';
     const mark = { done: ICON.check, failed: ICON.warn, skipped: '<span class="rm-making__dash"></span>', active: '<span class="rm-spin"></span>', todo: '' };
     els.making.innerHTML = f.stages.map(x => `<li class="rm-making__step is-${x.state}"${x.state === 'active' ? ' aria-current="step"' : ''}><span class="rm-making__mark" aria-hidden="true">${mark[x.state]}</span><span class="rm-making__text"><span class="rm-making__label">${esc(x.label)}</span>${x.note ? `<small>${esc(x.note)}</small>` : ''}</span><span class="es-sr-only">, ${STATE_WORD[x.state] || x.state}</span></li>`).join('');
     const i = f.stages.findIndex(x => x.state === 'active');
@@ -1124,30 +1059,76 @@
     }
   }
   const flowEvent = event => { state.flow = FLOW.reduce(state.flow, event); if (event.type === 'make') state.flow = withReview(state.flow); renderMaking(); };
+  // A new build starts clean: nothing from the last reel (its chapters, its
+  // plan card, its scenes, its frame) shows while the new one is made. The
+  // last reel is saved under "Continue a reel" first; prevSnap puts it back if
+  // the build throws before a new plan is in.
+  function clearReelUi() {
+    clearInterval(chapterTimer);
+    if (els.makingChapters) { els.makingChapters.hidden = true; els.makingChapters.innerHTML = ''; }
+    if (els.makingAbout) els.makingAbout.textContent = '';
+    if (els.makingPlan) els.makingPlan.hidden = true;
+    if (!state.plan) return null;
+    const prev = snapshot();
+    store.set(LOCAL_KEY, [prev, ...store.get(LOCAL_KEY, []).filter(p => p.id !== prev.id)].slice(0, 12));
+    stop();
+    state.plan = null; state.timeline = null; state.lint = null; state.ready = null; state.review = null; state.critic = null; state.t = 0;
+    els.beats.innerHTML = '';
+    els.summary.innerHTML = '';
+    if (els.treatment) { els.treatment.hidden = true; els.treatment.innerHTML = ''; }
+    els.sceneEdit.hidden = true;
+    els.emptyStage.hidden = false; els.play.disabled = true; els.scrub.disabled = true;
+    els.stageMeta.textContent = '';
+    els.work.classList.remove('has-reel');
+    draw();
+    renderResume();
+    return prev;
+  }
   function startMaking() {
     setWriteBusy(true);
+    if (els.ideasDialog.open) els.ideasDialog.close();
+    if (state.step !== 'topic') goStep('topic', { focus: false });
     flowEvent({ type: 'make' });
     els.writeStatus.textContent = '';
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    els.makingCard.scrollIntoView?.({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    els.panes.topic.scrollIntoView?.({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+    els.makingCard.focus?.({ preventScroll: true });
   }
-  // v4: the person's script is the reel. The AI plans chapters, modules and
-  // media around it and never rewrites a word (a plan that changes the words
-  // is not used); with AI off or capped the scenes come from the script by
-  // code ($0). The optional sources field and a picked trend feed the fact
-  // checks and the sourcing.
-  async function makeReel() {
+  // v4: the person's script is the reel. The AI plans chapters, modules,
+  // media and pace around it (the treatment) and never rewrites a word (a
+  // plan that changes the words is not used); with AI off or capped the
+  // scenes come from the script by code ($0). The optional sources field and
+  // a picked story feed the fact checks and the sourcing. No style or length
+  // is sent: the director decides both from the script.
+  //   variant: 0 for a new reel; "Try a different treatment" sends 1, 2, …
+  async function makeReel({ variant = 0 } = {}) {
     if (state.flow.making) return;
     if (G && TL && dataFmt()) { await makeDataReel(); return; }
     syncSource();
     const script = els.prompt.value.trim();
-    if (F.wordCount(script) < 6) { els.writeStatus.textContent = 'Paste your script first: a sentence or two at least.'; els.prompt.focus(); return; }
+    if (F.wordCount(script) < 6) { els.writeStatus.textContent = 'Write your script first: a sentence or two at least.'; els.prompt.focus(); return; }
     if (!ES) { els.writeStatus.textContent = 'Reels Studio did not load fully. Reload the page.'; return; }
+    const prevSnap = clearReelUi();
+    state.variant = Number(variant) || 0;
     startMaking();
-    const started = Date.now();
-    const style = state.esStyle;
+    try {
+      await makeReelRun(script, Date.now());
+    } catch (error) {
+      window.FrameUpErrors?.report?.(error, 'reels make');
+      state.flow = { ...FLOW.initial(), hasReel: Boolean(prevSnap) };
+      setWriteBusy(false);
+      renderMaking();
+      els.writeStatus.textContent = 'The reel could not be made. Try again in a moment.';
+      if (prevSnap) await restore(prevSnap);
+    }
+  }
+  async function makeReelRun(script, started) {
     const topic = els.topic ? els.topic.value.trim() : '';
     const trend = state.trend || null;
+    // 1. Reading the script (this page, instant): the words, the length, the sources.
+    const words = F.wordCount(script);
+    const nSources = (topic ? topic.split(/\n+/).filter(x => x.trim()).length : 0) + (trend ? 1 : 0);
+    flowEvent({ type: 'stage-done', stage: 'read', note: `${words.toLocaleString('en-US')} words · about ${fmtTime(words / WORDS_PER_SEC * 1000)}${nSources ? ` · ${nSources} source${nSources === 1 ? '' : 's'}` : ''}` });
     const corpus = [script, topic, trend?.title, ...(trend?.related || []).map(r => r.title)].filter(Boolean).join('\n');
     const sources = [{ type: 'script', title: 'Your script' }, ...(topic ? [{ type: 'brief', title: 'Your sources', text: topic.slice(0, 300) }] : []), ...(trend ? [{ type: 'trend', title: trend.title, url: trend.url, source: trend.source }] : [])];
     if (topic && els.extraSource && !els.extraSource.value.includes(topic)) els.extraSource.value = [els.extraSource.value, topic].filter(Boolean).join('\n');
@@ -1157,7 +1138,7 @@
     // The server plans in every mode it can answer (AI on: the director; AI off or capped: its code plan).
     // A plan whose words differ from the script is never used: the server is asked again for its
     // code plan (forceCode, $0), and the page builds the scenes itself only when the server fails.
-    const body = { mode: 'plan', v: 4, script, scriptLocked: true, brief: topic, trend, length: state.length, format: state.format, sport: state.sport, tier: state.tier, factCheck: state.factCheck, style: state.style, esStyle: style, ...(realStyles() ? {} : { look: STUB_LOOK[style] }) };
+    const body = { mode: 'plan', v: 4, script, scriptLocked: true, brief: topic, trend, format: state.format, sport: state.sport, tier: state.tier, factCheck: state.factCheck, ...(state.variant ? { variant: state.variant } : {}) };
     const usable = data => {
       const plan = data && data.plan ? ensureV4(data.plan) : null;
       // The old v3 'draft' is a plan written from a brief, not from the script.
@@ -1169,7 +1150,8 @@
     const take = (data, plan) => {
       if (!(plan.script && plan.script.text)) plan.script = { text: script.replace(/\s+/g, ' ').trim(), locked: true };
       plan.script.locked = true;
-      applyStyle(plan, style);
+      // The director's choice stands (plan.esStyle 'auto' or a v4 style, plan.treatment); a plan with none gets the engine's default.
+      if (!plan.esStyle) plan.esStyle = 'auto';
       return { ...data, plan, corpus: [data.corpus, corpus, ...sourceClaims(plan)].filter(Boolean).join('\n'), sources: [...sources, ...(data.sources || []).filter(x => x && x.type !== 'brief')] };
     };
     if (!state.config.offline) {
@@ -1196,32 +1178,35 @@
       const credit = (script.match(/(?:^|[.!?\n]\s*)(?:sources?|via|per)\s*:\s*([^\n.]{2,80})/i) || [])[1] || '';
       let plan = ES.scriptToPlan(spoken, { sourceLine: credit ? `Source: ${credit.trim()}` : '', voLengthSec: 0, sport: state.sport, format: state.format === 'auto' ? 'explainer' : state.format });
       plan.style = 'es';
-      applyStyle(plan, style, { reshape: true });
+      applyStyle(plan, DEFAULT_STYLE_ID, { reshape: true });
       plan = ensureV4(plan);
       if (SBC && typeof SBC.shoreUp === 'function') SBC.shoreUp(plan);
       plan.script = { text: spoken, locked: true, ...(credit ? { credits: [credit.trim()] } : {}) };
       made = { plan, source: 'script', notice: why || (aiOn() ? '' : 'AI is off, so the scenes were built from your script by code. Your words are exactly as written.'), corpus, sources };
     }
     applyPlan(made, { brief: script, trend, go: false });
-    logEvent('plan', { source: made.source, format: made.plan.format, style: made.plan.style, esStyle: style, beats: made.plan.beats.length, chapters: v4(made.plan) ? made.plan.chapters.length : 0, length: state.length, cost: made.cost || 0 });
+    logEvent('plan', { source: made.source, format: made.plan.format, style: made.plan.style, esStyle: made.plan.esStyle || '', treatment: Boolean(made.plan.treatment), variant: state.variant, beats: made.plan.beats.length, chapters: v4(made.plan) ? made.plan.chapters.length : 0, cost: made.cost || 0 });
     const groups = SBC ? SBC.chaptersOf(made.plan) : [];
     showChapters(groups);
-    flowEvent({ type: 'stage-done', stage: 'script', note: `${v4(made.plan) ? `${made.plan.chapters.length} chapters · ` : ''}${made.plan.beats.length} scenes · your words` });
+    flowEvent({ type: 'stage-done', stage: 'script', note: `${v4(made.plan) ? `${made.plan.chapters.length} chapters · ` : ''}${made.plan.beats.length} scenes` });
     await finishMake(started);
   }
   // What the plan's own sources say (title, claim, text): numbers on screen may come from them.
   function sourceClaims(plan) {
     return (Array.isArray(plan && plan.sources) ? plan.sources : []).map(x => (x && typeof x === 'object' ? [x.title, x.source, x.claim, x.text].filter(Boolean).join(' · ') : String(x || ''))).filter(Boolean);
   }
-  // The making checklist lists the chapters as they are planned.
+  // Once the plan is in, the Make view shows what the AI planned and its chapters (this reel's, never the last one's).
   let chapterTimer = 0;
   function showChapters(groups) {
     const el = els.makingChapters;
     if (!el) return;
     clearInterval(chapterTimer);
+    const tr = treatmentOf(state.plan);
+    if (els.makingAbout) els.makingAbout.textContent = tr ? tr.summary : '';
     const list = (groups || []).filter(g => g.headline || g.n);
     el.hidden = !list.length || !(state.plan && v4());
     el.innerHTML = '';
+    if (els.makingPlan) els.makingPlan.hidden = !(tr && tr.summary) && el.hidden;
     if (el.hidden) return;
     let k = 0;
     const add = () => {
@@ -1241,12 +1226,14 @@
   // length follows your words (or your own recording): no seconds to type.
   async function makeFromScript() {
     const script = els.prompt.value.trim();
-    if (F.wordCount(script) < 6) { els.writeStatus.textContent = 'Paste your script first: a sentence or two at least.'; els.prompt.focus(); return; }
+    if (F.wordCount(script) < 6) { els.writeStatus.textContent = 'Write your script first: a sentence or two at least.'; els.prompt.focus(); return; }
+    clearReelUi();
     startMaking();
     const started = Date.now();
+    flowEvent({ type: 'stage-done', stage: 'read', note: `${F.wordCount(script)} words` });
     const plan = ES.scriptToPlan(script, { sourceLine: '', voLengthSec: 0, sport: state.sport, format: state.format === 'auto' ? 'explainer' : state.format });
     plan.style = state.style === 'auto' ? 'es' : state.style;
-    applyStyle(plan, state.esStyle, { reshape: true });
+    applyStyle(plan, DEFAULT_STYLE_ID, { reshape: true });
     logStart();
     const made = { plan, source: 'script', notice: 'Your script, word for word, one line per scene. Change a scene’s block or on-screen words; the voiceover stays as written.', corpus: script, sources: [{ type: 'script', title: 'Your script' }] };
     applyPlan(made, { brief: script, go: false });
@@ -1255,43 +1242,39 @@
     await finishMake(started);
   }
   function logStart() {
-    logEvent('start', { source: startOf(), words: startOf() === 'words' ? state.source : '', style: state.esStyle });
+    logEvent('start', { source: startOf(), words: startOf() === 'words' ? state.source : '', variant: state.variant || 0 });
   }
   async function finishMake(started) {
-    // 2. Voice (automatic when it is set up and on).
+    // 3. Voice (automatic when it is set up and on).
     if (state.config.voice.ready && state.voiceOn) {
       const out = await makeVoice({ auto: true });
       flowEvent({ type: 'stage-done', stage: 'voice', failed: Boolean(out.failed), note: out.failed ? 'Captions only for now. Retry in Review.' : `${out.made + out.reused} lines` });
-    } else flowEvent({ type: 'stage-done', stage: 'voice', skipped: true, note: state.config.voice.ready ? 'Voice is off' : 'Captions only' });
-    // 3. Visuals: verified clips and photos per scene (ReelSourcing).
+    } else flowEvent({ type: 'stage-done', stage: 'voice', skipped: true, note: ownVoice() ? 'Your recording' : (state.config.voice.ready ? 'Voice is off' : 'Captions only') });
+    // 4. Clips: verified clips and photos per scene (ReelSourcing).
     try {
       const v = await fillVisuals();
       flowEvent({ type: 'stage-done', stage: 'visuals', note: v.note });
     } catch (error) {
       flowEvent({ type: 'stage-done', stage: 'visuals', failed: true, note: 'Some scenes use an infographic instead' });
     }
-    // 4. Build.
+    // 5. Build (instant) and check: the AI review (pictures vs words, facts
+    // sourced, text on the scale, brand) and the critic (story, modules,
+    // close) run side by side; each applies only what it changed against the
+    // copy it was sent (applyChanged), so neither undoes the other's fixes.
     rebuild();
     if (S.get(styleId()).cutout) autoCutout();
     flowEvent({ type: 'stage-done', stage: 'build', note: `${(state.timeline.durationMs / 1000).toFixed(0)} s` });
-    // 5. The AI review: picture matches words, facts sourced, text on the scale, brand checks. Fixes land before you see the reel.
-    // The review (pictures vs words) and the critic (story, modules, close) are
-    // independent server calls, so they run side by side (2026-11-29: both on
-    // Opus 5.5; ~30-60 s saved). Each applies only what it changed against the
-    // copy it was sent (applyChanged), so neither undoes the other's fixes.
     if (state.flow.stages.some(x => x.id === 'review')) {
       const [rv, cr] = await Promise.all([runReview(), runCritic()]);
       flowEvent({ type: 'stage-done', stage: 'review', note: [rv.note, cr.note].filter(Boolean).join(' · '), skipped: Boolean(rv.skipped && cr.skipped), failed: Boolean(rv.failed) });
     }
     setWriteBusy(false);
-    if (els.makingLive) els.makingLive.textContent = 'Your reel is ready.';
+    if (els.makingLive) els.makingLive.textContent = 'Your reel is ready to review.';
     renderEdit();
     goStep('edit', { focus: true });
-    const rd = state.ready;
-    toast(rd && rd.state === 'draft' ? 'Your draft is ready. Find clips before it can post.' : rd && rd.needsClips ? 'Your reel is built. It needs at least one clip before it is ready to post.' : rd && rd.still ? 'Your reel is built. Some scenes need motion before it is ready to post.' : (state.lint && state.lint.ok ? 'Your reel is ready to post. Change any scene in the timeline.' : 'Your reel is ready. One thing needs a look before it exports.'));
-    logEvent('make', { ms: Date.now() - started, style: styleId(), esStyle: curStyle(), seconds: Math.round(state.timeline.durationMs / 1000), clipShare: clipShare().share, start: startOf(), review: state.review ? (state.review.issues || []).length : -1 });
+    logEvent('make', { ms: Date.now() - started, style: styleId(), esStyle: curStyle(), variant: state.variant || 0, seconds: Math.round(state.timeline.durationMs / 1000), clipShare: clipShare().share, start: startOf(), review: state.review ? (state.review.issues || []).length : -1 });
   }
-  els.write.addEventListener('click', makeReel);
+  els.write.addEventListener('click', () => makeReel());
 
   // A fix from the review or the critic lands field by field: only the fields
   // that differ between the copy sent and the copy returned (never the vo).
@@ -1366,7 +1349,7 @@
     const sent = new Map((sentPlan && sentPlan.beats ? sentPlan.beats : []).map(b => [b.id, snapCopy(b)]));
     const sentHeads = new Map((sentPlan && sentPlan.chapters ? sentPlan.chapters : []).map(c => [c.id, c.headline]));
     try {
-      const out = await api({ mode: 'critique', plan, esStyle: curStyle(), length: state.length, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n') });
+      const out = await api({ mode: 'critique', plan, esStyle: curStyle(), length: plan.length || undefined, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n') });
       if (state.plan !== plan || !out || typeof out.pass !== 'boolean') return { skipped: true, note: '' };
       // aiChecked false: AI paused / capped, only the code checks ran. That is
       // not a pass: Ready to post waits for the AI critic (2026-11-30 live:
@@ -1419,7 +1402,9 @@
     state.status = 'draft';
     state.t = 0;
     state.versions = null; state.version = 0; state.scene = -1; // ── Reels 2.0: D (interface) ──
-    if (!STYLE_IDS.includes(plan.esStyle)) applyStyle(plan, state.esStyle);
+    // The director decides the treatment: plan.esStyle stays as it came ('auto' or a v4 style).
+    // A plan with none (an old server, a page-built plan) opens in the engine's default.
+    if (!plan.esStyle) plan.esStyle = 'auto';
     state.esStyle = plan.esStyle;
     state.review = null; state.swapOpen = ''; state.motion = {}; state.serverMotion = {}; state.critic = null;
     loadTeamLogo();
@@ -2325,8 +2310,8 @@
   // The sourcing's next steps under the checklist: Find clips (the broader ladder),
   // Swap media for a static scene, and AI b-roll with its price (offered, never run by itself).
   function renderActions(rd) {
-    let host = $('rm-actions');
-    if (!host) { host = document.createElement('div'); host.id = 'rm-actions'; host.className = 'rm-actions'; els.checklist.after(host); }
+    const host = $('rm-actions');
+    if (!host) return;
     const acts = (state.sourcing && state.sourcing.actions) || [];
     const n = id => (state.plan ? state.plan.beats.findIndex(b => b.id === id) + 1 : 0);
     const still = state.plan ? state.plan.beats.filter(b => !beatMotion(b).ok) : [];
@@ -2334,15 +2319,16 @@
     if (rd && (rd.actions || []).includes('rebuild-ai')) list.push(`<button class="es-btn es-btn--sm" type="button" data-rebuild-ai>${ICON.sparkles}<span>Rebuild with AI</span></button>`);
     if (rd && (rd.actions || []).includes('recheck')) list.push(`<button class="es-btn es-btn--sm" type="button" data-recheck-ai>${ICON.refresh}<span>Check again with AI</span></button>`);
     if (rd && (rd.actions || []).includes('retry-voice')) list.push(`<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-voice-retry>${ICON.refresh}<span>Retry the voice</span></button>`);
-    if (rd && rd.needsClips) list.push(`<button class="es-btn es-btn--sm" type="button" data-find-clips>${ICON.film}<span>${findClipsLabel()}</span></button>`);
+    if (rd && rd.needsClips) list.push(`<button class="es-btn es-btn--sm rm-findclips is-go" type="button" data-find-clips>${ICON.film}<span>${findClipsLabel()}</span></button>`);
     if (state.clipsRun && state.clipsRun.state === 'failed' && state.clipsRun.note) list.push(`<span class="rm-meta" role="status">${esc(state.clipsRun.note)}</span>`);
     const swaps = new Set([...acts.filter(a => a.action === 'swap-media').map(a => a.beatId), ...still.map(b => b.id)]);
     [...swaps].filter(id => n(id) > 0).slice(0, 4).forEach(id => list.push(`<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-goto-swap="${esc(id)}">${ICON.refresh}<span>Swap media · scene ${n(id)}</span></button>`));
     if (state.config.aiClips?.ready) acts.filter(a => a.action === 'ai-broll' && n(a.beatId) > 0).slice(0, 2).forEach(a => list.push(`<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-broll="${esc(a.beatId)}">${ICON.sparkles}<span>AI b-roll · scene ${n(a.beatId)}${Number(a.costUsd) ? ` · $${Number(a.costUsd).toFixed(2)}` : ''}</span></button>`));
     host.hidden = !list.length;
-    host.innerHTML = list.length ? `<span class="rm-bf__label">Next steps</span><div class="rm-actions__row">${list.join('')}</div>` : '';
+    host.innerHTML = list.length ? `<div class="rm-actions__row">${list.join('')}</div>` : '';
   }
-  els.lint.addEventListener('click', event => {
+  // The one-click fixes sit under the status (and in the checklist's issues).
+  const onFixClick = event => {
     if (event.target.closest('[data-rebuild-ai]')) { rebuildWithAi(); return; }
     const re = event.target.closest('[data-recheck-ai]');
     if (re) { recheckWithAi(re); return; }
@@ -2351,7 +2337,9 @@
     if (br) { visualAction(br.dataset.broll, 'ai-clip'); return; }
     const sw = event.target.closest('[data-goto-swap]');
     if (sw) visualAction(sw.dataset.gotoSwap, 'swap');
-  });
+  };
+  els.lint.addEventListener('click', onFixClick);
+  $('rm-actions')?.addEventListener('click', onFixClick);
   // "Find clips": the sourcing again for every scene without a confirmed clip,
   // on the broader ladder (player → game → team). One state the buttons
   // always reflect (idle / running / done / failed), a deadline for the whole
@@ -2494,28 +2482,62 @@
   }
   function renderEdit() {
     const plan = state.plan;
+    if (!plan) return;
     const fmt = F.FORMATS[plan.format];
     els.notice.hidden = !state.notice;
     els.notice.innerHTML = state.notice ? `${ICON.info}<p>${esc(state.notice)}</p>` : '';
     const data = F.isDataFormat && F.isDataFormat(plan.format);
-    const label = data ? fmt.label : styleDef(curStyle()).label;
-    els.summary.innerHTML = `<p class="rm-summary__eyebrow">${esc(label)}${plan.sport ? ` · ${esc(SPORT_LABEL[plan.sport] || plan.sport)}` : ''}${state.planSource === 'director-sonnet' && isAdmin() ? ' · <span class="ais-badge" title="Sonnet improved a weak first draft">Sonnet</span>' : ''}</p>
-      <p class="rm-summary__title">${esc(plan.title || 'Untitled reel')}</p>
+    const sec = state.timeline ? Math.round(state.timeline.durationMs / 1000) : 0;
+    const meta = [data ? fmt.label : '', plan.sport ? (SPORT_LABEL[plan.sport] || plan.sport) : '', sec ? fmtTime(sec * 1000) : '', `${plan.beats.length} scene${plan.beats.length === 1 ? '' : 's'}`].filter(Boolean);
+    els.summary.innerHTML = `<p class="rm-summary__eyebrow">${meta.map(esc).join(' · ')}${state.planSource === 'director-sonnet' && isAdmin() ? ' · <span class="ais-badge" title="Sonnet improved a weak first draft">Sonnet</span>' : ''}</p>
+      <h3 class="rm-summary__title">${esc(plan.title || 'Untitled reel')}</h3>
       ${plan.angle ? `<p class="rm-summary__angle">${esc(plan.angle)}</p>` : ''}
       ${pollHtml(plan.poll)}
       ${plan.hooks?.length ? `<div class="rm-hooks"><span>Other hooks</span>${plan.hooks.map((h, i) => `<button class="es-chip" type="button" data-hook="${i}">${esc(h)}</button>`).join('')}</div>` : ''}`;
+    renderTreatment();
     renderBeats();
     renderSceneEditor();
     renderVoice();
     renderVoicePickers();
     renderSources();
-    renderStyles4();
     syncSafe();
     // Your script is never rewritten: no AI revise on a script reel.
     $('rm-revise').hidden = !state.config.ai || state.config.offline;
     if (G && TL) renderDataReview();
     renderRail();
   }
+  // "What the AI planned and why": the director's treatment (or the facts of
+  // the plan when it sent none), and Try a different treatment (variant n).
+  function renderTreatment() {
+    const host = els.treatment;
+    if (!host) return;
+    const plan = state.plan;
+    const data = plan && F.isDataFormat && F.isDataFormat(plan.format);
+    const tr = plan && !data ? treatmentOf(plan) : null;
+    host.hidden = !tr;
+    if (!tr) { host.innerHTML = ''; return; }
+    const byAi = aiBuilt();
+    const title = byAi ? 'What the AI planned' : 'Laid out by code';
+    const tags = [tr.pace, ...tr.modules].filter(Boolean);
+    const canRetry = aiOn() && !state.flow.making;
+    host.innerHTML = `<div class="rm-treatment__head">${byAi ? '<span class="ais-badge" aria-hidden="true">AI</span>' : ''}<h3 class="rm-treatment__title" id="rm-treatment-title">${esc(title)}</h3></div>
+      <p class="rm-treatment__summary">${esc(tr.summary)}</p>
+      ${tags.length ? `<ul class="rm-treatment__tags" aria-label="Plan">${tags.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+      ${tr.why.length ? `<div class="rm-treatment__why"><p class="rm-treatment__h" id="rm-treatment-why">${tr.given ? 'Why' : 'In this plan'}</p><ul aria-labelledby="rm-treatment-why">${tr.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+      ${canRetry ? `<div class="rm-treatment__foot"><button class="es-btn es-btn--sm" type="button" id="rm-treatment-retry" data-treatment-retry>${ICON.refresh}<span>Try a different treatment</span></button><span class="rm-meta">Same words, a new plan</span></div>` : ''}`;
+  }
+  // Same script, a new plan from the director (variant 1, 2, …). The reel as
+  // it was is kept: Undo on the toast puts it back.
+  async function tryTreatment() {
+    if (!state.plan || state.flow.making || !aiOn()) return;
+    if (!els.prompt.value.trim() && state.plan.script && state.plan.script.text) els.prompt.value = state.plan.script.text;
+    const prev = snapshot();
+    const n = (Number(state.variant) || 0) + 1;
+    feedback('regenerate', { before: { variant: n - 1 }, after: { variant: n } });
+    await makeReel({ variant: n });
+    if (state.plan && state.variant === n) toast('A new treatment is ready.', { action: { label: 'Undo', run: () => { state.variant = n - 1; restore(prev); } } });
+  }
+  els.treatment?.addEventListener('click', event => { if (event.target.closest('[data-treatment-retry]')) tryTreatment(); });
   els.summary.addEventListener('click', event => {
     const btn = event.target.closest('[data-hook]');
     if (!btn) return;
@@ -4421,7 +4443,7 @@
     const fmt = dataFmt();
     const box = els.dataStory;
     const hint = els.emptyStage.querySelector('span');
-    if (hint) hint.textContent = fmt ? EMPTY_HINT[srcKind()] : 'Describe it, pick a style, then Make my reel.';
+    if (hint) hint.textContent = fmt ? EMPTY_HINT[srcKind()] : 'Write your script, then Make my reel.';
     els.panes.topic.classList.toggle('is-data', Boolean(fmt));
     els.factcheckRow.hidden = Boolean(fmt) || !state.config.ai;
     els.recent.hidden = Boolean(fmt) || !store.get(LOCAL_KEY, []).length;
@@ -5150,7 +5172,7 @@
     renderCost();
     renderVoicePickers();
     if (state.plan) { renderVoice(); renderEdit(); }
-    renderStyles4();
+    renderMakeHint();
     syncAdmin();
   }
   const data_music = config => Boolean(config.music && config.music.ready);
@@ -5173,6 +5195,8 @@
     syncStart();
   }
 
+  radios(els.voiceChoice, 'voicechoice', state.voiceChoice);
+  radios(inspoTabs, 'inspo', state.inspo);
   renderLeagues();
   readHandoff();
   renderTrends();
@@ -5239,16 +5263,7 @@
     if (name === 'tray') m.mount($('ri-tray'));
     if (name === 'voiceInput') {
       m.mount($('ri-voice-panel'));
-      // "Record or upload your voiceover" on the prompt card (scenes and captions follow your words).
-      if (!$('ri-script-voice')) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'ri-script-voice';
-        btn.className = 'es-btn es-btn--sm es-btn--tertiary ri-script-voice';
-        btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg><span>Record your voiceover</span>`;
-        btn.addEventListener('click', () => m.open());
-        $('rm-prompt-tools')?.append(btn);
-      }
+      // On Write, "Record your own" (the voice choice) opens the recorder; no second button.
     }
     if (name === 'captions') m.mount($('rm-captions-host'));
     // Lane B's panels: their temporary buttons under the trend list give way to the Inspiration tile and "Brainstorm angles".
@@ -5264,7 +5279,6 @@
   try { if (localStorage.getItem('frameup.reels.calm.v1') === '1' || (localStorage.getItem('frameup.reels.calm.v1') == null && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) setCalm(true); } catch { /* default: full motion */ }
   // ── Reels 2.0: C (inputs) ── the voice badge and pickers follow the person's own voiceover.
   pageCtx.on('voice-own', () => { renderVoicePickers(); renderVoice(); renderCost(); });
-  pageCtx.register('styles', stylesApi); // ── Reels Studio v3 (UI) ── the four styles
   window.ReelMakerCtx = pageCtx;
   document.dispatchEvent(new CustomEvent('reelmaker:ready', { detail: { ctx: pageCtx } }));
 })();
