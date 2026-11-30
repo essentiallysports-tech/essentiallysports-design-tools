@@ -888,10 +888,12 @@
     markStep(3);
     const options = (data.options || []).filter(option => option && option.template);
     if (!options.length) { running = null; fail(new Error('Nothing in that brief could fill a template. Add a name, a headline or a link.')); return; }
-    const photos = [...(ownPhoto ? [ownPhoto] : []), ...(data.photos || []).map(p => ({ url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' }))];
+    const photos = [...(ownPhoto ? [ownPhoto] : []), ...(data.photos || []).map(p => ({ url: p.url, title: p.title, sourceUrl: p.sourceUrl || '', ...(p.topic ? { topic: true } : {}) }))];
     session = {
       ws, brief, options, photos, photoIndex: 0, current: -1, thumbs: [], startedAt: started,
       tweets: data.tweets || [], cutouts: data.cutouts || [], subject: data.subject || '', article: data.article || null,
+      // The second person of a comparison (verified ES photo): the two-photo templates' other side.
+      sidePhotos: Array.isArray(data.sidePhotos) ? data.sidePhotos : [],
       engine: data.mode === 'free' ? 'free' : (data.engine || 'ai'), notice: data.mode === 'free' ? (data.notice || 'AI is in free mode, so this was designed from your words.') : '',
       notes: data.notes || [], fixed: [], left: [], serverMs: data.ms || 0, costUsd: data.costUsd || 0,
       // The brief's own headline (Edit with AI keeps it word for word).
@@ -940,6 +942,10 @@
       tweets: session.tweets,
       cutouts: session.cutouts,
       photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '' } : null,
+      // Head-to-Head / Two-Person Quote: who the main photo shows, and the other person's photo.
+      photoWho: photo?.topic ? '' : (session.subject || ''),
+      photoTopic: Boolean(photo?.topic),
+      sidePhoto: (() => { const side = (session.sidePhotos || [])[0]; const p = side?.photos?.[0]; return p ? { url: p.url, title: p.title || side.who || '', who: side.who || '' } : null; })(),
       // Edit with AI keeps a colour pair / team on the option itself.
       palette: Number.isInteger(option.palette) ? option.palette : paletteFor(session.options, index),
       teamLocked: Boolean(option.teamLocked),

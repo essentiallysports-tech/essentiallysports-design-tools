@@ -429,6 +429,20 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   eq(body.slideCount, 2, 'later slide: two carousel slides');
 }
 {
+  // Head-to-Head: the second player's verified photo comes back as sidePhotos
+  // (the page puts each photo on the side that names its person).
+  reset();
+  const H2H = 'Mahomes vs Allen this season\nPatrick Mahomes: 320 YDS, 3 TD, 1 INT, 110 RTG\nJosh Allen: 290 YDS, 2 TD, 0 INT, 105 RTG';
+  const st = (v, l) => ({ value: v, label: l });
+  const copy = [{ id: 'c1', slide: 1, role: 'headline', text: 'Mahomes vs Allen' }, ...['320 YDS', '3 TD', '1 INT', '110 RTG'].map((t, i) => ({ id: `a${i}`, slide: 1, role: 'stat', text: t })), ...['290 YDS', '2 TD', '0 INT', '105 RTG'].map((t, i) => ({ id: `b${i}`, slide: 1, role: 'stat', text: t }))];
+  const fields = { headline: 'Mahomes vs Allen', a: { name: 'Patrick Mahomes', stats: [st('320', 'YDS'), st('3', 'TD'), st('1', 'INT'), st('110', 'RTG')] }, b: { name: 'Josh Allen', stats: [st('290', 'YDS'), st('2', 'TD'), st('0', 'INT'), st('105', 'RTG')] } };
+  planQueue.push({ structure: 'comparison', subject: 'Patrick Mahomes', sport: 'NFL', copy, instructions: [], photos: [{ slide: 1, slot: 'main', who: 'Patrick Mahomes' }], research: [], slides: [{ n: 1, fit: 'good', designs: [{ template: 'stats-double-ent', uses: copy.map(c => c.id), why: 'Both players, the same four stats', fields }] }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: H2H });
+  eq(body.options[0].template, 'stats-double-ent', 'two photos: the Head-to-Head fits, so it leads (no new layout)');
+  eq(body.sidePhotos?.[0]?.who, 'Josh Allen', 'two photos: Allen\'s verified photo for the second slot');
+  ok(photoCalls.some(a => a.person === 'Patrick Mahomes') && photoCalls.some(a => a.person === 'Josh Allen'), 'two photos: one search per player');
+}
+{
   // The Azzi Google Doc: "Post 2 / Cover: … / SLIDE 1 - … / SLIDE 2 - …".
   reset();
   const cover = "HOW FOSTER CARE CHANGED AZZI FUDD'S LIFE FOREVER";

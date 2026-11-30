@@ -1035,6 +1035,23 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     }
   }
   const cutouts = [...(photo?.cutouts || []), ...(second?.cutouts || [])].slice(0, 2);
+  // A two-person template (Head-to-Head, Two-Person Quote) shows a photo per
+  // person: the other person's verified photo (caption evidence, fast) when
+  // the plan didn't already find it. The page puts each photo on the side that
+  // names its person.
+  let sideOut = side;
+  const twoSided = workspace === 'instagram' ? options.find(o => o.template === 'stats-double-ent' || o.template === 'double-entity-quote') : null;
+  if (twoSided && !ownPhoto && timeLeft() > 2500) {
+    const lastOf = n => squash(n).trim().split(' ').pop() || '';
+    const names = [twoSided.fields?.a?.name, twoSided.fields?.b?.name].map(n => cut(n, 60)).filter(n => n && n.split(' ').length >= 2);
+    const other = names.find(n => lastOf(n) !== lastOf(subject));
+    if (other && !(sideOut?.photos?.length && lastOf(sideOut.who) === lastOf(other))) {
+      const found = await verifiedPhotos(other, { sport: ctx.sport || intent.sport, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoFastMs, timeLeft() - 1200), captionOnly: true }).catch(() => null);
+      if (found) cost += found.cost;
+      const verified = (found?.photos || []).filter(p => p.verified);
+      if (verified.length) sideOut = { who: other, slot: 'right', photos: verified, cutouts: [] };
+    }
+  }
   // YouTube player layouts need their cut-outs: without them an option
   // becomes the one-image layout (same words), duplicates dropped.
   if (workspace === 'youtube') {
@@ -1144,7 +1161,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       cutouts,
       photoChecked: Boolean(photo),
       // A comparison's second person (the plan's "right" photo), verified.
-      ...(side?.photos?.length ? { sidePhotos: [{ slot: 'right', who: side.who, photos: side.photos.slice(0, 3), cutouts: side.cutouts || [] }] } : {}),
+      ...(sideOut?.photos?.length ? { sidePhotos: [{ slot: 'right', who: sideOut.who, photos: sideOut.photos.slice(0, 3), cutouts: sideOut.cutouts || [] }] } : {}),
       tweets,
       article: facts.article ? { title: facts.article.title, url: facts.article.url } : null,
       notes: finalNotes,

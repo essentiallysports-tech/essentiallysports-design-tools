@@ -79,6 +79,32 @@
   }
 
   const PHOTO_OWN = new Set(['asap-template-1', 'twitter-quote']);
+  // Head-to-Head / Two-Person Quote draw a photo per person: side a in the
+  // top slot (state.photo), side b in the bottom one (state.entityPhoto2).
+  // Each verified photo goes to the side that names its person; a side with
+  // no photo stays as the template draws it (never someone else's photo).
+  const TWO_PHOTO = new Set(['stats-double-ent', 'double-entity-quote']);
+  const last = name => String(name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).pop() || '';
+  async function setTwoPhotos(option, ctx) {
+    const f = option.fields || {};
+    // A stand-in (a team or topic photo, not the person) never goes on a side.
+    const people = [ctx.photo && !ctx.photoTopic ? { who: ctx.photoWho || ctx.subject || '', photo: ctx.photo } : null, ctx.sidePhoto ? { who: ctx.sidePhoto.who || '', photo: ctx.sidePhoto } : null].filter(Boolean);
+    if (!people.length) return;
+    const names = [f.a?.name, f.b?.name];
+    const sideOf = who => names.findIndex(n => n && last(n) && last(n) === last(who));
+    const slots = [null, null];
+    people.forEach(p => { const at = sideOf(p.who); if (at >= 0 && !slots[at]) slots[at] = p.photo; });
+    // Names that don't match (a team, a nickname): the main photo first, the other second.
+    if (!slots[0] && !slots[1]) { slots[0] = people[0]?.photo || null; slots[1] = people[1]?.photo || null; }
+    const load = async photo => { if (!photo?.url) return null; try { return await loadImageFromUrl(photo.url); } catch (error) { return null; } };
+    const [top, bottom] = await Promise.all(slots.map(load));
+    if (top) { state.photo = top; state.photoName = slots[0].title || 'Photo'; state.photoOffsetX = 0; state.photoOffsetY = 0; state.photoScale = 1; }
+    if (bottom) { state.entityPhoto2 = bottom; state.entityPhoto2Name = slots[1].title || 'Photo'; state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1; }
+    if (!top && !bottom) return;
+    call('saveMediaContext');
+    call('syncPhotoControls');
+    call('syncEntityPhotoControls2');
+  }
 
   async function applySocial(option, ctx) {
     const api = window.FrameUpSpec;
@@ -99,6 +125,7 @@
     };
     if (api.SUPPORTED.includes(option.template)) {
       await api.apply(spec);
+      if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
       return;
     }
     await api.ready();

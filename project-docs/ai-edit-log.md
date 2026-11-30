@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 5): a photo per player on Head-to-Head and Two-Person Quote (branch fix/qa-editor)
+- Status: committed on fix/qa-editor (off main bdf5015), not pushed. Cache key (index.html): frameup-brief.js -> 20261130-plan5 (it loads frameup-brief-apply.js). No migration, no env vars.
+- Before: the two-person templates (index.html draws state.photo in the top slot and state.entityPhoto2 in the bottom one) got no photos from a brief at all (frameup-spec.js PHOTO_TYPES leaves them out).
+- Server (brief-design.js): when an option is a Head-to-Head or Two-Person Quote and the plan didn't already find the other person, one caption-only pool search for the design's other named player (fast, within the time left) comes back as `sidePhotos`.
+- Page: frameup-brief.js keeps `sidePhotos` in the session and passes the main photo's person and the side photo in ctx; frameup-brief-apply.js `setTwoPhotos` puts each verified photo on the side whose name matches its person (last name), main first / other second when no name matches; a stand-in team / topic photo never goes on a side; a side with no photo stays as the template draws it.
+- Tests: test-brief-plan 114 (+3: a Head-to-Head plan leads with no new layout, Allen's verified photo returned as sidePhotos, one search per player), check-brief-design 0 failures (+1 behaviour check: Mahomes's photo in the top slot, Allen's in the bottom slot), test-gen-iq 241, test-brief-design 176, test-brief-edit 205, check-generate-eval blocking ok, lint, inline-syntax ok.
+
 ## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 4): later carousel slides get a new layout too (branch fix/qa-editor)
 - Status: committed on fix/qa-editor (off main dee60c4, verified live by the coordinator), not pushed. Server only: no cache keys, no migration, no env vars.
 - brief-design.js: after the plan's designs are checked, every slide that no fixed template holds (`needsLayout`: fit partial / none, nothing passed, or a Left / Right slide with no two-sided design) gets a new layout; slide 1's and the later slides' run side by side. Later slides get ONE structure each (`_layout-ai.js design` new `count` param; the swipe zone kept clear) with a caption-only photo search per person on that slide; the layout replaces the slide's fixed design and keeps its carousel slot. The "Slide N couldn't be designed" note now only shows when the layout failed too.

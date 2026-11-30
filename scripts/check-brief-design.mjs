@@ -115,6 +115,11 @@ const api = async (req, url, body) => {
       slideCount: 3, photos: [{ url: '/__qa/photo/lebron-1.svg', title: 'Azzi Fudd' }], tweets: [], subject: 'Azzi Fudd', notes: [], engine: 'ai', ms: 400, costUsd: 0.004,
     } };
   }
+  if (mode === 'h2h') {
+    // A Head-to-Head with a verified photo of each player (QA-EDITOR: sidePhotos).
+    const fields = { headline: 'Mahomes vs Allen', a: { name: 'Patrick Mahomes', stats: [{ value: '320', label: 'YDS' }, { value: '3', label: 'TD' }, { value: '1', label: 'INT' }, { value: '110', label: 'RTG' }] }, b: { name: 'Josh Allen', stats: [{ value: '290', label: 'YDS' }, { value: '2', label: 'TD' }, { value: '0', label: 'INT' }, { value: '105', label: 'RTG' }] } };
+    return { status: 200, delay: 300, body: { options: withIds([{ template: 'stats-double-ent', label: 'Head-to-Head Stats', why: 'Both players, the same four stats', layout: 'default', fields, lines: [], listicle: null, sport: 'NFL', team: '', warnings: [], source: 'ai' }]), photos: [{ url: '/__qa/photo/lebron-1.svg?who=mahomes', title: 'Patrick Mahomes', verified: true }], sidePhotos: [{ slot: 'right', who: 'Josh Allen', photos: [{ url: '/__qa/photo/lebron-2.svg?who=allen', title: 'Josh Allen', verified: true }] }], tweets: [], subject: 'Patrick Mahomes', notes: [], engine: 'ai', ms: 300, costUsd: 0.002 } };
+  }
   if (mode === 'tweet') return { status: 200, delay: 800, body: { options: withIds([TWEET_OPTION, COVER_OPTION]), photos: [], tweets: [TWEET], subject: 'LeBron James', notes: [], engine: 'ai', ms: 800, costUsd: 0.0011 } };
   if (mode === 'free') {
     return { status: 200, delay: 300, body: { options: withIds([{ ...COVER_OPTION, source: 'rules', why: 'A headline over a photo' }]), photos: [], tweets: [], subject: 'LeBron James', notes: [], engine: 'free', ms: 300, costUsd: 0, ok: true, mode: 'free', reason: 'user-limit', notice: 'You reached your AI limit for this week, so this was designed from your words without AI.' } };
@@ -494,6 +499,13 @@ try {
   expect(await evaluate(`instagramSlideStates[1].postType === 'asap-template-1' && instagramSlideStates[1].asapTemplate1Data.title === 'The Brothers Are Her Biggest Fans'`), 'carousel: slide 2 is its bullet card with its own title');
   expect(await evaluate(`instagramSlideStates[2].postType === 'quote'`), 'carousel: slide 3 is the quote');
   expect(await evaluate(`/Slides 2-3 of the carousel/.test(document.querySelector('.fu-brief-dock').textContent)`), 'carousel: the panel says slides 2-3 were filled');
+
+  // ── Head-to-Head: each player's verified photo on his side (sidePhotos).
+  mode = 'h2h';
+  await typeBrief('Mahomes vs Allen this season: Patrick Mahomes 320 YDS, 3 TD, 1 INT, 110 RTG; Josh Allen 290 YDS, 2 TD, 0 INT, 105 RTG');
+  await submit();
+  expect(await waitFor(resultShown, 15000), 'h2h: ready');
+  expect(await waitFor(`state.postType === 'stats-double-ent' && /who=mahomes/.test(state.photo?.src || '') && /who=allen/.test(state.entityPhoto2?.src || '')`, 8000), 'h2h: Mahomes\'s photo in his (top) slot, Allen\'s in the bottom slot');
 
   // ── Own photo.
   mode = 'ok';
