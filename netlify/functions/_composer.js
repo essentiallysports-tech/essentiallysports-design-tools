@@ -374,6 +374,16 @@ function rankingIn(brief) {
   };
 }
 
+// gen-photo: names people are known by (_name-aliases.js), and a pro team by
+// its nickname alone ("Lakers" -> Los Angeles Lakers; never a college namesake).
+const ALIAS_NAMES = require('./_name-aliases.js');
+const PRO_LEAGUES = new Set(['nba', 'nfl', 'mlb', 'nhl', 'wnba', 'mls']);
+function proTeam(name) {
+  const n = clean(name).toLowerCase();
+  if (!n || n.split(' ').length > 4) return null;
+  return (LOGOS.search(clean(name), { limit: 6 }) || []).find(e => e.kind === 'team' && PRO_LEAGUES.has(String(e.league || '').toLowerCase())
+    && [e.name, e.short, e.nickname, ...(e.aliases || [])].filter(Boolean).some(x => String(x).toLowerCase() === n)) || null;
+}
 function readCreative(brief, found = {}, tools = {}) {
   let text = String(brief || '');
   // A vague ask: the story comes from the latest ES research on its topic.
@@ -410,8 +420,13 @@ function readCreative(brief, found = {}, tools = {}) {
       if (!teams.some(t => t.id === leagueMark.id)) teams.push({ name, kind: 'league', logo: leagueMark.file || leagueMark.url || '', colors: leagueMark.colors || [], id: leagueMark.id });
       return;
     }
+    // gen-photo: a nickname is a person ("Bron" is not the Rider Broncs), a
+    // division is nobody ("AFC West"), and a pro team's nickname is that team
+    // even with no sport yet ("Lakers", "Warriors": a college shares the name).
+    if (ALIAS_NAMES.canonical(name)) { if (!people.includes(name)) people.push(name); return; }
+    if (ALIAS_NAMES.isDivision(name) || ALIAS_NAMES.isPlainPhrase(name)) return;
     const kit = sport ? findTeam(sport, name) : '';
-    const entry = LOGOS.findTeam(name, sport || undefined);
+    const entry = LOGOS.findTeam(name, sport || undefined) || proTeam(name);
     // gen5: a team from another sport is not this story's team ("UK suppliers"
     // in a golf story is not Kentucky); abbreviations need the sport's own match.
     const otherSport = entry && sport && entry.league && findSport(entry.league) && findSport(entry.league) !== sport && !kit;
@@ -425,6 +440,25 @@ function readCreative(brief, found = {}, tools = {}) {
       && !new RegExp(`\\bthe ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text)) people.push(name);
   });
   (typeof tools.nameCandidates === 'function' ? tools.nameCandidates(text) : []).forEach(n => { if (!people.includes(n) && !teams.some(t => t.name === n || t.full === n)) people.push(n); });
+  // gen-photo: nicknames written in capitals or as a single word ("SGA", "Bron")
+  // are people; a candidate that is a team, a division or common words is not;
+  // a candidate holding a known person ("Warriors Steph Curry") is that person.
+  ALIAS_NAMES.aliasesIn(text).forEach(({ alias }) => { if (!people.some(p => p === alias || ALIAS_NAMES.canonical(p) === ALIAS_NAMES.canonical(alias))) people.push(alias); });
+  for (let i = people.length - 1; i >= 0; i -= 1) {
+    const p = people[i];
+    const team = proTeam(p) || (LOGOS.findTeam(p, sport || undefined) && !ALIAS_NAMES.canonical(p) ? LOGOS.findTeam(p, sport || undefined) : null);
+    const inside = people.some(q => q !== p && q.length < p.length && new RegExp(`(?:^|\\s)${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).test(p));
+    if ((team && !ALIAS_NAMES.canonical(p)) || ALIAS_NAMES.isDivision(p) || (ALIAS_NAMES.isPlainPhrase(p) && !ALIAS_NAMES.canonical(p)) || inside) {
+      people.splice(i, 1);
+      if (team && !teams.some(t => t.id === team.id) && !(sport && team.league && findSport(team.league) && findSport(team.league) !== sport)) {
+        if (!sport) sport = findSport(team.league) || sport;
+        teams.push({ name: team.short || p, full: team.name, kind: 'team', logo: team.file || team.url || '', colors: team.colors || [], id: team.id, kit: sport ? findTeam(sport, p) || '' : '' });
+      }
+    }
+  }
+  // Every person's canonical full name (alias table now; the asset service
+  // confirms through ES tags when it searches): "Bron" -> "LeBron James".
+  const fullNames = Object.fromEntries(people.map(p => [p, ALIAS_NAMES.canonical(p) || p]));
   const mentions = (text, name) => Boolean(name) && new RegExp(`(?:^|[^A-Za-z])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`).test(text);
   // gen5: the speaker is a person the brief names ("Steve Kerr on the
   // Warriors' slow start: ..." is Kerr's quote, not the Warriors').
@@ -444,7 +478,7 @@ function readCreative(brief, found = {}, tools = {}) {
   // An editor's (or Trends') "Headline:" line: the first cover-family design may use it.
   const headLine = text.split('\n').find(line => /^\s*headline\s*:/i.test(line));
   const headline = headLine ? clean(stripCoverage(headLine.replace(/^\s*headline\s*:\s*/i, ''))).replace(/[“”"]/g, '') : '';
-  return { brief: String(brief || ''), instruction, ranking, sport, headline: headline.split(' ').length <= 9 ? headline : '', stories, facts, quotes, teams, people, research: (found.articles || []).slice(0, 8).map((a, i) => ({ id: `A${i + 1}`, title: clean(a.title), url: a.url, excerpt: cut(a.excerpt, 260), image: a.image || '' })) };
+  return { brief: String(brief || ''), instruction, ranking, sport, headline: headline.split(' ').length <= 9 ? headline : '', stories, facts, quotes, teams, people, fullNames, research: (found.articles || []).slice(0, 8).map((a, i) => ({ id: `A${i + 1}`, title: clean(a.title), url: a.url, excerpt: cut(a.excerpt, 260), image: a.image || '' })) };
 }
 
 // The Trends feed's team for the story ("Los Angeles Rams") when the brief
@@ -588,55 +622,142 @@ function verifiedLocal(list, person, isTeam) {
   }).filter(Boolean);
 }
 
-async function resolvePhotos(read, { localFind = null, track = null, extras = null } = {}) {
+// gen-photo: the photo ladder. A person's photos come from the first rung
+// that finds any, and extras.photoPath[subject] says which:
+//   'caption'  the service kept photos whose caption / headline / file names them;
+//   'vision'   none named them, the pool's top candidates passed the vision check
+//              (both inside findPhotos: _imagery.rankFor, verifyWithVision);
+//   'pick'     the templates path's candidates (es-generate photoCandidates via
+//              localFind) and its vision pick (pickPhoto), else a headline that
+//              leads with them;
+//   'team'     nothing of the person: their team's photos, under the team's name
+//              (never labelled as the person);
+//   'none'.
+// A vision "no" or a caption about someone else still drops a photo (the
+// service's checks are unchanged). ctx { token, email, runId } goes to the
+// service as ctx, so photo spend is the signed-in person's; the cost is summed
+// in extras.cost. extras.cutoutPlan: cut-outs the browser makes (the server
+// has no image decoder), from the service's plan.
+const photoRung = list => (!list.length ? 'none' : list.some(p => p.namedBy || ['caption', 'title', 'file'].includes(p.verifiedBy)) ? 'caption' : list.some(p => p.verifiedBy === 'vision') ? 'vision' : 'caption');
+async function resolvePhotos(read, { localFind = null, track = null, extras = null, pickPhoto = null } = {}) {
   const out = {};
   const service = assetService();
+  const ctx = track ? { token: track.token, email: track.email, runId: track.runId } : {};
+  const ex = extras || {};
+  ex.cost = ex.cost || 0;
+  ex.photoPath = ex.photoPath || {};
+  ex.cutoutPlan = ex.cutoutPlan || [];
+  ex.fullNames = ex.fullNames || {};
   const subjects = [...read.people.slice(0, 4)];
   read.stories.forEach(story => {
     if (story.people?.length) return;
     read.teams.filter(t => story.teams?.includes(t.id)).forEach(t => { if (!subjects.includes(t.name) && subjects.length < 6) subjects.push(t.name); });
   });
+  const teamFor = person => {
+    // The person's team: their story's team, else the brief's only team.
+    const story = read.stories.find(st => (st.people || []).includes(person));
+    const own = story && read.teams.find(t => t.kind === 'team' && story.teams?.includes(t.id));
+    const teams = read.teams.filter(t => t.kind === 'team');
+    return own || (teams.length === 1 ? teams[0] : null);
+  };
+  const toList = (res, person, isTeam) => {
+    const raw = (res?.photos || res?.candidates || (Array.isArray(res) ? res : [])).filter(p => p && (p.url || p.src));
+    raw.sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+    // gen5: only photos the service verified (an older service without the check: its list as is).
+    const checked = raw.some(p => p.verified != null);
+    const list = raw.filter(p => !checked || p.verified).map(p => ({ src: p.url || p.src, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}), ...(p.namedBy ? { namedBy: p.namedBy } : {}), title: p.title || '', person, source: p.source || 'es', ...photoMeta({ ...p, person, kind: p.shot || p.detail || p.kind }), ...(p.cutout || p.cutoutUrl ? { cutoutSrc: p.cutout?.url || p.cutout || p.cutoutUrl } : {}) }));
+    if (!Array.isArray(res)) {
+      ex.cost += Number(res?.cost) || 0;
+      (res?.cutouts || []).forEach(c => { if (c?.url && c.fromPhoto && ex.cutouts) ex.cutouts[c.fromPhoto] = c.url; });
+      (res?.headshots || []).forEach(h => { if (h?.url && ex.headshots && !ex.headshots.some(x => x.url === h.url)) ex.headshots.push({ url: h.url, person: h.person || person, ...(h.team ? { team: h.team } : {}), ...(isPoint(h.focal) ? { focal: h.focal } : {}) }); });
+      (res?.logos || []).forEach(l => { if (l?.url && ex.logos && !ex.logos.some(x => x.url === l.url)) ex.logos.push({ url: l.url, team: l.team || '', league: l.league || '' }); });
+      if (!isTeam) (res?.cutoutPlan || []).forEach(c => { if (c?.sourceUrl && !ex.cutoutPlan.some(x => x.sourceUrl === c.sourceUrl)) ex.cutoutPlan.push({ ...c, person }); });
+    }
+    list.forEach(p => { if (ex.cutouts && p.cutoutSrc) ex.cutouts[p.src] = p.cutoutSrc; });
+    return list;
+  };
+  const find = async args => {
+    // Each subject's imagery has a hard time budget: a slow ES image server or
+    // vision call must never push the whole Creative run past the function
+    // limit (live: es-generate 504s after imagery v3).
+    const res = await withBudget(service.findPhotos(args, ctx), PHOTO_BUDGET_MS);
+    if (res === BUDGET_HIT) throw Object.assign(new Error('imagery over budget'), { budget: true });
+    return res;
+  };
+  // Rung 3: the templates path's candidates and its vision pick.
+  const pickRung = async (person, full) => {
+    if (!localFind) return [];
+    let found = [];
+    try { found = await withBudget(localFind(full), 8000); } catch (e) { found = []; }
+    found = Array.isArray(found) ? found.filter(c => c && (c.url || c.src)) : [];
+    if (!found.length) return [];
+    if (typeof pickPhoto === 'function' && found.length >= 2) {
+      try {
+        const cands = found.map(c => ({ ...c, url: c.url || c.src, sourceUrl: c.sourceUrl || decodeProxied(c.url || c.src) }));
+        const pick = await pickPhoto(full, cands, track);
+        ex.cost += Number(pick?.cost) || 0;
+        const chosen = pick?.picked && !pick.rejected ? cands[pick.index] : null;
+        if (chosen) return [{ src: chosen.url, sourceUrl: chosen.sourceUrl, title: chosen.title || '', person, source: 'es', verified: true, verifiedBy: 'pick', main: true, kind: '' }];
+        if (pick?.rejected) return [];
+      } catch (e) { /* the headline check below */ }
+    }
+    return verifiedLocal(found, full, false).map(p => ({ ...p, person }));
+  };
   const lists = await Promise.all(subjects.map(async person => {
     let list = [];
     const isTeam = read.teams.some(t => t.name === person);
+    const full = isTeam ? (read.teams.find(t => t.name === person)?.full || person) : (read.fullNames?.[person] || person);
+    let path = 'none';
     try {
       if (service?.findPhotos) {
-        // Each subject's imagery has a hard time budget: a slow ES image server or
-        // vision call must never push the whole Creative run past the function
-        // limit (live: es-generate 504s after imagery v3). On timeout the quick
-        // local ES search below serves that subject instead.
         // A team by its full name ("Inter Miami CF", not "Miami": that is also a college).
-        const full = isTeam ? (read.teams.find(t => t.name === person)?.full || person) : '';
-        const res = await withBudget(service.findPhotos({ ...(isTeam ? { team: full, query: full } : { person }), ...photoFactsFor(read, person), sport: read.sport, count: 6, track }), PHOTO_BUDGET_MS);
-        if (res === BUDGET_HIT) throw Object.assign(new Error('imagery over budget'), { budget: true });
-        // Ranked by the service (score); kind / size / focus kept for the director and the renderer.
-        const raw = (res?.photos || res?.candidates || (Array.isArray(res) ? res : [])).filter(p => p && (p.url || p.src));
-        raw.sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
-        // gen5: only photos the service verified (an older service without the check: its list as is).
-        const checked = raw.some(p => p.verified != null);
-        list = raw.filter(p => !checked || p.verified).map(p => ({ src: p.url || p.src, title: p.title || '', person, source: p.source || 'es', ...photoMeta({ ...p, person, kind: p.shot || p.detail || p.kind }), ...(p.cutout || p.cutoutUrl ? { cutoutSrc: p.cutout?.url || p.cutout || p.cutoutUrl } : {}) }));
-        if (extras && !Array.isArray(res)) {
-          (res?.cutouts || []).forEach(c => { if (c?.url && c.fromPhoto) extras.cutouts[c.fromPhoto] = c.url; });
-          (res?.headshots || []).forEach(h => { if (h?.url && !extras.headshots.some(x => x.url === h.url)) extras.headshots.push({ url: h.url, person: h.person || person, ...(h.team ? { team: h.team } : {}), ...(isPoint(h.focal) ? { focal: h.focal } : {}) }); });
-          (res?.logos || []).forEach(l => { if (l?.url && !extras.logos.some(x => x.url === l.url)) extras.logos.push({ url: l.url, team: l.team || '', league: l.league || '' }); });
-        }
-        list.forEach(p => { if (extras && p.cutoutSrc) extras.cutouts[p.src] = p.cutoutSrc; });
+        const res = await find({ ...(isTeam ? { team: full, query: full } : { person: full }), ...photoFactsFor(read, person), sport: read.sport, count: 6 });
+        if (!isTeam && res?.subject?.name) ex.fullNames[person] = res.subject.name;
+        list = toList(res, person, isTeam);
+        path = isTeam ? (list.length ? 'team' : 'none') : photoRung(list);
       } else if (localFind) {
-        list = verifiedLocal(await localFind(person), person, isTeam);
+        list = verifiedLocal(await localFind(full), full, isTeam).map(p => ({ ...p, person }));
+        if (list.length) path = isTeam ? 'team' : 'pick';
       }
     } catch (error) {
       list = [];
-      if (error?.budget && localFind) {
-        try { const found = await withBudget(localFind(person), 8000); list = Array.isArray(found) ? verifiedLocal(found, person, isTeam) : []; } catch (e) { list = []; }
+      if (isTeam && error?.budget && localFind) {
+        try { const found = await withBudget(localFind(full), 8000); list = Array.isArray(found) ? verifiedLocal(found, person, true) : []; } catch (e) { list = []; }
+        if (list.length) path = 'team';
       }
     }
+    if (!list.length && !isTeam) {
+      list = await pickRung(person, ex.fullNames[person] || full);
+      if (list.length) path = 'pick';
+    }
+    ex.photoPath[person] = path;
     return dedupePhotos(list.filter(p => p.src)).slice(0, 5).map(p => ({ ...p, team: isTeam }));
   }));
   subjects.forEach((person, i) => { out[person] = lists[i]; });
+  // Rung 4: a person with no photo of their own gets their team's photos (under the team).
+  const teamless = subjects.filter(person => !read.teams.some(t => t.name === person) && !out[person].length);
+  await Promise.all(teamless.map(async person => {
+    const team = teamFor(person);
+    if (!team || !service?.findPhotos) return;
+    if (!out[team.name]?.length) {
+      try {
+        const full = team.full || team.name;
+        out[team.name] = dedupePhotos(toList(await find({ team: full, query: full, ...photoFactsFor(read, team.name), sport: read.sport, count: 6 }), team.name, true).filter(p => p.src)).slice(0, 5).map(p => ({ ...p, team: true }));
+        if (!ex.photoPath[team.name]) ex.photoPath[team.name] = out[team.name].length ? 'team' : 'none';
+      } catch (error) { out[team.name] = out[team.name] || []; }
+    }
+    if (out[team.name]?.length) ex.photoPath[person] = 'team';
+  }));
   // The same image never serves two subjects.
   const seen = new Set();
   Object.keys(out).forEach(key => { out[key] = out[key].filter(p => { const k = photoKey(p.src); if (seen.has(k)) return false; seen.add(k); return true; }); });
+  ex.cost = Number(ex.cost.toFixed(5));
   return out;
+}
+function decodeProxied(url) {
+  const m = String(url || '').match(/[?&]image=([^&]+)/);
+  if (!m) return String(url || '');
+  try { return decodeURIComponent(m[1]); } catch (error) { return m[1]; }
 }
 
 // A side of a split screen: its story's number, logo and (unused) team photo.
@@ -2540,23 +2661,39 @@ async function resolveArt(read, directions, { track = null, palette = [] } = {})
   return { art: out, cost };
 }
 
-async function resolveCutouts(photos, { track = null, limit = 4, have = {} } = {}) {
+// gen-photo: the asset service's cutout() takes the real ES source URL (never
+// the /api/es-image-search proxy link, which it always refused). The server
+// has no image decoder, so today it answers reason 'client' and the photo goes
+// on the plan's cutoutPlan instead: the browser makes it (FrameUpAssets.
+// prepareCutouts, original pixels) and stores it once (storeCutout), so every
+// later run gets it at $0. No remove-bg key, the gate or an error: no cut-out,
+// the run goes on (fail soft).
+async function resolveCutouts(photos, { track = null, limit = 4, have = {}, plan = [] } = {}) {
   const service = assetService();
   const out = { ...have };
+  const cutoutPlan = [...plan];
   let cost = 0;
-  if (!service?.cutout) return { cutouts: out, cost };
+  const ctx = track ? { token: track.token, email: track.email, runId: track.runId } : {};
   // Cut-outs the asset service already made (cached) are not made again.
   const firsts = Object.values(photos).flatMap(list => list.filter(p => !p.team && !['crowd', 'venue', 'object'].includes(String(p.kind || ''))).slice(0, 2)).filter(p => !out[p.src]).slice(0, limit);
+  const toPlan = photo => {
+    const sourceUrl = photo.sourceUrl || decodeProxied(photo.src);
+    if (!/^https:\/\//.test(sourceUrl) || cutoutPlan.some(c => c.sourceUrl === sourceUrl) || cutoutPlan.length >= 3) return;
+    const IMG = service?.IMAGERY;
+    cutoutPlan.push({ fromPhoto: photo.src, sourceUrl, person: typeof photo.person === 'string' ? photo.person : '', ...(IMG?.cutoutPath ? { path: IMG.cutoutPath(sourceUrl) } : {}), ...(photo.width ? { width: photo.width, height: photo.height } : {}) });
+  };
+  if (!service?.cutout) { firsts.forEach(toPlan); return { cutouts: out, cost, cutoutPlan }; }
   await Promise.all(firsts.map(async photo => {
+    const sourceUrl = photo.sourceUrl || decodeProxied(photo.src);
     try {
-      const res = await service.cutout({ imageUrl: photo.src, track });
-      if (res?.ok && (res.url || res.dataUrl)) {
+      const res = await service.cutout({ imageUrl: sourceUrl, sourceUrl, track }, ctx);
+      if (res?.ok && (res.url || res.dataUrl) && !res.maskOnly) {
         out[photo.src] = res.url || res.dataUrl;
         cost += Number(res.cost) || 0;
-      }
+      } else if (!res?.ok && res?.reason === 'client') toPlan(photo);
     } catch (error) { /* no cut-out: archetypes that need one do not fit */ }
   }));
-  return { cutouts: out, cost };
+  return { cutouts: out, cost, cutoutPlan: cutoutPlan.filter(c => !Object.prototype.hasOwnProperty.call(out, c.fromPhoto)) };
 }
 
 // The scenes for one direction: 2-3 candidates, each through the ES gate.
@@ -2589,7 +2726,7 @@ function scenesFor(direction, read, assets, perDesign = 3) {
 // nonce or the run id) shuffles ties between strong looks; recent ([{ archetype,
 // tone }], newest first) is what this person was just shown; avoid: lines the
 // editor already has. Research, photo and judge caches are unaffected.
-async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = null, localFind = null, nameCandidates = null, director = true, cacheKey = '', lessons: lessonSource = null, fresh = false, seed = '', recent = [], avoid = [] } = {}) {
+async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = null, localFind = null, pickPhoto = null, nameCandidates = null, director = true, cacheKey = '', lessons: lessonSource = null, fresh = false, seed = '', recent = [], avoid = [] } = {}) {
   const { want, perDesign } = budgetFor(wantRaw);
   const key = cacheKey || `${brief}|${JSON.stringify(steer)}|${want}`;
   const hit = fresh ? null : PLAN_CACHE.get(key);
@@ -2603,10 +2740,10 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     read.trend = { lines: (found.trendLines || []).slice(0, 7), ideas: found.trendIdeas || '', whyNow: found.trend.whyNow || '', team: found.trend.team || '' };
     addTrendTeam(read, found.trend.team);
   }
-  const extras = { cutouts: {}, headshots: [], logos: [] };
-  const photos = await resolvePhotos(read, { localFind, track, extras });
+  const extras = { cutouts: {}, headshots: [], logos: [], cutoutPlan: [], photoPath: {}, cost: 0 };
+  const photos = await resolvePhotos(read, { localFind, track, extras, pickPhoto });
   Object.entries(photos).forEach(([person, list]) => list.forEach((p, i) => { p.id = `p${Object.keys(photos).indexOf(person) + 1}${String.fromCharCode(97 + i)}`; }));
-  const { cutouts, cost: cutCost } = await resolveCutouts(photos, { track, have: extras.cutouts });
+  const { cutouts, cost: cutCost, cutoutPlan } = await resolveCutouts(photos, { track, have: extras.cutouts, plan: extras.cutoutPlan });
   const assets = { photos, cutouts, art: {}, headshots: extras.headshots, logos: extras.logos };
   // Vector art first so the director sees what fits; AI art only for the chosen directions.
   read.stories.forEach(story => { assets.art[story.id] = { src: `proc:${procArtFor(story.text, read.sport)}`, ai: false }; });
@@ -2749,7 +2886,7 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   review.checks = setChecks(directions, read, assets);
   // Near-repeat headlines on different looks (code-only runs, no director lines left): logged, not a failed check.
   review.headlineRepeats = directions.filter((d, i) => directions.slice(0, i).some(o => nearSame(o.headline, d.headline))).map(d => `${d.id}: ${d.headline}`);
-  const cost = { director: ai.cost, assets: cutCost + artRes.cost, judge: 0 };
+  const cost = { director: ai.cost, assets: Number((cutCost + artRes.cost + (extras.cost || 0)).toFixed(5)), photos: extras.cost || 0, judge: 0 };
   cost.total = Number((cost.director + cost.assets).toFixed(5));
   const value = {
     kind: 'creative',
@@ -2762,7 +2899,9 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     review,
     lessons: lessons.map(({ id, key: lessonKey, text, kind, scope, scopeValue }) => ({ id, key: lessonKey, text, kind, scope, scopeValue })),
     budget: { count: want, candidatesPerDesign: perDesign },
-    assets: { service: Boolean(assetService()), cutouts: Object.keys(cutouts).length, photos: Object.values(photos).reduce((n, l) => n + l.length, 0) },
+    assets: { service: Boolean(assetService()), cutouts: Object.keys(cutouts).length, photos: Object.values(photos).reduce((n, l) => n + l.length, 0), photoPath: extras.photoPath, fullNames: { ...(read.fullNames || {}), ...extras.fullNames } },
+    // Cut-outs the browser makes (generate-creative.js addCutouts -> FrameUpAssets.prepareCutouts).
+    imagery: { cutoutPlan },
     cost,
     // What this run showed (the next run's history) and what it avoided.
     looks: directions.map(d => ({ archetype: d.archetype, tone: d.tone || '' })),

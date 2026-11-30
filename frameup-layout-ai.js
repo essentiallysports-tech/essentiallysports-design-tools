@@ -637,7 +637,7 @@
         if (!reply) return null;
         if ((reply.options || []).some(o => o.serverLayout)) return { layouts: [], skipped: true };
         const plan = reply.intent?.plan;
-        if (plan?.used && Array.isArray(plan.copy) && plan.copy.length) body.plan = { structure: plan.structure, copy: plan.copy, photos: plan.photos || [] };
+        if (plan?.used && Array.isArray(plan.copy) && plan.copy.length) body.plan = { structure: plan.structure, copy: plan.copy, photos: plan.photos || [], sides: plan.sides || [] };
         const web = reply.intent?.web;
         if (web?.items?.length || web?.facts?.length) body.research = { items: web.items || [], sources: web.sources || [], facts: web.facts || [], quote: web.quote || null };
         const rows = rowsFrom(reply);
@@ -645,7 +645,8 @@
         if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null }));
         // A two-sided brief: the right-hand person's verified photo is the second slot (subject.1).
         const side = reply.sidePhotos?.[0]?.photos?.[0];
-        if (side && body.photos?.length) body.photos = [body.photos[0], { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null }];
+        // No left photo: the left slot stays empty ({ missing }), never the right photo moved left.
+        if (side) body.photos = [body.photos?.[0] || { missing: true }, { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null }];
         if (reply.subject) body.subject = reply.subject;
       }
       setStep('design');

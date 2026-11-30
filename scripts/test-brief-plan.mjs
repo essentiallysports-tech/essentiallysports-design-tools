@@ -554,4 +554,37 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   ok(fb.photos.length === 0 && fb.sides.every(x => !x.person), 'planFromVersus: no photo search for a state');
 }
 
+{
+  // Live round 2 (2026-11-30, 37/42): side photos. Names as captions spell
+  // them, a surname side finds the plan's full-name photo, and a side with no
+  // photo keeps its slot (the other side's photo is never dropped or moved).
+  const ASSETS = require(path.join(fnDir, '_asset-service.js'));
+  const queries = [];
+  const rec = q => { queries.push(q); return []; };
+  await ASSETS.findPhotos({ person: 'Nikola Jokić', count: 3 }, { deps: { agency: async q => rec(q), media: async q => rec(q), articles: async q => rec(q), verify: null, vision: null, gate: null, storageHas: null, allowed: () => true } });
+  ok(queries.includes('Nikola Jokić'), `photo search keeps accented letters (searched ${JSON.stringify([...new Set(queries)])})`);
+  ok(queries.includes('Nikola Jokic'), 'photo search also tries the name without accents');
+  queries.length = 0;
+  await ASSETS.findPhotos({ person: 'Ja’Marr Chase', count: 3 }, { deps: { agency: async q => rec(q), media: async q => rec(q), articles: async q => rec(q), verify: null, vision: null, gate: null, storageHas: null, allowed: () => true } });
+  ok(queries.includes("Ja'Marr Chase"), `a curly apostrophe is searched straight too (${JSON.stringify([...new Set(queries)])})`);
+  const VS = 'Jokic vs Embiid this season\nJokic: 26.4 PPG, 12.4 RPG\nEmbiid: 34.7 PPG, 11.0 RPG';
+  const p = PLAN.normalisePlan({ structure: 'comparison', copy: [{ id: 'c1', role: 'left', text: '26.4 PPG, 12.4 RPG' }, { id: 'c2', role: 'right', text: '34.7 PPG, 11.0 RPG' }], photos: [{ slot: 'main', who: 'Nikola Jokic' }, { slot: 'main', who: 'Joel Embiid' }], sides: [{ side: 'left', name: 'Jokic' }, { side: 'right', name: 'Embiid' }], instructions: [], research: [], slides: [] }, VS);
+  const li = PLAN.layoutInput(p, 1);
+  eq([li.versus.a.name, li.sideWho.left, li.sideWho.right], ['Jokic', 'Nikola Jokic', 'Joel Embiid'], 'a surname side searches the full name the plan gave (photo without a side slot)');
+  ok(/full name as the ES Image Pool captions it/.test(PLAN.systemPrompt('instagram')), 'the plan prompt asks for full names for photos');
+  const LC = require(path.join(root, 'frameup-layout-ai-core.js'));
+  const versus = { a: { name: "Ja'Marr Chase", facts: ['1,708 yards'] }, b: { name: 'Justin Jefferson', facts: ['1,533 yards'] } };
+  const right = { url: 'https://x/jefferson.jpg', title: 'Justin Jefferson', person: 'Justin Jefferson', verified: true };
+  const d = LC.dataFrom({ brief: 'x', ask: { headline: 'Best WR in the league?' }, versus, photos: [{ missing: true, person: "Ja'Marr Chase" }, right] });
+  eq([d.photos.length, d.photos[0].url, d.photos[1].url], [2, '', right.url], 'dataFrom: the left hole keeps the right photo on subject.1');
+  const built = LC.fallbackSpec ? LC.fallbackSpec('split-facts', d) : null;
+  if (built) {
+    const compiled = LC.compile(built, d);
+    const photosOn = (compiled.scene?.layers || []).filter(l => l.type === 'photo').map(l => `${l.photoSlot}=${l.src}`);
+    eq(photosOn, [`subject.1=${right.url}`], 'split-facts: the right photo on the right half, the left half a colour field');
+  }
+  eq(LC.dataFrom({ brief: 'x', ask: { headline: 'h' }, photos: [{ missing: true }, right] }).photos.map(x => x.url), [right.url], 'dataFrom: no two sides, no hole');
+  eq(LC.dataFrom({ brief: 'x', ask: { headline: 'h' }, versus, photos: [{ url: 'https://x/chase.jpg', verified: true }, { missing: true }] }).photos.length, 1, 'dataFrom: a trailing hole goes');
+}
+
 console.log(`brief plan tests: ${passed} passed`);
