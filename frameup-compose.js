@@ -1271,7 +1271,8 @@
         const mirror = v === 1;
         const grade = v === 2 ? { tritone: p.tone } : {};
         const top = 190;
-        const big = { w: 600, h: 760 };
+        // render1: on 1:1 the frames give the headline band room (it had 4px).
+        const big = { w: 600, h: Math.min(760, H - top - 276) };
         const small = { w: W - SAFE * 2 - big.w - 20, h: (big.h - 20) / 2 };
         const bx = mirror ? W - SAFE - big.w : SAFE;
         const sx = mirror ? SAFE : SAFE + big.w + 20;
@@ -2424,6 +2425,48 @@
     return String(layer.text || '');
   }
 
+  // ─── Rules and text (render1, 2026-11-30) ───────────────────────────────
+  // A rule is a thin divider: a rect / line at most 14px thick and 60px+ long.
+  // No rule may cross a text box. A rule near a box's edge (the outer 35%) is
+  // cleared by trimming the box to that side of it (12px gap; the text refits);
+  // one through the middle, or one that would leave too little room, is
+  // reported (checkScene: rule text-over-rule, the candidate is swapped out).
+  const RULE_GAP = 12;
+  const isRule = l => Boolean(l) && l.type === 'shape' && (l.shape === 'rect' || l.shape === 'line') && Math.min(Number(l.w) || 0, Number(l.h) || 0) <= 14 && Math.max(Number(l.w) || 0, Number(l.h) || 0) >= 60;
+  function clearOfRules(scene) {
+    const fixed = [];
+    const crossing = [];
+    const layers = scene?.layers || [];
+    const rules = layers.filter(isRule);
+    if (!rules.length) return { fixed, crossing };
+    layers.forEach((t, index) => {
+      if (t.type !== 'text' || !clean(t.text) || !(t.w > 0) || !(t.h > 0)) return;
+      const tag = `text${t.role ? `:${t.role}` : ''} #${index + 1}`;
+      rules.forEach(r => {
+        // Boxed words (ES pills) drawn after the rule cover it with their own box.
+        if (t.box && layers.indexOf(r) < index) return;
+        const box = { x: t.x, y: t.y, w: t.w, h: t.h };
+        const ix = Math.min(r.x + r.w, box.x + box.w) - Math.max(r.x, box.x);
+        const iy = Math.min(r.y + r.h, box.y + box.h) - Math.max(r.y, box.y);
+        if (ix <= 2 || iy <= 0) return;
+        const flat = r.w >= r.h; // a horizontal rule trims the box's height, a vertical one its width
+        const [pos, len, rp, rl] = flat ? ['y', 'h', r.y, r.h] : ['x', 'w', r.x, r.w];
+        const at = (rp + rl / 2 - box[pos]) / box[len];
+        const least = flat ? Math.max(40, (t.minSize || 24) * 1.1) : Math.max(120, (t.minSize || 24) * 3);
+        let start = box[pos];
+        let size = box[len];
+        if (at <= 0.35) { const top = rp + rl + RULE_GAP; size -= top - start; start = top; }
+        else if (at >= 0.65) size = rp - RULE_GAP - start;
+        else size = -1;
+        if (size < least) { crossing.push({ tag, rule: r, layer: t }); return; }
+        t[pos] = Math.round(start);
+        t[len] = Math.round(size);
+        fixed.push({ rule: 'text-over-rule', what: `${tag}: kept clear of a divider rule` });
+      });
+    });
+    return { fixed, crossing };
+  }
+
   function checkScene(scene, { facts = null } = {}) {
     const errors = [];
     const fixes = [];
@@ -2512,6 +2555,10 @@
       }
     });
     checkBusyText(scene, fixes);
+    // Text vs rules: trim a box off a rule at its edge; a rule through the words fails.
+    const ruled = clearOfRules(scene);
+    fixes.push(...ruled.fixed);
+    ruled.crossing.forEach(c => errors.push({ rule: 'text-over-rule', msg: `${c.tag}: a divider rule runs through the text` }));
     return { ok: !errors.length, errors, fixes, scene };
   }
 
@@ -2638,7 +2685,12 @@
         break;
       }
       case 'move-headline-up':
-        find(l => l.role === 'headline').forEach(l => { l.y = Math.max(SAFE, l.y - 90); });
+        // Up to 90px, never past a divider rule above it (the rule stays above the words).
+        find(l => l.role === 'headline').forEach(l => {
+          const gap = next.layers.filter(r => isRule(r) && r.w >= r.h && r.y + r.h <= l.y + 1 && r.x < l.x + l.w && l.x < r.x + r.w)
+            .reduce((lim, r) => Math.max(lim, r.y + r.h + Math.max(RULE_GAP, Math.min(l.y - r.y - r.h, 40))), SAFE);
+          l.y = Math.max(gap, l.y - 90);
+        });
         break;
       case 'brighten-photo':
         // Auto levels, full opacity, half the vignette; the mist starts lower (still 90%).
@@ -2674,6 +2726,7 @@
       default:
         return next;
     }
+    clearOfRules(next); // a fix never lays words over a divider rule
     next.fixApplied = op;
     return next;
   }
@@ -3322,6 +3375,31 @@
   // Vertical metrics for one size: where the first baseline sits from the box
   // top, the line step, and the block height for n lines. Boxed text is set as
   // ES pills (Acumin Black, uppercase, touching rows).
+  // render1 (2026-11-30): the first and last line are measured with the
+  // font's real glyph bounds (canvas measureText), so caps text keeps room for
+  // what drops below the baseline (commas, semicolons, Q, J, $, low quotes) and
+  // what rises above the cap height (accents, tall quotes). Before, caps had
+  // no room at all below the baseline: a comma or a Q tail ran onto a rule.
+  const inkCache = {};
+  const DESCENDS = /[,;QJ()[\]{}\/|@_$\u201E\u201A]/;
+  function inkRatio(g, font, weight, text) {
+    const key = `${font}|${weight || ''}|${text}`;
+    if (inkCache[key]) return inkCache[key];
+    let out = null;
+    try {
+      const prev = g.font;
+      g.font = fontString(font, 200, weight);
+      const m = g.measureText(text);
+      g.font = prev;
+      if (typeof m.actualBoundingBoxDescent === 'number' && typeof m.actualBoundingBoxAscent === 'number' && (m.actualBoundingBoxAscent > 0 || !text.trim())) out = { asc: Math.max(0, m.actualBoundingBoxAscent / 200), desc: Math.max(0, m.actualBoundingBoxDescent / 200) };
+    } catch (error) {
+      out = null;
+    }
+    // No glyph metrics (an old canvas): a safe tail when the line has a descender.
+    if (!out) out = { asc: 0, desc: DESCENDS.test(text) ? 0.22 : /[a-z]/.test(text) ? 0.22 : 0.02 };
+    if (fontsReady) inkCache[key] = out;
+    return out;
+  }
   function vMetrics(g, layer, size) {
     const font = layer.box ? 'pill' : layer.font || 'display';
     const caps = Boolean(layer.box) || isCaps(clean(layer.text));
@@ -3331,7 +3409,17 @@
     const step = box ? box.step : Math.max(size * lh, caps ? cap * 1.12 : size);
     const first = box ? box.baseline : caps ? cap : size * 0.78;
     const tail = box ? box.h - box.baseline : caps ? 0 : size * 0.22;
-    return { font, caps, cap, lh, step, first, tail, box, height: n => first + (n - 1) * step + tail };
+    // With the lines known: the first baseline clears the first line's tallest
+    // glyph and the block ends below the last line's lowest one.
+    const firstOf = lines => {
+      if (box || !lines?.length) return first;
+      return Math.max(first, inkRatio(g, font, layer.weight, String(lines[0])).asc * size);
+    };
+    const tailOf = lines => {
+      if (box || !lines?.length) return tail;
+      return Math.max(tail, inkRatio(g, font, layer.weight, String(lines[lines.length - 1])).desc * size);
+    };
+    return { font, caps, cap, lh, step, first, tail, box, firstOf, height: (n, lines) => firstOf(lines) + (n - 1) * step + tailOf(lines) };
   }
 
   function fitText(g, layer) {
@@ -3345,7 +3433,7 @@
     // A headline pill never drops below the rulebook's Cover pill minimum
     // (84px on the 1080 canvas) unless its words would not fit at all.
     const floor = pill && layer.role === 'headline' ? Math.min(start, Math.max(ownMin, PILL.minSize)) : ownMin;
-    const attempt = sz => {
+    const attempt = (sz, ml = maxLines) => {
       const vm = vMetrics(g, layer, sz);
       const track = pill ? autoTracking('pill', sz) : layer.tracking ?? autoTracking(font, sz);
       g.font = fontString(font, sz, pill ? undefined : layer.weight);
@@ -3354,7 +3442,7 @@
       const markW = layer.quoteMarks && vm.box ? vm.box.h * (layer.align === 'center' ? 2 : 1) : 0;
       const avail = layer.w - (vm.box ? vm.box.padLeft + vm.box.padRight + staggerMax(layer, vm.cap) : 0) - markW;
       if (phrased) {
-        const pw = phraseWrap(g, text, avail, track, maxLines, layer.keep, pill ? PILL.bestChars : null);
+        const pw = phraseWrap(g, text, avail, track, ml, layer.keep, pill ? PILL.bestChars : null);
         return { vm, track, avail, lines: pw ? pw.lines : wrap(g, text, avail, track), worst: pw ? pw.worst : 99, phrased: Boolean(pw) };
       }
       const lines = wrap(g, text, avail, track);
@@ -3365,18 +3453,22 @@
       let lines = (a.lines || [text]).map(line => String(line).trim()).filter(Boolean);
       if (!lines.length) lines = [text];
       if (!overflow && a.phrased) return { size: sz, lines, lh: a.vm.lh, vm: a.vm, track: a.track, overflow };
-      if (!overflow) lines = layer.role === 'body' || font === 'body' ? unwidow(g, lines, a.avail, a.track) : (layer.balance === false ? lines : balance(g, lines, a.avail, a.track));
+      if (!overflow) {
+        const set = layer.role === 'body' || font === 'body' ? unwidow(g, lines, a.avail, a.track) : (layer.balance === false ? lines : balance(g, lines, a.avail, a.track));
+        // Rebalanced lines must still fit (their last line may have a comma or a Q).
+        if (a.vm.height(set.length, set) <= layer.h + 1 || a.vm.height(lines.length, lines) > layer.h + 1) lines = set;
+      }
       return { size: sz, lines, lh: a.vm.lh, vm: a.vm, track: a.track, overflow };
     };
     // gen5: phrase-set display lines (layer.phrase): the largest size that
     // fits wins unless its breaks split a phrase; then up to 22% smaller for
     // clean breaks, else the largest fit.
-    const search = min => {
-      let size = start;
+    const search = (min, ml = maxLines, from = start) => {
+      let size = from;
       let first = null;
       while (size >= min) {
-        const a = attempt(size);
-        if (a.lines && a.lines.length <= maxLines && a.vm.height(a.lines.length) <= layer.h + 1) {
+        const a = attempt(size, ml);
+        if (a.lines && a.lines.length <= ml && a.vm.height(a.lines.length, a.lines) <= layer.h + 1) {
           if (!phrased || a.worst < 9) return finish(size, a, false);
           if (!first) first = { size, a };
           if (size < first.size * 0.78) break;
@@ -3387,11 +3479,18 @@
     };
     const found = search(floor) || (floor > ownMin ? search(ownMin) : null);
     if (found) return found;
-    const a = attempt(ownMin);
+    // render1: nothing fits at the minimum size. Reflow first (up to two more
+    // lines at the minimum), then set smaller (to 70% of the minimum), so the
+    // words stay inside their box instead of running over rules or the next block.
+    const hardMin = Math.max(16, Math.round(ownMin * 0.7));
+    const reflowed = search(ownMin, maxLines + 2, ownMin) || search(hardMin, maxLines + 2, Math.max(hardMin, ownMin - 1));
+    if (reflowed) return reflowed;
+    const a = attempt(hardMin, maxLines + 2);
     const lines = a.lines || [text];
-    const overflow = !a.lines || lines.length > maxLines || a.vm.height(Math.min(lines.length, maxLines)) > layer.h + 1;
-    a.lines = lines.slice(0, maxLines);
-    return finish(ownMin, a, overflow);
+    const cap = maxLines + 2;
+    const overflow = !a.lines || lines.length > cap || a.vm.height(Math.min(lines.length, cap), lines.slice(0, cap)) > layer.h + 1;
+    a.lines = lines.slice(0, cap);
+    return finish(hardMin, a, overflow);
   }
 
   // Colour statistics under a box: 3x3 samples -> mean, every sample, busyness.
@@ -4199,7 +4298,8 @@
     if (layer.box) layer = pillStyle(layer);
     const fit = fitText(g, layer);
     const { vm } = fit;
-    const block = vm.height(fit.lines.length);
+    const block = vm.height(fit.lines.length, fit.lines);
+    const firstBase = vm.firstOf(fit.lines);
     let y0 = layer.y;
     if (layer.valign === 'bottom') y0 = layer.y + layer.h - block;
     else if (layer.valign === 'middle') y0 = layer.y + (layer.h - block) / 2;
@@ -4218,7 +4318,7 @@
         const boxW = width + vm.box.padLeft + vm.box.padRight;
         lx = layer.align === 'center' ? layer.x + (layer.w - boxW) / 2 + vm.box.padLeft : layer.align === 'right' ? layer.x + layer.w - width - vm.box.padRight - mark : layer.x + vm.box.padLeft + mark;
       } else lx = layer.align === 'center' ? layer.x + (layer.w - width) / 2 : layer.align === 'right' ? layer.x + layer.w - width : layer.x;
-      return { line, width, lx: lx + shift, base: y0 + vm.first + i * vm.step };
+      return { line, width, lx: lx + shift, base: y0 + firstBase + i * vm.step };
     });
     const minX = Math.min(...placed.map(p => p.lx));
     const maxX = Math.max(...placed.map(p => p.lx + p.width));
@@ -4778,7 +4878,7 @@
     fits, fitting, build, candidates, makePalette, flipPalette, checkScene, applyFix, scoreReport,
     render, toDataUrl, editableText, setText, swapPhoto,
     BOARD, CASCADES, boardColors, pickPhoto, dropOrphanRules,
-    _test: { contrast, mix, lum, normHex, digitsIn, logoZone, coverRect, readable, phraseWrap, keepPairsOf },
+    _test: { contrast, mix, lum, normHex, digitsIn, logoZone, coverRect, readable, phraseWrap, keepPairsOf, isRule, clearOfRules },
     // Photo framing (tests): the crop, the subject on the canvas, cut-out headroom.
     _framing: { coverRect, framingOf, focusOf, framedOnCanvas, planHeadroom },
   };
