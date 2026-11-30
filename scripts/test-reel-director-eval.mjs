@@ -240,10 +240,6 @@ const AUTO = [
   { id: 'nfl-ravens-rank', script: 'The Baltimore Ravens have a pass defense problem. They give up 278 passing yards a game, 31st in the league. Opponents complete 70 percent of their passes. The secondary was supposed to be the strength of this team. Ravens fans, your call: fix it with a trade, or trust the coaches?' },
   { id: 'nba-plain-opinion', script: 'Victor Wembanyama is already changing how teams play the Spurs. Guards stop driving when he is near the rim. Coaches build whole game plans around keeping him out of the paint. He does things nobody else his size has ever done. Spurs fans, your call: future MVP, or future champion first?' },
 ];
-const autoSignalsExpect = c => {
-  const s = D.treatmentSignals(D.splitCredits(c.script).spoken);
-  return s;
-};
 function autoMetrics(plan, c) {
   const fails = [];
   const text = D.normScript(D.splitCredits(c.script).spoken);
@@ -539,6 +535,19 @@ await test('revise keeps a treated reel\'s treatment (auto) and an old reel\'s s
   restore();
   assert.match(calls[0].messages[0].content, /STYLE \(chosen by the editor\): outlier/);
   assert.equal(out.plan.esStyle, 'outlier');
+});
+await test('the critic judges a treated reel against its treatment (not one style); the Heisman close is never a checklist', async () => {
+  const c = AUTO.find(x => x.id === 'cfb-heisman-casefile');
+  const plan = D.scriptToV4(c.script, { auto: true });
+  assert.ok(!plan.chapters.flatMap(ch => ch.beats).some(b => b.module && b.module.type === 'checklist' && b.module.rows.some(r => /YOUR CALL|FANS/.test(r.text))), 'the fans\' question stays the close');
+  D.CRITIQUE_CACHE.clear();
+  const calls = mockModel([{ scores: { hook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, close: 4 }, fixes: [] }]);
+  const out = await D.critiqueV4({ plan, corpus: c.script });
+  restore();
+  assert.equal(out.ok, true);
+  assert.match(calls[0].messages[0].content, /TREATMENT \(decided by the director from the script/);
+  assert.doesNotMatch(calls[0].messages[0].content, /^STYLE: /m);
+  assert.ok(D.voMatchesScript(out.plan));
 });
 console.table(autoRows);
 

@@ -695,6 +695,9 @@ function extraModuleFor(vo, set) {
     if (a && b && a.toLowerCase() !== b.toLowerCase()) return { type: 'checklist', rows: [{ text: a, checked: false }, { text: b, checked: false }] };
   }
   const parts = text.replace(/[.!?]+\s*$/, '').split(/,\s*(?:and |or )?/).map(x => x.trim()).filter(Boolean);
+  // The fans' question ("Heisman fans, your call: Jeanty, or Hunter?") is the
+  // close, never a checklist of "FANS / YOUR CALL: JEANTY / HUNTER".
+  if (/\byour call\b|\bfans\b.*\?/i.test(text)) return null;
   if (parts.length >= 3 && parts.length <= 5 && parts.every(x => words(x).length <= 5) && new Set(parts.map(x => x.toLowerCase())).size === parts.length) {
     return { type: 'checklist', rows: parts.map(x => ({ text: x.replace(ARTICLE, '') || x, checked: true })) };
   }
