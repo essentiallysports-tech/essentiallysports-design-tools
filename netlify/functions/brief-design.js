@@ -383,58 +383,12 @@ function checkOption(workspace, raw, ctx, index) {
   };
 }
 
-// ─── The understand step: Opus, then Sonnet ────────────────────────────────
-// The plan on the reason tier (Opus 5.5), with time for a loaded day (~34 s).
-// If it fails, or has not answered after planHedgeMs, the same call starts on
-// the fast tier (Sonnet 5.5) and the first good plan wins. Every attempt is
-// logged (intent.plan.attempts, debug.planAttempts). -> { plan, tier, attempts }
+// ─── The understand step: Opus, then Sonnet (_brief-plan.js runPlan) ───────
 function runPlan({ workspace, brief, ownPhoto, track, elapsed, onCost = () => {} }) {
-  const attempts = [];
-  const system = PLAN.systemPrompt(workspace, GEN.TEMPLATES);
-  const messages = [{ role: 'user', content: PLAN.userPrompt({ brief, ownPhoto }) }];
-  const attempt = tier => {
-    const t0 = clock.now();
-    const timeoutMs = tier === 'fast'
-      ? Math.max(6000, Math.min(LIMITS.planFastMs, LIMITS.doneBy - elapsed() - 14000))
-      : Math.max(8000, Math.min(LIMITS.planMs, LIMITS.doneBy - elapsed() - 16000));
-    return deps.aiPlan({ workspace, system, messages, maxTokens: 3600, timeoutMs, ...(tier === 'fast' ? { tier: 'fast' } : {}), track: { ...track, feature: tier === 'fast' ? 'brief-design-plan-fast' : 'brief-design-plan' } })
-      .then(reply => {
-        onCost(Number(reply?.cost) || 0);
-        const plan = PLAN.normalisePlan(PLAN.extractJson(reply?.text), brief);
-        attempts.push({ tier, ok: Boolean(plan), ms: clock.now() - t0, model: String(reply?.model || ''), ...(plan ? {} : { error: 'the reply was not a plan' }) });
-        return { plan };
-      }, error => {
-        attempts.push({ tier, ok: false, ms: clock.now() - t0, error: String(error?.message || error).slice(0, 120) });
-        if (isBudgetError(error) || error?.code === 'free-mode') return { plan: null, stop: true };
-        console.error(`brief-design plan (${tier}) failed:`, String(error?.message || error).slice(0, 200));
-        return { plan: null };
-      });
-  };
-  return new Promise(resolve => {
-    let done = false;
-    let pending = 0;
-    let fastStarted = false;
-    let timer = null;
-    const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve({ ...value, attempts }); };
-    const startFast = () => {
-      if (fastStarted || done) return;
-      fastStarted = true;
-      clearTimeout(timer);
-      if (LIMITS.doneBy - elapsed() < 20000) { if (!pending) finish({ plan: null }); return; }
-      run('fast');
-    };
-    function run(tier) {
-      pending += 1;
-      attempt(tier).then(res => {
-        pending -= 1;
-        if (res.plan) { finish({ plan: res.plan, tier: tier === 'fast' ? 'fast' : 'reason' }); return; }
-        if (res.stop) { finish({ plan: null }); return; }
-        if (!fastStarted) startFast();
-        else if (!pending) finish({ plan: null });
-      });
-    }
-    timer = setTimeout(startFast, LIMITS.planHedgeMs);
-    run('reason');
+  return PLAN.runPlan({
+    workspace, brief, ownPhoto, track, elapsed, onCost, limits: LIMITS, now: clock.now,
+    templates: GEN.TEMPLATES, aiPlan: deps.aiPlan, isBudgetError,
+    feature: 'brief-design-plan', log: (tier, error) => console.error(`brief-design plan (${tier}) failed:`, String(error?.message || error).slice(0, 200)),
   });
 }
 

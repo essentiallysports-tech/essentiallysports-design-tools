@@ -299,6 +299,8 @@ const FEATURE_ROUTES = Object.freeze([
   // Generate (es-generate.js, 180 s function)
   { feature: 'generate', tier: 'reason', timeoutMs: 75000, why: 'Generate writer: the design copy' },
   { feature: 'generate-backup', tier: 'legacy', why: 'Generate writer backup model, a different family on purpose' },
+  { feature: 'generate-plan', tier: 'reason', timeoutMs: 34000, latencyMs: 30000, why: 'AI-first: understands the brief (copy vs instructions, shape, photos) beside the research; the writer is told, the code validates' },
+  { feature: 'generate-plan-fast', tier: 'fast', timeoutMs: 20000, why: 'The understand step again on Sonnet when Opus fails or is slow' },
   { feature: 'generate-director', tier: 'reason', timeoutMs: 45000, why: 'Creative director: picks the angles and templates' },
   { feature: 'generate-creative', tier: 'reason', timeoutMs: 45000, why: 'Creative designs' },
   { feature: 'generate-creative-director', tier: 'reason', timeoutMs: 45000, why: 'Art director: layouts from the read and assets' },

@@ -357,8 +357,100 @@ function repairPrompt(plan, failed, brief) {
   ].filter(Boolean).join('\n\n');
 }
 
+// ─── The understand step: Opus, then Sonnet ────────────────────────────────
+// The plan on the reason tier (Opus 5.5), with time for a loaded day. If it
+// fails, or has not answered after limits.planHedgeMs, the same call starts on
+// the fast tier (Sonnet 5.5) and the first good plan wins. Every attempt is
+// logged. Shared by Design from a brief (brief-design.js) and Generate
+// (es-generate.js). deps: aiPlan(args) -> { text, cost, model }, isBudgetError,
+// templates (Generate's shapes), limits { planMs, planFastMs, planHedgeMs,
+// doneBy }, now(), feature ('brief-design-plan' | 'generate-plan').
+// -> Promise<{ plan, tier, attempts }>
+function runPlan({ workspace = 'instagram', brief, ownPhoto = false, track = {}, elapsed, onCost = () => {}, limits, now = Date.now, templates = {}, aiPlan, isBudgetError = () => false, feature = 'brief-design-plan', log = () => {} }) {
+  const attempts = [];
+  const system = systemPrompt(workspace, templates);
+  const messages = [{ role: 'user', content: userPrompt({ brief, ownPhoto }) }];
+  const attempt = tier => {
+    const t0 = now();
+    const timeoutMs = tier === 'fast'
+      ? Math.max(6000, Math.min(limits.planFastMs, limits.doneBy - elapsed() - 14000))
+      : Math.max(8000, Math.min(limits.planMs, limits.doneBy - elapsed() - 16000));
+    return Promise.resolve().then(() => aiPlan({ workspace, system, messages, maxTokens: 3600, timeoutMs, ...(tier === 'fast' ? { tier: 'fast' } : {}), track: { ...track, feature: tier === 'fast' ? `${feature}-fast` : feature } }))
+      .then(reply => {
+        onCost(Number(reply?.cost) || 0);
+        const plan = normalisePlan(extractJson(reply?.text), brief);
+        attempts.push({ tier, ok: Boolean(plan), ms: now() - t0, model: String(reply?.model || ''), ...(plan ? {} : { error: 'the reply was not a plan' }) });
+        return { plan };
+      }, error => {
+        attempts.push({ tier, ok: false, ms: now() - t0, error: String(error?.message || error).slice(0, 120) });
+        if (isBudgetError(error) || error?.code === 'free-mode') return { plan: null, stop: true };
+        log(tier, error);
+        return { plan: null };
+      });
+  };
+  return new Promise(resolve => {
+    let done = false;
+    let pending = 0;
+    let fastStarted = false;
+    let timer = null;
+    const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve({ ...value, attempts }); };
+    const startFast = () => {
+      if (fastStarted || done) return;
+      fastStarted = true;
+      clearTimeout(timer);
+      if (limits.doneBy - elapsed() < 20000) { if (!pending) finish({ plan: null }); return; }
+      run('fast');
+    };
+    function run(tier) {
+      pending += 1;
+      attempt(tier).then(res => {
+        pending -= 1;
+        if (res.plan) { finish({ plan: res.plan, tier: tier === 'fast' ? 'fast' : 'reason' }); return; }
+        if (res.stop) { finish({ plan: null }); return; }
+        if (!fastStarted) startFast();
+        else if (!pending) finish({ plan: null });
+      });
+    }
+    timer = setTimeout(startFast, limits.planHedgeMs);
+    run('reason');
+  });
+}
+
+// ─── Generate (es-generate.js): the plan as validation, never an override ──
+// What the writer is told the planner read: the person's copy (word for
+// word), the instructions (never printed), the photos and the shape.
+function writerBlock(plan) {
+  if (!plan || !plan.copy.length) return '';
+  return [
+    'The brief, read by the planner (follow it):',
+    `- The person's copy, to use word for word when a design shows it (casing and line breaks may change; never reword): ${plan.copy.filter(c => c.role !== 'caption').map(c => `"${c.text}" (${c.role}${c.slide > 1 ? `, slide ${c.slide}` : ''})`).join('; ')}.`,
+    plan.instructions.length ? `- Instructions, never printed on a design: ${plan.instructions.map(i => `"${i.text}"`).join('; ')}.` : '',
+    plan.photos.length ? `- Photos: ${plan.photos.map(p => `${p.slot} = ${p.who}${p.moment ? ` (${p.moment})` : ''}`).join('; ')}.` : '',
+    `- Shape: ${plan.structure}. A fact is never shown as a quote.`,
+  ].filter(Boolean).join('\n');
+}
+// One Generate design checked against the plan: no instruction or label
+// printed, copy only in a slot of its kind, the brief's headline word for word
+// on the first Cover / bullet card, the bullets on a bullet card.
+// -> [{ code, msg }]
+function generateProblems(postType, fields, plan, { headlineHere = false } = {}) {
+  if (!plan || !fields) return [];
+  const design = { template: postType, fields, uses: [] };
+  const problems = designProblems(design, { ...plan, copy: [] }, 0).filter(p => p.code === 'instruction' || p.code === 'overflow');
+  problems.push(...roleProblems(design, plan));
+  const head = (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
+  const bullets = plan.copy.filter(c => c.slide === 1 && c.role === 'bullet').slice(0, 6);
+  const shown = postType === 'cover' ? (fields.pills || []).join(' ') : postType === 'asap-template-1' ? fields.title : null;
+  if (head && headlineHere && shown != null && squash(shown) !== squash(head)) problems.push({ code: 'copy', msg: `use the brief's own headline word for word: "${head}"` });
+  if (postType === 'asap-template-1' && bullets.length >= 1) {
+    const rows = stringsIn(fields.rows || []).join(' ');
+    bullets.forEach(b => { if (!squash(rows).includes(squash(b.text))) problems.push({ code: 'copy', msg: `the bullet card leaves out "${b.text}" (use the brief's bullets word for word)` }); });
+  }
+  return problems;
+}
+
 // The copy that should be on slide n (for the reply and Edit with AI).
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

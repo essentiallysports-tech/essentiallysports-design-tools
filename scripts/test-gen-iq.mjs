@@ -800,6 +800,59 @@ const CORE_ASK_BULLETS = () => require(path.join(root, 'frameup-brief-core.js'))
   gateway = null;
 }
 
+// ─── 5b. Generate on the plan (QA-EDITOR lane) ─────────────────────────────
+// The same understand step as Design from a brief: the writer is told the
+// person's copy and the instructions; a design that prints an instruction or
+// rewords the brief's headline goes to repair (never rebuilt from raw lines).
+{
+  const PLAN = require(path.join(fnDir, '_brief-plan.js'));
+  const WAG = 'Slide 2: (pic left: Keaton Wagler on 2026 draft night) (pic right: Yaxel Lendeborg on 2026 draft night)\nHeadline: June 2026\nLeft:\n• Pick No. 5, Clippers\n• Age 19\n• Cost them Ivica Zubac\nRight:\n• Pick No. 11, Warriors\n• Age 23\n• Oldest first-rounder in the draft';
+  const copy = [['June 2026', 'headline'], ['Pick No. 5, Clippers', 'left'], ['Age 19', 'left'], ['Cost them Ivica Zubac', 'left'], ['Pick No. 11, Warriors', 'right'], ['Age 23', 'right'], ['Oldest first-rounder in the draft', 'right']].map(([text, role], i) => ({ id: `c${i + 1}`, slide: 1, role, text }));
+  const planReply = { structure: 'comparison', subject: 'Keaton Wagler', copy, instructions: [{ text: '(pic left: Keaton Wagler on 2026 draft night)', kind: 'photo' }, { text: '(pic right: Yaxel Lendeborg on 2026 draft night)', kind: 'photo' }, { text: 'Headline:', kind: 'label' }, { text: 'Left:', kind: 'label' }, { text: 'Right:', kind: 'label' }], photos: [{ slide: 1, slot: 'left', who: 'Keaton Wagler' }, { slide: 1, slot: 'right', who: 'Yaxel Lendeborg' }], research: [], slides: [{ n: 1, fit: 'none', designs: [] }] };
+  const plan = PLAN.normalisePlan(planReply, WAG);
+  ok(/never printed on a design: "\(pic left: Keaton Wagler/.test(PLAN.writerBlock(plan)) && /"June 2026" \(headline\)/.test(PLAN.writerBlock(plan)), 'generate plan: the writer block lists copy and instructions');
+  ok(PLAN.generateProblems('cover', { pills: ['HEADLINE:', 'JUNE 2026'] }, plan, { headlineHere: true }).some(p => /label/.test(p.msg)), 'generate plan: a printed label is a problem');
+  ok(PLAN.generateProblems('cover', { pills: ['Draft Night', 'Duo'] }, plan, { headlineHere: true }).some(p => /headline word for word/.test(p.msg)), 'generate plan: a reworded headline on the first Cover is a problem');
+  eq(PLAN.generateProblems('cover', { pills: ['June 2026'] }, plan, { headlineHere: true }), [], 'generate plan: the headline as written is fine');
+  ok(PLAN.generateProblems('double-entity-quote', { a: { quote: 'Pick No. 5, Clippers', name: 'Keaton Wagler' }, b: { quote: 'Pick No. 11, Warriors', name: 'Yaxel Lendeborg' } }, plan).some(p => p.code === 'role'), 'generate plan: a fact in a quote slot is a problem');
+
+  const composer = require(path.join(fnDir, '_composer.js'));
+  const asked = [];
+  composer.setAssetService({ findPhotos: async args => { asked.push(args.person || args.query || ''); return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${encodeURIComponent(args.person || '')}`, sourceUrl: 'https://image-cdn.essentiallysports.com/p.jpg', title: args.person || '', verified: true, kind: 'portrait' }], cutouts: [] }; } });
+  reset();
+  const gen = require(path.join(fnDir, 'es-generate.js'));
+  const planCalls = [];
+  const realPlan = gen._test.intentDeps.aiPlan;
+  gen._test.intentDeps.aiPlan = async args => { planCalls.push(args); return { text: JSON.stringify(planReply), cost: 0.03, model: 'anthropic/claude-opus-5.5' }; };
+  let writer = null;
+  gateway = async (href, options) => {
+    const body = JSON.parse(options.body || '{}');
+    const text = JSON.stringify(body);
+    if (/Plan distinct Instagram post designs/.test(text) && !writer) {
+      writer = text;
+      return reply(200, { content: [{ type: 'text', text: JSON.stringify({ designs: [
+        { postType: 'asap-template-1', sport: 'NBA', fields: { title: '(PIC LEFT: KEATON WAGLER ON 2026 DRAFT NIGHT)', rows: ['HEADLINE: JUNE 2026', 'Pick No. 5, Clippers'] }, why: 'Bullets' },
+        { postType: 'cover', sport: 'NBA', fields: { pills: ['June 2026'] }, why: 'The headline over a photo' },
+      ] }) }], usage: { input_tokens: 6000, output_tokens: 400 } });
+    }
+    if (/check one planned sports social post/.test(text)) return reply(200, { choices: [{ message: { content: '{"ok": true}' } }], usage: { prompt_tokens: 300, completion_tokens: 10 } });
+    return reply(500, { error: { message: 'not mocked in this test' } });
+  };
+  const res = await gen.handler({ httpMethod: 'POST', headers: { authorization: 'Bearer tok' }, body: JSON.stringify({ brief: WAG, directions: false }) });
+  const out = JSON.parse(res.body);
+  gen._test.intentDeps.aiPlan = realPlan;
+  composer.setAssetService(null);
+  gateway = null;
+  if (res.statusCode !== 200 || process.env.DBG) console.log(res.statusCode, JSON.stringify(out).slice(0, 2500));
+  eq(res.statusCode, 200, 'generate plan: 200');
+  eq(planCalls[0]?.track?.feature, 'generate-plan', 'generate plan: the understand step ran (its own feature)');
+  ok(writer && /The brief, read by the planner/.test(writer) && /never printed on a design/.test(writer), 'generate plan: the writer is told the copy and the instructions');
+  ok(out.designs.length && !out.designs.map(d => JSON.stringify([d.fields, d.lines, d.listicle])).join(' ').match(/PIC LEFT|HEADLINE:/i), 'generate plan: no design prints a photo note or a label');
+  ok(out.designs.some(d => d.postType === 'cover' && (d.fields.pills || []).join(' ') === 'June 2026'), 'generate plan: the Cover keeps "June 2026" as written');
+  eq(out.photo?.person, 'Keaton Wagler', 'generate plan: the photo follows the plan\'s photo note');
+  ok(out.intent.plan?.used && out.intent.plan.structure === 'comparison' && out.intent.plan.attempts[0].ok, 'generate plan: the reply reports the plan');
+}
+
 console.error = quiet.error;
 console.warn = quiet.warn;
 console.log(`gen-iq tests: ${passed} passed`);
