@@ -39,6 +39,14 @@ const TTL_MS = 6 * 3600e3;
 const DATA_URL = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_FRAME_CHARS = 90000;
 
+// Across instances (_ai-shared-cache.js): one row per clip judgement, 14 days.
+// Key: the primary model, the prompt version, the clip URL and the subjects
+// (key, label, moment), so another reel's subjects never reuse it.
+const SHARED = require('./_ai-shared-cache.js');
+const SHARED_FEATURE = 'clip-judge';
+const SHARED_TTL_DAYS = SHARED.TTL_DAYS.judge;
+const sharedParts = (model, url, subs) => [model, SHARED.promptVersion('v1', SYSTEM), url, subs.map(s => `${s.key}|${s.label}|${s.moment}`).sort()];
+
 const clean = (v, n = 200) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 const modelFor = () => clean(process.env.REELS_CLIP_JUDGE_MODEL, 80) || REEL_JUDGE_MODEL;
 // Claude 5.5 models think (adaptive) and reject a non-default temperature.
@@ -136,11 +144,24 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
     if (hit && now() - hit.at < TTL_MS && subs.every(s => s.key in hit.j.relevance && (!s.moment || s.key in (hit.j.moment || {})))) judgements[c.url] = withSegment(hit.j, c);
     else todo.push(c);
   });
+  const primary = modelFor();
+  const covers = j => j && typeof j === 'object' && j.relevance && typeof j.relevance === 'object' && subs.every(s => s.key in j.relevance && (!s.moment || s.key in (j.moment || {})));
+  if (todo.length) {
+    const shared = await SHARED.getMany(SHARED_FEATURE, todo.map(c => sharedParts(primary, c.url, subs)));
+    const still = [];
+    todo.forEach((c, i) => {
+      const j = shared[i];
+      if (covers(j)) {
+        CACHE.set(c.url, { at: now(), j });
+        judgements[c.url] = withSegment(j, c);
+      } else still.push(c);
+    });
+    todo.splice(0, todo.length, ...still);
+  }
   if (!todo.length) return { ok: true, judgements, cost: 0, model: '', cached: list.length, skipped: 0 };
 
   // The per-reel cap: never start a call the budget cannot cover.
   const budget = Math.max(0, Math.min(C.JUDGE.maxUsdPerReel, Number(budgetUsd)));
-  const primary = modelFor();
   const estimate = estimateFor(primary, todo.length, Math.max(...todo.map(c => c.frames.length)));
   if (!(budget > 0) || estimate > budget) return { ok: true, judgements, cost: 0, model: '', cached: list.length - todo.length, skipped: todo.length, capped: true };
 
@@ -155,6 +176,7 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
       cost += c;
       used = model;
       await logUsage(track && { ...track, feature: FEATURE }, { model, ok: true, input_tokens: usage.input, output_tokens: usage.output, cost_usd: Number(c.toFixed(6)), duration_ms: now() - started });
+      const fresh = [];
       parsed.clips.forEach(row => {
         const clip = todo[Number(row && row.i)];
         if (!clip) return;
@@ -162,7 +184,9 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
         if (!j) return;
         judgements[clip.url] = j;
         CACHE.set(clip.url, { at: now(), j });
+        fresh.push({ keyParts: sharedParts(primary, clip.url, subs), value: j });
       });
+      if (fresh.length) await SHARED.setMany(SHARED_FEATURE, fresh, SHARED_TTL_DAYS);
       if (CACHE.size > 600) [...CACHE.keys()].slice(0, 200).forEach(k => CACHE.delete(k));
       break;
     } catch (error) {
@@ -176,4 +200,4 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
   return { ok: true, judgements, cost: Number(cost.toFixed(6)), model: used, cached: list.length - todo.length, skipped: 0 };
 }
 
-module.exports = { judgeClips, callModel, SYSTEM, FEATURE, CACHE, REEL_JUDGE_MODEL, REEL_JUDGE_BEST, REEL_JUDGE_FALLBACK, JUDGE_TIMEOUT_MS, _test: { userContent, costOf, estimateFor, isClaude, priceOf } };
+module.exports = { judgeClips, callModel, SYSTEM, FEATURE, CACHE, REEL_JUDGE_MODEL, REEL_JUDGE_BEST, REEL_JUDGE_FALLBACK, JUDGE_TIMEOUT_MS, _test: { userContent, costOf, estimateFor, isClaude, priceOf, sharedParts, SHARED_FEATURE, SHARED_TTL_DAYS } };
