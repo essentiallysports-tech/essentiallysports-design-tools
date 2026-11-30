@@ -11,8 +11,9 @@
 // a new RUBRIC_VERSION, so stored ratings stay comparable.
 //
 // Cost (AI-TOOLS, Opus 5.5 vision): about 3 JPEG frames at 540px wide plus the
-// cached rubric is roughly $0.03-0.05 per rating (about double if the one retry
-// runs); it was ~$0.001 on Haiku.
+// cached rubric is roughly $0.05-0.08 per rating (live QA 2026-11-30: $0.07; about
+// double if the one retry runs); it was ~$0.001 on Haiku. The page's "Get an AI score"
+// hint (RATING_EST in video-ads.js) shows this: change both together.
 
 const { aiText } = require('./_ai-gateway.js');
 const { frameupContext, toolCall } = require('./_ai-tools-context.js');
