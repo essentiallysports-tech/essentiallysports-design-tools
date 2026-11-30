@@ -178,7 +178,7 @@ function dataBlock(data, { structure, other, photos }) {
     list('factsB', data.versus.b.facts, ['text']);
   }
   const who = (p, i) => (data.versus ? ` (${i ? 'right side' : 'left side'}${p.person ? `: ${clean(p.person)}` : ''})` : '');
-  lines.push(`## Photos (ES Image Pool, checked as the person named)\n${photos.length ? photos.map((p, i) => `subject${i ? `.${i}` : ''}: ${clean(p.title).slice(0, 90) || 'photo'}${who(p, i)}${faceNote(p)}`).join('\n') : 'none: design without a subject photo layer'}`);
+  lines.push(`## Photos (ES Image Pool, checked as the person named)\n${photos.length ? photos.map((p, i) => (p.url ? `subject${i ? `.${i}` : ''}: ${clean(p.title).slice(0, 90) || 'photo'}${who(p, i)}${faceNote(p)}` : `subject${i ? `.${i}` : ''}: none${who(p, i)}: no checked photo; give that side a colour field, never another photo`)).join('\n') : 'none: design without a subject photo layer'}`);
   lines.push(`## Your structure: ${structure} (${S.name})\n${S.about}\nGuide: ${S.guide}`);
   if (other) lines.push(`The other new layout for this brief is "${other}"; make yours clearly different in composition and tone.`);
   lines.push('Design it now. JSON only.');
@@ -234,7 +234,10 @@ async function design({ brief, research = null, rows = null, photos = null, subj
   const shape = LAYOUT.shapeOf(pre);
   // Photos: the client's (the brief server already checked them), else a quick
   // ES Image Pool search for the subject (caption + vision checked by findPhotos).
-  let pool = Array.isArray(photos) ? photos.filter(p => p && p.url && p.verified !== false) : [];
+  // A { missing: true } entry holds a side's slot (the left side with no
+  // checked photo while the right side has one).
+  let pool = Array.isArray(photos) ? photos.filter(p => p && ((p.url && p.verified !== false) || p.missing)) : [];
+  if (!pool.some(p => p.url)) pool = [];
   if (!pool.length && who && PHOTO_SHAPES.has(shape) && deps.subjectPhotos) {
     const found = await timebox(deps.subjectPhotos(who, { track, ms: LIMITS.photoWaitMs }), LIMITS.photoWaitMs + 500, null);
     if (found?.photos?.length) pool = found.photos.filter(p => p.verified !== false);

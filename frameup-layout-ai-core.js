@@ -191,7 +191,9 @@
       compare: null,
       schedule: readSchedule(text),
       sides: [],
-      photos: (photos || []).filter(p => p && (p.url || p.src)).map(p => ({ url: String(p.url || p.src), title: clean(p.title || ''), focus: p.focus || null, verified: p.verified !== false, person: clean(p.person || ''), ...(Number(p.width) > 0 && Number(p.height) > 0 ? { width: Number(p.width), height: Number(p.height) } : {}) })),
+      // A side with no checked photo keeps its slot ({ missing: true }: the
+      // left side's hole when only the right side has one), never shifted.
+      photos: (photos || []).filter(p => p && (p.url || p.src || p.missing)).map(p => (!(p.url || p.src) ? { url: '', missing: true, title: '', focus: null, verified: true, person: clean(p.person || '') } : { url: String(p.url || p.src), title: clean(p.title || ''), focus: p.focus || null, verified: p.verified !== false, person: clean(p.person || ''), ...(Number(p.width) > 0 && Number(p.height) > 0 ? { width: Number(p.width), height: Number(p.height) } : {}) })),
       facts: [],
       sources: [],
     };
@@ -230,6 +232,9 @@
     if (data.schedule.length && data.bullets.length) data.bullets = data.bullets.filter(b => !data.schedule.some(s => norm(s.what) === norm(b.text) || norm(`${s.when} - ${s.what}`) === norm(b.text)));
     data.versus = readVersus(versus);
     if (data.versus) data.bullets = [];
+    // A slot hole only means something between two sides; trailing / lone holes go.
+    if (!data.versus || !data.photos.some(p => p.url)) data.photos = data.photos.filter(p => p.url);
+    while (data.photos.length && !data.photos[data.photos.length - 1].url) data.photos.pop();
     data.compare = data.versus ? null : readCompare(text, a);
     // Two states the brief's AI plan read (Before / After, Then / Now), else "from X to Y".
     const givenSides = (a.sides || []).map(sd => ({ label: clean(sd.label), text: clean(sd.text) })).filter(sd => sd.label && sd.text);
@@ -280,7 +285,7 @@
   const STRUCTURES = [
     { id: 'vertical-timeline', name: 'Vertical timeline', shapes: ['timeline', 'bullets'], about: 'Steps down a vertical rule: a dot and (when dated) a date pill per step, the text beside it. Headline on top.', guide: 'Headline block from y=214. A 6px rule at x~120 from under the headline to ~y=1180; one node per item, evenly spaced; item text starts at x~170, full remaining width. Give every step the same rhythm; the first or last node may be the accent.', fits: d => (d.timeline?.length || d.bullets?.length || 0) >= 2 },
     { id: 'numbered-cards', name: 'Numbered cards', shapes: ['bullets', 'timeline', 'stats', 'schedule', 'story'], about: 'A grid of 2-6 cards, each with a big ordinal (1, 2, 3...) and its line.', guide: '2 columns (or 1 column for long lines), 24px gutters, cards with a subtle panel colour, the ordinal large in the accent, text body/condensed. Headline above the grid.', fits: d => (d.bullets?.length || d.timeline?.length || d.schedule?.length || 0) >= 2 },
-    { id: 'photo-split', name: 'Photo split', shapes: ['bullets', 'story', 'quote', 'timeline'], about: 'The subject photo fills one side (or the top half); the headline and the bullets sit on a clean colour panel on the other.', guide: 'Photo 0..540 wide full height (or full width, top 0..600). Panel colour on the other side; headline in pill boxes or display type; bullets as a list with accent markers. Never place words on the busy photo without a mist.', fits: d => d.photos?.length >= 1 && ((d.bullets?.length || 0) >= 1 || d.headline || d.quotes?.length) },
+    { id: 'photo-split', name: 'Photo split', shapes: ['bullets', 'story', 'quote', 'timeline'], about: 'The subject photo fills one side (or the top half); the headline and the bullets sit on a clean colour panel on the other.', guide: 'Photo 0..540 wide full height (or full width, top 0..600). Panel colour on the other side; headline in pill boxes or display type; bullets as a list with accent markers. Never place words on the busy photo without a mist.', fits: d => Boolean(d.photos?.[0]?.url) && ((d.bullets?.length || 0) >= 1 || d.headline || d.quotes?.length) },
     { id: 'ranked-photo-list', name: 'Ranked list with photos', shapes: ['ranked'], about: 'Numbered rows: rank square, round photo, name, team, value right-aligned.', guide: 'Headline from y=214. Rows share the space down to ~y=1210 (min 100px each); rank square in a team/accent colour, photo circle, name in display caps, team in condensed, value right-aligned in the accent. Hairline between rows.', fits: d => d.rows?.length >= 3 },
     { id: 'podium', name: 'Top 3 podium + list', shapes: ['ranked'], about: 'The top three as big photo cards in a row, the rest as a compact numbered list below.', guide: 'Three cards (photo, rank, name) side by side, the #1 card taller or highlighted. The remaining rows as a 1-2 column list under them.', fits: d => d.rows?.length >= 4 },
     { id: 'hero-stat', name: 'Hero stat + supporting stats', shapes: ['stats', 'hero-stat', 'result', 'quote-stat'], about: 'One giant number as the focal point with its label, two or three supporting stats in a row beneath.', guide: 'The hero number 300-420px tall in the accent, its label under it; supporting stats in equal cells with dividers. One focal point: everything else smaller.', fits: d => ((d.stats?.length || 0) >= 1 || Boolean(d.record)) && !d.quotes?.length && !d.bullets?.length },
@@ -294,7 +299,7 @@
     { id: 'schedule-list', name: 'Schedule', shapes: ['schedule'], about: 'One row per game or event: a when-pill, the matchup, the venue.', guide: 'Rows of equal height; the date/time in a pill or a tinted column on the left; the matchup in display caps; the venue in condensed.', fits: d => (d.schedule?.length || 0) >= 2 },
     { id: 'before-after', name: 'Before / after', shapes: ['before-after', 'bullets'], about: 'The photo with a mist; BEFORE and AFTER tag pills, each with the brief\'s own words big under it.', guide: 'Photo full-bleed with a mist from y~360; headline pill at the top; a BEFORE tag pill and the first phrase in display caps; an AFTER tag pill (team colour) and the second phrase in the accent.', fits: d => d.sides?.length === 2 && !d.bullets?.length },
     { id: 'score-hero', name: 'Score hero', shapes: ['result'], about: 'The score as the hero, the teams as labels, the headline under it.', guide: 'Score digits huge across the middle, team names above, headline below.', fits: d => Boolean(d.record) },
-    { id: 'editorial-cover', name: 'Editorial cover', shapes: ['story', 'bullets', 'quote'], about: 'Full-bleed photo with a 90% mist and the headline in ES pill boxes, one supporting line.', guide: 'Photo full canvas, team-colour mist rising from the bottom (90%), headline in pill boxes low, inside the safe area.', fits: d => d.photos?.length >= 1 && Boolean(d.headline || d.quotes?.length) && !(d.bullets?.length || d.timeline?.length || d.rows?.length) },
+    { id: 'editorial-cover', name: 'Editorial cover', shapes: ['story', 'bullets', 'quote'], about: 'Full-bleed photo with a 90% mist and the headline in ES pill boxes, one supporting line.', guide: 'Photo full canvas, team-colour mist rising from the bottom (90%), headline in pill boxes low, inside the safe area.', fits: d => Boolean(d.photos?.[0]?.url) && Boolean(d.headline || d.quotes?.length) && !(d.bullets?.length || d.timeline?.length || d.rows?.length) },
   ];
   const STRUCTURE_BY_ID = Object.fromEntries(STRUCTURES.map(s => [s.id, s]));
   const PREFERRED = {
@@ -772,7 +777,8 @@
     // Photos: placed when they exist.
     if (photos.length && !ranked) {
       const subjectLayers = photoLayers.filter(l => /^subject/.test(l.photoSlot || 'subject'));
-      if (!subjectLayers.length) add('es-photo', `checked photos of ${photos.map(p => p.person || p.title).filter(Boolean).slice(0, 2).join(' and ') || 'the subject'} are available: place them (photo "subject"${photos.length > 1 && data.versus ? ' and "subject.1"' : ''}), photo-led like our templates`);
+      const rightOnly = Boolean(data.versus && data.photos?.[0]?.missing);
+      if (!subjectLayers.length) add('es-photo', `checked photos of ${photos.map(p => p.person || p.title).filter(Boolean).slice(0, 2).join(' and ') || 'the subject'} are available: place them (photo ${rightOnly ? '"subject.1" on versus.b\'s side' : `"subject"${photos.length > 1 && data.versus ? ' and "subject.1"' : ''}`}), photo-led like our templates`);
       if (data.versus && photos.length >= 2) {
         const pa = photoLayers.find(l => l.photoSlot === 'subject');
         const pb = photoLayers.find(l => l.photoSlot === 'subject.1');
@@ -1010,7 +1016,8 @@
     const long = isLong(list);
     return { font: long ? 'body' : 'display', size: Math.round(Math.max(MIN_BODY, Math.min(long ? maxLong : maxShort, rowH / (long ? 2.6 : 1.5)))), long };
   };
-  const hasPhoto = d => (d.photos || []).length > 0;
+  const hasPhoto = d => (d.photos || []).some(p => p && p.url);
+  const photoAt = (d, i) => ((d.photos || [])[i]?.url ? d.photos[i] : null);
   // A photo-led top: the subject full-bleed from the top, a mist from `mistY` into
   // the team colour, solid under the words.
   const photoTop = (d, mistY, o = {}) => (hasPhoto(d) ? [esPhoto('subject', 0, 0, W, o.photoH || H, o), esMist(mistY, (o.photoH || H) - mistY)] : []);
@@ -1208,8 +1215,8 @@
     // Two names and their numbers on a team-colour field under their photos.
     'comparison-grid'(d) {
       const m = d.compare.metrics.slice(0, 6);
-      const two = (d.photos || []).length >= 2;
-      const one = (d.photos || []).length === 1;
+      const two = Boolean(photoAt(d, 0) && photoAt(d, 1));
+      const one = !two && Boolean(photoAt(d, 0));
       const bandH = two || one ? 700 : 0;
       const top = (bandH || 480) + 40;
       const rowH = Math.min(bandH ? 160 : 240, Math.floor((1206 - top) / m.length));
@@ -1238,8 +1245,8 @@
       const n = Math.max(v.a.facts.length, v.b.facts.length);
       const colW = 440;
       const xs = [SAFE, W / 2 + SAFE - 10];
-      const pa = (d.photos || [])[0];
-      const pb = (d.photos || [])[1];
+      const pa = photoAt(d, 0);
+      const pb = photoAt(d, 1);
       // The faces keep the top third clear (FACE_RULE): the headline pill sits
       // on the seam in the band under them, the mist starts below the faces.
       const headY = Math.round(H / 3) + 20;
@@ -1266,8 +1273,8 @@
     // Our two-person grid: photo | panel on top, panel | photo below, the headline pill on the seam.
     'versus-cards'(d) {
       const v = d.versus;
-      const pa = (d.photos || [])[0];
-      const pb = (d.photos || [])[1];
+      const pa = photoAt(d, 0);
+      const pb = photoAt(d, 1);
       const seam = 675;
       const headH = d.headline ? (d.headline.length > 22 ? 230 : 130) : 0;
       // The headline pill straddles the seam only in a band clear of faces
@@ -1299,7 +1306,7 @@
     // Two halves: each player's photo up top, then that side's numbers stacked.
     'split-versus'(d) {
       const m = d.compare.metrics.slice(0, 4);
-      const two = (d.photos || []).length >= 2;
+      const two = Boolean(photoAt(d, 0) && photoAt(d, 1));
       const bandH = two ? 620 : 0;
       const top = (two ? bandH : 330) + 30;
       const cell = Math.floor((1206 - top) / m.length);
