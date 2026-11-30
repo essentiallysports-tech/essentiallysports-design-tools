@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import fs from 'node:fs';
 
 const require = createRequire(import.meta.url);
 // This file checks the feature's own flow on its callers' tiers; model routing
@@ -446,6 +447,23 @@ copyCalls = 0;
 res = await post({ mode: 'copy', brandId: 'es-dugout' });
 assert.equal(res.status, 400);
 assert.equal(copyCalls, 0);
+// QA 2026-11-30: "Write 3 options" with nothing picked writes from the ad's current copy,
+// which is context only: a count in it is not a fact the copy may use.
+copyCalls = 0;
+copyVariants = [
+  { style: 'simple', headline: 'The team you were handed. Keep up, free.', body: ['Every college football story, free.'] },
+  { style: 'condensed', headline: 'Join 100,000 fans. Free.', body: ['College football, free.'] },
+];
+res = await post({ mode: 'copy', brandId: 'essentially-cfb', current: { headline: 'The college football team you were handed. Keep up with it, free.', body: ['Nobody picks their first team. Join 100,000+ fans today.', ''] } });
+assert.equal(res.status, 200, JSON.stringify(res.body));
+assert.ok(copyCalls >= 1);
+assert.match(copyAsk, /The ad's current copy is below/);
+assert.match(copyAsk, /Nobody picks their first team/);
+assert.ok(!res.body.variants.some(v => /100,000/.test(JSON.stringify(v))), 'a count from the current copy is still an invented number');
+assert.equal(_test.copyContext({ brandId: 'essentially-cfb', current: { headline: 'x y z' } }).current, 'x y z');
+assert.equal(_test.copyContext({ brandId: 'the-huddle', sport: 'nfl', notes: 'Chiefs win', current: { headline: 'x y z' } }).current, '', 'a real brief wins: no current-copy line');
+// The page's default copy makes no invented subscriber count (the AI flagged "Join 100,000+ fans").
+assert.ok(!/\d{2,3},\d{3}\+?\s+(fans|readers|subscribers)/i.test(fs.readFileSync('video-ads.js', 'utf8').match(/const state = \{[\s\S]*?\n {2}\};/)[0]), 'default copy has no subscriber count');
 // The colour theme alone is enough to write from.
 copyVariants = [{ style: 'simple', headline: 'Red teams, big moments.', body: ['The Huddle, free every morning.'] }, { style: 'condensed', headline: 'Bleed red every Sunday.', body: ['One free NFL email.'] }];
 res = await post({ mode: 'copy', brandId: 'the-huddle', sport: 'nfl', color: 'red' });

@@ -515,6 +515,7 @@ async function states(width, theme) {
   await until("document.querySelector('#mx-list .es-error-state [data-list-act=retry]')", `${tag} list error with retry`);
   await click('#mx-view-list [data-go=content]');
   await quickDesigns(`${tag} error → fallback designs`);
+  ok(await ev("(() => { const t = document.getElementById('mx-banner').textContent; return !/Free mode/.test(t) && /made without AI/.test(t); })()"), `${tag}: an AI error says what went wrong, not "Free mode"`);
   ok(await ev("document.querySelectorAll('#mx-tee-colors [role=radio]').length >= 2"), `${tag}: studio falls back to drawn colours when templates fail`);
   await until("!document.getElementById('mx-to-setup').disabled", `${tag} err continue`);
   await click('#mx-to-setup');

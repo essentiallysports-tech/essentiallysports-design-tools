@@ -77,7 +77,7 @@
     style: 'highlight',
     headline: 'The college football team you were handed, from your dad to your son. Keep up with it, free.',
     highlight: 'Keep up with it, free.',
-    body: ['Nobody picks their first team. A dad passes it to his son: the same seats, the same Saturdays. Keep up with the program you were handed, then all of college football. Free. Join 100,000+ fans today.', '', ''],
+    body: ['Nobody picks their first team. A dad passes it to his son: the same seats, the same Saturdays. Keep up with the program you were handed, then all of college football. Free to sign up.', '', ''],
     cta: '',
     unsubscribe: true,
     // The no-footage styles' fields (video-ads-styles.js). Empty = the default
@@ -2951,6 +2951,8 @@
       headlines: relatedTitles().slice(0, 8),
       items: state.items.filter(x => String(x || '').trim()),
       hasClip: Boolean(realVideo.videoWidth) && !still,
+      // Nothing picked yet: write from the copy already on the ad (QA 2026-11-30, was a 400).
+      current: c.trend || c.teams.length || c.color || notes ? undefined : { headline: state.headline || '', body: (state.body || []).filter(x => String(x || '').trim()) },
     };
     try {
       const data = await callApi(body);
@@ -4462,7 +4464,33 @@
         unsubscribe: state.unsubscribe, cta: state.cta, sound: A.persistable(state.sound), at: Date.now(),
       };
       writeDefaults(all);
+      writeCopyDraft();
     }, 500);
+  }
+  // The ad's copy (headline, highlight, body and the no-footage styles' fields) is kept too,
+  // so a reload does not lose typed edits (QA 2026-11-30). One draft for this browser, not per
+  // newsletter (switching newsletter keeps the copy); the approved claims ('us') belong to a
+  // newsletter, so they come back only for the same one.
+  const COPY_KEY = 'frameup.videoAds.copy.v1';
+  const COPY_FIELDS = ['headline', 'highlight', 'body', 'offer', 'listTitle', 'items', 'them'];
+  function writeCopyDraft() {
+    try {
+      const draft = { at: Date.now(), brandId: state.brandId, edited: Boolean(state.copyEdited), us: Array.isArray(state.us) ? state.us.slice(0, 6) : null };
+      COPY_FIELDS.forEach(k => { draft[k] = Array.isArray(state[k]) ? [...state[k]] : state[k]; });
+      localStorage.setItem(COPY_KEY, JSON.stringify(draft));
+    } catch (error) { /* storage blocked: this session only */ }
+  }
+  function restoreCopyDraft() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(COPY_KEY) || 'null'); } catch (error) { return false; }
+    if (!d || typeof d !== 'object' || !d.at) return false;
+    const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
+    const list = (v, len, n) => (Array.isArray(v) ? Array.from({ length: len }, (_, i) => (typeof v[i] === 'string' ? v[i].slice(0, n) : '')) : null);
+    const next = { headline: str(d.headline, 400), highlight: str(d.highlight, 200), body: list(d.body, 3, 1200), offer: str(d.offer, 200), listTitle: str(d.listTitle, 200), items: list(d.items, 3, 200), them: list(d.them, 3, 200) };
+    Object.entries(next).forEach(([k, v]) => { if (v !== null) state[k] = v; });
+    if (d.brandId === state.brandId && Array.isArray(d.us)) state.us = d.us.filter(x => typeof x === 'string').map(x => x.slice(0, 200)).slice(0, 6);
+    if (d.edited) state.copyEdited = true;
+    return true;
   }
   // Applies a newsletter's remembered settings; a removed or unready style falls back to Highlight.
   function applyDefaults(id) {
@@ -4498,6 +4526,10 @@
   }
 
   // ─── Check before export: free checks, an optional AI score ─────────────
+  // What one rating costs on the current route (_ad-rating.js: the 'vision' tier, Opus 5.5,
+  // 3 frames + the cached rubric). Live runs cost about $0.05-0.08 (QA 2026-11-30 saw $0.07);
+  // it said $0.001 from the Haiku days. Change with the route.
+  const RATING_EST = '$0.07';
   const ratingCache = new Map(); // signature -> rating (this session; a repeat check is free)
   const clipKind = () => (!hasClip() ? '' : state.clip?.source === 'animated' ? 'animated' : state.clip?.source === 'photo' ? 'photo' : 'clip');
   const sizesFor = src => state.exportIds.map(id => { const l = layoutFor(id, src); return { id, fits: l.fits, scale: l.scale }; });
@@ -4533,7 +4565,7 @@
     else if (v.rating) {
       const fixes = (v.rating.fixes || []).slice(0, 3);
       ai = `<div class="va-preflight__score" id="va-rating"></div>${fixes.length ? `<h4 class="va-rate-heading">Top fixes</h4><ul class="va-preflight__aifix">${fixes.map((f, i) => `<li><span>${esc(f.change)}</span><button class="es-btn es-btn--sm" type="button" data-aifix="${i}">Ask AI to fix</button></li>`).join('')}</ul>` : ''}${v.rating.cachedHere ? '<p class="va-hint">Same ad as before: shown from this session, no new AI call.</p>' : ''}`;
-    } else if (!setExporting()) ai = `<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-pf="score">${ICON.sparkle}Get an AI score <span class="va-hint">about $0.001</span></button>`;
+    } else if (!setExporting()) ai = `<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-pf="score">${ICON.sparkle}Get an AI score <span class="va-hint">about ${RATING_EST}</span></button>`;
     els.preflightOut.innerHTML = list + ai;
     // The fixes show once, below, each with "Ask AI to fix".
     if (v.rating && window.VideoAdsRating) window.VideoAdsRating.renderRatingPanel(document.getElementById('va-rating'), { ...v.rating, fixes: [] });
@@ -4925,6 +4957,7 @@
     state.brandChosen = true;
     if (applyDefaults(remembered.last)) toast(`Using your saved settings for ${brand().label}.`, { action: { label: 'Reset', fn: resetDefaults }, timeout: 4200 });
   }
+  restoreCopyDraft();
   syncFields();
   renderSwatches();
   goStep('copy', { focus: false });
@@ -4968,5 +5001,5 @@
   relayout();
   defaultsReady = true;
   loadClaims();
-  window.VideoAdsPage = { state, syncRail, bg, finds, relayout, layoutFor, exportSizes, startExport, useClip, goStep, findClips, findByColor, selectMoment, sendChat, generateDrafts, checkGrammar, lintText, openAi, closeAi, applyCopy, undo, setTrim, logEvent, pickStyle, useStill, renderSafe, localSuggestion, resolvedCopy, renderExport, makeSet, setFromCurrentCopy, editAngle, runPreflight, scoreAd, applyDefaults, resetDefaults, readDefaults, loadClaims };
+  window.VideoAdsPage = { state, syncRail, bg, finds, relayout, layoutFor, exportSizes, startExport, useClip, goStep, findClips, findByColor, selectMoment, sendChat, generateDrafts, checkGrammar, lintText, openAi, closeAi, applyCopy, undo, setTrim, logEvent, pickStyle, useStill, renderSafe, localSuggestion, resolvedCopy, renderExport, makeSet, setFromCurrentCopy, editAngle, runPreflight, scoreAd, applyDefaults, resetDefaults, readDefaults, loadClaims, restoreCopyDraft, COPY_KEY };
 })();
