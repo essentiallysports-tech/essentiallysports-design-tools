@@ -321,7 +321,8 @@ await test('concepts: garbage and empty answers', async () => {
   const r = await call({ mode: 'concepts', content: SOURCE + ' ' });
   assert.equal(r.body.free, true);
   assert.equal(r.body.concepts, null);
-  assert.equal((await call({ mode: 'concepts', content: 'short' })).status, 400);
+  assert.equal((await call({ mode: 'concepts', content: 'x' })).status, 400, 'an empty brief is refused');
+  assert.equal((await call({ mode: 'concepts', content: ' ... ' })).status, 400, 'no letter or digit');
 });
 await test('concepts: free mode -> { free: true, concepts: null }', async () => {
   M.reset();
