@@ -3234,3 +3234,9 @@ and what's still uncommitted.
   `feedback`, `lessons` (admins). `_ai-gateway.js`: FEATURE_NAMES only. `ai-budget-watch.js`: soft-fail lessons call.
 - Migration written, NOT run: `supabase/migrations/20261130120000_frameup_reel_feedback.sql`.
 - Tests: `scripts/test-reel-director-v4.mjs` (24, AI and fetch mocked). Not yet in `npm run test:reels`.
+
+## 2026-11-30 — SUPA merge: supa-scale + supa-watch live; 3 migrations applied
+- Merged feat/supa-watch into feat/supa-scale on top of main. The usage-watch migration was renamed to 20261130190000 (it collided with the thumbs migration at 170000). vercel.json keeps both image-cdn and supabase-usage function entries, plus the third cron (`/api/supabase-usage`, 06:30 UTC).
+- Applied in Supabase (owner approved): the frameup-usage-thumbs bucket and its upload policy, frameup_ai_cache (service role only, unused so far), frameup_supabase_usage, and its two service-role functions. All 8 objects were verified.
+- Sent newsletter PNGs shrunk in place: 7 files, 13.0 MB to 3.7 MB; backups are at frameup-links/backup/<path>.
+- Still open: the usage-thumbs backfill (scripts/backfill-usage-thumbs.mjs, the owner runs it with the service key); SUPABASE_MGMT_TOKEN, which is optional, for the API metrics in the usage watch.

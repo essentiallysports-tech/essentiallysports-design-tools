@@ -1,5 +1,5 @@
 -- Shared cache for paid AI results (SCALE-AUDIT lane, 2026-11-30).
--- NOT APPLIED and NOT USED by any code yet: a proposal for Suhail's OK.
+-- APPLIED 2026-11-30 (owner approved). Not used by any code yet.
 --
 -- Why: the serverless functions keep ~45 in-memory caches (photo picks,
 -- vision checks, imagery tags, image searches, clip judges, reel plans and

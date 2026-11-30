@@ -1,5 +1,5 @@
 -- FrameUp exports: usage-event thumbnails as small files in Storage
--- (SCALE-AUDIT lane, 2026-11-30). NOT APPLIED: needs Suhail's OK.
+-- (SCALE-AUDIT lane, 2026-11-30). APPLIED 2026-11-30 (owner approved).
 --
 -- Why: frameup_usage_events.thumb holds a 160 px JPEG as a base64 data URL
 -- (4-20 KB, usually 6-10 KB) on every export row from every tool. At ~400

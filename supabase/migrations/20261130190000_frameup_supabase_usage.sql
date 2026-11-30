@@ -1,4 +1,5 @@
 -- FrameUp: Supabase usage watch (Dashboard -> "Supabase usage this cycle").
+-- APPLIED 2026-11-30 (owner approved).
 --
 -- The owner wants an early warning before any Supabase Pro quota is hit
 -- (the spend cap is off). A daily cron (/api/supabase-usage, vercel.json)
