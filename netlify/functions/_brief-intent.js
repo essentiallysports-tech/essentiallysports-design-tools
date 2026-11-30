@@ -35,6 +35,7 @@
 const director = require('./_creative-director.js');
 const { findSport } = require('./_lint-spec.js');
 const CORE = require('../../frameup-brief-core.js');
+const ALIAS = require('./_name-aliases.js');
 
 const VERSION = '2026-11-28-iq1';
 const clean = value => String(value ?? '')
@@ -171,7 +172,12 @@ function pickTag(query, list) {
     const name = clean(tag?.name);
     if (!/^[A-Z][a-zA-Z'’.-]+(?:\s+[A-Z][a-zA-Z'’.-]+){1,2}$/.test(name) || (Number(tag.count) || 0) < 5) return 0;
     const words = squash(name).trim().split(' ');
-    if (want.includes(' ')) return squash(name).trim() === want || squash(name).trim().startsWith(want) ? 3 : 0;
+    if (want.includes(' ')) {
+      if (squash(name).trim() === want || squash(name).trim().startsWith(want)) return 3;
+      // gen-photo: same surname, first name a nickname / longer form ("Steph Curry" -> "Stephen Curry").
+      const w = want.split(' ');
+      return words[words.length - 1] === w[w.length - 1] && ALIAS.sameFirst(words[0], w[0]) ? 2 : 0;
+    }
     if (words.includes(want)) return 2;
     return want.length >= 4 && words.some(w => w.startsWith(want.slice(0, 3))) ? 1 : 0;
   };
@@ -182,7 +188,10 @@ async function resolveSubject(intent, { tags = null, aiText = null, brief = '', 
   const name = clean(intent?.subject);
   if (!name || intent?.format === 'listicle') return { name, source: '', cost: 0 };
   const single = !/\s/.test(name);
-  if (!single && !intent.subjectGuessed) return { name, source: 'brief', cost: 0 };
+  // gen-photo: a nickname the alias table knows ("Bron", "SGA", "Steph Curry").
+  const alias = ALIAS.canonical(name);
+  if (alias) return { name: alias, source: 'alias', cost: 0 };
+  if (!single && !intent.subjectGuessed && typeof tags !== 'function') return { name, source: 'brief', cost: 0 };
   if (typeof tags === 'function') {
     const lookup = async q => {
       const key = squash(q).trim();
@@ -197,6 +206,12 @@ async function resolveSubject(intent, { tags = null, aiText = null, brief = '', 
     };
     const confirmed = intent.subjectGuessed ? await lookup(name) : '';
     if (confirmed) return { name: confirmed, source: 'es-tag', cost: 0 };
+    if (!single && !intent.subjectGuessed) {
+      // A two / three word name: its canonical ES tag ("Steph Curry" -> "Stephen Curry"), else as written.
+      const full = await lookup(name) || await lookup(name.split(/\s+/).pop());
+      const sameSurname = full && squash(full).trim().split(' ').pop() === squash(name).trim().split(' ').pop();
+      return sameSurname && pickTag(name, [{ name: full, count: 99 }]) ? { name: full, source: 'es-tag', cost: 0 } : { name, source: 'brief', cost: 0 };
+    }
     if (single) {
       const found = await lookup(name);
       if (found) return { name: found, source: 'es-tag', cost: 0 };

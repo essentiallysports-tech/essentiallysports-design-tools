@@ -118,7 +118,16 @@ function nearlySame(a, b) {
 }
 // Is this name the subject? "Shai Gilgeous Alexander" = "Shai Gilgeous-Alexander",
 // "Lionel Messi Argentina" contains first + last, "Josh Hines-Allen" is not "Josh Allen".
+// gen-photo: the name may be written another way ("Steph Curry" in the brief,
+// "Stephen Curry" in the caption; "Wemby" -> "Victor Wembanyama"): every form of
+// the name (_name-aliases.js) is tried, and first names match by nickname /
+// 4+ letter prefix ("Steph" ~ "Stephen"). The surname must still match.
+const ALIAS = require('./_name-aliases.js');
 function isPerson(candidate, name) {
+  const forms = ALIAS.variants(name);
+  return (forms.length ? forms : [name]).some(form => isPersonAs(candidate, form));
+}
+function isPersonAs(candidate, name) {
   const c = words(candidate);
   const s = words(name);
   if (!c.length || s.length < 2) return false;
@@ -126,8 +135,8 @@ function isPerson(candidate, name) {
   const first = s[0];
   const last = s[s.length - 1];
   // Surname first, as motorsport and Olympic agencies write it ("VERSTAPPEN Max nld", "JAMES LeBron").
-  if (c.length >= 2 && nearlySame(c[0], last) && c[1] === first) return true;
-  const fi = c.indexOf(first);
+  if (c.length >= 2 && nearlySame(c[0], last) && ALIAS.sameFirst(c[1], first)) return true;
+  const fi = c.findIndex(w => ALIAS.sameFirst(w, first));
   if (fi < 0) return false;
   // first + last adjacent (or one middle word), allowing a one-letter typo in the last name.
   for (let j = fi + 1; j <= Math.min(c.length - 1, fi + s.length); j += 1) {
@@ -160,6 +169,8 @@ const classify = name => {
   if (IMAGERY === null) { try { IMAGERY = require('./_imagery.js'); } catch { IMAGERY = false; } }
   return IMAGERY?._test?.classifyName ? IMAGERY._test.classifyName(name) : 'person';
 };
+// A team the logo library knows by this name ("Warriors", "Golden State Warriors").
+const isTeamName = name => !teamId(name).startsWith('name:') || ['team', 'league'].includes(classify(name));
 function peopleIn(text, opts = {}) {
   return peopleInRaw(decap(stripDateline(text)), opts);
 }
@@ -261,7 +272,13 @@ function headlineLead(title, subject) {
   }
   // Possessive outlets / roles before the name ("ESPN's", "FOX's", "Yankees GM", "Ex-LIV Pro").
   t = t.replace(/^(?:[A-Z]{2,6}'s|[A-Z][a-z]+'s\s+(?:GM|HC|Coach|Owner|Insider|Boss|Star)|Ex-[A-Za-z]+\s+(?:Pro|Star|Coach))\s+/, '');
+  // gen-photo: a team's possessive before the name ("Warriors' Steph Curry", "Golden State Warriors' ...").
+  const teamPoss = t.match(/^((?:[A-Z][A-Za-z.&-]*\s+){0,3}[A-Z][A-Za-z.&-]*)'s?\s+/);
+  if (teamPoss && isTeamName(teamPoss[1])) t = t.slice(teamPoss[0].length);
   const toks = t.split(/\s+/);
+  // A one-word nickname leads ("Wemby Drops 40", "SGA's Thunder ...").
+  const nick = (toks[0] || '').replace(/'s?$/i, '').replace(/[^A-Za-z0-9-]/g, '');
+  if (nick && ALIAS.canonical(nick) && isPerson(ALIAS.canonical(nick), subject.name)) return { lead: 'subject', name: subject.name, relation: /'s?$/i.test(toks[0]) && RELATION.test((toks[1] || '').replace(/[^A-Za-z-]/g, '')) };
   const sub = words(subject.name);
   const head = toks.slice(0, sub.length).join(' ');
   if (isPerson(head.replace(/'s?$/i, ''), subject.name)) {
@@ -364,6 +381,11 @@ function evidence(photo, subject) {
         const n = clean(name).replace(/'s?$/i, '').replace(/\s+(?:Jr|Sr|II|III)\.?$/, '');
         const ws = words(n);
         if (ws.length < 2 || ws.some(w => STOP.has(w)) || isPerson(n, subject.name) || teamsIn(n).length || !['person', 'short'].includes(classify(n))) return;
+        // gen-photo: Title Case headlines capitalise every word ("... Gives Encouraging
+        // Rehab Update"): a phrase of common words is not a second person, unless the
+        // brief itself names them.
+        const known = (subject.others || []).some(o => isPerson(n, o)) || Boolean(ALIAS.canonical(n));
+        if (!known && (ALIAS.isPlainPhrase(n) || ALIAS.isDivision(n) || isTeamName(n.split(' ').pop()))) return;
         if (!found.some(f => norm(f) === norm(n))) found.push(n);
       };
       const NAME2 = "([A-Z][a-zA-Z'.-]+\\s+[A-Z][a-zA-Z'.-]+(?:\\s+(?:Jr|Sr|II|III)\\.?)?)";

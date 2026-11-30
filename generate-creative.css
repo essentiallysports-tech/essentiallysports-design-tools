@@ -130,6 +130,8 @@ html[data-theme="dark"] .gen-cc__warn { color: #F5C26B; }
 .gen-cc__field input:invalid { border-color: var(--es-danger, #d93025); }
 .gen-cc__dropped { grid-column: 1 / -1; color: var(--es-ink-3); font-size: 13px; }
 .gen-cc__dropped summary { cursor: pointer; font-weight: 600; }
+.gen-cc__below-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--es-space-6, 24px); margin-top: var(--es-space-4, 16px); align-items: start; }
+.gen-cc .gen-card__guide[data-tier="below"] { background: var(--es-sunk); color: var(--es-ink-3); }
 .gen-cc__dropped ul { margin: var(--es-space-2, 8px) 0 0; padding-left: var(--es-space-5, 20px); line-height: 1.6; }
 .gen-cc.is-failed .gen-cc__media::after { content: 'Preview unavailable. Try another composition.'; position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; color: var(--es-ink-3); font-size: 13px; text-align: center; }
 .gen-cc.is-skeleton .gen-card__body span { display: block; height: 12px; border-radius: 6px; background: var(--es-sunk); }

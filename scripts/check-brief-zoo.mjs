@@ -83,11 +83,13 @@ function stringsIn(v, out = []) {
 const textsOf = option => [...stringsIn(option?.fields || {}), ...stringsIn(option?.listicle?.rows || []), ...(option?.scene?.layers || []).map(l => (l.type === 'number' ? `${l.prefix || ''}${l.value || ''}${l.suffix || ''} ${l.label || ''}` : l.text)).filter(Boolean)];
 const PHOTO_TEMPLATES = new Set(['cover', 'quote', 'long-quote', 'stats-single-ent', 'player-stat-line', 'team-record', 'asap-template-1']);
 const TWO_SIDED = new Set(['stats-double-ent', 'double-entity-quote']);
+// The new layouts that keep two sides (people) or two states (Before / After).
+const TWO_SIDED_LAYOUTS = new Set(['split-facts', 'versus-cards', 'split-versus', 'comparison-grid', 'before-after']);
 const FAMILY = {
   quote: o => ['quote', 'long-quote', 'double-entity-quote'].includes(o.template) || (o.template === 'ai-layout' && /quote/.test(o.structure || '')),
   stats: o => ['player-stat-line', 'stats-single-ent', 'stats-double-ent'].includes(o.template) || (o.template === 'ai-layout' && /stat|number|bars/.test(o.structure || '')),
   list: o => o.template !== 'cover',
-  comparison: o => TWO_SIDED.has(o.template) || (o.template === 'ai-layout' && Boolean(o.layoutData?.versus || o.layoutData?.sides?.length === 2 || /split-facts|versus|comparison|before-after/.test(o.structure || ''))),
+  comparison: o => TWO_SIDED.has(o.template) || (o.template === 'ai-layout' && Boolean(o.layoutData?.versus || o.layoutData?.sides?.length === 2 || TWO_SIDED_LAYOUTS.has(o.structure || ''))),
 };
 // -> { ok, checks: { name: { ok, why } } }
 function grade(kase, status, body, { photoQueries = null, looseNames = false } = {}) {
@@ -224,7 +226,17 @@ async function runMocked() {
   let photoQueries = [];
   let repairMode = 'fixes';
   let fixCalls = 0;
+  let planOverride = null;
+  let noPhotoOverride = null;
+  let atFix = null;
+  let photoDelay = {};
+  let photoArgs = [];
   T.deps.aiPlan = async args => {
+    if (planOverride) {
+      if (args.track?.task === 'plan-fix') { fixCalls += 1; atFix = [...photoQueries]; return { text: JSON.stringify(oraclePlan(kase, CORE)), cost: 0 }; }
+      if (args.track?.feature === 'brief-design-plan-repair') return { text: JSON.stringify({ slides: [] }), cost: 0 };
+      return { text: JSON.stringify(planOverride), cost: 0 };
+    }
     if (mode === 'bad') {
       // The plan-level repair (plan-fix): it comes back right, or as wrong as before.
       if (args.track?.task === 'plan-fix') { fixCalls += 1; return { text: JSON.stringify(repairMode === 'fixes' ? oraclePlan(kase, CORE) : badPlan(kase, CORE)), cost: 0 }; }
@@ -243,8 +255,9 @@ async function runMocked() {
   T.deps.fetchTweet = async () => null;
   T.deps.findPhotos = async args => {
     const who = String(args.person || args.team || args.query || '');
-    if (args.person) photoQueries.push(who);
-    if ((kase.noPhoto || []).some(n => norm(n) === norm(who))) return { ok: true, photos: [] };
+    if (args.person) { photoQueries.push(who); photoArgs.push({ person: who, team: args.team || '' }); }
+    if (photoDelay[who]) await new Promise(r => setTimeout(r, photoDelay[who]));
+    if ((noPhotoOverride || kase.noPhoto || []).some(n => norm(n) === norm(who))) return { ok: true, photos: [] };
     const slug = encodeURIComponent(who);
     return { ok: true, cost: 0, photos: [{ url: `/api/es-image-search?image=${slug}`, sourceUrl: `https://image-cdn.essentiallysports.com/${slug}.jpg`, title: `${who} photo`, verified: true, kind: 'portrait', source: 'es-agency' }], cutouts: [] };
   };
@@ -289,6 +302,114 @@ async function runMocked() {
       g.ok = Object.values(g.checks).every(x => x.ok);
       guards.push({ id: c.id, repair: r, ok: g.ok, checks: g.checks, lead: res.body?.options?.[0] ? `${res.body.options[0].template}${res.body.options[0].structure ? `:${res.body.options[0].structure}` : ''}` : '-' });
     }
+  }
+  // Live round 2 (2026-11-30, 37/42). Each guard: [id, name, setup, check(body)].
+  const layer = (o, slot) => (o?.scene?.layers || []).find(l => l.type === 'photo' && l.photoSlot === slot);
+  const slug = who => encodeURIComponent(who);
+  const round2 = [
+    // A side with no photo keeps its slot: the found side's photo stays on its own side.
+    ['player-ab', 'left side has no photo', () => { noPhotoOverride = ["Ja'Marr Chase"]; }, body => {
+      const o = body.options?.[0];
+      const b = layer(o, 'subject.1');
+      return [
+        ...(!b || !String(b.src).includes(slug('Justin Jefferson')) ? [`Jefferson's photo is not on the right side (${(o?.scene?.layers || []).filter(l => l.type === 'photo').map(l => `${l.photoSlot}=${l.src}`).join(', ') || 'no photo layers'})`] : []),
+        ...(layer(o, 'subject') ? ['the left side shows a photo, but Chase has none'] : []),
+        ...(!(body.sidePhotos || []).some(sp => sp.who === 'Justin Jefferson') ? ['no sidePhotos for Jefferson'] : []),
+      ];
+    }],
+    ['lendeborg-not-found', 'right side has no photo', () => {}, body => {
+      const o = body.options?.[0];
+      const a = layer(o, 'subject');
+      return [...(!a || !String(a.src).includes(slug('Cooper Flagg')) ? ['Flagg\'s photo is not on the left side'] : []), ...(layer(o, 'subject.1') ? ['the right side shows a photo, but Bailey has none'] : [])];
+    }],
+    // Each side's search starts when the plan lands, before the plan repair.
+    ['player-ab', 'searches before the repair', () => {
+      const o = oraclePlan(kase, CORE);
+      planOverride = { ...o, copy: o.copy.map(c => (c.text === '1,708 yards' ? { ...c, text: "Player A: Ja'Marr Chase - 1,708 yards" } : c)) };
+    }, () => [
+      ...(fixCalls !== 1 ? [`${fixCalls} plan repair call(s), want 1`] : []),
+      ...["Ja'Marr Chase", 'Justin Jefferson'].filter(who => !(atFix || []).includes(who)).map(who => `${who}'s photo search had not started when the plan repair was asked`),
+    ]],
+    // The plan wants research but designed the person's own headline: the plan is used.
+    ['plain-headline', 'plan with a research wish', () => {
+      const o = oraclePlan(kase, CORE);
+      planOverride = { ...o, research: ["the name of the coach who was fired"] };
+    }, body => (body.debug?.path === 'legacy' ? [`path legacy (planSkip ${body.debug?.planSkip})`] : [])],
+    // Nothing planned for slide 1 (fit good, no designs): a new layout is tried;
+    // whatever path designs it, the headline stays word for word.
+    ['plain-headline', 'plan with no designs', () => {
+      const o = oraclePlan(kase, CORE);
+      planOverride = { ...o, slides: [{ n: 1, shape: 'single', fit: 'good', designs: [] }] };
+      T.deps.aiText = async () => ({ text: JSON.stringify({ subject: '', sport: 'NBA', team: 'Milwaukee Bucks', options: [{ template: 'cover', why: 'News', fields: { pills: ['Bucks Fire', 'Head Coach'] } }] }), cost: 0 });
+    }, body => {
+      const o = body.options?.[0];
+      return [...(!body.debug?.planSkip && body.debug?.path === 'legacy' ? ['legacy without a planSkip reason'] : []), ...(o && !squash(textsOf(o).join(' ')).includes(squash('Bucks fire their head coach')) ? [`the lead (${o.template}) says "${textsOf(o).join(' / ')}"`] : [])];
+    }],
+    // The plan only asks for research: the legacy writer runs, and its Cover
+    // keeps the headline the plan read, word for word (live: "Bucks Fire" / "Head Coach").
+    ['plain-headline', 'legacy writer rewords the headline', () => {
+      planOverride = { structure: 'single', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Bucks fire their head coach' }], instructions: [], photos: [], research: ['the name of the coach'], slides: [], notes: [] };
+      T.deps.aiText = async () => ({ text: JSON.stringify({ subject: '', sport: 'NBA', team: 'Milwaukee Bucks', options: [{ template: 'cover', why: 'News', fields: { pills: ['Bucks Fire', 'Head Coach'] } }] }), cost: 0 });
+    }, body => {
+      const o = body.options?.[0];
+      return o && !squash(textsOf(o).join(' ')).includes(squash('Bucks fire their head coach')) ? [`the lead (${o.template}) says "${textsOf(o).join(' / ')}"`] : [];
+    }],
+  ];
+  // Live round 3 (2026-11-30, 38/42): the pool has the people, the side path lost them.
+  const traceOf = (body, role) => (body.debug?.sidePhotoTrace || []).find(t => t.role === role) || null;
+  const savedLimits = { ...T.LIMITS };
+  round2.push(
+    // A cold search slower than the layout's wait: the reply still gets the
+    // photo, and the layout is made again with both sides' photos.
+    ['player-ab', 'slow left search (re-laid out)', () => {
+      Object.assign(T.LIMITS, { photoMs: 1500, photoFastMs: 800 });
+      photoDelay = { "Ja'Marr Chase": 3200 };
+    }, body => {
+      const o = body.options?.[0];
+      const a = layer(o, 'subject');
+      const b = layer(o, 'subject.1');
+      const t = traceOf(body, 'left');
+      return [
+        ...(!(body.photos || []).some(x => x.person === "Ja'Marr Chase") ? ['the reply has no photo of Chase'] : []),
+        ...(!a || !String(a.src).includes(slug("Ja'Marr Chase")) ? ['Chase\'s photo is not on the lead\'s left side'] : []),
+        ...(!b || !String(b.src).includes(slug('Justin Jefferson')) ? ['Jefferson\'s photo is not on the lead\'s right side'] : []),
+        ...(!t || t.layout !== 'late: re-laid out' || !t.reply ? [`trace left: ${JSON.stringify(t)}`] : []),
+      ];
+    }],
+    // Each side searches with its own team, never the post's one team.
+    ['player-ab', 'each side its own team', () => {
+      const o = oraclePlan(kase, CORE);
+      planOverride = { ...o, team: 'Minnesota Vikings', photos: [{ slide: 1, slot: 'left', who: "Ja'Marr Chase", team: 'Cincinnati Bengals' }, { slide: 1, slot: 'right', who: 'Justin Jefferson', team: 'Minnesota Vikings' }] };
+    }, () => {
+      const bad = photoArgs.filter(a => a.person === "Ja'Marr Chase" && /vikings/i.test(a.team));
+      return bad.length ? [`Chase was searched with the Vikings (${bad.length}x)`] : [];
+    }],
+    // The trace the live run reads: per side who, query, each search's count and ms, layout, reply.
+    ['lendeborg-not-found', 'sidePhotoTrace', () => {}, body => {
+      const l = traceOf(body, 'left');
+      const r = traceOf(body, 'right');
+      const fine = t => t && t.who && t.query && t.caption && typeof t.caption.ms === 'number' && typeof t.caption.found === 'number' && t.vision && 'layout' in t && 'reply' in t;
+      return [
+        ...(!fine(l) || l.who !== 'Cooper Flagg' || !l.reply || l.layout !== 'placed' ? [`left trace ${JSON.stringify(l)}`] : []),
+        ...(!fine(r) || r.who !== 'Ace Bailey' || r.reply || r.caption.found !== 0 ? [`right trace ${JSON.stringify(r)}`] : []),
+      ];
+    }],
+  );
+  for (const [id, name, setup, check] of round2) {
+    const c = SUITE.cases.find(x => x.id === id);
+    if (!c || (ARGS.only.length && !ARGS.only.includes(id))) continue;
+    kase = c; mode = 'plan'; planOverride = null; noPhotoOverride = null; atFix = null; fixCalls = 0; photoQueries = []; photoArgs = []; photoDelay = {};
+    const writer = T.deps.aiText;
+    setup();
+    T.STATS.at = 0; T.STATS.ttl = 0;
+    const res = await call({ mode: 'design', workspace: 'instagram', brief: c.brief });
+    const g = grade(c, res.status, res.body, { photoQueries });
+    if (noPhotoOverride) g.checks.photos = { ok: true };
+    const why = check(res.body);
+    g.checks.guard = why.length ? { ok: false, why: why.join('; ') } : { ok: true };
+    g.ok = Object.values(g.checks).every(x => x.ok);
+    guards.push({ id: c.id, repair: name, ok: g.ok, checks: g.checks, lead: res.body?.options?.[0] ? `${res.body.options[0].template}${res.body.options[0].structure ? `:${res.body.options[0].structure}` : ''}` : '-' });
+    T.deps.aiText = writer; planOverride = null; noPhotoOverride = null; photoDelay = {}; Object.assign(T.LIMITS, savedLimits);
   }
   console.error = quiet;
   return { results, blocked, guards };
@@ -364,10 +485,10 @@ if (!ARGS.live) {
   guards.forEach(gd => {
     if (gd.ok && ARGS.quiet) return;
     const bad = Object.entries(gd.checks).filter(([, v]) => !v.ok);
-    console.log(`${gd.ok ? 'ok  ' : 'FAIL'} guard ${gd.id.padEnd(24)} repair ${gd.repair.padEnd(6)} ${gd.lead}${bad.length ? `\n       ${bad.map(([k, v]) => `${k}: ${v.why}`).join('\n       ')}` : ''}`);
+    console.log(`${gd.ok ? 'ok  ' : 'FAIL'} guard ${gd.id.padEnd(24)} ${gd.repair.padEnd(36)} ${gd.lead}${bad.length ? `\n       ${bad.map(([k, v]) => `${k}: ${v.why}`).join('\n       ')}` : ''}`);
   });
   const guardFails = guards.filter(gd => !gd.ok);
-  console.log(`Live-failure guards (the model's misreading replayed, repair fixes / fails): ${guards.length - guardFails.length}/${guards.length}.`);
+  console.log(`Live-failure guards (the model's misreadings replayed; side photos, early searches, the plan over legacy): ${guards.length - guardFails.length}/${guards.length}.`);
   const planFails = results.filter(r => !r.plan.ok);
   // The fallback's safety rules: an honest answer and never an empty photo slot.
   const fallbackFails = results.filter(r => !r.fallback.checks.fit.ok || (!r.fallback.checks.answer.ok && r.fallback.status !== 422));
