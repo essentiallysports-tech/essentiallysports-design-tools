@@ -293,6 +293,26 @@ for (const choice of ['mine', 'theirs']) {
   assert.equal(await t2.sync.newerRemote('editor', t2.db.now() + 60000), null, 'older than local: nothing to offer');
 }
 {
+  // Scale: the design (up to 400 KB) is downloaded only when it will be offered.
+  const designReads = db => db.calls.filter(c => c.op === 'select' && /design/.test(c.cols || '')).length;
+  const t = setup();
+  t.db.writeAs('user-1', 'editor', { device_id: 'laptop-A', design: design('mine') });
+  t.db.calls.length = 0;
+  for (let i = 0; i < 5; i += 1) assert.equal(await t.sync.newerRemote('editor', 0), null);
+  assert.equal(designReads(t.db), 0, 'own-device draft: only updated_at + device_id are read');
+  const t2 = setup();
+  const local = t2.db.now();
+  t2.db.writeAs('user-1', 'editor', { device_id: 'laptop-B', design: design('B') });
+  t2.db.calls.length = 0;
+  const offered = await t2.sync.newerRemote('editor', local);
+  assert.deepEqual(offered.design, design('B'), 'a newer draft elsewhere still comes with its design');
+  assert.equal(designReads(t2.db), 1, 'one full read when there is something to offer');
+  t2.sync.markSeen('editor', offered.updated_at);
+  t2.db.calls.length = 0;
+  assert.equal(await t2.sync.newerRemote('editor', local), null);
+  assert.equal(designReads(t2.db), 0, 'already seen: no full read');
+}
+{
   const t = setup();
   t.db.writeAs('user-1', 'editor', { device_id: 'laptop-B', design: design('w') });
   t.db.writeAs('user-1', 'design:1', { kind: 'design', device_id: 'laptop-B', title: 'Final score', design: design('d') });

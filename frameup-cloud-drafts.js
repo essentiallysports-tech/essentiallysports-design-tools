@@ -232,25 +232,41 @@
     }
 
     // Startup / tab comes back: a newer draft from another device?
+    // Scale (2026-11-30): this runs on every editor open and every return to
+    // the tab, and a draft can be up to MAX_BYTES. It used to read the whole
+    // row each time although the answer is almost always "no" (the draft came
+    // from this device). Now it reads updated_at + device_id first and fetches
+    // the design only when there is something to offer. Same answers.
+    function offerable(key, row, localSavedAt) {
+      const known = base.get(key);
+      if (known && !(time(row.updated_at) > time(known))) return false;
+      const fromElsewhere = row.device_id !== deviceId;
+      const newer = time(row.updated_at) > time(localSavedAt) + CLOCK_SLACK_MS;
+      const fresh = now() - time(row.updated_at) < MAX_AGE_MS;
+      const changedSinceSeen = !known || row.updated_at !== known;
+      return fromElsewhere && newer && fresh && changedSinceSeen;
+    }
+
     async function newerRemote(key, localSavedAt) {
       if (disabled) return null;
       const ctx = await context().catch(() => null);
       if (!ctx) return null;
-      const { data, error } = await readRow(ctx.client, ctx.user, key);
-      if (error) {
+      const failed = error => {
         if (isMissingTable(error)) { disabled = true; setStatus('off'); }
         return null;
+      };
+      const meta = await readMeta(ctx.client, ctx.user, key);
+      if (meta.error) return failed(meta.error);
+      let row = meta.data;
+      if (!row) return null;
+      if (offerable(key, row, localSavedAt)) {
+        const full = await readRow(ctx.client, ctx.user, key);
+        if (full.error) return failed(full.error);
+        row = full.data;
+        if (!row) return null;
+        if (offerable(key, row, localSavedAt)) return row;
       }
-      if (!data) return null;
-      const known = base.get(key);
-      if (!known || time(data.updated_at) > time(known)) {
-        const fromElsewhere = data.device_id !== deviceId;
-        const newer = time(data.updated_at) > time(localSavedAt) + CLOCK_SLACK_MS;
-        const fresh = now() - time(data.updated_at) < MAX_AGE_MS;
-        const changedSinceSeen = !known || data.updated_at !== known;
-        if (fromElsewhere && newer && fresh && changedSinceSeen) return data;
-      }
-      if (!known) base.set(key, data.updated_at);
+      if (!base.get(key)) base.set(key, row.updated_at);
       return null;
     }
 
