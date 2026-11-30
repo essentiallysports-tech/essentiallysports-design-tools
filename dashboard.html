@@ -477,7 +477,9 @@
 <link rel="stylesheet" href="frameup-newsletter-view.css?v=20261130-polish1">
 <script src="frameup-newsletter-stats.js?v=20261121-nl"></script>
 <script src="frameup-newsletter-view.js?v=20261121-nl"></script>
-<script src="dashboard-insights.js?v=20261128-ux2"></script>
+<script src="dashboard-insights.js?v=20261130-supa1"></script>
+<link rel="stylesheet" href="frameup-supa-usage.css?v=20261130-supa1">
+<script src="frameup-supa-usage.js?v=20261130-supa1"></script>
 <script src="frameup-learning.js?v=20261122-rel" defer></script>
 <link rel="stylesheet" href="dashboard-insights.css?v=20261127-bottom1">
 </head>
@@ -697,6 +699,17 @@
                   <div><h3 class="dov-card-title es-type-card-title">AI spend · this week</h3><p class="dov-card-meta">Since Monday 00:00 UTC: team total against the team cap, top people and features, cost per export, cache hits and Sonnet share</p></div>
                 </header>
                 <div class="dov-card-body" id="ai-spend"></div>
+              </article>
+            </section>
+
+            <!-- USAGE-WATCH: Supabase quotas this billing cycle (frameup-supa-usage.js mounts #dov-supa) -->
+            <section class="dov-section" aria-labelledby="dov-supa-title" data-dashboard-panel="supabase-usage">
+              <h2 class="dov-section-title es-type-section" id="dov-supa-title">Supabase usage</h2>
+              <article class="dov-card">
+                <header class="dov-card-head">
+                  <div><h3 class="dov-card-title es-type-card-title">Supabase usage this cycle</h3><p class="dov-card-meta">Each Pro quota, where it will land by the cycle end and what going over would cost. Billing cycle runs from the 3rd</p></div>
+                </header>
+                <div class="dov-card-body" id="dov-supa"></div>
               </article>
             </section>
 
@@ -2417,6 +2430,9 @@
       if (aiOverviewState) renderInsights(aiOverviewState);
     }
 
+    // Supabase usage (frameup-supa-usage.js) feeds Needs attention when it loads.
+    window.addEventListener('frameup:supa-usage', () => { if (aiOverviewState) renderInsights(aiOverviewState); });
+
     // Needs attention: the few things to act on now (dashboard-insights.js),
     // from data already loaded. Each one links to the view that fixes it.
     function renderInsights(state) {
@@ -2433,6 +2449,7 @@
         accessRequests: accessRequestsStatus === 'ready' ? accessRequests : [],
         feedback: state.toolFeedback || [],
         errorRows: clientErrorsCache && clientErrorsCache.ready ? clientErrorsCache.rows : null,
+        supabaseUsage: window.FrameUpSupaUsage?.state()?.summary || null,
         rangeDays: activeMetricRangeDays,
         exportTime: task => Date.parse(exportCreatedAt(task)),
         creatorName: task => exportCreatorText(task),

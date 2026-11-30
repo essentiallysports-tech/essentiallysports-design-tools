@@ -35,6 +35,7 @@
   //   accessRequests: [{ status }]
   //   feedback:       [{ feedbackType, createdAt }]
   //   errorRows:      frameup_client_errors rows from the last 7 days, or null (not loaded)
+  //   supabaseUsage:  frameup-supa-usage.js summary ({ alerts, spikes, overageUsd }), or null
   //   rangeDays:      the overview range (1, 7, 30, 90)
   //   requestsOff:    Design Requests are paused (pass tasks without requests)
   //   exportTime(task), creatorName(task): the page's own helpers
@@ -125,6 +126,25 @@
           action: { label: 'See errors', anchor: 'dov-errors-title' },
         });
       }
+    }
+
+    // Supabase quotas (frameup-supa-usage.js summary): projected over 90% this cycle, or a sudden jump.
+    const supa = input.supabaseUsage;
+    if (supa && Array.isArray(supa.alerts) && supa.alerts.length) {
+      const names = supa.alerts.map(a => `${a.label} ${Math.round((Number(a.projectedShare) || 0) * 100)}%`);
+      out.push({
+        id: 'supabase', tone: 'bad',
+        title: `Supabase: ${plural(supa.alerts.length, 'quota')} projected over 90% this cycle`,
+        detail: `${listNames(names)}${supa.overageUsd > 0 ? `. Estimated overage $${Number(supa.overageUsd).toFixed(2)}.` : '.'}`,
+        action: { label: 'See Supabase usage', anchor: 'dov-supa-title' },
+      });
+    } else if (supa && Array.isArray(supa.spikes) && supa.spikes.length) {
+      out.push({
+        id: 'supabase-spike', tone: 'warn',
+        title: `Supabase: sudden jump in ${listNames(supa.spikes.map(s => s.label.toLowerCase()))}`,
+        detail: 'The last day grew at least 3 times more than a usual day.',
+        action: { label: 'See Supabase usage', anchor: 'dov-supa-title' },
+      });
     }
 
     // Exports: this range against the one before (only with enough volume to mean something)

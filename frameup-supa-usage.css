@@ -1,0 +1,87 @@
+/* Dashboard: "Supabase usage this cycle" (frameup-supa-usage.js). ES tokens,
+   light and dark through the dashboard's --dov-* tokens. Rows have a fixed
+   height and the banner line always exists, so loading -> data doesn't
+   move the page. */
+body.dashboard-page #dov-supa { padding: var(--es-space-5) var(--es-space-6); }
+body.dashboard-page .supa-card { display: grid; gap: var(--es-space-3); min-width: 0; }
+body.dashboard-page .supa-meta { color: var(--dov-muted); font: var(--es-type-meta-weight) var(--es-type-meta-size)/var(--es-type-meta-line) var(--es-font-ui); }
+
+body.dashboard-page .supa-banner {
+  display: block;
+  min-height: 44px; margin: 0; padding: var(--es-space-2) var(--es-space-4);
+  border-radius: var(--es-radius-control, 8px);
+  font: var(--es-type-body-weight, 400) var(--es-type-body-size)/1.4 var(--es-font-ui);
+  color: var(--dov-ink); background: var(--dov-soft);
+  border-left: 4px solid var(--dov-line);
+}
+body.dashboard-page .supa-banner strong { font-weight: 700; margin-right: var(--es-space-1); }
+body.dashboard-page .supa-banner.is-good { background: var(--dov-good-bg); border-left-color: var(--dov-good); }
+body.dashboard-page .supa-banner.is-warn { background: var(--dov-warn-bg); border-left-color: var(--dov-warn); }
+body.dashboard-page .supa-banner.is-bad { background: var(--dov-bad-bg); border-left-color: var(--dov-bad); }
+body.dashboard-page .supa-cycle { margin: 0; }
+
+body.dashboard-page .supa-rows { list-style: none; margin: 0; padding: 0; display: grid; border-top: 1px solid var(--dov-line); }
+body.dashboard-page .supa-row {
+  display: grid; align-items: center;
+  grid-template-columns: minmax(160px, 1.1fr) minmax(120px, 1.4fr) minmax(200px, 1.3fr);
+  gap: var(--es-space-2) var(--es-space-5);
+  min-height: 64px; padding: var(--es-space-2) 0;
+  border-bottom: 1px solid var(--dov-line);
+}
+body.dashboard-page .supa-label,
+body.dashboard-page .supa-figures { display: grid; gap: 2px; min-width: 0; }
+body.dashboard-page .supa-name { color: var(--dov-ink); font: 600 var(--es-type-body-size)/1.3 var(--es-font-ui); }
+body.dashboard-page .supa-value { color: var(--dov-ink); font: 700 var(--es-type-body-size)/1.3 var(--es-font-ui); font-variant-numeric: tabular-nums; }
+body.dashboard-page .supa-of { color: var(--dov-muted); font-weight: 400; }
+body.dashboard-page .supa-figures .supa-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--es-space-1) var(--es-space-2); font-variant-numeric: tabular-nums; }
+body.dashboard-page .supa-label .supa-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body.dashboard-page .supa-row.is-empty .supa-value { color: var(--dov-muted); font-weight: 400; }
+
+body.dashboard-page .supa-track {
+  position: relative; display: block; height: 10px; min-width: 0;
+  border-radius: 999px; background: var(--dov-soft); overflow: hidden;
+}
+body.dashboard-page .supa-fill,
+body.dashboard-page .supa-fill-proj { position: absolute; inset: 0 auto 0 0; border-radius: inherit; }
+body.dashboard-page .supa-fill { background: var(--dov-good); }
+body.dashboard-page .supa-fill-proj { background: var(--dov-good); opacity: .32; }
+body.dashboard-page .supa-row.is-warn .supa-fill { background: var(--dov-warn); }
+body.dashboard-page .supa-row.is-warn .supa-fill-proj { background: var(--dov-warn); }
+body.dashboard-page .supa-row.is-bad .supa-fill { background: var(--dov-bad); }
+body.dashboard-page .supa-row.is-bad .supa-fill-proj { background: var(--dov-bad); }
+body.dashboard-page .supa-ghost { visibility: hidden; }
+body.dashboard-page .supa-card[aria-busy="true"] .supa-track { background: var(--dov-soft); }
+body.dashboard-page .supa-tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--dov-surface); opacity: .9; }
+body.dashboard-page .supa-row.is-empty .supa-track { background: repeating-linear-gradient(90deg, var(--dov-soft) 0 6px, transparent 6px 10px); }
+
+body.dashboard-page .supa-skel-line { display: block; width: 70%; height: 12px; border-radius: 4px; }
+body.dashboard-page .supa-banner .supa-skel-line { width: 50%; margin-top: 4px; }
+
+body.dashboard-page .supa-legend { margin: 0; }
+body.dashboard-page .supa-actions { display: flex; flex-wrap: wrap; gap: var(--es-space-2); }
+
+body.dashboard-page :is(.supa-manual, .supa-setup) { border-top: 1px solid var(--dov-line); padding-top: var(--es-space-3); }
+body.dashboard-page :is(.supa-manual, .supa-setup) > summary {
+  cursor: pointer; color: var(--dov-brand-text); font: 600 var(--es-type-body-size)/1.4 var(--es-font-ui);
+  border-radius: var(--es-radius-control, 8px); width: fit-content; min-height: 32px; display: flex; align-items: center;
+}
+body.dashboard-page :is(.supa-manual, .supa-setup) > summary:focus-visible { outline: 2px solid var(--es-focus, var(--dov-brand)); outline-offset: 2px; }
+body.dashboard-page .supa-setup ul { margin: var(--es-space-2) 0 0; padding-left: var(--es-space-5); display: grid; gap: var(--es-space-2); color: var(--dov-ink-2); font: 400 var(--es-type-body-size)/1.5 var(--es-font-ui); }
+body.dashboard-page .supa-setup code { font: 600 var(--es-type-body-size)/1.4 var(--es-font-ui); color: var(--dov-ink); background: var(--dov-soft); padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
+body.dashboard-page .supa-form { display: grid; gap: var(--es-space-3); margin-top: var(--es-space-3); }
+body.dashboard-page .supa-form > .supa-meta { margin: 0; }
+body.dashboard-page .supa-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--es-space-3) var(--es-space-4); }
+body.dashboard-page .supa-field { display: grid; gap: var(--es-space-1); color: var(--dov-ink-2); font: 600 var(--es-type-body-size)/1.3 var(--es-font-ui); }
+body.dashboard-page .supa-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--es-space-3); }
+
+@media (max-width: 900px) {
+  body.dashboard-page .supa-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body.dashboard-page .supa-track { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 560px) {
+  body.dashboard-page #dov-supa { padding: var(--es-space-4); }
+  body.dashboard-page .supa-label .supa-meta { white-space: normal; }
+  body.dashboard-page .supa-banner { min-height: 88px; }
+  body.dashboard-page .supa-row { grid-template-columns: minmax(0, 1fr); }
+  body.dashboard-page .supa-track { grid-row: auto; }
+}
