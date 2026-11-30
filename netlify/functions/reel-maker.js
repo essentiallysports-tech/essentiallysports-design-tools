@@ -34,12 +34,15 @@
 //             relevance gate (_reel-sourcing.js). judgeQueue lists the clips
 //             the browser should sample and send to clip-judge (<= 24, $0.03 a
 //             reel). Over a cap / free mode: library + caption evidence only.
-//   plan (v4) body.v === 4 or a v4 esStyle (breakdown, casefile, outlier,
-//             hotseat): body.script is the voiceover, read word for word; the
-//             director (_reel-director4.js) only decides what is seen: chapters,
-//             headlines, media kind + subject, modules, stamps, the yourCall
-//             close. body.length 'full' (~90 s) | 'short' (~40 s). Free mode /
-//             AI off: the same chapters by code ($0). Top house lessons ride in.
+//   plan (v4) body.v === 4 (or auto: true, or any esStyle): body.script is
+//             the voiceover, read word for word; the director
+//             (_reel-director4.js) decides the TREATMENT (no style, no length:
+//             see the contract at the top of _reel-director4.js) and what is
+//             seen: chapters, headlines, media kind + subject, modules, stamps,
+//             the yourCall close. body.variant n asks for a different
+//             treatment (body.avoid: the one shown). An old client's esStyle is
+//             a hint only; body.length is ignored. Free mode / AI off: the same
+//             by code ($0). Top house lessons ride in.
 //   critique  Reels v4 critic: code checks + one Opus 5.5 call (reels-critique,
 //             ~$0.05-0.10, one repair turn on bad JSON, cached 30 min) -> scores,
 //             safe fixes applied (never the vo; a better module only with
@@ -112,6 +115,8 @@ const REEL_SPORTS = ['nfl', 'cfb', 'mlb', 'golf'];
 const TREND_HOURS = 48;
 const PLAN_TTL_MS = 45 * 60 * 1000;
 const PLAN_CACHE = new Map();
+// The last treatment each script got, per variant (for "Try a different treatment").
+const LAST_TREATMENT = new Map();
 const MAX_BODY = 220 * 1024; // a project's timeline is capped at 200 KB
 // Reels v3: a clip-judge batch is up to 4 clips x 3 small JPEGs (~160-240 KB).
 const MAX_JUDGE_BODY = 320 * 1024;
@@ -244,7 +249,7 @@ async function plan(body, track, gates) {
     }
     if (director.hasDataInput(input)) return dataPlan(input, body, track, gates);
   }
-  if (body.v === 4 || director.V4_IDS.includes(String(body.esStyle || ''))) return planV4(body, track, gates);
+  if (body.v === 4 || body.auto === true || body.esStyle === 'auto' || director.V4_IDS.includes(String(body.esStyle || ''))) return planV4(body, track, gates);
   const brief = clean(body.brief, 2400);
   const trend = readTrend(body.trend);
   if (!brief && !trend) return { ok: false, status: 400, error: 'Pick a trend or write a brief.' };
@@ -337,16 +342,26 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
   const trend = readTrend(body.trend);
   const topic = clean(body.topic || body.brief, 2400);
   const links = linksOf(body.links);
-  const esStyle = director.v4StyleOf(clean(body.esStyle, 20));
-  const length = director.LENGTHS[body.length] ? body.length : 'full';
+  // No style, no length (2026-11-30 owner): the director decides the
+  // treatment and the reel is as long as the script. A style an old client
+  // still sends is a hint only; its length is ignored.
+  const hint = director.V4_IDS.includes(clean(body.esStyle, 20)) ? clean(body.esStyle, 20) : '';
+  const variant = Math.max(0, Math.min(9, Math.round(Number(body.variant) || 0)));
+  const length = 'auto';
   const tier = body.tier === 'economy' ? 'economy' : 'standard';
   const sport = REEL_SPORTS.includes(body.sport) ? body.sport : '';
   const steer = clean(body.steer, 300);
   // forceCode: the page asks for the $0 code plan directly (scriptToV4): no
   // model, no fact check, no lessons read, no cache; source 'code', reason 'code'.
   const blocked = body.forceCode === true ? 'code' : gates.free ? 'free' : gates.off ? 'off' : (gates.weekly ? 'weekly-limit' : (gates.hourly ? 'limit' : ''));
-  const lessons = blocked ? [] : await loadLessons({ style: esStyle, token: track && track.token }).catch(() => []);
-  const key = planKey(['v4', rawScript, speakSources, trend?.id || trend?.title || '', topic, links, esStyle, length, tier, steer, sport, Boolean(body.factCheck), lessons.map(l => l.lesson)]);
+  // The code's read of the script picks which recipe's house lessons ride in.
+  const pick = director.pickTreatment(director.splitCredits(rawScript).spoken, { hint, variant });
+  const lessons = blocked ? [] : await loadLessons({ style: pick.recipe, token: track && track.token }).catch(() => []);
+  const keyOf = n => planKey(['v4', rawScript, speakSources, trend?.id || trend?.title || '', topic, links, 'auto', hint, n, tier, steer, sport, Boolean(body.factCheck), lessons.map(l => l.lesson)]);
+  // "Try a different treatment": the treatment to move away from is the one
+  // the page shows (body.avoid), else the one this script got last time.
+  const avoid = director.cleanTreatment(body.avoid) || (variant > 0 ? LAST_TREATMENT.get(keyOf(variant - 1)) : null) || null;
+  const key = planKey([keyOf(variant), avoid ? avoid.summary : '']);
   const hit = blocked ? null : PLAN_CACHE.get(key);
   if (hit && Date.now() - hit.at < PLAN_TTL_MS) return { ...hit.value, cached: true, cost: 0, costs: { director: 0, factCheck: 0 } };
   let facts = null;
@@ -357,9 +372,9 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
   let result;
   if (blocked) {
     const read = director.readV4({ script, topic, trend, sport });
-    result = { plan: director.scriptToV4(rawScript, { esStyle, length, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources }), read, source: 'code', cost: 0, model: '', issues: [], scriptNotes: [] };
+    result = { plan: director.scriptToV4(rawScript, { auto: true, hint, variant, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources }), read, source: 'code', cost: 0, model: '', issues: [], scriptNotes: [] };
   } else {
-    result = await director.runDirectorV4({ script: rawScript, topic, trend, facts: facts?.text || '', sport, esStyle, length, tier, steer, lessons, track, speakSources, startedAt });
+    result = await director.runDirectorV4({ script: rawScript, topic, trend, facts: facts?.text || '', sport, auto: true, hint, variant, avoid, length, tier, steer, lessons, track, speakSources, startedAt });
   }
   const corpus = result.read.corpus;
   // Credits and links written into the script ("Source: …", URLs) join the sources.
@@ -372,7 +387,8 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
     notice: blocked === 'weekly-limit' ? `${weeklyLimitMessage()} Your script is laid out by code (free).` : blocked === 'limit' ? "You've used a lot of AI this hour. Your script is laid out by code (free)." : blocked === 'off' ? 'AI is off, so your script is laid out by code.' : '',
     escalated: Boolean(result.escalated), repaired: Boolean(result.repaired), styleFit: result.styleFit || '', model: result.model || '',
     issues: (result.issues || []).slice(0, 8), scriptNotes: (result.scriptNotes || []).slice(0, 4),
-    corpus: corpus.slice(0, 12000), sources, esStyle, length, pacing: result.plan.pacing,
+    corpus: corpus.slice(0, 12000), sources, esStyle: result.plan.esStyle, length: result.plan.length, pacing: result.plan.pacing,
+    treatment: result.plan.treatment || null, variant,
     lessons: lessons.length, voMatchesScript: director.voMatchesScript(result.plan),
     lint: lintV4(result.plan, corpus),
     costs: { director: money(result.cost), factCheck: money(factCost) }, cost: money(result.cost + factCost),
@@ -380,6 +396,8 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
   };
   if (!blocked && result.source !== 'code') PLAN_CACHE.set(key, { at: Date.now(), value });
   if (PLAN_CACHE.size > 200) PLAN_CACHE.delete(PLAN_CACHE.keys().next().value);
+  if (value.treatment) LAST_TREATMENT.set(keyOf(variant), value.treatment);
+  if (LAST_TREATMENT.size > 200) LAST_TREATMENT.delete(LAST_TREATMENT.keys().next().value);
   return value;
 }
 async function reviseV4(body, track, { loadLessons = lessonsApi.loadLessons } = {}) {
@@ -751,4 +769,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { planV4, reviseV4, scriptDraft, critique, lessonsMode, linksOf, lessonsApi, sourcing, REEL_SOURCING_MODES, reelSourcingMode, reelSourcingConfirm, MAX_JUDGE_BODY, voiceAlign, MAX_VOICE_BODY, FORMAT_MODES, formatMode, dataPlan, EVENT_TYPES, isAdmin, voiceSample, sceneImage, aiClipStart, aiClipStatus, trends, plan, revise, speak, projects, projectSave, projectLoad, recordEvent, readTrend, PLAN_CACHE, sourcesOf, TREND_SPORTS, trendSport, ideas };
+exports._test = { LAST_TREATMENT, planV4, reviseV4, scriptDraft, critique, lessonsMode, linksOf, lessonsApi, sourcing, REEL_SOURCING_MODES, reelSourcingMode, reelSourcingConfirm, MAX_JUDGE_BODY, voiceAlign, MAX_VOICE_BODY, FORMAT_MODES, formatMode, dataPlan, EVENT_TYPES, isAdmin, voiceSample, sceneImage, aiClipStart, aiClipStatus, trends, plan, revise, speak, projects, projectSave, projectLoad, recordEvent, readTrend, PLAN_CACHE, sourcesOf, TREND_SPORTS, trendSport, ideas };

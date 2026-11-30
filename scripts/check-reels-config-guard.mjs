@@ -1,8 +1,8 @@
 // Reels Studio regression (UI lane, 2026-11-28): the page must load when the
 // config reply is partial (no `voice` block: an old server, a proxy answering
 // 200, a trimmed reply). It used to throw "reading 'ready'" in costEstimate and
-// leave Create blank. Also checks the Create layout does not jump when the
-// four style previews draw (the cards' height is reserved).
+// leave Create blank. Also checks the Write layout does not jump while the
+// config and the stories load (2026-11-30: no style cards; the AI decides).
 // Real headless Chrome over CDP (scripts/_qa-chrome.mjs); every API is stubbed.
 // Run: node scripts/check-reels-config-guard.mjs   (skips if Chrome isn't installed)
 import { findChrome, startServer, startChrome, sleep, FAKE_SESSION } from './_qa-chrome.mjs';
@@ -17,10 +17,11 @@ const REPLIES = {
   'empty object': {},
 };
 let reply = REPLIES['no voice'];
+let slow = 0;
 const api = async (req, url, body) => {
   if (url.pathname === '/api/reel-maker') {
-    if (body && body.mode === 'config') return { status: 200, body: reply };
-    if (body && body.mode === 'trends') return { status: 200, body: { ok: true, items: [] } };
+    if (body && body.mode === 'config') return { status: 200, body: reply, delay: slow };
+    if (body && body.mode === 'trends') return { status: 200, body: { ok: true, items: [{ id: 't1', sport: 'nfl', title: 'A story', publishedAt: new Date().toISOString() }] }, delay: slow };
     return { status: 200, body: { ok: true, projects: [] } };
   }
   if (url.pathname === '/api/ai-status') return { status: 200, body: { ok: true, mode: 'ai' } };
@@ -46,29 +47,34 @@ for (const [name, body] of Object.entries(REPLIES)) {
   let ready = false;
   for (let i = 0; i < 60 && !ready; i++) { await sleep(200); ready = await evaluate('Boolean(window.ReelMakerPage && window.ReelMakerCtx)').catch(() => false); }
   await sleep(800);
-  const r = await evaluate(`({ hint: (document.querySelector('#rm-make-hint')?.textContent || '').trim(), cards: document.querySelectorAll('#rm-styles4 [data-style4]').length, voice: JSON.stringify(window.ReelMakerCtx?.state.config.voice || null) })`).catch(e => ({ error: String(e) }));
+  const r = await evaluate(`({ hint: (document.querySelector('#rm-make-hint')?.textContent || '').trim(), make: Boolean(document.querySelector('#rm-make') && document.querySelector('#rm-make').getBoundingClientRect().height > 0), prompt: Boolean(document.querySelector('#rm-prompt') && document.querySelector('#rm-prompt').getBoundingClientRect().height > 0), cards: document.querySelectorAll('[data-style4], [data-length]').length, voice: JSON.stringify(window.ReelMakerCtx?.state.config.voice || null) })`).catch(e => ({ error: String(e) }));
   const bad = errors.filter(e => /ready|voice|config/i.test(e));
   if (!ready) fails.push(`${name}: the page did not start`);
   if (bad.length) fails.push(`${name}: ${bad[0]}`);
-  if (!r.hint || r.cards !== 4) fails.push(`${name}: Create did not render (hint "${r.hint}", ${r.cards} style cards)`);
+  if (!r.hint || !r.make || !r.prompt) fails.push(`${name}: Write did not render (hint "${r.hint}", Make ${r.make}, script box ${r.prompt})`);
+  if (r.cards) fails.push(`${name}: ${r.cards} style / length options are back on Write (the AI decides the treatment)`);
   if (!/"ready":false/.test(r.voice || '')) fails.push(`${name}: config.voice is not a captions-only default: ${r.voice}`);
 }
 
-// Layout shift: the style grid's reserved height (before the cards draw) matches the drawn cards.
+// Layout shift: Make my reel and the script box stay put while the config and the stories arrive (slow replies).
 reply = REPLIES['no voice'];
+slow = 1500;
 const sizes = [];
-for (const w of [1440, 1024, 768]) {
-  await send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+const pos = `(() => { const m = document.querySelector('#rm-make'); const p = document.querySelector('#rm-prompt'); if (!m || !p) return null; return { make: Math.round(m.getBoundingClientRect().top + scrollY), prompt: Math.round(p.getBoundingClientRect().height), hint: Math.round(document.querySelector('#rm-make-hint').getBoundingClientRect().height) }; })()`;
+for (const w of [1440, 1024, 768, 390]) {
+  await send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 });
   await send('Page.navigate', { url: `${base}/reel-maker.html` });
-  for (let i = 0; i < 60; i++) { await sleep(150); if (await evaluate(`document.querySelectorAll('#rm-styles4 [data-style4]').length === 4`).catch(() => false)) break; }
-  await sleep(600);
-  const m = await evaluate(`(() => { const g = document.querySelector('#rm-styles4'); const top = g.getBoundingClientRect().top; const reserved = Math.round(parseFloat(getComputedStyle(g).minHeight) || 0); g.style.minHeight = '0px'; const real = Math.max(...[...g.children].map(k => k.getBoundingClientRect().bottom)) - g.getBoundingClientRect().top; g.style.minHeight = ''; return { reserved, real: Math.round(real) }; })()`);
-  sizes.push(`${w}: ${m.reserved}/${m.real}`);
-  if (m.real > m.reserved + 24) fails.push(`layout shift at ${w}: the cards need ${m.real} px but ${m.reserved} px are reserved`);
-  if (m.reserved > m.real + 48) fails.push(`empty band at ${w}: ${m.reserved} px reserved for ${m.real} px of cards`);
+  let before = null;
+  for (let i = 0; i < 60 && !before; i++) { await sleep(100); before = await evaluate(`window.ReelMakerCtx ? ${pos} : null`).catch(() => null); }
+  await sleep(2600);
+  const after = await evaluate(pos);
+  sizes.push(`${w}: ${before && before.make}->${after && after.make}`);
+  if (!before || !after) fails.push(`${w}: Write did not render`);
+  else if (Math.abs(after.make - before.make) > 2) fails.push(`layout shift at ${w}: Make my reel moved ${after.make - before.make} px when the config / stories arrived`);
 }
+slow = 0;
 
 page.close(); server.close();
 console.log('sizes', sizes.join(', '));
 if (fails.length) { fails.forEach(f => console.log(`FAIL ${f}`)); console.log(`reels config guard: ${fails.length} problem(s)`); process.exit(1); }
-console.log(`reels config guard: the page loads with ${Object.keys(REPLIES).length} partial config replies; style cards reserved/real px ${sizes.join(', ')}`);
+console.log(`reels config guard: the page loads with ${Object.keys(REPLIES).length} partial config replies; Make my reel stays put (top px before->after ${sizes.join(', ')})`);

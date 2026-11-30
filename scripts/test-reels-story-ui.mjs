@@ -1,7 +1,8 @@
-// Reels Studio v4: the page's static contract (QA lane, 2026-11-27).
-// The markup the journey depends on (Create → Review → Export, contract ids),
-// what was removed, and the few behaviours that can be read from the source:
-// the 4 v4 style cards come from ReelES.STYLES, the length toggle, the chapter
+// Reels Studio: the page's static contract (QA lane, 2026-11-27; revamp 2026-11-30).
+// The markup the journey depends on (Write → Make → Review → Export, contract
+// ids), what was removed (the style cards and the Full / Short toggle: the AI
+// decides the treatment), and the few behaviours that can be read from the
+// source: the treatment card, the chapter
 // strip, the per-beat actions (Swap media / Edit / Change module / Ask AI),
 // the Ready to post gate (motion rule, clips, critic, Find clips) and the
 // feedback log calls. The real-browser walk is scripts/check-reels-ui.mjs.
@@ -24,41 +25,62 @@ t('page title is visually hidden but still the h1', () => {
   assert.match(html, /<h1 class="es-sr-only" id="rm-title">Reels Studio<\/h1>/);
 });
 
-t('three steps: Create, Review, Export (tour target #rm-steps stays)', () => {
+t('four steps: Write, Make, Review, Export (Make is a marker, not a button; tour target #rm-steps stays)', () => {
   assert.match(html, /<nav class="rm-steps" id="rm-steps"/);
   assert.deepEqual([...html.matchAll(/class="rm-step" type="button" data-step="([a-z]+)"/g)].map(m => m[1]), ['topic', 'edit', 'export']);
-  assert.match(html, /<span>Create<\/span>[\s\S]*<span>Review<\/span>[\s\S]*<span>Export<\/span>/);
+  assert.match(html, /<span class="rm-step rm-step--make" data-step="make" aria-disabled="true">/);
+  assert.match(html, />Write<\/span>[\s\S]*>Make<\/span>[\s\S]*>Review<\/span>[\s\S]*>Export<\/span>/);
 });
 
 t('the kept ids: canvas, play, scrub, export', () => {
   ['rm-steps', 'rm-canvas', 'rm-play', 'rm-scrub', 'rm-export'].forEach(once);
 });
 
-t('Create: one script prompt, four style cards, Make / Build my reel, trends, Need a script?', () => {
-  ['rm-pane-topic', 'rm-prompt', 'rm-styles4', 'rm-make', 'rm-inspire-link', 'rm-trends'].forEach(once);
-  assert.match(html, /id="rm-styles4"[^>]*role="radiogroup"/, 'the style cards are a radio group');
+t('Write: one script composer, sources, voice, Make my reel; Need an idea? opens the drawer', () => {
+  ['rm-pane-topic', 'rm-compose', 'rm-prompt', 'rm-topic', 'rm-voicechoice', 'rm-make', 'rm-inspire-link', 'rm-ideas', 'rm-trends', 'rm-draft-btn'].forEach(once);
   assert.match(html, /<textarea[^>]*id="rm-prompt"/, 'the prompt is a textarea');
-  assert.match(html, /id="rm-make"[^>]*>[\s\S]*?(Make|Build) my reel/, 'the button says Make (or Build) my reel');
+  assert.match(html, /id="rm-script-meter"[^>]*aria-live="polite"/, 'the word count and length are announced');
+  assert.match(html, /id="rm-make"[^>]*>[\s\S]*?<span id="rm-write-text">Make my reel</, 'the button says Make my reel');
   assert.match(html, /class="[^"]*es-btn--primary[^"]*"[^>]*id="rm-make"|id="rm-make"[^>]*class="[^"]*es-btn--primary/, 'Make my reel is the primary button');
-  assert.match(html, /id="rm-inspire-link"[^>]*>(Need an idea\?|Need a script\?)</);
-  assert.match(html, /Start from a trend|Add a story as a source/);
+  assert.match(html, /id="rm-inspire-link"[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?Need an idea\?/);
+  const drawer = between('id="rm-ideas"', '</dialog>');
+  assert.match(html, /<dialog class="rm-drawer rm-ideas" id="rm-ideas"/, 'the ideas are a side drawer');
+  ['rm-trends', 'rm-leagues', 'rm-inspo-tabs', 'rm-radar-host', 'rm-ideas-host', 'rm-draft-btn'].forEach(id => assert.ok(drawer.includes(`id="${id}"`), `#${id} is in the drawer, not on the composer`));
+  assert.match(drawer, /Add a story as a source/);
+  const write = between('id="rm-compose"', 'id="rm-data-story"');
+  assert.ok(!write.includes('id="rm-trends"'), 'stories do not compete with the composer');
 });
 
-t('Create: the length toggle (Full / Short) is one radio group', () => {
-  once('rm-length');
-  const at = html.indexOf('id="rm-length"');
-  const tag = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
-  assert.match(tag, /role="radiogroup"|<fieldset/, `#rm-length is a radiogroup or fieldset: ${tag}`);
-  const block = html.slice(at, html.indexOf('</', html.indexOf('data-length="short"', at)) + 200);
-  assert.match(block, /data-length="full"/, 'a Full option');
-  assert.match(block, /data-length="short"/, 'a Short option');
-  assert.match(block, /Full[\s\S]{0,80}\b(8\d|9\d|100)\s?s/, 'Full says its length (~90 s)');
-  assert.match(block, /Short[\s\S]{0,80}\b[34]\d\s?s/, 'Short says its length (~40 s)');
+t('Write: no style cards and no Full / Short toggle (the AI decides the treatment)', () => {
+  for (const gone of ['rm-styles4', 'rm-length', 'rm-stylesec']) assert.ok(!html.includes(`id="${gone}"`) && !html.includes(`class="${gone}`), `#${gone} is gone`);
+  assert.ok(!/data-style4=|data-length=/.test(html), 'no style or length options in the markup');
+  assert.ok(!/renderStyles4|setStyle4|previewTick/.test(js), 'the style-card code is gone');
+  const at = js.indexOf("const body = { mode: 'plan'");
+  const body = js.slice(at, js.indexOf('\n', at));
+  assert.ok(at > 0 && !/esStyle|length:|\blook:/.test(body), `the plan request sends no style or length: ${body}`);
+  assert.match(body, /variant/, 'the plan request can carry a treatment variant');
 });
 
-t('Create: the four v4 styles; the retired v3 ids are not offered as cards', () => {
-  for (const id of ['gametape', 'statcard', 'receipts', 'hypecut']) assert.ok(!new RegExp(`data-style4="${id}"`).test(html), `${id} is not a card in the markup`);
-  assert.match(js, /previewPlan/, 'the cards preview with the engine previewPlan');
+t('Review: "What the AI planned" reads plan.treatment (summary, why) and offers Try a different treatment', () => {
+  once('rm-treatment');
+  assert.match(js, /plan\.treatment/, 'reads plan.treatment');
+  assert.match(js, /t\.summary/, 'the summary');
+  assert.match(js, /t\.why/, 'the reasons');
+  assert.match(js, /Try a different treatment/);
+  assert.match(js, /makeReel\(\{ variant: n, avoid: shown \}\)/, 'a new treatment is a plan request with variant n and the treatment on screen as avoid');
+  assert.match(js, /function applyStyle[^\n]*\n[^\n]*\n\s*if \(!plan \|\| plan\.treatment\) return;/, 'the page never overwrites a treated plan\'s skin / esStyle');
+  assert.match(js, /function treatmentOf[\s\S]*SBC\.chaptersOf/, 'without a treatment the card says what the plan holds (chapters, modules)');
+});
+
+t('Make: a new build clears the last reel first (no old chapters while the new one is made)', () => {
+  const at = js.indexOf('function clearReelUi');
+  assert.ok(at > 0, 'clearReelUi');
+  const fn = js.slice(at, js.indexOf('\n  }\n', at));
+  assert.match(fn, /makingChapters\.innerHTML = ''/, 'the chapter list is emptied');
+  assert.match(fn, /state\.plan = null/, 'the old plan is dropped from the page (it is saved first)');
+  assert.match(fn, /store\.set\(LOCAL_KEY/, 'the old reel is saved under Continue a reel');
+  const mk = js.slice(js.indexOf('async function makeReel('), js.indexOf('async function makeReelRun('));
+  assert.ok(mk.indexOf('clearReelUi()') > 0 && mk.indexOf('clearReelUi()') < mk.indexOf('startMaking()'), 'cleared before the Make view shows');
 });
 
 t('Review: the chapter strip groups beats by chapter', () => {
@@ -97,8 +119,9 @@ t('Learning: the page logs feedback for swap, edit, module, regenerate and expor
   for (const ev of ['swap_media', 'edit_text', 'change_module', 'regenerate', 'export']) assert.ok(src.includes(`'${ev}'`) || src.includes(`"${ev}"`), `logs ${ev}`);
 });
 
-t('Create: the style cards come from the engine (ReelES.STYLES), not a second list', () => {
-  assert.match(js, /\bSTYLES\b/, 'the page reads ReelES.STYLES');
+t('old reels keep their style: the engine maps esStyle (v4 ids, v3 ids, auto)', () => {
+  assert.match(js, /ES\.styleOf\(plan\)/, 'the page asks the engine for the style');
+  assert.match(js, /STYLE_IDS\.includes\(plan\.esStyle\)\) \{ applyStyle\(plan, plan\.esStyle\)/, 'a saved v4 style stays');
   assert.ok(!/LOOK_IDS\.map|lookList\(\)\.map/.test(js), 'the old look picker is not drawn');
 });
 
@@ -108,13 +131,14 @@ t('no settings rail, no looks, no recipes, no Start tiles, no "Soon" tiles', () 
   assert.ok(!/>\s*Soon\s*</.test(html), 'no "Soon" label in the markup');
 });
 
-t('Making: the step checklist with a live region', () => {
+t('Making: the step checklist with a live region; honest steps in the order they run', () => {
   once('rm-making');
   assert.match(html, /id="rm-making-live" aria-live="polite"/);
+  for (const label of ['Reading your script', 'Planning the scenes', 'Recording the voice', 'Finding clips', 'Checking every scene']) assert.ok(js.includes(`'${label}'`), `step "${label}"`);
 });
 
 t('Review: chapter strip, Ready to post badge, Ask AI and three folds', () => {
-  ['rm-pane-edit', 'rm-scenes', 'rm-beats', 'rm-ready', 'rm-panel', 'rm-revise', 'rm-ask', 'rm-ask-input', 'rm-voice', 'rm-captions', 'rm-details', 'rm-checklist', 'rm-lint'].forEach(once);
+  ['rm-pane-edit', 'rm-scenes', 'rm-beats', 'rm-ready', 'rm-actions', 'rm-panel', 'rm-revise', 'rm-ask', 'rm-ask-input', 'rm-voice', 'rm-captions', 'rm-details', 'rm-checklist', 'rm-lint'].forEach(once);
   assert.match(html, /id="rm-ready"[^>]*aria-controls="rm-lint"/, 'the badge controls the checklist');
   const review = between('id="rm-pane-edit"', 'id="rm-pane-export"');
   const folds = [...review.matchAll(/<details class="rm-fold" id="([\w-]+)"/g)].map(m => m[1]);
@@ -164,5 +188,5 @@ t('disclosure headers are inset rounded rows; focus ring; reduced motion', () =>
 });
 
 for (const f of fails) console.log(`FAIL ${f}`);
-console.log(fails.length ? `reels story ui: ${n}/${n + fails.length} passed` : `All ${n} Reels Studio v4 page tests passed.`);
+console.log(fails.length ? `reels story ui: ${n}/${n + fails.length} passed` : `All ${n} Reels Studio page tests passed.`);
 process.exit(fails.length ? 1 : 0);

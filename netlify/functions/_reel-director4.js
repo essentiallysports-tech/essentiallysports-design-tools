@@ -1,6 +1,48 @@
 'use strict';
 // Reels Studio v4 director: the ES "breakdown" reels (reels4-contract.md).
 //
+// ═══ API CONTRACT: the AI decides the treatment (2026-11-30, REELS-AUTO) ═══
+// Owner: "Let's not have styles. Instead let's have intelligence." There is
+// no style picker and no Full / Short toggle. The person writes the script
+// (read WORD FOR WORD, never rewritten), optionally adds sources and a voice,
+// and clicks Make. The director reads the script and decides everything.
+//
+// REQUEST  POST /api/reel-maker { mode: 'plan', v: 4, script, topic?, links?,
+//          trend?, sport?, factCheck?, speakSources?, tier?, steer?,
+//          variant?: n,          // 0 first; n > 0 = "Try a different treatment"
+//          avoid?: treatment,    // optional: the treatment on screen now
+//          esStyle?, length? }   // OLD clients only: esStyle is a hint (a
+//                                // tie-breaker), length is ignored
+// RESPONSE { ok, v: 4, plan, treatment (= plan.treatment), esStyle, length:
+//          'auto', variant, source: 'director'|'director-repaired'|'code',
+//          reason, notice, issues, scriptNotes, pacing, sources, lint, cost, ... }
+// plan.treatment = {
+//   summary:  one plain sentence ("A comeback story told as a timeline with
+//             one big payoff stat"), for "What the AI planned and why"
+//   why:      1-2 short reasons tied to the script's words
+//   skin:     'clean' | 'scrapbook' (also plan.skin; the engine draws it)
+//   modules:  the module types the reel uses, in order (scoreboard, bars,
+//             numberLine, dotGrid, scatter, wl, rankList, statTiles, reveal,
+//             compare, tally, calendar, timeline, playDiagram, flow, checklist,
+//             quote, lineChart)
+//   elements: everything else on screen (clip, pressWindow, photo, nameCards,
+//             cutout, stamp, tag, countdown, progress, yourCall)
+//   pace:     'fast' | 'steady' | 'calm'
+//   lengthSec: the script's own length at 160 wpm (no target length)
+//   recipe:   the closest internal recipe (breakdown | casefile | outlier |
+//             hotseat); the plan may blend all four
+//   marker:   'numbered' | 'countdown' | 'progress' (chapter markers)
+//   variant:  n, as asked;  source: 'director' | 'code'
+// }
+// plan.esStyle = treatment.recipe (back-compat: sourcing, lessons and old
+// pages read it); plan.length = 'auto'; plan.pacing.auto = true.
+// Saved reels without a treatment open as before (their esStyle maps through
+// v4StyleOf / ReelThemes.styleOf); revising one keeps its old style, revising
+// a treated reel keeps its treatment unless the note asks otherwise.
+// A client must not overwrite plan.skin / plan.esStyle from a style picker
+// for a plan that has a treatment.
+// ═════════════════════════════════════════════════════════════════════════
+//
 // Owner decision: the person writes the script (the voiceover) and the AI
 // never writes or rewrites it. The script is cut into numbered segments by
 // code; the model only says where each beat STARTS (a segment index) and
@@ -62,6 +104,11 @@ const V4_STYLES = {
   hotseat: { label: 'Hot Seat', skin: 'clean', marker: 'progress', brief: 'A person under pressure: press-conference windows (media kind presser), a timeline of empty boxes filling in, the record that is on the line, red stamps, and a fan vote close.', prefer: ['timeline', 'compare', 'statTiles', 'quote', 'wl', 'scoreboard'] },
 };
 const V4_IDS = Object.keys(V4_STYLES);
+// The chapter markers a treatment can use (numbered "1 · THE RUN", a 3·2·1
+// countdown of reasons, progress chips) and its pace words.
+const MARKER_KINDS = ['numbered', 'countdown', 'progress'];
+const PACES = ['fast', 'steady', 'calm'];
+const SKINS = ['clean', 'scrapbook'];
 // Old styles open in the closest new one (contract legacy map).
 function v4StyleOf(id = '', plan = null) {
   const s = String(id || '').trim().toLowerCase();
@@ -78,7 +125,19 @@ const LENGTHS = {
   full: { id: 'full', label: 'Full', sec: 90, range: [80, 100], chapters: [3, 4], beatsPerChapter: [2, 4] },
   short: { id: 'short', label: 'Short', sec: 40, range: [30, 45], chapters: [2, 3], beatsPerChapter: [1, 3] },
 };
-const lengthOf = id => LENGTHS[id] || LENGTHS.full;
+// Auto length (2026-11-30 owner: no Full / Short toggle): the reel is as long
+// as the script reads at the house pace; the chapter count follows from it.
+// Only a script outside 15-110 s is flagged (too thin / longer than a reel).
+function autoLength(text = '') {
+  const n = words(plain(normScript(text))).length;
+  const sec = Math.round((n / WPM) * 60);
+  return {
+    id: 'auto', label: 'Auto', sec, range: [15, 110],
+    chapters: sec <= 30 ? [1, 2] : sec <= 55 ? [2, 3] : [3, 4],
+    beatsPerChapter: sec <= 55 ? [1, 3] : [2, 4],
+  };
+}
+const lengthOf = (id, text = '') => (id === 'auto' ? autoLength(text) : LENGTHS[id] || LENGTHS.full);
 const MAX_SCRIPT_CHARS = 3600; // ~600 words, far past a 100 s reel
 const MAX_SEGMENTS = 48;
 
@@ -183,13 +242,13 @@ function segmentScript(script, { mergeTiny = true } = {}) {
 }
 const scriptWords = script => words(plain(normScript(script))).length;
 function pacingOf(script, length = 'full') {
-  const L = lengthOf(length);
+  const L = lengthOf(length, script);
   const n = scriptWords(script);
   const estSec = Math.round((n / WPM) * 60);
   const lo = Math.round((L.range[0] / 60) * WPM);
   const hi = Math.round((L.range[1] / 60) * WPM);
   const fit = estSec < L.range[0] ? 'short' : estSec > L.range[1] ? 'long' : 'ok';
-  return { words: n, estSec, targetSec: L.sec, range: L.range, wordsRange: [lo, hi], wpm: WPM, fit };
+  return { words: n, estSec, targetSec: L.sec, range: L.range, wordsRange: [lo, hi], wpm: WPM, fit, ...(L.id === 'auto' ? { auto: true } : {}) };
 }
 
 // ─── Modules (ENGINE draws; numbers must be sourced) ─────────────────────
@@ -205,7 +264,7 @@ const MODULE_SPEC = {
   bars: '{"type":"bars","title":"PASS RATE","rows":[{"label":"VS ARI","value":44,"tone":"blue"},{"label":"VS GB","value":47}],"unit":"%"} 2-5 rows',
   numberLine: '{"type":"numberLine","min":-10,"max":10,"marks":[{"label":"DALLAS","value":10,"tone":"red"}],"caption":"LEAD WHEN IT FLIPPED"}',
   dotGrid: '{"type":"dotGrid","total":67,"groups":[{"n":26,"tone":"blue","label":"BACK TO 90%"},{"n":26,"tone":"ink","label":"RETURNED"}],"avatar":"George Kittle"} total <= 1200',
-  scatter: '{"type":"scatter","points":1000,"highlight":{"label":"RAMS","x":0.9,"y":0.2},"diagonal":true,"axes":{"x":"RUN RATE","y":"SUCCESS"}} x,y in 0-1',
+  scatter: '{"type":"scatter","points":200,"highlight":{"label":"RAMS","x":0.9,"y":0.88,"value":"35 RUNS"},"axes":{"x":"RUN RATE","y":"SUCCESS"}} the highlighted subject IS the outlier: put it in a corner (x and y near 0.1 or 0.9), never on the field\'s trend; the field\'s dots are drawn as illustrative; value = the subject\'s own figure from the script (optional)',
   wl: '{"type":"wl","items":"WWLWWWWWWL","title":"49ERS · 9-1"} W/L/T, up to 20',
   rankList: '{"type":"rankList","title":"SHORTEST THROWS","rows":[{"rank":1,"label":"CHIEFS","value":"5.1 YDS","chip":"KC"}]} up to 5 rows',
   statTiles: '{"type":"statTiles","tiles":[{"value":"82-38","label":"SINCE 2019","tone":"blue"}]} 1-3 tiles',
@@ -222,6 +281,30 @@ const MODULE_SPEC = {
 };
 const MODULE_TYPES = Object.keys(MODULE_SPEC);
 
+// The scatter's subject IS the outlier (2026-11-30 live QA: the subject sat on
+// a positive trend while the script said "one dot on its own, in the
+// corner"): it sits in a corner, off the field's trend. With real points the
+// trend is their fit line; with a dot count the engine draws the field as a
+// low band away from the subject, so any corner but bottom-left is clear.
+const CORNERS = [{ x: 0.9, y: 0.88 }, { x: 0.9, y: 0.12 }, { x: 0.1, y: 0.88 }, { x: 0.1, y: 0.12 }];
+function outlierSpot(h, points = null) {
+  const given = h && h.x != null && h.y != null && h.x !== '' && h.y !== '' && Number.isFinite(Number(h.x)) && Number.isFinite(Number(h.y));
+  const x = given ? unit(h.x) : NaN; const y = given ? unit(h.y) : NaN;
+  const inCorner = given && (x >= 0.8 || x <= 0.2) && (y >= 0.8 || y <= 0.2);
+  const dist = c => (given ? Math.hypot(c.x - x, c.y - y) : 0);
+  if (Array.isArray(points) && points.length >= 3) {
+    const n = points.length;
+    const mx = points.reduce((a, p) => a + p.x, 0) / n; const my = points.reduce((a, p) => a + p.y, 0) / n;
+    const vx = points.reduce((a, p) => a + (p.x - mx) ** 2, 0);
+    const b = vx > 1e-9 ? points.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0) / vx : 0;
+    const res = (px, py) => Math.abs(py - (my + b * (px - mx)));
+    if (inCorner && res(x, y) >= 0.25) return { x, y };
+    const best = CORNERS.slice().sort((p, q) => res(q.x, q.y) - res(p.x, p.y) || dist(p) - dist(q))[0];
+    return { ...best };
+  }
+  if (inCorner && !(x <= 0.2 && y <= 0.2)) return { x, y };
+  return { ...(given ? CORNERS.slice(0, 3).sort((p, q) => dist(p) - dist(q))[0] : CORNERS[0]) };
+}
 // Shape a module to exactly its fields. Returns null when it has no data.
 function shapeModule(raw) {
   const m = raw && typeof raw === 'object' ? raw : {};
@@ -261,9 +344,14 @@ function shapeModule(raw) {
   if (type === 'scatter') {
     const h = m.highlight && typeof m.highlight === 'object' ? m.highlight : null;
     if (!h || !up(h.label, 16)) return null;
-    const points = Array.isArray(m.points) ? m.points.slice(0, 300).map(p => (p && typeof p === 'object' && !Array.isArray(p) ? pt([p.x, p.y]) : pt(p))).filter(Boolean).map(([x, y]) => ({ x, y }))
+    const real = Array.isArray(m.points);
+    const points = real ? m.points.slice(0, 300).map(p => (p && typeof p === 'object' && !Array.isArray(p) ? pt([p.x, p.y]) : pt(p))).filter(Boolean).map(([x, y]) => ({ x, y }))
       : Math.max(10, Math.min(1500, Math.round(numOf(m.points)) || 200));
-    return { type, points, highlight: { label: up(h.label, 16), x: unit(h.x), y: unit(h.y) }, diagonal: m.diagonal === true, axes: { x: up(m.axes && m.axes.x, 18), y: up(m.axes && m.axes.y, 18) } };
+    const spot = outlierSpot(h, real ? points : null);
+    const value = up(h.value, 14);
+    // Dot positions are illustrative unless the plan says they are real data.
+    const illustrative = !(real && m.illustrative === false);
+    return { type, points, highlight: { label: up(h.label, 16), x: spot.x, y: spot.y, ...(value ? { value } : {}) }, diagonal: m.diagonal === true, axes: { x: up(m.axes && m.axes.x, 18), y: up(m.axes && m.axes.y, 18) }, ...(illustrative ? { illustrative: true } : {}) };
   }
   if (type === 'wl') {
     const items = String(Array.isArray(m.items) ? m.items.join('') : m.items || '').toUpperCase().replace(/[^WLT]/g, '').slice(0, 20);
@@ -331,7 +419,7 @@ function moduleClaims(m) {
   if (t === 'bars') { m.rows.forEach(r => out.push(r.label, String(r.value))); out.push(m.title); }
   if (t === 'numberLine') { m.marks.forEach(x => out.push(x.label, String(x.value))); out.push(m.caption); }
   if (t === 'dotGrid') { out.push(String(m.total)); m.groups.forEach(g => out.push(String(g.n), g.label)); }
-  if (t === 'scatter') out.push(m.highlight.label, m.axes.x, m.axes.y);
+  if (t === 'scatter') out.push(m.highlight.label, m.highlight.value, m.axes.x, m.axes.y);
   if (t === 'wl') out.push(m.title);
   if (t === 'rankList') { out.push(m.title); m.rows.forEach(r => out.push(r.label, r.value)); }
   if (t === 'statTiles') m.tiles.forEach(x => out.push(x.value, x.label));
@@ -428,8 +516,8 @@ function shapeClose(raw, { team = '', sourceSet, question = '' } = {}) {
   if (unsourced([comment], sourceSet).length) comment = 'COMMENT: WHO\'S RIGHT?';
   return { kind: 'yourCall', prompt, options, comment };
 }
-function markerFor(styleId, i, of, label = '') {
-  const kind = (V4_STYLES[styleId] || V4_STYLES.breakdown).marker;
+function markerFor(styleId, i, of, label = '', markerKind = '') {
+  const kind = MARKER_KINDS.includes(markerKind) ? markerKind : (V4_STYLES[styleId] || V4_STYLES.breakdown).marker;
   if (i === 0) return undefined; // the hook chapter has no marker
   const n = i; const total = of - 1;
   if (kind === 'countdown') return { kind: 'countdown', n: total - n + 1, of: total };
@@ -607,6 +695,9 @@ function extraModuleFor(vo, set) {
     if (a && b && a.toLowerCase() !== b.toLowerCase()) return { type: 'checklist', rows: [{ text: a, checked: false }, { text: b, checked: false }] };
   }
   const parts = text.replace(/[.!?]+\s*$/, '').split(/,\s*(?:and |or )?/).map(x => x.trim()).filter(Boolean);
+  // The fans' question ("Heisman fans, your call: Jeanty, or Hunter?") is the
+  // close, never a checklist of "FANS / YOUR CALL: JEANTY / HUNTER".
+  if (/\byour call\b|\bfans\b.*\?/i.test(text)) return null;
   if (parts.length >= 3 && parts.length <= 5 && parts.every(x => words(x).length <= 5) && new Set(parts.map(x => x.toLowerCase())).size === parts.length) {
     return { type: 'checklist', rows: parts.map(x => ({ text: x.replace(ARTICLE, '') || x, checked: true })) };
   }
@@ -656,11 +747,18 @@ function properName(text) {
   close();
   return best.length >= 2 ? best.join(' ') : '';
 }
-function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = null, team = null, title = '', sport = '', speakSources = false } = {}) {
-  const styleId = v4StyleOf(esStyle);
-  const L = lengthOf(length);
+// auto (or esStyle 'auto'): no style; pickTreatment reads the script's own
+// signals and the plan mixes whatever modules its lines need (autoShape).
+// hint: an old client's style, a tie-breaker only. variant n: a different
+// treatment (the next-best recipe, the other skin on odd variants).
+function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = null, team = null, title = '', sport = '', speakSources = false, auto = false, hint = '', variant = 0 } = {}) {
+  const autoMode = auto === true || esStyle === 'auto';
   const cut = splitCredits(script);
   const text = speakSources ? normScript(String(script || '').replace(URL_RE, ' ')) : cut.spoken;
+  const pick = autoMode ? pickTreatment(text, { hint, variant }) : null;
+  const styleId = pick ? pick.recipe : v4StyleOf(esStyle);
+  const markerKind = pick ? pick.marker : V4_STYLES[styleId].marker;
+  const L = lengthOf(autoMode ? 'auto' : length, text);
   // One beat per sentence (a long one split at a clause), so the page's
   // per-scene voice and media flows line up with the script's sentences.
   const segs = segmentScript(text, { mergeTiny: false });
@@ -751,7 +849,7 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
       });
     }
     const ch = { id: `c${ci + 1}`, headline: shapeHeadline('', phrase), tone: 'blue', beats };
-    const mk = of <= 2 && !cue && V4_STYLES[styleId].marker === 'numbered' ? undefined : markerFor(styleId, ci, of, cue ? words(cue[2]).slice(0, 2).join(' ').replace(/[,.;:]+$/, '') : '');
+    const mk = of <= 2 && !cue && markerKind === 'numbered' ? undefined : markerFor(styleId, ci, of, cue ? words(cue[2]).slice(0, 2).join(' ').replace(/[,.;:]+$/, '') : '', markerKind);
     if (mk !== undefined) ch.marker = mk;
     return ch;
   });
@@ -760,7 +858,7 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
   const question = /\?["”’]*$/.test(last) ? plain(last) : '';
   const optionA = claimOption(segs[0] || '');
   const plan = {
-    v: 4, style: 'es', esStyle: styleId, skin: V4_STYLES[styleId].skin, length: L.id,
+    v: 4, style: 'es', esStyle: styleId, skin: pick ? pick.skin : V4_STYLES[styleId].skin, length: L.id,
     title: str(title, 120) || plain(headlineFromWords(segs[0] || '', 9, { hook: true })),
     sport: sport || r.sport || '', team: team || r.team || null,
     chapters,
@@ -782,8 +880,12 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
       if (extra) b.module = extra; else b.captionLed = true;
     });
   });
-  styleShape(plan, { styleId, text, set, reelSubject, teamName });
+  if (pick) {
+    styleShape(plan, { styleId: 'breakdown', text, set, reelSubject, teamName });
+    autoShape(plan, { pick, text, set, reelSubject, teamName });
+  } else styleShape(plan, { styleId, text, set, reelSubject, teamName });
   ensureMotion(plan, []);
+  if (pick) plan.treatment = buildTreatment(plan, { pick, source: 'code', reelSubject, teamName });
   return plan;
 }
 
@@ -878,6 +980,342 @@ function subjectFor(plan, beat) {
   return s;
 }
 
+// ─── Treatment: the AI decides how the reel is told (2026-11-30 owner) ───
+// "Let's not have styles. Instead let's have intelligence." Nobody picks a
+// style or a length any more. The director reads the script (and sources)
+// and decides the treatment: structure and chapters, the modules each line
+// needs, clip vs photo vs data per beat, the skin, the markers and the pace.
+// The four old styles are internal RECIPES (vocabularies) a treatment draws
+// from and blends. This section is the code read of the same decision ($0):
+// free mode, AI off, the fallback, and the hints the director is shown.
+//   treatmentSignals(script)  what the words hold (numbers, years, quotes...)
+//   pickTreatment(script, { hint, variant })  recipe, skin, marker, pace
+//   autoShape(plan, ...)      the signal-driven modules, any recipe
+//   buildTreatment(plan, ...) plan.treatment (the shape the UI shows)
+const RECIPE_MARKER = { breakdown: 'numbered', casefile: 'countdown', outlier: 'numbered', hotseat: 'progress' };
+const SIG = {
+  // A job or a person on the line (strong) and plain heat (weak).
+  pressure: /\b(?:hot seat|job security|his job|her job|their jobs?|out of answers|ultimatum|lame duck|on notice|results by|calls? to fire|fired|firing|seat is|on the hot seat|under fire|contract standoff|hold-?out)\b/i,
+  fireName: /\b[Ff]ire\s+(?:him|her|them|the (?:coach|manager|GM|gm)|[A-Z][a-z]+)/,
+  heat: /\b(?:pressure|blame[ds]?|criticism|critics|backlash|feud|angry|furious)\b/i,
+  outlier: /\b(?:only (?:one|1|team|player|man|woman|rookie|quarterback|qb|pitcher|driver)\b|only (?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) (?:other )?(?:players|teams|men|women|rookies|quarterbacks|golfers|drivers|pitchers|coaches)\b|the only\b|nobody else|no one else|no other (?:team|player|rookie|quarterback|driver)|1 in \d+|one in (?:a )?(?:hundred|thousand|\d+)|all alone|on (?:its|his|her) own|in the corner|shouldn'?t (?:exist|be (?:this|possible))|outlier|never been done|first (?:ever|time in)|unprecedented|no (?:rookie|player|team|one) (?:had |has )?ever|nobody (?:had |has )?ever)/i,
+  share: /\b(\d{1,4}) (?:of|out of) (?:the |their |his |her )?(\d{1,4})\b/,
+  rank: /(?:#\d{1,2}\b|\bnumber (?:one|two|three|four|five|1|2|3|4|5)\b|\branked?\b|\branks\b|\b\d{1,2}(?:st|nd|rd|th) in (?:the )?(?:league|nfl|nba|mlb|nhl|wnba|country|nation|table|conference|division|standings)\b|\btop (?:three|five|ten|\d{1,2})\b|\bleads? (?:the|all) (?:league|country|nation|nfl|nba|mlb|nhl|wnba)\b)/i,
+  argument: /\b(?:who (?:should|wins|is the best|deserves)|should (?:he|she|they|we|the)\b|the case (?:for|against)|better than|best (?:player|season|team) (?:ever|in)|debate|checklist|reasons?\b|verdict|who'?s right|exhibit)/i,
+  game: /\b(?:lead|comeback|blew|quarter|halftime|second half|fourth down|4th down|field goal|touchdown|overtime|final score|tiebreak|match point|first set|second set|third set|inning|penalty|red zone|possession|pole|lap)\b/i,
+  compare: /\bfrom \$?\d[\d.,]*%?(?: [a-z]+)? to \$?\d|\bvs\.?(?=\s)|\bversus\b|\bcompared (?:to|with)\b|\b\d[\d.,]*%? (?:more|fewer|less) than\b/i,
+  history: /\b(?:last time|the last (?:team|player|time)|back in (?:19|20)\d\d|(?:january|february|march|april|may|june|july|august|september|october|november|december) (?:19|20)\d\d)\b/i,
+  monthYear: /\b(january|february|march|april|may|june|july|august|september|october|november|december) ((?:19|20)\d\d)\b/i,
+  high: /\b(?:most|best|highest|record|more than any|leads?|top)\b/i,
+  // The script describes the plot itself ("one dot sits all alone in the corner").
+  plot: /\b(?:plot|scatter|dots?|in the corner)\b/i,
+  low: /\b(?:worst|lowest|fewest|least|last in)\b/i,
+};
+const countRe = (re, t) => (String(t || '').match(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)) || []).length;
+function treatmentSignals(script) {
+  const t = plain(normScript(script)).replace(/[“”]/g, '"');
+  const segs = segmentScript(t, { mergeTiny: false });
+  const n = words(t).length;
+  const years = [...new Set(t.match(/\b(?:19|20)\d\d\b/g) || [])].sort();
+  const pcts = (t.match(/\d+(?:\.\d+)?\s*(?:%|percent)/gi) || []).length;
+  const shareM = t.match(SIG.share);
+  const share = shareM && Number(shareM[1]) < Number(shareM[2]) && Number(shareM[2]) >= 2 && Number(shareM[2]) <= 1200 ? { n: Number(shareM[1]), total: Number(shareM[2]), text: shareM[0] } : null;
+  const name = properName(t);
+  return {
+    words: n, estSec: Math.round((n / WPM) * 60), segments: segs.length,
+    numbers: F.numbersIn(t).filter(x => !YEAR.test(x)).length, pcts,
+    compare: countRe(SIG.compare, t) + (pcts >= 2 ? 1 : 0),
+    years,
+    quote: countRe(/"[^"]{12,200}"/, t) + segs.filter(x => SAY_WORDS.test(x)).length,
+    pressure: countRe(SIG.pressure, t) + countRe(SIG.fireName, t),
+    heat: countRe(SIG.heat, t),
+    outlier: countRe(SIG.outlier, t),
+    share,
+    rank: countRe(SIG.rank, t),
+    cues: segs.filter(x => CUE.test(x)).length,
+    argument: countRe(SIG.argument, t),
+    game: countRe(SIG.game, t),
+    history: SIG.history.test(t),
+    monthYear: SIG.monthYear.test(t),
+    question: /\?/.test(t),
+    endsQuestion: /\?["')\s]*$/.test(t),
+    person: name && !isTeamName(name) ? name : '',
+    avgWords: segs.length ? n / segs.length : n,
+  };
+}
+// How strongly each recipe fits the words. An old client's style (hint) is a
+// tie-breaker (+1), never the decision.
+function recipeScores(sig, hint = '') {
+  const sc = {
+    breakdown: 1 + Math.min(sig.game, 4) * 0.75 + Math.min(sig.compare, 2) * 0.75,
+    casefile: Math.min(sig.argument, 3) * 1.25 + (sig.cues >= 2 ? 2.5 : 0) + (sig.rank >= 2 ? 1 : 0) + (sig.history ? 0.75 : 0),
+    outlier: Math.min(sig.outlier, 2) * 2.25 + (sig.share ? 1 : 0),
+    hotseat: Math.min(sig.pressure, 2) * 2.5 + Math.min(sig.heat, 2) * 0.75 + (sig.quote ? (sig.pressure || sig.heat ? 1.5 : 0.5) : 0),
+  };
+  if (V4_IDS.includes(hint)) sc[hint] += 1;
+  return sc;
+}
+// The code's treatment. variant n (Try a different treatment): the n-th best
+// recipe, and on odd variants the other skin, so a retry looks different.
+function pickTreatment(script, { hint = '', variant = 0, signals = null } = {}) {
+  const sig = signals || treatmentSignals(script);
+  const sc = recipeScores(sig, hint);
+  const ranked = V4_IDS.slice().sort((a, b) => sc[b] - sc[a] || V4_IDS.indexOf(a) - V4_IDS.indexOf(b));
+  const v = Math.max(0, Math.min(9, Math.round(Number(variant) || 0)));
+  const recipe = ranked[v % ranked.length];
+  let skin = V4_STYLES[recipe].skin;
+  if (v % 2 === 1 && skin === V4_STYLES[ranked[0]].skin) skin = skin === 'clean' ? 'scrapbook' : 'clean';
+  // A countdown only when the script counts reasons or ranks; progress chips
+  // for a person under pressure; numbered chapters otherwise.
+  let marker = RECIPE_MARKER[recipe];
+  if (marker === 'countdown' && sig.cues < 2 && sig.argument < 1 && sig.rank < 2) marker = 'numbered';
+  const pace = sig.avgWords < 11 ? 'fast' : sig.avgWords > 18 ? 'calm' : 'steady';
+  return { recipe, skin, marker, pace, variant: v, ranked, scores: sc, signals: sig, hint: V4_IDS.includes(hint) ? hint : '' };
+}
+// The subject's short name for a dot label ("Ohtani", "Lions").
+const shortName = (person, teamName) => up(person ? person.split(' ').pop() : (teamName ? String(teamName).split(' ').pop() : ''), 16);
+// The field with one dot apart: illustrative positions (the engine draws the
+// field away from it), the subject OFF the trend in a corner, its real figures
+// from the beat's own words as the label's value.
+function scatterFor(vo, { person = '', teamName = '', hook = '' } = {}) {
+  const label = shortName(person, teamName);
+  if (!label) return null;
+  const said = `${plain(vo)} ${plain(hook)}`;
+  const low = SIG.low.test(said) && !SIG.high.test(said);
+  const corner = low ? { x: 0.9, y: 0.12 } : { x: 0.9, y: 0.88 };
+  // The subject's own figures: the beat's, else the hook's ("54 home runs and
+  // 59 steals"). Two of them name the axes (top-right: high on both).
+  const own = figuresOf(vo).filter(f => !f.value.includes('/'));
+  const figs = (own.length ? own : figuresOf(hook).filter(f => !f.value.includes('/'))).slice(0, 2);
+  let value = '';
+  let axes = { x: '', y: '' };
+  if (figs.length === 2 && !low && figs[0].label !== figs[1].label) {
+    axes = { x: up(figs[0].label, 18), y: up(figs[1].label, 18) };
+    value = up(`${figs[0].value} · ${figs[1].value}`, 14);
+  } else if (figs.length) value = up(`${figs[0].value} ${figs[0].label}`, 14);
+  if (value.length > 14 || words(value).length > 3) value = up(figs[0] ? figs[0].value : '', 14);
+  return { type: 'scatter', points: 160, highlight: { label, ...corner, ...(value ? { value } : {}) }, diagonal: false, axes, illustrative: true };
+}
+// onlyMissing (the director's plan): only the signal-driven pieces the AI left
+// out are added (press windows for quotes, the timeline, the outlier's field);
+// its own choices are kept. The code plan also gets ranks, scores, calendars
+// and the recipe's flavour (a payoff reveal; bars on odd variants).
+function autoShape(plan, { pick, text, set, reelSubject = '', teamName = '', onlyMissing = false }) {
+  const sig = pick.signals;
+  const beats = plan.chapters.flatMap(c => c.beats);
+  const has = (...types) => beats.some(b => b.module && types.includes(b.module.type));
+  const hasKind = kind => beats.some(b => b.media && b.media.kind === kind);
+  const free = b => Boolean(b) && (!b.module || b.captionLed === true);
+  const put = (b, m) => {
+    const shaped = shapeModule(m);
+    if (!shaped || unsourced(moduleClaims(shaped), set).length) return false;
+    b.module = shaped;
+    delete b.captionLed;
+    return true;
+  };
+  const person = sig.person || (reelSubject && !isTeamName(reelSubject) && reelSubject !== teamName ? reelSubject : '');
+  const presser = (b, name) => { b.media = shapeMedia({ kind: 'presser', subject: { type: 'player', name, team: teamName } }, { read: { corpus: text }, team: teamName, vo: b.vo }); b.media.label = up(name, 22); };
+  // 1. Quotes: the speaker at the podium, the words on screen (word for word).
+  if (sig.quote && !(onlyMissing && hasKind('presser'))) {
+    if (person && (sig.pressure || sig.heat) && beats[0]) presser(beats[0], person);
+    beats.forEach(b => {
+      const qm = plain(b.vo).match(/[“"]([^”"]{12,140})[”"]/);
+      if (!qm && !SAY_WORDS.test(b.vo)) return;
+      const named = properName(b.vo);
+      const speaker = named && !isTeamName(named) ? named : person;
+      if (!speaker) return;
+      presser(b, speaker);
+      if (qm && (!b.module || b.module.type === 'statTiles' || b.captionLed)) put(b, { type: 'quote', text: qm[1], who: speaker });
+    });
+  }
+  // 2. Seasons named across a story (pressure, history or three+ years) -> a
+  // timeline that fills in (only the years the script says).
+  const years = sig.years.slice(0, 8);
+  if (years.length >= 2 && (sig.pressure || sig.heat || sig.history || years.length >= 3 || pick.recipe === 'hotseat') && !(onlyMissing && has('timeline'))) {
+    const ch = plan.chapters.find(c => c.beats.some(b => /\b(?:19|20)\d\d\b/.test(b.vo)));
+    if (ch) {
+      const seen = new Set();
+      ch.beats.forEach(b => {
+        (plain(b.vo).match(/\b(?:19|20)\d\d\b/g) || []).forEach(y => seen.add(y));
+        if (!seen.size || (b.module && b.module.type !== 'timeline' && !b.captionLed)) return;
+        put(b, { type: 'timeline', slots: years.map(y => ({ label: y, filled: seen.has(y) })) });
+      });
+    }
+  }
+  // 3. A share of a group ("1 of the 30 teams") -> a dot grid (real numbers).
+  if (sig.share && !(onlyMissing && has('dotGrid', 'scatter'))) {
+    const b = beats.find(x => plain(x.vo).includes(sig.share.text));
+    if (b && (free(b) || b.module.type === 'statTiles')) {
+      const fig = figuresOf(b.vo).find(f => f.value.includes('/'));
+      put(b, { type: 'dotGrid', total: sig.share.total, groups: [{ n: sig.share.n, tone: 'blue', label: fig ? fig.label : '' }] });
+    }
+  }
+  // 4. One that stands alone -> the field with one dot apart. When the script
+  // describes the plot ("one dot sits all alone in the corner") the scatter
+  // goes on those words (and stays on the next line about the dot), even
+  // beside a dot grid; otherwise only when there is no dot grid.
+  const hookVo = beats[0] ? beats[0].vo : '';
+  if (sig.outlier && !has('scatter')) {
+    const plotAt = beats.findIndex(x => SIG.plot.test(plain(x.vo)) && SIG.outlier.test(plain(x.vo)));
+    if (plotAt >= 0 && !(onlyMissing && has('dotGrid'))) {
+      const m = scatterFor(beats[plotAt].vo, { person, teamName, hook: hookVo });
+      [beats[plotAt], beats[plotAt + 1]].forEach((b, k) => { if (m && free(b) && (k === 0 || /\bdot\b/i.test(plain(b.vo)))) put(b, m); });
+    } else if (!has('dotGrid')) {
+      const at = beats.findIndex(x => SIG.outlier.test(plain(x.vo)));
+      const b = [beats[at], beats[at + 1], beats[at - 1], beats[0]].find(free);
+      if (b) put(b, scatterFor(b.vo, { person, teamName, hook: hookVo }));
+    }
+  }
+  if (onlyMissing) return plan;
+  // 5. Ranks ("27th in the league", "#1") -> a "?" that flips to the rank.
+  beats.forEach(b => {
+    if (!free(b)) return;
+    const m = plain(b.vo).match(/#(\d{1,2})\b|\b(\d{1,2})(st|nd|rd|th) in (?:the )?(league|nfl|nba|mlb|nhl|wnba|country|nation|table|conference|division|standings)\b/i);
+    if (m) put(b, { type: 'reveal', from: '?', to: m[1] ? `#${m[1]}` : `${m[2]}${m[3].toUpperCase()}`, label: m[1] ? 'RANK' : `IN THE ${m[4].toUpperCase()}` });
+  });
+  // 6. A final score between two named teams ("beat the Eagles 34-31").
+  beats.forEach(b => {
+    if (!free(b)) return;
+    const vo = plain(b.vo);
+    const score = vo.match(/\b(\d{1,3})-(\d{1,3})\b/);
+    if (!score || !/\b(?:beat|beats|over|topped|edged|defeated|won|lost to|fell to)\b/i.test(vo)) return;
+    const teams = SPORT().teamsNamed(vo).map(h => h.team.short).filter((x, i, a) => a.indexOf(x) === i);
+    if (teams.length !== 2) return;
+    const order = teams.map(x => vo.indexOf(x));
+    const [first, second] = order[0] <= order[1] ? teams : [teams[1], teams[0]];
+    const lost = /\b(?:lost to|fell to)\b/i.test(vo);
+    const hi = Math.max(+score[1], +score[2]); const lo = Math.min(+score[1], +score[2]);
+    put(b, { type: 'scoreboard', rows: [{ team: first, value: String(lost ? lo : hi) }, { team: second, value: String(lost ? hi : lo) }] });
+  });
+  // 7. A month and a year ("November 1960") -> a calendar page.
+  beats.forEach(b => {
+    if (!free(b)) return;
+    const m = plain(b.vo).match(SIG.monthYear);
+    if (m) put(b, { type: 'calendar', month: m[1], year: m[2] });
+  });
+  // 8. The recipe's flavour. Breakdown / Outlier land a payoff: the last
+  // chapter's single stat flips from "?" (even variants). Odd variants show a
+  // before / after as bars instead of a compare card.
+  if (['breakdown', 'outlier'].includes(pick.recipe) && pick.variant % 2 === 0 && !has('reveal') && plan.chapters.length > 1) {
+    const last = plan.chapters[plan.chapters.length - 1].beats.slice().reverse().find(b => b.module && b.module.type === 'statTiles' && b.module.tiles.length === 1);
+    if (last) { const tile = last.module.tiles[0]; put(last, { type: 'reveal', from: '?', to: tile.value, label: tile.label }); }
+  }
+  if (pick.variant % 2 === 1) {
+    beats.forEach(b => {
+      if (!b.module || b.module.type !== 'compare') return;
+      const a = numOf(b.module.from.value); const z = numOf(b.module.to.value);
+      if (!Number.isFinite(a) || !Number.isFinite(z)) return;
+      const pct = /%/.test(b.module.from.value) && /%/.test(b.module.to.value);
+      put(b, { type: 'bars', rows: [{ label: b.module.from.label || 'BEFORE', value: a, tone: 'ink' }, { label: b.module.to.label || 'AFTER', value: z, tone: 'blue' }], ...(pct ? { unit: '%' } : {}) });
+    });
+  }
+  return plan;
+}
+// plan.treatment: what the AI (or code) planned and why, for the UI's "What
+// the AI planned and why". modules = the module types the reel uses, in
+// order; elements = everything else on screen (press windows, name cards...).
+const MODULE_WORDS = { scoreboard: 'a scoreboard', bars: 'bars', numberLine: 'a number line', dotGrid: 'a dot grid', scatter: 'a scatter of the field', wl: 'a win-loss strip', rankList: 'a rank list', statTiles: 'stat tiles', reveal: 'a payoff reveal', compare: 'before-and-after cards', tally: 'tally marks', calendar: 'a calendar page', timeline: 'a timeline', playDiagram: 'a play diagram', flow: 'a flow chart', checklist: 'a checklist', quote: 'quotes on screen', lineChart: 'a line chart' };
+const listWords = xs => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+function treatmentParts(plan) {
+  const beats = (plan.chapters || []).flatMap(c => c.beats || []);
+  const modules = [];
+  beats.forEach(b => { if (b.module && b.module.type && !modules.includes(b.module.type)) modules.push(b.module.type); });
+  const elements = [];
+  const add = x => { if (!elements.includes(x)) elements.push(x); };
+  beats.forEach(b => {
+    const k = b.media && b.media.kind;
+    if (k === 'clip') add('clip'); if (k === 'presser') add('pressWindow'); if (k === 'photo') add('photo'); if (k === 'cards') add('nameCards'); if (k === 'cutout') add('cutout');
+    if (b.stamp) add('stamp'); if (b.tag) add('tag');
+  });
+  if ((plan.chapters || []).some(c => c.marker && typeof c.marker === 'object' && c.marker.kind === 'countdown')) add('countdown');
+  if ((plan.chapters || []).some(c => c.marker && typeof c.marker === 'object' && c.marker.kind === 'progress')) add('progress');
+  if (plan.close && plan.close.kind === 'yourCall') add('yourCall');
+  return { modules, elements, beats };
+}
+function codeSummary(plan, { recipe, reelSubject = '', teamName = '', signals = {} }) {
+  const { modules, elements } = treatmentParts(plan);
+  const hookVo = plan.chapters && plan.chapters[0] && plan.chapters[0].beats[0] ? plan.chapters[0].beats[0].vo : '';
+  const hookName = properName(hookVo);
+  const hookPerson = hookName && !isTeamName(hookName) && !(teamName && squash(teamName).includes(squash(hookName))) ? hookName : '';
+  // A team stands in for the subject only where it reads right (an outlier
+  // team, a club under pressure); an argument names a person or no one.
+  const who = hookPerson || (recipe === 'hotseat' ? signals.person : '') || (recipe === 'casefile' ? '' : teamName) || '';
+  const n = Math.max(1, (plan.chapters || []).length - 1);
+  const parts = n === 1 ? 'one chapter' : `${['', 'one', 'two', 'three', 'four', 'five'][n] || n} chapters`;
+  const lead = modules.filter(t => MODULE_WORDS[t]).slice(0, 2).map(t => MODULE_WORDS[t]);
+  const scrap = plan.skin === 'scrapbook' ? ' on a scrapbook' : '';
+  let s;
+  if (recipe === 'hotseat') s = `${who || 'A person'} ${signals.pressure || signals.heat ? 'under pressure' : 'in the spotlight'}, told through ${elements.includes('pressWindow') ? 'press-conference windows' : 'clips'}${modules.includes('timeline') ? ', a timeline of the seasons' : ''} and a fan vote${scrap}.`;
+  else if (recipe === 'outlier') s = `${who || 'One subject'} against the field: ${modules.includes('scatter') ? 'a scatter where one dot sits alone' : modules.includes('dotGrid') ? 'a dot grid of the whole group' : 'the numbers side by side'}, then the figures that prove it${scrap}.`;
+  else if (recipe === 'casefile') s = `An argument${who ? ` about ${who}` : ''} built as ${elements.includes('countdown') ? 'a countdown of reasons' : 'a case with evidence'}${scrap}, closed by a fan vote.`;
+  else s = `A ${signals.game >= 2 ? 'game' : 'story'} told in ${parts}${scrap}${lead.length ? `, with ${listWords(lead)} building as each point lands` : ''}.`;
+  return str(s, 180);
+}
+function codeWhy(plan, { recipe, signals = {} }) {
+  const { modules, elements } = treatmentParts(plan);
+  const reasons = [];
+  const add = (ok, text, first = false) => { if (ok) { if (first) reasons.unshift(text); else reasons.push(text); } };
+  add(signals.pressure > 0 || (recipe === 'hotseat' && signals.heat > 0), 'The script is about a person under pressure, so the people involved speak from press windows.', recipe === 'hotseat');
+  add(elements.includes('pressWindow') && !(signals.pressure > 0), 'It quotes someone, so they speak from a press window with the words on screen.');
+  add(modules.includes('scatter'), 'It says one stands apart from everyone else, so the field is drawn with one dot alone.', recipe === 'outlier');
+  add(modules.includes('dotGrid'), 'It gives a share of a group, so a dot grid fills in.', recipe === 'outlier' && !modules.includes('scatter'));
+  add(elements.includes('countdown'), 'It argues a case point by point, so the reasons count down.', recipe === 'casefile');
+  add(modules.includes('timeline'), 'It names several seasons, so they fill in on a timeline.');
+  add(modules.includes('compare') || modules.includes('bars'), 'It compares numbers, so they build side by side.');
+  add(modules.includes('scoreboard') || (recipe === 'breakdown' && signals.game >= 2), 'It walks through a game, so each turn gets its own chapter and clip.', recipe === 'breakdown');
+  add(modules.includes('reveal'), 'It builds to a number, so the number is held back and revealed.');
+  add(signals.endsQuestion, 'It ends on a question, so fans vote on the two sides.');
+  add(plan.skin === 'scrapbook' && recipe !== 'casefile', 'A scrapbook look gives the argument a hand-made, evidence-board feel.');
+  if (!reasons.length) reasons.push('The script states its point line by line, so each line gets its own picture and number.');
+  return [...new Set(reasons)].slice(0, 2);
+}
+// Sanitise a treatment (from the model, a client, or a saved reel).
+function cleanTreatment(raw, { set = null } = {}) {
+  const t = raw && typeof raw === 'object' ? raw : null;
+  if (!t) return null;
+  const okText = v => v && !(set && unsourced([v], set).length) && !RULES.BANNED.some(r => r.re.test(v));
+  const summary = str(t.summary, 180);
+  const why = list(Array.isArray(t.why) ? t.why : (t.why ? [t.why] : []), 2).map(x => str(x, 140)).filter(okText);
+  return {
+    summary: okText(summary) ? summary : '',
+    why,
+    skin: SKINS.includes(t.skin) ? t.skin : 'clean',
+    modules: list(t.modules, 18).filter(x => MODULE_TYPES.includes(x)),
+    ...(Array.isArray(t.elements) ? { elements: list(t.elements, 12).map(x => str(x, 16)).filter(Boolean) } : {}),
+    pace: PACES.includes(t.pace) ? t.pace : 'steady',
+    lengthSec: Math.max(0, Math.min(600, Math.round(Number(t.lengthSec) || 0))),
+    recipe: V4_IDS.includes(t.recipe) ? t.recipe : 'breakdown',
+    marker: MARKER_KINDS.includes(t.marker) ? t.marker : 'numbered',
+    variant: Math.max(0, Math.min(9, Math.round(Number(t.variant) || 0))),
+    source: ['director', 'code'].includes(t.source) ? t.source : 'code',
+  };
+}
+function buildTreatment(plan, { pick, source = 'code', summary = '', why = [], recipe = '', marker = '', pace = '', reelSubject = '', teamName = '' }) {
+  const r = V4_IDS.includes(recipe) ? recipe : pick.recipe;
+  const { modules, elements } = treatmentParts(plan);
+  const ctx = { recipe: r, reelSubject, teamName: teamName || (plan.team && plan.team.name) || '', signals: pick.signals };
+  return {
+    summary: summary || codeSummary(plan, ctx),
+    why: why && why.length ? why.slice(0, 2) : codeWhy(plan, ctx),
+    skin: plan.skin,
+    modules, elements,
+    pace: PACES.includes(pace) ? pace : pick.pace,
+    lengthSec: plan.pacing ? plan.pacing.estSec : pick.signals.estSec,
+    recipe: r,
+    marker: MARKER_KINDS.includes(marker) ? marker : pick.marker,
+    variant: pick.variant,
+    source,
+  };
+}
+// How alike two treatments are (0-1): a "different treatment" must differ.
+function treatmentOverlap(a, b) {
+  if (!a || !b) return 0;
+  const A = new Set(a.modules || []); const B = new Set(b.modules || []);
+  const inter = [...A].filter(x => B.has(x)).length;
+  const jac = A.size || B.size ? inter / new Set([...A, ...B]).size : 1;
+  return (a.recipe === b.recipe ? 0.35 : 0) + (a.skin === b.skin ? 0.15 : 0) + 0.5 * jac;
+}
+
 // ─── Reference reels: structure-only few-shot ────────────────────────────
 // QA writes scripts/fixtures/reels4/reference-plans.json; only the SHAPE of
 // each plan reaches the prompt (media kinds, module types, stamps, markers),
@@ -923,7 +1361,7 @@ const shapeLine = s => `- ${s.esStyle}: ${s.chapters.map((c, i) => `ch${i}[${c.j
 // self-check. Everything per request (style, length, script, sources,
 // lessons, editor note) goes in the user message.
 let cachedSystem = null;
-const DIRECTOR_SCHEMA = '{"title":"short reel title, no numbers unless in the script","team":"the main team, exactly as in the script, or \\"\\"","styleFit":"ok, or one line on which style would fit better and why","chapters":[{"label":"THE RUN (1-2 words; empty for the hook)","headline":"DALLAS BLEW A *21-POINT* LEAD","tone":"blue|red","beats":[{"start":0,"why":"<= 12 words: what this beat shows and why","media":{"kind":"clip|presser|photo|cards|cutout|none","subject":{"type":"player|team|moment|game","name":"Dak Prescott","team":"Dallas Cowboys","date":"","moment":"the 4th-and-1 sack"},"label":"COWBOYS BALL","cards":[{"name":"","tag":"","sticker":"OUT"}]},"module":{"type":"...","...":"exact fields below"},"stamp":{"text":"BAD CALL","tone":"red|blue","at":"media|module"},"tag":{"text":"59-YD FG · 0:02 LEFT","tone":"red|blue|ink"}}]}],"close":{"prompt":"COWBOYS FANS: YOUR CALL","options":[{"text":"RED SIDE"},{"text":"BLUE SIDE"}],"comment":"COMMENT: WHO\'S TO BLAME?"},"scriptNotes":["optional script suggestion for the editor; never applied"]}';
+const DIRECTOR_SCHEMA = '{"title":"short reel title, no numbers unless in the script","team":"the main team, exactly as in the script, or \\"\\"","treatment":{"summary":"one plain sentence on how this reel is told, e.g. A comeback story told as a timeline with one big payoff stat","why":["1-2 short reasons tied to the script\'s own words"],"recipe":"breakdown|casefile|outlier|hotseat (the closest recipe; you may blend)","skin":"clean|scrapbook","marker":"numbered|countdown|progress","pace":"fast|steady|calm"},"chapters":[{"label":"THE RUN (1-2 words; empty for the hook)","headline":"DALLAS BLEW A *21-POINT* LEAD","tone":"blue|red","beats":[{"start":0,"why":"<= 12 words: what this beat shows and why","media":{"kind":"clip|presser|photo|cards|cutout|none","subject":{"type":"player|team|moment|game","name":"Dak Prescott","team":"Dallas Cowboys","date":"","moment":"the 4th-and-1 sack"},"label":"COWBOYS BALL","cards":[{"name":"","tag":"","sticker":"OUT"}]},"module":{"type":"...","...":"exact fields below"},"stamp":{"text":"BAD CALL","tone":"red|blue","at":"media|module"},"tag":{"text":"59-YD FG · 0:02 LEFT","tone":"red|blue|ink"}}]}],"close":{"prompt":"COWBOYS FANS: YOUR CALL","options":[{"text":"RED SIDE"},{"text":"BLUE SIDE"}],"comment":"COMMENT: WHO\'S TO BLAME?"},"scriptNotes":["optional script suggestion for the editor; never applied"]}';
 function v4System() {
   if (cachedSystem) return cachedSystem;
   cachedSystem = [
@@ -932,16 +1370,17 @@ function v4System() {
     [
       'YOUR JOB:',
       'The script comes as numbered SEGMENTS (s0, s1, ...), each with its word count. You decide:',
+      '0. The TREATMENT. Editors do not pick a style or a length: you read the whole script and the sources and decide how this reel is best told: its structure and chapters, the module each line needs, clip vs photo vs data per beat, the skin (clean = white cards on light paper; scrapbook = graph paper, tape, Polaroids, chalk, for arguments, rankings and history), the chapter marker (numbered "1 · THE RUN" for a story in parts; a 3·2·1 countdown when the script gives reasons or ranks; progress chips for a person under pressure) and the pace. The RECIPES above are vocabularies, not boxes: blend them whenever the words ask for it (a game breakdown can put a quote in a press window, show the one stat nobody else has as a dot alone in a scatter, and fill in the seasons it names on a timeline). The length is the script\'s own (about 160 words a minute). Write treatment.summary as one plain sentence an editor understands, and treatment.why as 1-2 short reasons tied to the script\'s words. Plan exactly what the treatment says.',
       '1. Chapters and beats. Each beat starts at a segment ("start": its index). Starts strictly increase, the first beat starts at 0, and together the beats cover every segment (a beat runs until the next beat\'s start). The hook chapter is ONE beat: the claim or contradiction. Then the requested number of chapters, each one idea, 1-4 beats of 3-8 s (8-22 words).',
       '2. A headline per chapter that states its point (not a topic label): 2-7 words, CAPS, one *marked* word, the hook\'s headline is the reel\'s promise. A marker label (1-2 words) for every chapter after the hook.',
       '3. Per beat, the media: the kind that fits the words and the subject it must show, named exactly as in the script. Prefer a clip whenever the words describe a play, a game moment or a run of games; presser when they are about what someone said; photo/cutout/cards for a person or two when no play is described; none only when a module carries the beat alone.',
-      '4. Per beat, at most one module that PROVES the beat\'s claim with that beat\'s own figures (see MODULES). Prefer the style\'s favoured modules when they fit. Keep one module type across a chapter while the data continues so it morphs. Fill every field the shape needs; leave the module out rather than guess.',
+      '4. Per beat, at most one module that PROVES the beat\'s claim with that beat\'s own figures (see MODULES), chosen by what that line says, from any recipe. Keep one module type across a chapter while the data continues so it morphs. Fill every field the shape needs; leave the module out rather than guess. A scatter or dot grid for an outlier puts the subject AS the outlier: alone, off the trend, in a corner, never on the line.',
       '5. Stamps on punchlines (at most one per chapter) and tags for event details or framing ("RUMOUR", "4TH & 1").',
       '6. The close: the two real sides of the script\'s argument as short vote buttons (red first, blue second), the fans prompt, a comment prompt.',
       '',
       `Return ONE JSON object only (no prose, no code fences), compact, exactly this schema:\n${DIRECTOR_SCHEMA}`,
       '',
-      'BEFORE YOU ANSWER, CHECK: starts increase from 0 and cover the script; the hook is one beat; the chapter count fits the length; every beat has media that is not "none" or a module; at least one beat is a clip or presser; every number on screen is in the script or sources (spelled-out numbers in the script count); every quote is word for word; every name is spelled as in the script; one *marked* word per headline; at most one stamp per chapter.',
+      'BEFORE YOU ANSWER, CHECK: the treatment block is filled and the plan does what it says (skin, marker, modules); starts increase from 0 and cover the script; the hook is one beat; the chapter count fits the length; every beat has media that is not "none" or a module; at least one beat is a clip or presser; every number on screen is in the script or sources (spelled-out numbers in the script count); every quote is word for word; every name is spelled as in the script; one *marked* word per headline; at most one stamp per chapter.',
     ].join('\n'),
     'REFERENCE SHAPES (media+module+stamp/tag per beat, per chapter, from the reels above):',
     ...referenceShapes().map(shapeLine),
@@ -967,13 +1406,44 @@ function planAsReply(plan, segs) {
     close: plan.close || null,
   };
 }
-function directorRequestV4({ segs, read, styleId, length, steer = '', lessons = [], current = null }) {
-  const L = lengthOf(length);
+// What code read in the script, for the director (hints; it decides).
+function signalLines(sig) {
+  const out = [];
+  if (sig.quote) out.push('quotes or reports what someone said');
+  if (sig.pressure) out.push('a person or a job is under pressure');
+  if (sig.years.length >= 2) out.push(`names the seasons ${sig.years.slice(0, 8).join(', ')}`);
+  if (sig.outlier) out.push('says one player or team stands alone');
+  if (sig.share) out.push(`gives a share of a group ("${sig.share.text}")`);
+  if (sig.rank) out.push('ranks players or teams');
+  if (sig.cues >= 2) out.push('counts its own parts ("number three", "chapter one")');
+  if (sig.argument) out.push('argues a case');
+  if (sig.game >= 2) out.push('walks through a game');
+  if (sig.compare) out.push('compares numbers');
+  if (sig.history) out.push('reaches back to a date in history');
+  if (sig.endsQuestion) out.push('ends on a question to the fans');
+  return out;
+}
+const treatmentLine = t => (t ? `${t.summary || ''} (recipe ${t.recipe}, ${t.skin} skin, ${t.marker} markers, modules: ${(t.modules || []).join(', ') || 'none'})` : '');
+// auto: { pick, variant, avoid, keep, hint } (no style: the director decides
+// the treatment). Without auto the old fixed-style request (old saved reels).
+function directorRequestV4({ segs, read, styleId, length, steer = '', lessons = [], current = null, auto = null }) {
+  const L = lengthOf(auto ? 'auto' : length, segs.join(' '));
   const pace = pacingOf(segs.join(' '), L.id);
   const fit = pace.fit === 'ok' ? '' : ` It reads ${pace.fit === 'long' ? 'longer' : 'shorter'} than ${L.label} (${L.range[0]}-${L.range[1]} s): keep every word anyway; mention it in scriptNotes.`;
-  return [
-    `STYLE (chosen by the editor): ${styleId} (${V4_STYLES[styleId].label}, ${V4_STYLES[styleId].skin} skin). Favoured modules: ${V4_STYLES[styleId].prefer.join(', ')}. If another style fits this script clearly better, say so in "styleFit" but plan in ${styleId}.`,
+  const sig = auto ? auto.pick.signals : null;
+  const head = auto ? [
+    'TREATMENT: nobody picked a style. Decide the treatment yourself from the script and sources (YOUR JOB 0) and return it in "treatment".',
+    `CODE READ OF THE SCRIPT (hints only; you decide): ${signalLines(sig).join('; ') || 'a plain statement of a point'}. Closest recipe by code: ${auto.pick.recipe}.`,
+    auto.hint ? `OLD-CLIENT HINT: the editor's page still sent the style "${auto.hint}". Treat it as a hint only; follow the script.` : '',
+    auto.keep ? `CURRENT TREATMENT (keep it unless the editor note asks for something else): ${treatmentLine(auto.keep)}` : '',
+    auto.variant > 0 ? `VARIANT ${auto.variant}: the editor asked for a genuinely DIFFERENT treatment of the same script.${auto.avoid ? ` The one before was: ${treatmentLine(auto.avoid)}.` : ''} Choose a different structure and different lead modules, and a different recipe or skin. Same words, same facts; only how it is told changes.` : '',
+    `LENGTH: the script's own, about ${pace.estSec} s (${pace.words} words at ${WPM} wpm). The hook chapter (1 beat), then ${L.chapters[0]}-${L.chapters[1]} chapters of ${L.beatsPerChapter[0]}-${L.beatsPerChapter[1]} beats.${fit}`,
+  ] : [
+    `STYLE (chosen by the editor): ${styleId} (${V4_STYLES[styleId].label}, ${V4_STYLES[styleId].skin} skin). Favoured modules: ${V4_STYLES[styleId].prefer.join(', ')}. Plan in ${styleId}: treatment.recipe is "${styleId}", treatment.skin "${V4_STYLES[styleId].skin}".`,
     `LENGTH: ${L.label}, about ${L.sec} s. The hook chapter (1 beat), then ${L.chapters[0]}-${L.chapters[1]} chapters of ${L.beatsPerChapter[0]}-${L.beatsPerChapter[1]} beats. The script is ${pace.words} words (~${pace.estSec} s at ${WPM} wpm).${fit}`,
+  ];
+  return [
+    ...head,
     read.sport ? `SPORT: ${String(read.sport).toUpperCase()}${['nfl', 'cfb', 'mlb'].includes(read.sport) ? ' (clip search available)' : ' (no clip search: lean on photos and modules, still ask for one clip)'}` : 'SPORT: not detected (clip search may not run: lean on photos and modules, still ask for one clip)',
     read.team ? `TEAM (guessed by code from the words; use the script's main team if this is wrong): ${read.team.name}` : '',
     lessonsLines(lessons),
@@ -988,10 +1458,18 @@ function directorRequestV4({ segs, read, styleId, length, steer = '', lessons = 
 
 // ─── Validation ──────────────────────────────────────────────────────────
 function extractJson(text) { return D()._test.extractJson(text); }
-function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'full' } = {}) {
-  const styleId = v4StyleOf(esStyle);
-  const L = lengthOf(length);
+// auto: { pick, variant, avoid, keep } -> the model's treatment block decides
+// the recipe, skin and markers (sanitised), the length is the script's own,
+// and the signal checks replace the old per-style ones. Without auto: the
+// old fixed style (old saved reels, direct callers).
+function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'full', auto = null } = {}) {
   const text = normScript(script);
+  const pRaw = parsed && typeof parsed === 'object' ? parsed : {};
+  const tRaw = auto && pRaw.treatment && typeof pRaw.treatment === 'object' ? pRaw.treatment : null;
+  const styleId = auto ? (tRaw && V4_IDS.includes(tRaw.recipe) ? tRaw.recipe : (auto.keep && V4_IDS.includes(auto.keep.recipe) ? auto.keep.recipe : auto.pick.recipe)) : v4StyleOf(esStyle);
+  const markerKind = auto ? (tRaw && MARKER_KINDS.includes(tRaw.marker) ? tRaw.marker : (auto.keep && MARKER_KINDS.includes(auto.keep.marker) ? auto.keep.marker : RECIPE_MARKER[styleId])) : '';
+  const skin = auto ? (tRaw && SKINS.includes(tRaw.skin) ? tRaw.skin : (auto.keep && SKINS.includes(auto.keep.skin) ? auto.keep.skin : V4_STYLES[styleId].skin)) : V4_STYLES[styleId].skin;
+  const L = lengthOf(auto ? 'auto' : length, text);
   const segs = segmentScript(text);
   const issues = [];
   // problems: what the model got wrong, said to the model in the repair turn
@@ -1083,14 +1561,14 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
     if (unsourced([headline], set).length) { issues.push(`Chapter ${ci + 1}'s headline had a number not in the script or sources, so it was rebuilt from the words.`); problems.push(`Chapter ${ci + 1}'s headline "${plain(headline)}" has a number not in the script or sources.`); headline = shapeHeadline('', headlineFromWords(allVo, 5)); }
     if (RULES.BANNED.some(rule => rule.re.test(plain(headline)))) { issues.push(`Chapter ${ci + 1}'s headline used banned wording.`); problems.push(`Chapter ${ci + 1}'s headline uses banned hype wording.`); headline = shapeHeadline('', headlineFromWords(allVo, 5)); }
     const out = { id: `c${ci + 1}`, headline, tone: ch.raw.tone === 'red' ? 'red' : 'blue', beats: ch.beats };
-    const mk = markerFor(styleId, ci, of, ch.raw.label);
+    const mk = markerFor(styleId, ci, of, ch.raw.label, markerKind);
     if (mk !== undefined) out.marker = mk;
     return out;
   });
   const lastSeg = segs[segs.length - 1] || '';
   const team = (teamName && D().teamInfo(teamName, read.sport)) || read.team || null;
   const plan = {
-    v: 4, style: 'es', esStyle: styleId, skin: V4_STYLES[styleId].skin, length: L.id,
+    v: 4, style: 'es', esStyle: styleId, skin, length: L.id,
     title: str(p.title, 120) || plain(chapters[0] ? chapters[0].headline : ''),
     sport: read.sport || '', team, chapters,
     close: shapeClose(p.close, { team: team ? team.name : '', sourceSet: set, question: /\?["”’]*$/.test(lastSeg) ? plain(lastSeg) : '' }),
@@ -1100,7 +1578,21 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   if (unsourced([plan.title], set).length) plan.title = plain(chapters[0] ? chapters[0].headline : '');
   // Hot Seat's look (press windows, a timeline when years are named): told to
   // the model in the repair turn, and filled in by code if it still is not there.
-  if (styleId === 'hotseat') {
+  if (auto) {
+    // The signals the script gives must show (told to the model in the repair
+    // turn; whatever is still missing is filled in by code, onlyMissing).
+    const sig = auto.pick.signals;
+    const person = sig.person;
+    const allBeats = plan.chapters.flatMap(c => c.beats);
+    const hasMod = (...types) => allBeats.some(b => b.module && types.includes(b.module.type));
+    if (!tRaw) problems.push('The "treatment" block is missing: decide the treatment (summary, why, recipe, skin, marker, pace) and plan what it says.');
+    else if (!str(tRaw.summary, 180)) problems.push('treatment.summary is empty: one plain sentence on how this reel is told.');
+    if (sig.quote && (person || allBeats.some(b => properName(b.vo))) && !allBeats.some(b => b.media && b.media.kind === 'presser')) problems.push('The script quotes or reports what someone said, but no beat is a press conference: put the speaker in a presser window on those beats (quote module with the exact words where they are quoted).');
+    if (sig.years.length >= 2 && (sig.pressure || sig.heat || sig.history || sig.years.length >= 3) && !hasMod('timeline')) problems.push(`The script names ${sig.years.join(', ')}; show them as a timeline module that fills in across the chapter.`);
+    if (sig.outlier && !hasMod('dotGrid', 'scatter')) problems.push(`The script says one stands alone ("${str((plain(text).match(SIG.outlier) || [''])[0], 40)}"): show the field with a dotGrid (when it gives "x of y") or a scatter with the subject alone in a corner.`);
+    autoShape(plan, { pick: { ...auto.pick, recipe: styleId }, text, set, reelSubject: person, teamName: team ? team.name : '', onlyMissing: true });
+    styleShape(plan, { styleId: 'breakdown', text, set, onlyMissing: true });
+  } else if (styleId === 'hotseat') {
     const person = properName(text);
     const allBeats = plan.chapters.flatMap(c => c.beats);
     if (person && !isTeamName(person) && !allBeats.some(b => b.media && b.media.kind === 'presser')) problems.push(`Hot Seat: no beat is a press conference. Put ${person} (the person under pressure) in a presser window on the hook and on every beat about what someone said.`);
@@ -1117,8 +1609,13 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   if (modules === 0 && nBeats >= 3) { weak = true; issues.push('No chapter had a data module.'); problems.push('No beat has a module; most chapters need one that proves their claim.'); }
   if (dropped >= 3) weak = true;
   if (!p.chapters || !list(p.chapters, 8).some(c => list(c && c.beats, 6).some(b => b && b.media && ['clip', 'presser'].includes(b.media.kind)))) problems.push('No beat asks for a clip or presser; at least one must.');
-  if (styleId === 'outlier' && !plan.chapters.some(c => c.beats.some(b => b.module && ['dotGrid', 'scatter'].includes(b.module.type)))) { issues.push('The Outlier works best with a dot grid or a scatter.'); if (/\b\d+\s+(?:of|out of)\s+\d+|\bevery\b|\bonly\b|\bnobody\b|\bno one\b|\b1 in \d+/i.test(text)) problems.push('The Outlier needs a dotGrid or scatter where the script gives a share or the field ("x of y", "only", "every"); add one with the script\'s numbers.'); }
+  if (!auto && styleId === 'outlier' && !plan.chapters.some(c => c.beats.some(b => b.module && ['dotGrid', 'scatter'].includes(b.module.type)))) { issues.push('The Outlier works best with a dot grid or a scatter.'); if (/\b\d+\s+(?:of|out of)\s+\d+|\bevery\b|\bonly\b|\bnobody\b|\bno one\b|\b1 in \d+/i.test(text)) problems.push('The Outlier needs a dotGrid or scatter where the script gives a share or the field ("x of y", "only", "every"); add one with the script\'s numbers.'); }
   if (plan.pacing.fit !== 'ok') issues.push(`Your script reads in about ${plan.pacing.estSec} s; ${L.label} is ${L.range[0]}-${L.range[1]} s.`);
+  if (auto) {
+    const t = cleanTreatment(tRaw, { set });
+    plan.treatment = buildTreatment(plan, { pick: { ...auto.pick, variant: auto.variant || 0 }, source: 'director', summary: t ? t.summary : '', why: t ? t.why : [], recipe: styleId, marker: markerKind, pace: t && tRaw && PACES.includes(tRaw.pace) ? t.pace : '' });
+    if (auto.variant > 0 && auto.avoid && treatmentOverlap(plan.treatment, auto.avoid) >= 0.75) problems.push(`VARIANT: this treatment is almost the same as the one before (${treatmentLine(auto.avoid)}). Tell it differently: another structure, other lead modules, another recipe or skin.`);
+  }
   return { plan, issues, problems: [...new Set(problems)], dropped, weak, scriptNotes, styleFit: str(p.styleFit, 160) };
 }
 // Assert: the beats read the script word for word, in order.
@@ -1153,7 +1650,11 @@ function readV4({ script, topic = '', trend = null, facts = '', sport = '' }) {
   read.sources = [str(topic, 1200), trend ? [trend.title, ...(trend.related || []).map(r => r.title), trend.why].filter(Boolean).join('\n') : '', str(facts, 4000)].filter(Boolean).join('\n');
   return read;
 }
-async function runDirectorV4({ script = '', topic = '', trend = null, facts = '', sport = '', esStyle = 'breakdown', length = 'full', tier = 'standard', steer = '', lessons = [], current = null, track = null, speakSources = false, timeoutMs = DIRECTOR_CALL.timeoutMs, startedAt = Date.now(), budgetMs = DIRECTOR_BUDGET_MS, now = () => Date.now() } = {}) {
+// auto (default when no esStyle is given): the director decides the treatment.
+// hint: an old client's style (a hint only). variant n > 0: a genuinely
+// different treatment (avoid: the one before). keep: the current treatment
+// (revise keeps it unless the note asks otherwise).
+async function runDirectorV4({ script = '', topic = '', trend = null, facts = '', sport = '', esStyle = '', length = 'full', tier = 'standard', steer = '', lessons = [], current = null, track = null, speakSources = false, timeoutMs = DIRECTOR_CALL.timeoutMs, startedAt = Date.now(), budgetMs = DIRECTOR_BUDGET_MS, now = () => Date.now(), auto = null, hint = '', variant = 0, avoid = null, keep = null } = {}) {
   // Credits ("Source: …", "Via …", URLs) are not spoken: they become the source line.
   const cut = splitCredits(script);
   const text = speakSources ? normScript(String(script || '').replace(URL_RE, ' ')) : cut.spoken;
@@ -1163,12 +1664,22 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
     return plan;
   };
   topic = [str(topic, 2400), cut.credits.length ? `Source: ${cut.credits.join('; ')}` : ''].filter(Boolean).join('\n');
+  const autoMode = auto === true || !esStyle || esStyle === 'auto';
   const styleId = v4StyleOf(esStyle);
-  const L = lengthOf(length);
+  const L = lengthOf(autoMode ? 'auto' : length, text);
   const read = readV4({ script: text, topic, trend, facts, sport });
   const segs = segmentScript(text);
+  const v = Math.max(0, Math.min(9, Math.round(Number(variant) || 0)));
+  const hintId = V4_IDS.includes(hint) ? hint : '';
+  const pick = autoMode ? pickTreatment(text, { hint: hintId, variant: v }) : null;
+  const autoCtx = pick ? { pick, variant: v, hint: hintId, avoid: avoid ? cleanTreatment(avoid) : null, keep: keep ? cleanTreatment(keep) : null } : null;
   const result = { plan: null, read, model: '', cost: 0, source: 'code', issues: [], repaired: false, escalated: false, scriptNotes: [] };
-  const code = () => scriptToV4(script, { esStyle: styleId, length: L.id, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources });
+  const code = () => {
+    const plan = scriptToV4(script, { esStyle: styleId, length: L.id, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources, auto: autoMode, hint: hintId, variant: v });
+    // Revise / keep: the code layout keeps the editor's current treatment's skin.
+    if (autoCtx && autoCtx.keep && plan.treatment) { plan.skin = autoCtx.keep.skin; plan.treatment.skin = autoCtx.keep.skin; }
+    return plan;
+  };
   let api;
   try { api = gateway(); } catch { api = null; }
   if (!api || !api.gatewayConfigured() || segs.length < 2) return { ...result, plan: code(), reason: segs.length < 2 ? 'short' : 'off' };
@@ -1177,12 +1688,12 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
   // repair turn with the validator's findings, time allowing. The better
   // plan wins; validateV4 still repairs whatever is left, in code.
   let checked = null;
-  const check = parsed => { const v = validateV4(parsed, { script: text, read, esStyle: styleId, length: L.id }); return { value: v, problems: v.problems }; };
+  const check = parsed => { const out = validateV4(parsed, { script: text, read, esStyle: styleId, length: L.id, auto: autoCtx }); return { value: out, problems: out.problems }; };
   let out;
   try {
     out = await CTX.askJson({
       api, tier: REEL_MODEL_TIER, system: v4System(), cacheSystem: true,
-      user: directorRequestV4({ segs, read, styleId, length: L.id, steer, lessons, current }),
+      user: directorRequestV4({ segs, read, styleId, length: L.id, steer, lessons, current, auto: autoCtx }),
       effort: DIRECTOR_CALL.effort, maxTokens: DIRECTOR_CALL.maxTokens, timeoutMs,
       track: track ? { ...track, feature: 'reels-director' } : null,
       check, repair: tier !== 'economy', canRepair: () => now() - startedAt < budgetMs - timeoutMs,
@@ -1235,7 +1746,10 @@ async function reviseV4({ plan, instruction = '', corpus = '', lessons = [], tra
   const scoped = beatId && (plan.chapters || []).some(c => (c.beats || []).some(b => b.id === beatId));
   const current = planAsReply(plan, segs);
   const steer = scoped ? `${note}\nChange ONLY the beat that reads: "${str((plan.chapters.flatMap(c => c.beats).find(b => b.id === beatId) || {}).vo, 300)}". Keep every other beat, headline and the close exactly as in CURRENT PLAN.` : note;
-  const out = await runDirectorV4({ script, topic: str(corpus, 12000), esStyle: plan.esStyle, length: plan.length, tier: 'standard', steer, lessons, current, track: track ? { ...track } : null, sport: plan.sport || '' });
+  // A reel the AI treated (plan.treatment) is revised in auto mode, keeping its
+  // treatment unless the note asks otherwise; an old saved reel keeps its style.
+  const treated = Boolean(plan.treatment && typeof plan.treatment === 'object');
+  const out = await runDirectorV4({ script, topic: str(corpus, 12000), esStyle: treated ? '' : v4StyleOf(plan.esStyle, plan), length: treated ? 'auto' : (LENGTHS[plan.length] ? plan.length : 'full'), auto: treated, keep: treated ? plan.treatment : null, tier: 'standard', steer, lessons, current, track: track ? { ...track } : null, sport: plan.sport || '' });
   // The AI did not answer (off, error, weak): the editor's reel stays as it
   // is rather than being replaced by the code layout.
   if (out.source === 'code') return { ...out, plan: null, issues: [...(out.issues || []), 'The AI could not revise this reel right now.'] };
@@ -1385,7 +1899,7 @@ function applyFix(plan, fix, { set, corpusSq }) {
 }
 function critiqueSummary(plan) {
   return {
-    style: plan.esStyle, length: plan.length, pacing: plan.pacing,
+    style: plan.esStyle, length: plan.length, pacing: plan.pacing, ...(plan.treatment ? { treatment: { summary: plan.treatment.summary, skin: plan.treatment.skin, recipe: plan.treatment.recipe } } : {}),
     chapters: plan.chapters.map(c => ({ id: c.id, marker: c.marker, headline: c.headline, tone: c.tone, beats: c.beats.map(b => ({ id: b.id, words: words(b.vo).length, vo: b.vo, media: b.media ? [b.media.kind, b.media.subject && b.media.subject.name, b.media.subject && b.media.subject.moment, b.media.label].filter(Boolean).join(' · ') : 'none', module: b.module || null, stamp: b.stamp || null, tag: b.tag || null, captionLed: b.captionLed || undefined })) })),
     close: plan.close,
   };
@@ -1409,7 +1923,7 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
       try {
         const reply = await CTX.askJson({
           api, tier: REEL_MODEL_TIER, system: criticSystem(), cacheSystem: true,
-          user: [lessonText, `STYLE: ${fixed.esStyle} (${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).label}); favoured modules: ${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).prefer.join(', ')}.`, code.issues.length ? `CODE CHECKS ALREADY FOUND:\n${code.issues.map(i => `- ${i.text}`).join('\n')}` : '', `SOURCES:\n<<<\n${str(corpus, 12000) || '(none)'}\n>>>`, `SCRIPT (read word for word, never changed):\n${str(scriptBefore || '', 4000)}`, `REEL PLAN:\n${JSON.stringify(summary)}`].filter(Boolean).join('\n\n'),
+          user: [lessonText, fixed.treatment && fixed.treatment.summary ? `TREATMENT (decided by the director from the script; judge the plan against it and the script, not against one style): ${treatmentLine(fixed.treatment)}.` : `STYLE: ${fixed.esStyle} (${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).label}); favoured modules: ${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).prefer.join(', ')}.`, code.issues.length ? `CODE CHECKS ALREADY FOUND:\n${code.issues.map(i => `- ${i.text}`).join('\n')}` : '', `SOURCES:\n<<<\n${str(corpus, 12000) || '(none)'}\n>>>`, `SCRIPT (read word for word, never changed):\n${str(scriptBefore || '', 4000)}`, `REEL PLAN:\n${JSON.stringify(summary)}`].filter(Boolean).join('\n\n'),
           effort: CRITIC_CALL.effort, maxTokens: CRITIC_CALL.maxTokens, timeoutMs,
           track: track ? { ...track, feature: 'reels-critique' } : null,
           check: p => criticCheck(p, fixed),
@@ -1497,7 +2011,8 @@ async function draftScript({ topic = '', trend = null, facts = '', length = 'ful
 }
 
 module.exports = {
-  V4_STYLES, V4_IDS, v4StyleOf, LENGTHS, WPM, MAX_SCRIPT_CHARS, MODULE_SPEC, MODULE_TYPES, MEDIA_KINDS, BUILTIN_SHAPES, CRITIC_KEYS, REVISE_PRESETS_V4,
+  V4_STYLES, V4_IDS, v4StyleOf, LENGTHS, WPM, autoLength, lengthOf, MARKER_KINDS, PACES, SKINS, RECIPE_MARKER, CORNERS, outlierSpot,
+  treatmentSignals, recipeScores, pickTreatment, autoShape, scatterFor, buildTreatment, cleanTreatment, treatmentOverlap, treatmentParts, signalLines, treatmentLine, MAX_SCRIPT_CHARS, MODULE_SPEC, MODULE_TYPES, MEDIA_KINDS, BUILTIN_SHAPES, CRITIC_KEYS, REVISE_PRESETS_V4,
   splitCredits, figuresOf, moduleFor, claimOption, headlineFromWords, isCreditText,
   segmentScript, normScript, pacingOf, spelledNumbers, sourceNumbers, shapeModule, moduleClaims, shapeMedia, shapeHeadline, shapeClose, markerFor,
   scriptToV4, extraModuleFor, ensureMotion, structureOf, referenceShapes, setReferencePlans, v4System, directorRequestV4, lessonsLines, validateV4, voMatchesScript, flattenV4,

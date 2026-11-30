@@ -1,11 +1,14 @@
 // Reels Studio v4 UI sweep (QA lane, 2026-11-27). Real headless Chrome over
 // CDP (scripts/_qa-chrome.mjs: Node's built-in WebSocket, no npm deps). A local
 // static server serves the repo; /api/* is stubbed, never the network or AI:
-//   plan        a plan v4 from scripts/fixtures/reels4/reference-plans.json for
-//               the picked style (Breakdown = Dallas, Case File = Rodgers, The
-//               Outlier = Kittle, Hot Seat = Ravens), cut to 2 chapters when the
-//               length is Short; script mode and free / offline use the server's
-//               own code plan (AI off), as v3 did;
+//   plan        a plan v4 from scripts/fixtures/reels4/reference-plans.json
+//               (scenario.ref: Breakdown = Dallas, Case File = Rodgers, The
+//               Outlier = Kittle, Hot Seat = Ravens). The AI decides the
+//               treatment (2026-11-30): the request carries no style or length;
+//               the reply carries plan.esStyle 'auto' and, with
+//               scenario.treatment, plan.treatment { summary, why, … } (the
+//               REELS-AUTO contract); script mode and free / offline use the
+//               server's own code plan (AI off), as v3 did;
 //   scene-media per beat media in the v4 sourcing shape (kind, motionOk, judged
 //               segment) plus clipCount / needsClips; scenario.clips = 'none'
 //               answers with no clip anywhere until a "Find clips" request;
@@ -13,13 +16,15 @@
 //   revise      Ask AI (a changed hook);
 //   feedback    ReelFeedback.log events, recorded (the client is also wrapped).
 //
-// The journey (contract: scratchpad reels4-contract.md, UI):
-//   Create   one prompt (#rm-prompt), 4 style cards (#rm-styles4: Breakdown,
-//            Case File, The Outlier, Hot Seat, each with a live preview and one
-//            line), the length toggle (#rm-length: Full ~90 s / Short ~40 s,
-//            sent with the plan request), Make my reel (#rm-make), "Start from
-//            a trend", "Need an idea?" and no old Start UI.
-//   Review   the chapter strip (#rm-scenes: [data-chapter] groups of
+// The journey (Write → Make → Review → Export, 2026-11-30):
+//   Write    one script composer (#rm-prompt) with its word count and length,
+//            sources, voice, Make my reel (#rm-make); "Need an idea?" opens a
+//            side drawer (#rm-ideas: stories as sources, ideas, Draft a
+//            script); no style cards and no Full / Short toggle.
+//   Make     the honest steps (reading, planning, voice, clips, checking);
+//            nothing from the last reel shows while a new one is made.
+//   Review   "What the AI planned" (#rm-treatment: plan.treatment or the plan's
+//            own facts) with Try a different treatment (variant n); the chapter strip (#rm-scenes: [data-chapter] groups of
 //            [data-beat] cards, each with a media thumbnail, its module type and
 //            its words) with Swap media / Edit / Change module / Ask AI; the
 //            "Ready to post" badge (#rm-ready) that needs the motion rule, >= 1
@@ -46,8 +51,6 @@ const SHOTS = process.env.REELS_SHOTS || '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const WIDTHS = (process.env.REELS_ONLY || '1440,1024').split(',').map(Number);
 const STYLE_IDS = ['breakdown', 'casefile', 'outlier', 'hotseat'];
-const STYLE_LABELS = ['Breakdown', 'Case File', 'The Outlier', 'Hot Seat'];
-const LEGACY_IDS = ['gametape', 'statcard', 'receipts', 'hypecut'];
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 const server_ = require(path.join(ROOT, 'netlify/functions/reel-maker.js'))._test;
@@ -57,10 +60,15 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const allBeats = plan => (plan && Array.isArray(plan.chapters) ? plan.chapters.flatMap(c => (c.beats || []).map(b => ({ ...b, chapterId: c.id }))) : (plan?.beats || []));
 // v4 is script-first: the reference structure, with the person's script spread over the beats in
 // order, word for word (sentences in contiguous runs; beats past the last sentence are dropped).
+// The director's treatment (REELS-AUTO contract): what it planned and why.
+const TREATMENT = { summary: 'A contradiction up front, then the three calls that explain it, closing on the win-chance swing.', why: ['The script opens on a lead that was lost, so the hook states the contradiction.', 'The 47% to 57% swing is the payoff, so it closes on a compare chart.'], skin: 'clean', modules: ['compare', 'scoreboard'], elements: ['clip', 'stamp'], pace: 'fast', lengthSec: 88, recipe: 'breakdown', marker: 'numbered', variant: 0, source: 'director' };
 function fixturePlan(style, length, script = '') {
   const ref = REF.plans.find(p => p.id === PLAN_FOR[style]) || REF.plans[0];
   const plan = clone(ref.plan);
-  plan.esStyle = style; plan.style = 'es';
+  // With a treatment (the REELS-AUTO server): plan.esStyle is its closest recipe; without one (an old server): 'auto'.
+  plan.style = 'es';
+  plan.esStyle = scenario.treatment ? TREATMENT.recipe : 'auto';
+  if (scenario.treatment) plan.treatment = clone(TREATMENT);
   if (length === 'short') { plan.chapters = plan.chapters.slice(0, 2); plan.length = 'short'; } else plan.length = 'full';
   const text = String(script || '').replace(/\s+/g, ' ').trim();
   if (text) {
@@ -97,7 +105,7 @@ const PHOTOS = ['/how-step-choose.webp', '/how-step-content.webp', '/how-step-ex
 const BRIEF = REF.plans.find(p => p.id === 'dallas-21-point-lead').plan.script;
 
 // ─── Stubbed API ─────────────────────────────────────────────────────────────
-const scenario = { trends: 'ok', config: 'ok', slow: 0, planDelay: 0, planFrom: 'fixture', clips: 'ok', critic: 'pass', motion: 'ok' };
+const scenario = { trends: 'ok', config: 'ok', slow: 0, planDelay: 0, planFrom: 'fixture', clips: 'ok', critic: 'pass', motion: 'ok', ref: 'breakdown', treatment: true };
 const calls = []; // { path, mode, body } for every /api call
 const findClipCalls = [];
 const isFind = (pathname, body) => /find/i.test(String(body?.mode || '')) || body?.findClips === true || body?.retry === true || Boolean(body?.broaden) || (pathname === '/api/video-ads' && /find|search|clips/i.test(String(body?.mode || '')));
@@ -153,9 +161,9 @@ async function reelApi(pathname, body) {
     const v4Req = body.v === 4 || STYLE_IDS.includes(String(body.esStyle || ''));
     if (v4Req && !free && String(body.script || '').trim().split(/\s+/).filter(Boolean).length < 6) return { status: 400, body: { ok: false, reason: 'need-script', error: 'Paste or write your script first: a sentence or two at least. It is read word for word.' } };
     if (scenario.planFrom === 'fixture' && !free) {
-      const style = STYLE_IDS.includes(body.esStyle) ? body.esStyle : 'breakdown';
-      const plan = fixturePlan(style, lengthOf(body) || 'full', body.script);
-      return { status: 200, body: { ok: true, plan, source: scenario.planSource || 'ai', model: 'qa', esStyle: style, style: 'es', sources: plan.sources, corpus: BRIEF, issues: [], lint: { critical: 0, warnings: 0 }, costs: {}, cost: 0 } };
+      const plan = fixturePlan(scenario.ref, lengthOf(body) || 'full', body.script);
+      if (body.variant) { plan.treatment = { ...clone(TREATMENT), summary: `Treatment ${body.variant}: the three calls first, the lost lead as the payoff.`, skin: 'scrapbook', recipe: 'casefile', variant: body.variant }; plan.esStyle = 'casefile'; plan.skin = 'scrapbook'; }
+      return { status: 200, body: { ok: true, v: 4, plan, treatment: plan.treatment || null, source: scenario.planSource || 'director', model: 'qa', esStyle: plan.esStyle, length: 'auto', variant: body.variant || 0, style: 'es', sources: plan.sources, corpus: BRIEF, issues: [], lint: { critical: 0, warnings: 0 }, costs: {}, cost: 0 } };
     }
     const r = await server_.plan(body, { email: 'qa@essentiallysports.com' }, free ? { free: true } : { off: true });
     if (r.plan && body.esStyle && !r.plan.esStyle) r.plan.esStyle = body.esStyle;
@@ -310,17 +318,10 @@ async function step(name, fn) { try { await fn(); } catch (error) { behaviour.pu
 const ctx = expr => evaluate(`(() => { const c = window.ReelMakerCtx || window.ReelMakerPage; return ${expr}; })()`);
 // The plan's beats in the page, flat, with their chapter id (v4 chapters, or a v3 plan's beats).
 const PAGE_BEATS = `(p => (p && Array.isArray(p.chapters) ? p.chapters.flatMap(c => (c.beats || []).map(b => Object.assign({ chapterId: c.id }, b))) : (p && p.beats) || []))`;
-const STYLE_CARDS = `[...document.querySelectorAll('#rm-styles4 [role="radio"]')]`;
-const pickStyle = id => evaluate(`(() => { const b = ${STYLE_CARDS}.find(x => (x.dataset.style4 || x.dataset.style) === ${JSON.stringify(id)}); if (!b) return false; b.click(); return true; })()`).then(async ok => { if (!ok) return false; await sleep(60); return evaluate(`${STYLE_CARDS}.some(x => (x.dataset.style4 || x.dataset.style) === ${JSON.stringify(id)} && x.getAttribute('aria-checked') === 'true')`); });
-// The length toggle: #rm-length with [data-length] options (radios or buttons); falls back to any
-// [data-length] control on Create.
-const LENGTH_OPTS = `(() => { const host = document.querySelector('#rm-length'); const inHost = host ? [...host.querySelectorAll('[data-length], [role="radio"], input[type="radio"]')] : []; const any = inHost.length ? inHost : [...document.querySelectorAll('#rm-pane-topic [data-length]')]; return any.filter(e => ${SHOWN}(e) || (e.type === 'radio' && ${SHOWN}(e.closest('label') || e.parentElement))); })()`;
-const lengthId = `(e => { const t = e.textContent + ' ' + (e.getAttribute('aria-label') || '') + ' ' + ((e.closest('label') || {}).textContent || ''); return e.dataset.length || (e.value && e.value !== 'on' ? e.value : '') || (/short/i.test(t) ? 'short' : /full/i.test(t) ? 'full' : ''); })`;
-const pickLength = id => evaluate(`(() => { const o = ${LENGTH_OPTS}.find(e => ${lengthId}(e) === ${JSON.stringify(id)}); if (!o) return false; o.click(); return true; })()`);
 const inReview = `${SHOWN}(document.querySelector('#rm-pane-edit')) && !document.querySelector('#rm-pane-edit').hidden`;
-async function makeReel({ style = 'breakdown', text = BRIEF, script = false, length = '' } = {}) {
-  await pickStyle(style);
-  if (length) await pickLength(length);
+// style: which reference reel the stubbed director answers with (the page picks no style).
+async function makeReel({ style = 'breakdown', text = BRIEF, script = false } = {}) {
+  scenario.ref = style;
   if (await evaluate(`Boolean(document.querySelector('#rm-script-mode'))`)) await evaluate(`(() => { const s = document.querySelector('#rm-script-mode'); if (s.checked !== ${script}) s.click(); return 1; })()`);
   await typeInto('#rm-prompt', text);
   // The sources field (script-first Create): the reference reel's sourced claims, so the number lint has them.
@@ -360,66 +361,42 @@ for (const w of WIDTHS) {
   await scrollTop();
   await audit('create', w);
 
-  await step('Create: three steps, Create → Review → Export', async () => {
+  await step('Write: four steps, Write → Make → Review → Export', async () => {
     const steps = await evaluate(`[...document.querySelectorAll('#rm-steps .rm-step')].map(b => b.textContent.replace(/\\d/g, '').trim())`);
-    expect(steps.join('|') === 'Create|Review|Export', `steps: ${steps.join(' | ')}`);
-    expect(await evaluate(`document.querySelector('#rm-steps [data-step="topic"]').getAttribute('aria-current') === 'step'`), 'Create is not the current step');
+    expect(steps.join('|') === 'Write|Make|Review|Export', `steps: ${steps.join(' | ')}`);
+    expect(await evaluate(`document.querySelector('#rm-steps [data-step="topic"]').getAttribute('aria-current') === 'step'`), 'Write is not the current step');
+    expect(await evaluate(`document.querySelector('#rm-steps [data-step="make"]').tagName !== 'BUTTON'`), 'Make should be a marker, not a button you can click');
   });
-  await step('Create: one prompt card and one Make my reel', async () => {
+  await step('Write: one script composer and one Make my reel', async () => {
     expect(await visible('#rm-prompt'), 'the prompt (#rm-prompt) is not shown');
     expect(await visible('#rm-make'), 'Make my reel (#rm-make) is not shown');
-    expect(/(make|build) my reel/i.test(await evaluate(`document.querySelector('#rm-make').textContent`)), 'the button does not say Make / Build my reel');
+    expect(/make my reel/i.test(await evaluate(`document.querySelector('#rm-make').textContent`)), 'the button does not say Make my reel');
     expect(await evaluate(`document.querySelector('#rm-make').matches('.es-btn--primary')`), 'Make my reel is not the primary button');
+    expect(await evaluate(`[...document.querySelectorAll('#rm-pane-topic .es-btn--primary')].filter(b => ${SHOWN}(b)).length === 1`), 'more than one primary button on Write');
+    expect(await visible('#rm-topic'), 'no sources field (#rm-topic)');
+    expect(await visible('#rm-voicechoice'), 'no voice choice (#rm-voicechoice)');
   });
-  await step('Create: four v4 style cards (Breakdown, Case File, The Outlier, Hot Seat) with a preview and one line', async () => {
-    const cards = await evaluate(`${STYLE_CARDS}.map(b => ({ id: b.dataset.style4 || b.dataset.style, text: b.textContent.replace(/\\s+/g, ' ').trim(), preview: Boolean(b.querySelector('canvas, video, img')), checked: b.getAttribute('aria-checked'), shown: ${SHOWN}(b) }))`);
-    expect(cards.length === 4, `${cards.length} style cards`);
-    expect(cards.map(c => c.id).join() === STYLE_IDS.join(), `style ids: ${cards.map(c => c.id).join()} (want ${STYLE_IDS.join()})`);
-    expect(!cards.some(c => LEGACY_IDS.includes(c.id)), 'a retired v3 style is still offered');
-    cards.forEach((c, i) => {
-      expect(c.text.includes(STYLE_LABELS[i]), `card ${c.id} does not say "${STYLE_LABELS[i]}": ${c.text}`);
-      expect(c.text.length > STYLE_LABELS[i].length + 8, `card ${c.id} has no one-line description`);
-      expect(c.preview, `card ${c.id} has no preview (canvas / video / img)`);
-      expect(c.shown, `card ${c.id} is not shown`);
-    });
-    expect(cards.filter(c => c.checked === 'true').length === 1, 'exactly one style should be picked');
+  await step('Write: no style cards and no Full / Short toggle (the AI decides)', async () => {
+    const left = await evaluate(`[...document.querySelectorAll('#rm-styles4, #rm-length, [data-style4], [data-length]')].filter(e => ${SHOWN}(e)).length`);
+    expect(!left, `${left} style / length controls are still shown`);
   });
-  await step('Create: the style previews are live (engine previewPlan) and not blank', async () => {
-    const has = await evaluate(`(() => { const S = (window.ReelES && window.ReelES.STYLES) || {}; return ${JSON.stringify(STYLE_IDS)}.every(id => S[id] && S[id].previewPlan && S[id].previewPlan.v === 4) || typeof (window.ReelES && window.ReelES.previewPlan) === 'function'; })()`);
-    expect(has, 'the styles have no v4 previewPlan (ReelES.STYLES[id].previewPlan; contract: the cards preview with the engine previewPlan)');
-    const blank = await evaluate(`${STYLE_CARDS}.map(b => b.querySelector('canvas')).filter(Boolean).filter(c => { try { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lo = 255, hi = 0; for (let i = 0; i < d.length; i += 4 * 97) { const v = d[i] + d[i + 1] + d[i + 2]; lo = Math.min(lo, v); hi = Math.max(hi, v); } return hi - lo < 30; } catch { return false; } }).length`);
-    expect(!blank, `${blank} style preview canvas(es) are blank`);
+  await step('Write: the meter shows the word count and the length as you type', async () => {
+    await typeInto('#rm-prompt', BRIEF);
+    await sleep(250);
+    const m = await evaluate(`({ words: document.querySelector('#rm-meter-words').textContent, sec: document.querySelector('#rm-meter-sec').textContent, live: document.querySelector('#rm-script-meter').getAttribute('aria-live') })`);
+    const n = BRIEF.trim().split(/\s+/).length;
+    expect(m.words.replace(/,/g, '') === `${n} words`, `meter words: "${m.words}" (want ${n} words)`);
+    expect(/about \d+:\d\d|about \d+ s/.test(m.sec), `meter length: "${m.sec}"`);
+    expect(m.live === 'polite', 'the meter is not a polite live region');
+    const grew = await evaluate(`document.querySelector('#rm-prompt').getBoundingClientRect().height`);
+    expect(grew >= 280, `the script box did not grow with a long script (${grew}px)`);
+    await typeInto('#rm-prompt', '');
   });
-  await step('Create: picking a style updates the expectation hint', async () => {
-    for (let i = 0; i < 4; i++) {
-      expect(await pickStyle(STYLE_IDS[i]), `${STYLE_IDS[i]} did not get picked`);
-      await sleep(80);
-      const hint = await evaluate(`document.querySelector('#rm-make-hint')?.textContent || ''`);
-      expect(hint.includes(STYLE_LABELS[i]), `hint does not name ${STYLE_LABELS[i]}: "${hint}"`);
-      const lenText = hint + ' ' + await evaluate(`(document.querySelector('#rm-meter-target')?.textContent || '') + ' ' + (document.querySelector('#rm-length [aria-checked="true"]')?.textContent || '')`);
-      expect(/\d+\s?(s|sec|seconds)\b/i.test(lenText), `no length shown with the style (hint, meter target or length toggle): "${lenText}"`);
-    }
-  });
-  await step('Create: the style cards are one radio group (arrow keys move the pick)', async () => {
-    await pickStyle('breakdown');
-    await evaluate(`(${STYLE_CARDS}[0].focus(), 1)`);
-    await press('ArrowRight');
-    const r = await evaluate(`({ on: (x => x && (x.dataset.style4 || x.dataset.style))(${STYLE_CARDS}.find(b => b.getAttribute('aria-checked') === 'true')), focus: document.activeElement?.dataset?.style4 || document.activeElement?.dataset?.style, tabs: ${STYLE_CARDS}.map(b => b.tabIndex) })`);
-    expect(r.on === 'casefile' && r.focus === 'casefile', `after ArrowRight: picked ${r.on}, focus ${r.focus}`);
-    expect(r.tabs.filter(t => t === 0).length === 1, `roving tabindex: ${r.tabs}`);
-  });
-  await step('Create: the length toggle (Full ~90 s / Short ~40 s), Full by default', async () => {
-    const opts = await evaluate(`${LENGTH_OPTS}.map(e => ({ id: ${lengthId}(e), text: ((e.closest('label') || e).textContent || '').replace(/\\s+/g, ' ').trim(), on: e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-pressed') === 'true' || e.checked === true }))`);
-    expect(opts.length === 2, `length options: ${JSON.stringify(opts)} (want #rm-length with Full and Short)`);
-    expect(opts.map(o => o.id).sort().join() === 'full,short', `length ids: ${opts.map(o => o.id).join()}`);
-    const on = opts.filter(o => o.on);
-    expect(on.length === 1 && on[0].id === 'full', `picked: ${on.map(o => o.id).join() || 'none'} (Full should be the default)`);
-    expect(/\b(8\d|9\d|100)\b/.test(opts.find(o => o.id === 'full').text) && /\b[34]\d\b/.test(opts.find(o => o.id === 'short').text), `the options do not say their length: ${opts.map(o => o.text).join(' | ')}`);
-    expect(await pickLength('short'), 'could not pick Short');
-    await sleep(80);
-    const hint = await evaluate(`(document.querySelector('#rm-make-hint')?.textContent || '') + ' ' + (document.querySelector('#rm-meter-target')?.textContent || '') + ' ' + (document.querySelector('#rm-length [aria-checked="true"]')?.textContent || '')`);
-    expect(/\b[34]\d\s?(s|sec|seconds)\b/i.test(hint), `the short length is not shown (hint, meter target, toggle): "${hint}"`);
-    await pickLength('full');
+  await step('Write: the voice choice is one radio group (arrow keys move the pick)', async () => {
+    await evaluate(`(document.querySelector('#rm-voicechoice [data-voicechoice="ai"]').focus(), 1)`);
+    const r0 = await evaluate(`[...document.querySelectorAll('#rm-voicechoice [role="radio"]')].map(b => b.tabIndex)`);
+    expect(r0.filter(t => t === 0).length <= 1, `roving tabindex: ${r0}`);
+    expect(await evaluate(`document.querySelector('#rm-voicechoice').getAttribute('role') === 'radiogroup'`), 'the voice choice is not a radiogroup');
   });
   await step('Create: no Review controls, no old Start UI, nothing marked Soon', async () => {
     const folds = await evaluate(`['#rm-voice', '#rm-captions', '#rm-details', '#rm-revise', '#rm-ready', '#rm-scenes'].filter(s => ${SHOWN}(document.querySelector(s)))`);
@@ -429,29 +406,33 @@ for (const w of WIDTHS) {
     const soon = await evaluate(`[...document.querySelectorAll('#main *')].filter(e => e.children.length === 0 && /^\\s*soon\\s*$/i.test(e.textContent) && ${SHOWN}(e)).length`);
     expect(!soon, `${soon} "Soon" labels`);
   });
-  await step('Create: "Need a script?" drafts one (script-draft) into the prompt, if offered', async () => {
-    const has = await evaluate(`[...document.querySelectorAll('#rm-pane-topic button, #rm-pane-topic a')].some(b => b.id !== 'rm-inspire-link' && /need a script|draft (a|my) script|write (it|a script) for me/i.test(b.textContent) && ${SHOWN}(b))`);
-    if (!has) return;
-    await typeInto('#rm-prompt', 'Dallas blew a 21-point lead');
-    await evaluate(`([...document.querySelectorAll('#rm-pane-topic button, #rm-pane-topic a')].find(b => b.id !== 'rm-inspire-link' && /need a script|draft (a|my) script|write (it|a script) for me/i.test(b.textContent) && ${SHOWN}(b)).click(), 1)`);
-    await waitFor(`document.querySelector('#rm-prompt').value.length > 60`, 4000, 'the drafted script in the prompt');
-    expect(calls.some(c => c.mode === 'script-draft'), 'no script-draft call');
-    await typeInto('#rm-prompt', '');
-  });
-  await step('Create: Start from a trend and Need an idea?', async () => {
-    expect(await visible('#rm-trends'), 'the trend row is not shown');
-    expect(/start from a trend|add a story as a source/i.test(await evaluate(`document.querySelector('#rm-pane-topic').textContent`)), 'no "Start from a trend" / "Add a story as a source" heading');
+  await step('Need an idea? opens the drawer: stories as sources, Draft a script, Escape closes', async () => {
     expect(await visible('#rm-inspire-link'), '"Need an idea?" (#rm-inspire-link) is not shown');
-  });
-  await step('Need an idea? opens and closes with Escape', async () => {
+    expect(!(await visible('#rm-trends')), 'stories are on Write, competing with the composer (they belong in the drawer)');
     await must('#rm-inspire-link');
-    await waitFor(`Boolean(document.querySelector('dialog[open]')) || ${SHOWN}(document.querySelector('#rm-radar-host, #rm-ideas-host'))`, 3000, 'the inspiration panel');
+    await waitFor(`Boolean(document.querySelector('dialog#rm-ideas[open]'))`, 3000, 'the ideas drawer');
+    await waitFor(`document.querySelector('#rm-trends')?.getAttribute('aria-busy') === 'false'`, 8000, 'stories in the drawer');
+    expect(await visible('#rm-trends'), 'no stories in the drawer');
+    expect(/add a story as a source/i.test(await evaluate(`document.querySelector('#rm-ideas').textContent`)), 'no "Add a story as a source" heading in the drawer');
+    expect(await evaluate(`document.querySelector('#rm-inspire-link').getAttribute('aria-expanded') === 'true'`), '"Need an idea?" does not say it is expanded');
     await audit('create-need-an-idea', w);
-    if (await evaluate(`Boolean(document.querySelector('dialog[open]'))`)) {
-      await press('Escape');
-      await waitFor(`!document.querySelector('dialog[open]')`, 2000, 'the dialog to close');
-      expect(await evaluate(`document.activeElement?.id === 'rm-inspire-link'`), `focus went to ${await evaluate('document.activeElement?.id || document.activeElement?.tagName')}`);
-    }
+    // Pick a story: it becomes a source on the composer.
+    await evaluate(`(document.querySelector('#rm-trends [data-trend]').click(), 1)`);
+    await sleep(150);
+    expect(await ctx('Boolean(c.state.trend)'), 'picking a story did not add it as a source');
+    // Draft a script from it: the draft lands in the script box and the drawer closes.
+    await must('#rm-draft-btn', 'Draft a script');
+    await waitFor(`document.querySelector('#rm-prompt').value.length > 60 && !document.querySelector('dialog#rm-ideas[open]')`, 4000, 'the drafted script in the prompt, drawer closed');
+    expect(calls.some(c => c.mode === 'script-draft'), 'no script-draft call');
+    expect(await visible('#rm-picked'), 'the picked story does not show on the composer');
+    await evaluate(`(document.querySelector('#rm-unpick')?.click(), 1)`);
+    await typeInto('#rm-prompt', '');
+    // Escape closes the drawer; focus goes back to "Need an idea?".
+    await must('#rm-inspire-link');
+    await waitFor(`Boolean(document.querySelector('dialog#rm-ideas[open]'))`, 3000, 'the drawer again');
+    await press('Escape');
+    await waitFor(`!document.querySelector('dialog[open]')`, 2000, 'the drawer to close');
+    expect(await evaluate(`document.activeElement?.id === 'rm-inspire-link'`), `focus went to ${await evaluate('document.activeElement?.id || document.activeElement?.tagName')}`);
   });
   await step('empty prompt is refused', async () => {
     await typeInto('#rm-prompt', '');
@@ -464,24 +445,36 @@ for (const w of WIDTHS) {
   // Make → making checklist → Review (Breakdown, Full).
   await load();
   scenario.planDelay = 2500;
-  await step('Make my reel shows the making checklist', async () => {
-    await pickStyle('breakdown');
+  await step('Make my reel shows the honest steps in place of the composer; Make is the current step', async () => {
     await typeInto('#rm-prompt', BRIEF);
     await must('#rm-make');
     await waitFor(`${SHOWN}(document.querySelector('#rm-making')) && document.querySelectorAll('#rm-making li').length >= 3`, 4000, 'the making checklist');
+    const r = await evaluate(`({ steps: [...document.querySelectorAll('#rm-making .rm-making__label')].map(e => e.textContent), compose: ${SHOWN}(document.querySelector('#rm-compose')), cur: document.querySelector('#rm-steps [aria-current="step"]')?.dataset.step, chapters: document.querySelectorAll('#rm-making-chapters li').length })`);
+    expect(r.steps.join('|') === 'Reading your script|Planning the scenes|Recording the voice|Finding clips|Checking every scene', `steps: ${r.steps.join(' | ')}`);
+    expect(!r.compose, 'the composer still shows while the reel is made');
+    expect(r.cur === 'make', `the step bar marks ${r.cur} (want make)`);
+    expect(r.chapters === 0, `${r.chapters} chapters show before the plan is in`);
   });
   await audit('making', w);
   scenario.planDelay = 0;
   await step('… then Review', async () => { await waitFor(inReview, 40000, 'the Review step'); });
-  await step('Review: a plan v4 in the picked style; the plan request carried the style and the length', async () => {
-    const p = await ctx(`(p => p && { v: p.v, esStyle: p.esStyle, style: p.style, chapters: Array.isArray(p.chapters) ? p.chapters.length : 0 })(c.state.plan)`);
+  await step('Review: a plan v4 in the director\'s treatment; the plan request carried no style or length', async () => {
+    const p = await ctx(`(p => p && { v: p.v, esStyle: p.esStyle, style: p.style, chapters: Array.isArray(p.chapters) ? p.chapters.length : 0, treatment: Boolean(p.treatment) })(c.state.plan)`);
     expect(p && p.v === 4 && p.chapters >= 2, `plan in the page: ${JSON.stringify(p)} (want v 4 with chapters)`);
-    expect(p.esStyle === 'breakdown' && p.style === 'es', `plan.esStyle ${p.esStyle} / plan.style ${p.style}`);
+    expect(p.esStyle === TREATMENT.recipe && p.style === 'es' && p.treatment, `plan.esStyle ${p.esStyle} / plan.style ${p.style} / treatment ${p.treatment} (the director's choice stands)`);
     const pl = calls.find(c => c.mode === 'plan');
-    expect(pl && pl.body.esStyle === 'breakdown', `the plan request sent esStyle ${pl && pl.body.esStyle}`);
+    expect(pl && !('esStyle' in pl.body) && !('length' in pl.body) && !('look' in pl.body), `the plan request still sends a style or length: ${JSON.stringify(Object.keys(pl.body))}`);
     expect(pl.body.v === 4, `the plan request has no v: 4 (v ${pl.body.v})`);
+    expect(!pl.body.variant, `a new reel sent variant ${pl.body.variant}`);
     expect(String(pl.body.script || '').replace(/\s+/g, ' ').trim() === BRIEF, `the plan request does not carry the prompt as the script, word for word: "${String(pl.body.script || '').slice(0, 80)}"`);
-    expect(lengthOf(pl.body) === 'full', `the plan request does not say the length (Full): ${JSON.stringify(Object.fromEntries(Object.entries(pl.body).filter(([k]) => /len|dur|short|sec/i.test(k))))}`);
+  });
+  await step('Review: "What the AI planned" shows the treatment summary and why', async () => {
+    expect(await visible('#rm-treatment'), 'the treatment card (#rm-treatment) is not shown');
+    const t = await evaluate(`document.querySelector('#rm-treatment').textContent.replace(/\\s+/g, ' ')`);
+    expect(/what the ai planned/i.test(t), `card title: ${t.slice(0, 80)}`);
+    expect(t.includes(TREATMENT.summary), `the summary is not plan.treatment.summary: ${t.slice(0, 160)}`);
+    expect(TREATMENT.why.every(w => t.includes(w)), 'the reasons (plan.treatment.why) are not all listed');
+    expect(/try a different treatment/i.test(t), 'no Try a different treatment');
   });
   await step('Review: sourcing (confirmed clips), then the critic, then Ready to post', async () => {
     await waitFor(`/ready to post/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Ready to post"').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
@@ -491,7 +484,7 @@ for (const w of WIDTHS) {
     expect(ci >= 0, `no critique call before Ready to post (calls: ${[...new Set(modes)].join(',')})`);
     expect(ci > modes.indexOf('plan'), 'the critique ran before the plan');
     const sm = calls.find(c => c.mode === 'scene-media');
-    expect(v4Style(sm.body) === 'breakdown', `scene-media sent esStyle ${sm.body.esStyle}`);
+    expect(STYLE_IDS.includes(v4Style(sm.body)), `scene-media sent esStyle ${sm.body.esStyle} (the engine maps 'auto' to a v4 style for sourcing)`);
     expect(sm.body.plan && Array.isArray(sm.body.plan.chapters), 'scene-media was not sent the v4 plan (chapters)');
   });
   await scrollTop();
@@ -585,7 +578,7 @@ for (const w of WIDTHS) {
       const rv = calls.find(c => c.mode === 'revise');
       expect(rv && /21-point/.test(rv.body.instruction), `revise instruction: ${rv && rv.body.instruction}`);
       expect(rv.body.plan && Array.isArray(rv.body.plan.chapters), 'Ask AI did not send the v4 plan');
-      expect((await ctx('c.state.plan.esStyle')) === 'breakdown', 'revise dropped the style (plan.esStyle)');
+      expect((await ctx('c.state.plan.esStyle')) === TREATMENT.recipe && (await ctx('Boolean(c.state.plan.treatment)')), 'revise dropped the director\'s treatment (plan.treatment / plan.esStyle)');
       await expectFeedback('regenerate', 'Ask AI');
     });
     await step('Review: Ask AI on one beat is scoped to that beat', async () => {
@@ -673,7 +666,7 @@ for (const w of WIDTHS) {
     await load();
     Object.assign(scenario, { clips: 'ok', critic: 'pass', motion: 'ok' });
     await step('Export: a one-sentence script makes a short reel', async () => {
-      await makeReel({ style: 'hotseat', length: 'short', text: 'Lamar Jackson is the perfect cover for Eric DeCosta.' });
+      await makeReel({ style: 'hotseat', text: 'Lamar Jackson is the perfect cover for Eric DeCosta.' });
       await must('#rm-next');
       await waitFor(`${SHOWN}(document.querySelector('#rm-pane-export'))`, 4000, 'Export step');
     });
@@ -792,26 +785,55 @@ for (const w of WIDTHS) {
   delete scenario.planSource;
   scenario.critic = 'pass';
 
-  // Every style makes a reel in its own style; Short makes a short plan (first width only).
+  // Try a different treatment: the same words, variant 1; nothing old shows while it builds; Undo puts the first back.
+  // Then a plan with no treatment (the director lane not landed): the card says what the plan holds.
+  // Then an old reel saved in a v4 style opens in that style (first width only).
   if (first) {
-    for (let i = 0; i < 4; i++) {
-      const id = STYLE_IDS[i];
-      await load();
-      Object.assign(scenario, { clips: 'ok', critic: 'pass' });
-      const len = i % 2 ? 'short' : 'full';
-      await step(`style ${id} (${len}): Make my reel → Review, Ready to post`, async () => {
-        await makeReel({ style: id, length: len });
-        const p = await ctx(`({ esStyle: c.state.plan.esStyle, v: c.state.plan.v, n: (c.state.plan.chapters || []).length })`);
-        expect(p.esStyle === id && p.v === 4, `plan ${JSON.stringify(p)}`);
-        const pl = calls.find(c => c.mode === 'plan');
-        expect(lengthOf(pl.body) === len, `the plan request length is "${lengthOf(pl.body)}" (picked ${len})`);
-        await waitFor(`/ready to post/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Ready to post"').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; open rows: ${(await checklistText()).split(' / ').filter(r => !/passes$/i.test(r)).join(' / ').slice(0, 300)})`); });
-        const sm = calls.find(c => c.mode === 'scene-media');
-        expect(!sm || v4Style(sm.body) === id, `scene-media esStyle ${sm && sm.body.esStyle}`);
-      });
-      await scrollTop();
-      await audit(`review-style-${id}`, w);
-    }
+    await load();
+    Object.assign(scenario, { clips: 'ok', critic: 'pass', treatment: true });
+    await step('Try a different treatment: same script, variant 1, a clean Make view, Undo', async () => {
+      await makeReel({ style: 'breakdown' });
+      await waitFor(`/ready to post/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Ready to post"');
+      const first = await ctx('c.state.plan.treatment.summary');
+      const n0 = calls.length;
+      scenario.planDelay = 1500;
+      await must('[data-treatment-retry]', 'Try a different treatment');
+      await waitFor(`${SHOWN}(document.querySelector('#rm-making'))`, 3000, 'the Make view');
+      const during = await evaluate(`({ chapters: document.querySelectorAll('#rm-making-chapters li').length, beats: document.querySelectorAll('#rm-beats [data-beat]').length, plan: Boolean(window.ReelMakerCtx.state.plan), review: ${SHOWN}(document.querySelector('#rm-pane-edit')) })`);
+      expect(!during.chapters && !during.beats && !during.plan && !during.review, `the last reel shows while the new one builds: ${JSON.stringify(during)}`);
+      scenario.planDelay = 0;
+      await waitFor(inReview, 40000, 'Review after the new treatment');
+      const pl = calls.slice(n0).find(c => c.mode === 'plan');
+      expect(pl && pl.body.variant === 1, `the plan request sent variant ${pl && pl.body.variant} (want 1)`);
+      expect(pl.body.avoid && pl.body.avoid.summary === TREATMENT.summary, `the plan request did not send the treatment on screen as avoid: ${JSON.stringify(pl.body.avoid || null).slice(0, 120)}`);
+      const kept = await ctx('({ skin: c.state.plan.skin, esStyle: c.state.plan.esStyle })');
+      expect(kept.skin === 'scrapbook' && kept.esStyle === 'casefile', `the page overwrote the new treatment's skin / esStyle: ${JSON.stringify(kept)}`);
+      expect(String(pl.body.script || '').replace(/\s+/g, ' ').trim() === BRIEF, 'a new treatment changed the script');
+      const second = await ctx('c.state.plan.treatment.summary');
+      expect(second !== first && /^Treatment 1/.test(second), `the card did not take the new treatment: ${second}`);
+      const undo = await evaluate(`(() => { const b = [...document.querySelectorAll('#rm-toasts button')].find(x => /undo/i.test(x.textContent)); if (!b) return false; b.click(); return true; })()`);
+      expect(undo, 'no Undo on the new-treatment toast');
+      await waitFor(`window.ReelMakerCtx.state.plan && window.ReelMakerCtx.state.plan.treatment && window.ReelMakerCtx.state.plan.treatment.summary === ${JSON.stringify(TREATMENT.summary)}`, 6000, 'the first treatment back after Undo');
+    });
+    await scrollTop();
+    await audit('review-new-treatment', w);
+    await load();
+    Object.assign(scenario, { clips: 'ok', critic: 'pass', treatment: false });
+    await step('no plan.treatment: the card says what the plan holds (chapters, data), never a made-up reason', async () => {
+      await makeReel({ style: 'outlier' });
+      const t = await evaluate(`document.querySelector('#rm-treatment').textContent.replace(/\\s+/g, ' ')`);
+      expect(/what the ai planned/i.test(t) && /in this plan/i.test(t) && !/\bwhy\b/i.test(t), `card: ${t.slice(0, 200)}`);
+      expect(/chapters?:|scenes? built/i.test(t), `no summary from the chapters: ${t.slice(0, 160)}`);
+    });
+    scenario.treatment = true;
+    await step('an old reel saved in Hot Seat opens in Hot Seat', async () => {
+      const plan = fixturePlan('hotseat', 'full', '');
+      plan.esStyle = 'hotseat'; delete plan.treatment;
+      await ctx(`(c.restore({ id: 'qa-old-hotseat', status: 'draft', timeline: { v: 1, plan: ${JSON.stringify(plan)}, corpus: '', sources: [], photos: {}, assets: {}, planSource: 'ai' } }), 1)`);
+      await waitFor(inReview, 6000, 'Review for the old reel');
+      expect((await ctx('c.state.plan.esStyle')) === 'hotseat', `the old reel's style became ${await ctx('c.state.plan.esStyle')}`);
+      expect(await visible('#rm-treatment'), 'the plan card is not shown for an old reel');
+    });
   }
 
   // Script mode: the person's words, never rewritten.

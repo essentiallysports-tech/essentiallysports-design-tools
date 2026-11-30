@@ -177,10 +177,10 @@ try {
     const at = `${w}`;
 
     // ── Ideas room ─────────────────────────────────────────────────────────
-    // v3: inspiration lives behind "Need an idea?" (a dialog with two tabs) on Create.
-    await must('#rm-trends [data-trend="t1"]', 'the first trend');
+    // 2026-11-30: inspiration lives in the "Need an idea?" drawer on Write (Stories, Doing well, Angles).
     await must('#rm-inspire-link', 'the "Need an idea?" link');
-    await waitFor(`Boolean(document.querySelector('dialog[open]')) && !document.querySelector('#rm-inspo-tabs').hidden`, 4000, 'the inspiration dialog');
+    await waitFor(`Boolean(document.querySelector('dialog[open]')) && !document.querySelector('#rm-inspo-tabs').hidden`, 4000, 'the inspiration drawer');
+    await must('#rm-trends [data-trend="t1"]', 'the first story in the drawer');
     await must('#rm-inspo-tabs [data-inspo="ideas"]', 'the ideas tab');
     await waitFor(`Boolean(document.querySelector('#rm-ideas-host:not([hidden]) #rb-ideas-topic')) && document.querySelector('#rm-radar-host').hidden`, 4000, 'the ideas room');
     expect(at, !(await count('.rb-dialog')) && !(await count('#rb-entry-ideas, #rb-entry-radar')), 'the temporary dialog or buttons are still on the page');
@@ -228,7 +228,7 @@ try {
     await waitFor(`window.ReelMakerCtx.state.plan && window.ReelMakerCtx.state.plan.lens === 'money'`, 5000, 'the plan to be applied');
     // v4: the angle's plan opens as chapters (ReelES.toV4) in a v4 style; a v3 plan (flat beats) is reported.
     const plan = await evaluate(`(() => { const p = window.ReelMakerCtx.state.plan; const beats = Array.isArray(p.chapters) ? p.chapters.flatMap(c => c.beats || []) : (p.beats || []); return { v: p.v, chapters: Array.isArray(p.chapters) ? p.chapters.length : 0, beats: beats.length, style: p.esStyle, ids: beats.every(b => b.id), close: p.close ? p.close.kind : '', tl: window.ReelMakerCtx.state.timeline ? (window.ReelMakerCtx.state.timeline.beats || []).length : 0, sources: window.ReelMakerCtx.state.sources.length, pane: Boolean(document.querySelector('#rm-pane-edit') && !document.querySelector('#rm-pane-edit').hidden) }; })()`);
-    expect(at, plan.v === 4 && plan.chapters >= 1 && plan.beats >= 3 && ['breakdown', 'casefile', 'outlier', 'hotseat'].includes(plan.style) && plan.ids && plan.tl >= plan.beats && ['yourCall', 'endcard'].includes(plan.close), `the storyboard was not built from the angle as a v4 plan: ${JSON.stringify(plan)}`);
+    expect(at, plan.v === 4 && plan.chapters >= 1 && plan.beats >= 3 && ['auto', 'breakdown', 'casefile', 'outlier', 'hotseat'].includes(plan.style) && plan.ids && plan.tl >= plan.beats && ['yourCall', 'endcard'].includes(plan.close), `the storyboard was not built from the angle as a v4 plan: ${JSON.stringify(plan)}`);
     expect(at, !(await count('dialog[open]')), 'the inspiration dialog stayed open after "Use this angle"');
     expect(at, plan.sources === 7 && plan.pane, `the reel did not open in Review with its sources: ${JSON.stringify(plan)}`);
     await sleep(600);
@@ -290,10 +290,10 @@ try {
     expect(at, /^Harbor City Admirals give quarterback Sam Rivers/.test(handed.topic) && handed.field === handed.topic && handed.sport === 'nfl', `the hand-off lost the story: ${JSON.stringify(handed)}`);
     expect(at, /^Treatment idea \(style only, not a fact\): The moment behind the moment/.test(handed.steer), `the brief did not travel as a note: ${handed.steer}`);
     await audit('radar-handoff', w);
-    // Back: closing the dialog (Escape) puts the panels away; Make my reel and the trends are there.
+    // Back: closing the drawer (Escape) puts the panels away; Make my reel is there.
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await waitFor(`!document.querySelector('dialog[open]') && Boolean(document.querySelector('#rm-make')?.offsetParent) && Boolean(document.querySelector('#rm-trends')?.offsetParent)`, 3000, 'Create after closing the inspiration dialog');
+    await waitFor(`!document.querySelector('dialog[open]') && Boolean(document.querySelector('#rm-make')?.offsetParent)`, 3000, 'Write after closing the inspiration drawer');
     expect(at, (await count('.rm-inspo__host:not([hidden])')) === 0 || (await evaluate(`[...document.querySelectorAll('.rm-inspo__host')].every(h => !h.offsetParent)`)), 'a panel still shows after going back');
     const stray = apiCalls.filter(c => !/^\/api\/(reel-maker:(config|trends|projects|event)|ai-status:|video-ads:|es-image-search:|version:)/.test(c));
     expect(at, !stray.length, `sample mode called the server: ${stray.join(', ')}`);

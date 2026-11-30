@@ -143,8 +143,9 @@ function analyse(f, voc, ctx) {
     if (t.maxW != null && t.natW > t.maxW + 1) add('fit', '"' + t.text.slice(0, 24) + '" is squeezed (maxWidth ' + Math.round(t.maxW) + ' < ' + Math.round(t.natW) + ')', t);
     if (Math.abs(t.rot) < 1 && (t.l < FRAME.l - 2 || t.r > FRAME.r + 2 || t.t < FRAME.t - 2 || t.b > FRAME.b + 2)) add('frame', '"' + t.text.slice(0, 24) + '" (' + t.role + ') is outside the ES frame (' + [t.l, t.t, t.r, t.b].map(Math.round).join(',') + ')', t);
   });
-  // Copy: whole words of the plan.
-  if (!ctx.isClose) texts.forEach(t => t.text.split(/[\s·]+/).forEach(w => { const n = Q.norm(w); if (n && !voc.all.has(n) && !Q.NUMLIKE.test(n) && !n.split(/[-/]/).every(x => !x || voc.all.has(x) || Q.NUMLIKE.test(x)) && !/^(VS|AND|OF|THE|A|·|\?)$/.test(n)) add('copy', 'drawn word "' + w + '" (in "' + t.text.slice(0, 24) + '") is not in the beat\'s copy', t); }));
+  // Copy: whole words of the plan. ILLUSTRATIVE is the engine's own note under
+  // a scatter whose dots are not real data (2026-11-30), never invented copy.
+  if (!ctx.isClose) texts.forEach(t => t.text.split(/[\s·]+/).forEach(w => { const n = Q.norm(w); if (n && !voc.all.has(n) && !Q.NUMLIKE.test(n) && !n.split(/[-/]/).every(x => !x || voc.all.has(x) || Q.NUMLIKE.test(x)) && !/^(VS|AND|OF|THE|A|·|\?|ILLUSTRATIVE)$/.test(n)) add('copy', 'drawn word "' + w + '" (in "' + t.text.slice(0, 24) + '") is not in the beat\'s copy', t); }));
   // Colour.
   texts.forEach(t => { if (t.fill && !PALETTE.has(t.fill)) add('colour', '"' + t.text.slice(0, 24) + '" (' + t.role + ') is drawn in ' + t.fill + ' (ink, white, paper, ES blue or red only)', t); });
   const sig = new Set(log.filter(e => (e.op === 'rect' || e.op === 'fill' || e.op === 'text') && SIGNAL.has(e.fill)).map(e => e.fill));

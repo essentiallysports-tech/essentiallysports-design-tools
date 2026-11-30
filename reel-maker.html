@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reels Studio | FrameUp</title>
-  <meta name="description" content="Paste your script, pick one of four ES styles and get a reel built around your words: chapters, verified clips, data, voiceover and captions. Exports MP4 in the browser.">
+  <meta name="description" content="Write your script and get a reel built around your words: the AI picks the scenes, verified clips, data and pace, with voiceover and captions. Exports MP4 in the browser.">
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link rel="preload" href="/vendor/supabase-js-2.118.0.min.js" as="script" integrity="sha384-UagCvVPT5XXA0Hx+nJYUAGBFseHT9zBgpJMSebsAxl9lciTwbT+39j5VfRjdP5Tp" crossorigin="anonymous">
   <script src="es-auth-config.js?v=20260707-auth4"></script>
@@ -25,7 +25,7 @@
   <link rel="stylesheet" href="es-ui.css?v=20261130-polish2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
-  <link rel="stylesheet" href="reel-maker.css?v=20261130-polish2a">
+  <link rel="stylesheet" href="reel-maker.css?v=20261130-reelsui2">
   <link rel="stylesheet" href="reel-inputs.css?v=20261130-polish2a">
   <link rel="stylesheet" href="reel-b-panels.css?v=20261130-polish2a">
   <script src="theme.js?v=20261120-rel2"></script>
@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
   <script src="frameup-tour.js?v=20261117-tour1"></script>
   <script src="tours/updates.js?v=20261121-notes"></script>
-  <script src="tours/tours.js?v=20261130-steps2"></script>
+  <script src="tours/tours.js?v=20261130-reelsui2"></script>
   <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
 </head>
 <body class="rm-body">
@@ -68,106 +68,91 @@
   <main class="rm-page ais-page" id="main">
     <header class="rm-head">
       <h1 class="es-sr-only" id="rm-title">Reels Studio</h1>
-      <!-- Reels Studio v3: three steps, Create, Review, Export. -->
+      <!-- Reels Studio: Write, Make, Review, Export. Make is the build itself (not a page you visit). -->
       <nav class="rm-steps" id="rm-steps" aria-label="Reel steps">
         <ol>
-          <li><button class="rm-step" type="button" data-step="topic" aria-current="step"><span class="rm-step__num" aria-hidden="true">1</span><span>Create</span></button></li>
-          <li><button class="rm-step" type="button" data-step="edit" disabled><span class="rm-step__num" aria-hidden="true">2</span><span>Review</span></button></li>
-          <li><button class="rm-step" type="button" data-step="export" disabled><span class="rm-step__num" aria-hidden="true">3</span><span>Export</span></button></li>
+          <li><button class="rm-step" type="button" data-step="topic" aria-current="step"><span class="rm-step__num" aria-hidden="true">1</span><span class="rm-step__label">Write</span></button></li>
+          <li><span class="rm-step rm-step--make" data-step="make" aria-disabled="true"><span class="rm-step__num" aria-hidden="true">2</span><span class="rm-step__label">Make</span></span></li>
+          <li><button class="rm-step" type="button" data-step="edit" disabled><span class="rm-step__num" aria-hidden="true">3</span><span class="rm-step__label">Review</span></button></li>
+          <li><button class="rm-step" type="button" data-step="export" disabled><span class="rm-step__num" aria-hidden="true">4</span><span class="rm-step__label">Export</span></button></li>
         </ol>
       </nav>
       <button class="rm-link rm-guide-link rm-head__guide" type="button" data-open-guide aria-haspopup="dialog">ES video guidelines</button>
     </header>
 
     <div class="rm-work" id="rm-work" data-step="topic">
-      <!-- ── Create: one prompt, four styles, one button ───────────────────── -->
+      <!-- ── Write: the script, sources, voice and one button. Make: the build, in the same place. ── -->
       <section class="rm-create" id="rm-pane-topic" data-pane="topic" aria-labelledby="rm-create-title">
         <div class="rm-create__intro">
-          <h2 class="rm-create__title" id="rm-create-title">Your script</h2>
-          <p class="rm-create__lede">Paste or write your voiceover. Your words stay as written; Reels Studio adds the chapters, clips, stats and captions.</p>
+          <h2 class="rm-create__title" id="rm-create-title">Write your script</h2>
+          <p class="rm-create__lede" id="rm-create-lede">This is your voiceover, word for word. The AI plans the scenes, clips and pace around it.</p>
         </div>
 
-        <div class="rm-prompt rm-script ais-surface" id="rm-prompt-card">
-          <div class="rm-prompt__picked" id="rm-picked" hidden></div>
-          <label class="es-sr-only" for="rm-prompt">Your script</label>
-          <textarea class="rm-prompt__input rm-script__input" id="rm-prompt" rows="10" maxlength="6000" placeholder="Dallas were up 21 in the fourth. They lost. It wasn’t the defence. It was three calls. One: the run on third and two…" aria-describedby="rm-script-meter rm-prompt-hint" spellcheck="true"></textarea>
-          <div class="rm-prompt__bar">
-            <p class="rm-meter" id="rm-script-meter" aria-live="polite"><span class="rm-meter__words" id="rm-meter-words">0 words</span><span class="rm-meter__sec" id="rm-meter-sec">0 s</span><span class="rm-meter__target" id="rm-meter-target"></span></p>
-            <div class="rm-prompt__tools" id="rm-prompt-tools">
-              <input type="checkbox" role="switch" id="rm-script-mode" checked hidden aria-hidden="true" tabindex="-1">
-            </div>
-            <span class="rm-meta rm-prompt__hint" id="rm-prompt-hint">Wrap a key word in *asterisks* to make it pop in the captions.</span>
-          </div>
-        </div>
-
-        <div class="rm-extras">
-          <div class="es-field rm-extras__sources">
-            <label class="es-field__label" for="rm-topic">Sources and fact checks <span class="rm-meta">optional</span></label>
-            <textarea class="es-input rm-topic" id="rm-topic" rows="2" maxlength="1500" placeholder="A topic, a trend or links: ESPN box score, PFR game log…" aria-describedby="rm-topic-hint"></textarea>
-            <p class="es-field__hint" id="rm-topic-hint">Every number on screen must appear in your script or here.</p>
-          </div>
-          <div class="es-field rm-extras__voice">
-            <span class="es-field__label" id="rm-voicechoice-label">Voice</span>
-            <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-voicechoice-label" id="rm-voicechoice">
-              <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-voicechoice="ai">AI voice</button>
-              <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-voicechoice="own">Record my own</button>
-            </div>
-            <p class="es-field__hint" id="rm-voicechoice-hint">An ES voice reads your script. Captions are always on.</p>
-          </div>
-        </div>
-
-        <section class="rm-stylesec" aria-labelledby="rm-styles4-label">
-          <div class="rm-sec__head">
-            <h3 class="rm-sec__title" id="rm-styles4-label">Style</h3>
-            <div class="es-segmented rm-seg rm-length" role="radiogroup" aria-label="Length" id="rm-length">
-              <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-length="full">Full · about 90 s</button>
-              <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-length="short">Short · about 40 s</button>
+        <div class="rm-compose" id="rm-compose">
+          <div class="rm-prompt rm-script" id="rm-prompt-card">
+            <div class="rm-prompt__picked" id="rm-picked" hidden></div>
+            <label class="es-sr-only" for="rm-prompt">Your script</label>
+            <textarea class="rm-prompt__input rm-script__input" id="rm-prompt" rows="10" maxlength="6000" placeholder="Dallas were up 21 in the fourth. They lost. It wasn’t the defence. It was three calls. One: the run on third and two…" aria-describedby="rm-script-meter rm-prompt-hint" spellcheck="true"></textarea>
+            <div class="rm-prompt__bar">
+              <p class="rm-meter" id="rm-script-meter" aria-live="polite"><span class="rm-meter__words" id="rm-meter-words">0 words</span><span class="rm-meter__sec" id="rm-meter-sec">0 s</span><span class="rm-meter__target" id="rm-meter-target"></span></p>
+              <div class="rm-prompt__tools" id="rm-prompt-tools">
+                <input type="checkbox" role="switch" id="rm-script-mode" checked hidden aria-hidden="true" tabindex="-1">
+              </div>
+              <span class="rm-meta rm-prompt__hint" id="rm-prompt-hint">*Asterisks* make a word pop in the captions.</span>
+              <button class="es-btn es-btn--sm es-btn--tertiary rm-idea-btn" type="button" id="rm-inspire-link" aria-haspopup="dialog" aria-controls="rm-ideas">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+                <span>Need an idea?</span>
+              </button>
             </div>
           </div>
-          <div class="rm-styles4" id="rm-styles4" role="radiogroup" aria-labelledby="rm-styles4-label"></div>
-        </section>
 
-        <div class="rm-makebar">
-          <button class="es-btn es-btn--primary es-btn--lg rm-make rm-write" type="button" id="rm-make" data-alias="rm-write" aria-describedby="rm-make-hint rm-write-status">
-            <span class="rm-spin rm-write__spin" aria-hidden="true"></span>
-            <svg class="rm-write__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/></svg>
-            <span id="rm-write-text">Build my reel</span>
-          </button>
-          <p class="rm-hint rm-make__hint" id="rm-make-hint"></p>
-          <p class="rm-status" id="rm-write-status" role="status" aria-live="polite"></p>
-        </div>
-
-        <section class="rm-trendrow" id="rm-trendrow" aria-labelledby="rm-trendrow-title">
-          <div class="rm-sec__head">
-            <h3 class="rm-sec__title" id="rm-trendrow-title">Add a story as a source</h3>
-            <div class="rm-filter" role="radiogroup" aria-label="League" id="rm-leagues"></div>
+          <div class="rm-opts" id="rm-opts">
+            <div class="es-field rm-opt rm-opt--sources">
+              <label class="es-field__label" for="rm-topic">Sources and fact links <span class="rm-meta">optional</span></label>
+              <textarea class="es-input rm-topic" id="rm-topic" rows="2" maxlength="1500" placeholder="ESPN box score, a PFR game log, a link…" aria-describedby="rm-topic-hint"></textarea>
+              <p class="es-field__hint" id="rm-topic-hint">Every number on screen must be in your script or here.</p>
+            </div>
+            <div class="es-field rm-opt rm-opt--voice">
+              <span class="es-field__label" id="rm-voicechoice-label">Voice</span>
+              <div class="es-segmented es-segmented--full rm-seg" role="radiogroup" aria-labelledby="rm-voicechoice-label" id="rm-voicechoice">
+                <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-voicechoice="ai">AI voice</button>
+                <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-voicechoice="own">Record your own</button>
+              </div>
+              <p class="es-field__hint" id="rm-voicechoice-hint">An ES voice reads it. Captions are always on.</p>
+            </div>
           </div>
-          <ul class="rm-trends" id="rm-trends" aria-label="Trending stories" aria-busy="true"></ul>
-        </section>
 
-        <div class="rm-inspire">
-          <p class="rm-inspire__line"><button class="rm-link" type="button" id="rm-inspire-link" aria-haspopup="dialog">Need an idea?</button><span class="rm-hint">Browse ES ideas, or</span><button class="rm-link" type="button" id="rm-draft-btn" aria-describedby="rm-draft-status">draft a script</button><span class="rm-hint">from your sources. You edit every word before anything is made.</span></p>
-          <p class="rm-status" id="rm-draft-status" role="status" aria-live="polite"></p>
+          <div class="rm-makebar">
+            <button class="es-btn es-btn--primary es-btn--lg rm-make rm-write" type="button" id="rm-make" data-alias="rm-write" aria-describedby="rm-make-hint rm-write-status">
+              <span class="rm-spin rm-write__spin" aria-hidden="true"></span>
+              <svg class="rm-write__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/></svg>
+              <span id="rm-write-text">Make my reel</span>
+            </button>
+            <p class="rm-hint rm-make__hint" id="rm-make-hint"></p>
+            <p class="rm-status" id="rm-write-status" role="status" aria-live="polite"></p>
+          </div>
+
+          <section class="rm-recent" id="rm-recent" aria-labelledby="rm-recent-title" hidden>
+            <h3 class="rm-sec__title" id="rm-recent-title">Continue a reel</h3>
+            <ul class="rm-recent__list" id="rm-recent-list"></ul>
+          </section>
         </div>
-
-        <section class="rm-recent" id="rm-recent" aria-labelledby="rm-recent-title" hidden>
-          <h3 class="rm-sec__title" id="rm-recent-title">Continue a reel</h3>
-          <ul class="rm-recent__list" id="rm-recent-list"></ul>
-        </section>
 
         <!-- A reel from a game, a clip or a player (data formats, opened from elsewhere) -->
         <div class="rm-sec rm-datastory" id="rm-data-story" hidden></div>
 
-        <!-- Making: the step checklist takes the screen while the reel is made -->
-        <div class="rm-makingcard" id="rm-makingcard" hidden>
+        <!-- Make: honest progress, step by step, in place of the composer -->
+        <div class="rm-makingcard" id="rm-makingcard" tabindex="-1" aria-labelledby="rm-making-title" hidden>
           <div class="rm-makingcard__head">
-            <span class="rm-makingcard__title"><span class="rm-makingcard__orb" aria-hidden="true"></span><span id="rm-making-title">Making your reel</span></span>
+            <span class="rm-makingcard__title"><span class="rm-spin rm-makingcard__spin" aria-hidden="true"></span><span id="rm-making-title">Making your reel</span></span>
             <span class="rm-makingcard__time" id="rm-making-time" aria-hidden="true"></span>
           </div>
-          <p class="rm-makingcard__about" id="rm-making-about"></p>
           <ol class="rm-making" id="rm-making" aria-label="Making your reel"></ol>
-          <ol class="rm-makingch" id="rm-making-chapters" aria-label="Chapters" hidden></ol>
-          <p class="rm-hint rm-makingcard__note">Your words stay as written. Every clip and photo is checked against its scene before you see it.</p>
+          <div class="rm-makingcard__plan" id="rm-making-plan" hidden>
+            <p class="rm-makingcard__about" id="rm-making-about"></p>
+            <ol class="rm-makingch" id="rm-making-chapters" aria-label="Chapters" hidden></ol>
+          </div>
+          <p class="rm-hint rm-makingcard__note">Your words stay as written. Every clip and photo is checked against its scene.</p>
         </div>
         <span class="es-sr-only" id="rm-making-live" aria-live="polite"></span>
       </section>
@@ -189,7 +174,7 @@
           <div class="rm-empty-stage" id="rm-empty-stage">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>
             <p>Your reel plays here.</p>
-            <span>Paste your script and pick a style.</span>
+            <span>Write your script, then Make my reel.</span>
           </div>
         </div>
         <div class="rm-slidenav" id="rm-slidenav" hidden>
@@ -248,24 +233,28 @@
         <!-- Review -->
         <div class="rm-pane" id="rm-pane-edit" data-pane="edit" hidden>
           <div class="rm-summary" id="rm-summary"></div>
-          <div class="rm-revhead">
-            <button class="rm-ready" type="button" id="rm-ready" aria-expanded="false" aria-controls="rm-lint" data-tone="good">
-              <span class="rm-ready__dot" aria-hidden="true"></span>
-              <span class="rm-ready__text" id="rm-ready-text">Checking…</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-            <button class="es-btn es-btn--sm rm-findclips" type="button" id="rm-findclips" data-find-clips hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>
-              <span>Find clips</span>
-            </button>
-          </div>
-          <div class="rm-lintbox" id="rm-lint" hidden>
-            <p class="rm-lintbox__sum" id="rm-statusline-text"></p>
-            <ul class="rm-checklist" id="rm-checklist" aria-label="Ready to post checklist"></ul>
-            <ul class="rm-issues" id="rm-issues"></ul>
-            <button class="rm-link rm-guide-link" type="button" data-open-guide aria-haspopup="dialog">ES video guidelines</button>
+          <!-- One honest status: Ready to post, or what is missing with the one-click fix -->
+          <div class="rm-status-card" id="rm-status-card">
+            <div class="rm-revhead">
+              <button class="rm-ready" type="button" id="rm-ready" aria-expanded="false" aria-controls="rm-lint" data-tone="good">
+                <span class="rm-ready__dot" aria-hidden="true"></span>
+                <span class="rm-ready__text" id="rm-ready-text">Checking…</span>
+                <span class="rm-ready__more">Details</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+            <div class="rm-actions" id="rm-actions" hidden></div>
+            <div class="rm-lintbox" id="rm-lint" hidden>
+              <p class="rm-lintbox__sum" id="rm-statusline-text"></p>
+              <ul class="rm-checklist" id="rm-checklist" aria-label="Ready to post checklist"></ul>
+              <ul class="rm-issues" id="rm-issues"></ul>
+              <button class="rm-link rm-guide-link" type="button" data-open-guide aria-haspopup="dialog">ES video guidelines</button>
+            </div>
           </div>
           <div class="rm-notice" id="rm-notice" hidden></div>
+
+          <!-- What the AI planned and why (plan.treatment), with Try a different treatment -->
+          <section class="rm-treatment" id="rm-treatment" aria-labelledby="rm-treatment-title" hidden></section>
           <div class="rm-sec rm-datarev" id="rm-data-review" hidden></div>
 
           <!-- The picked scene: words, block and media (Swap) -->
@@ -461,23 +450,42 @@
       </section>
     </div>
 
-    <dialog class="es-dialog rm-ideas" id="rm-ideas" aria-labelledby="rm-ideas-title">
-      <form method="dialog" class="rm-photos__head">
-        <h2 class="rm-photos__title" id="rm-ideas-title">Need an idea?</h2>
-        <button class="rm-icon-btn" value="cancel" aria-label="Close">
+    <!-- Need an idea? A side drawer: stories to use as a source, what is doing well, angles, and a first draft. -->
+    <dialog class="rm-drawer rm-ideas" id="rm-ideas" aria-labelledby="rm-ideas-title">
+      <div class="rm-drawer__head">
+        <h2 class="rm-drawer__title" id="rm-ideas-title">Need an idea?</h2>
+        <form method="dialog"><button class="rm-icon-btn" value="cancel" aria-label="Close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button></form>
+      </div>
+      <div class="es-segmented es-segmented--full rm-seg rm-drawer__tabs" role="radiogroup" aria-label="Ideas" id="rm-inspo-tabs">
+        <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-inspo="stories">Stories</button>
+        <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-inspo="radar" hidden>Doing well</button>
+        <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-inspo="ideas" hidden>Angles</button>
+      </div>
+      <div class="rm-drawer__body">
+        <section class="rm-trendrow" id="rm-trendrow" aria-labelledby="rm-trendrow-title">
+          <div class="rm-sec__head">
+            <h3 class="rm-sec__title" id="rm-trendrow-title">Add a story as a source</h3>
+          </div>
+          <div class="rm-filter" role="radiogroup" aria-label="League" id="rm-leagues"></div>
+          <ul class="rm-trends" id="rm-trends" aria-label="Trending stories" aria-busy="true"></ul>
+        </section>
+        <div class="es-empty rm-inspo__soon" id="rm-inspo-soon" hidden>
+          <p class="es-empty__title">Ideas are loading</p>
+          <p class="es-empty__copy">If they do not appear, use a story or your own words.</p>
+        </div>
+        <div class="rm-inspo__host" id="rm-radar-host" hidden></div>
+        <div class="rm-inspo__host" id="rm-ideas-host" hidden></div>
+      </div>
+      <div class="rm-drawer__foot">
+        <button class="es-btn rm-block" type="button" id="rm-draft-btn" aria-describedby="rm-draft-hint rm-draft-status">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></svg>
+          <span>Draft a script</span>
         </button>
-      </form>
-      <div class="es-segmented rm-seg" role="radiogroup" aria-label="Inspiration" id="rm-inspo-tabs" hidden>
-        <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-inspo="radar">What is doing well</button>
-        <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-inspo="ideas">Brainstorm angles</button>
+        <p class="rm-hint" id="rm-draft-hint">From your sources or the story you picked. You edit every word.</p>
+        <p class="rm-status" id="rm-draft-status" role="status" aria-live="polite"></p>
       </div>
-      <div class="es-empty rm-inspo__soon" id="rm-inspo-soon">
-        <p class="es-empty__title">Ideas are loading</p>
-        <p class="es-empty__copy">If they do not appear, start from a trend or your own words.</p>
-      </div>
-      <div class="rm-inspo__host" id="rm-radar-host" hidden></div>
-      <div class="rm-inspo__host" id="rm-ideas-host" hidden></div>
     </dialog>
 
     <dialog class="es-dialog rm-photos rm-guide" id="rm-guide" aria-labelledby="rm-guide-title">
@@ -524,7 +532,7 @@
   <script src="reel-es-themes.js?v=20261130-reels4"></script>
   <script src="reel-styles.js?v=20261130-reels4"></script>
   <script src="reel-es.js?v=20261130-reels4"></script>
-  <script src="reel-es4.js?v=20261128-rv5clips3"></script>
+  <script src="reel-es4.js?v=20261130-reelsauto"></script>
   <script src="reel-recipes.js?v=20261130-reels4"></script>
   <script src="reel-timeline.js?v=20261120-rel2"></script>
   <script src="reel-replay.js?v=20261119-rel4"></script>
@@ -544,7 +552,7 @@
   <script src="reel-voice-input.js?v=20261128-retake"></script>
   <script src="reel-storyboard.js?v=20261130-liveqa"></script>
   <script src="reel-a11y.js?v=20261125-reels2"></script>
-  <script src="reel-maker.js?v=20261130-polishqa"></script>
+  <script src="reel-maker.js?v=20261130-reelsui2"></script>
   <script src="reel-ideas.js?v=20261130-polish2a"></script>
   <script src="reel-radar.js?v=20261130-polish2a"></script>
 </body>

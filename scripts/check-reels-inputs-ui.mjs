@@ -201,7 +201,7 @@ try {
   await step('modules are published on the page context', async () => {
     const m = await evaluate(`(() => { const m = window.ReelMakerCtx.modules; return { tray: ['addFiles', 'open', 'mount'].every(k => typeof m.tray?.[k] === 'function'), voice: ['open', 'mount'].every(k => typeof m.voiceInput?.[k] === 'function'), captions: ['srt', 'vtt', 'transcript', 'download'].every(k => typeof m.captions?.[k] === 'function') }; })()`);
     expect(m.tray && m.voice && m.captions, JSON.stringify(m));
-    expect(await evaluate(`Boolean(document.querySelector('#ri-tray') && document.querySelector('#ri-voice-panel') && document.querySelector('#ri-captions') && document.querySelector('#ri-script-voice'))`), 'a temporary entry point is missing');
+    expect(await evaluate(`Boolean(document.querySelector('#ri-tray') && document.querySelector('#ri-voice-panel') && document.querySelector('#ri-captions') && document.querySelector('#rm-voicechoice [data-voicechoice="own"]'))`), 'an entry point is missing');
   });
   await step('files added before the reel exists wait in the tray', async () => {
     await evaluate(`(async () => { await qa.ctx().modules.tray.addFiles([await qa.png('wrigleyville-bar.png')], { via: 'picker' }); return 1; })()`);
@@ -558,7 +558,7 @@ try {
     await load();
     expect(await scriptMode(), 'no "Use my exact words" switch (#rm-script-mode)');
     await typeInto('#rm-prompt', SCRIPT);
-    expect(await click('#ri-script-voice'), 'no "Record your voiceover" button next to the script (#ri-script-voice)');
+    expect(await click('#rm-voicechoice [data-voicechoice="own"]'), 'no "Record your own" voice choice on Write (#rm-voicechoice)');
     await waitFor(`document.querySelector('#ri-voice').open`, 2000, 'dialog from the Script source');
     expect(await evaluate(`document.querySelectorAll('#ri-voice .ri-prompter li').length`) >= 3, 'the prompter does not show the pasted script');
     await click('#ri-voice [data-ri-close]');

@@ -788,6 +788,7 @@ await test('Gateway: the new Reels features have readable names (caps: owner pol
 
 // ─── reel-maker modes ────────────────────────────────────────────────────
 const T = maker._test;
+const TREATMENT = { summary: 'A collapse told in three parts with a payoff stat.', why: ['It walks through a game.'], recipe: 'breakdown', skin: 'clean', marker: 'numbered', pace: 'steady' };
 const noLessons = { loadLessons: async () => [] };
 const track = { email: 'e@x.com', token: 't' };
 
@@ -803,18 +804,22 @@ await test('plan v4: needs a script; free mode lays it out by code ($0) with the
   assert.equal(out.v, 4);
   assert.equal(out.source, 'code');
   assert.equal(out.cost, 0);
-  assert.equal(out.esStyle, 'breakdown', 'a legacy id opens in the closest new style');
+  // 2026-11-30 (REELS-AUTO): no styles, no Full / Short. An old client's
+  // style is a hint and its length is ignored: the script decides.
+  assert.ok(D.V4_IDS.includes(out.esStyle) && out.esStyle === out.plan.esStyle, 'esStyle = the treatment\'s recipe (back-compat)');
+  assert.ok(out.treatment && out.treatment === out.plan.treatment && out.treatment.summary);
+  assert.equal(out.length, 'auto');
   assert.equal(out.voMatchesScript, true);
   assert.equal(allVo(out.plan), SCRIPT);
   assert.deepEqual(out.sources.filter(s => s.type === 'link').map(s => s.url), ['https://www.espn.com/nfl/story']);
   assert.equal(out.sources[0].type, 'script');
-  assert.equal(out.pacing.targetSec, 40);
+  assert.equal(out.pacing.targetSec, out.pacing.estSec, 'the length is the script\'s own');
   assert.equal((await T.planV4({ v: 4, script: 'word '.repeat(800) }, track, {}, noLessons)).reason, 'too-long');
 });
 
 await test('plan v4 forceCode: the $0 code plan even with AI on and a cached AI plan; no model call, no lessons read', async () => {
   maker._test.PLAN_CACHE.clear();
-  const calls = mockAi([goodReply()]);
+  const calls = mockAi([{ ...goodReply(), treatment: TREATMENT }]);
   let lessonReads = 0;
   const lessons = { loadLessons: async () => { lessonReads += 1; return []; } };
   const body = { v: 4, script: SCRIPT, topic: TOPIC, esStyle: 'breakdown', length: 'full' };
@@ -835,12 +840,13 @@ await test('plan v4 forceCode: the $0 code plan even with AI on and a cached AI 
   assert.equal(code.plan.v, 4);
   assert.equal(allVo(code.plan), SCRIPT);
   const r4 = D.readV4({ script: SCRIPT, topic: TOPIC });
-  assert.deepEqual(code.plan.chapters, D.scriptToV4(SCRIPT, { esStyle: 'breakdown', length: 'full', read: r4, team: r4.team, sport: r4.sport }).chapters, 'exactly scriptToV4');
+  assert.deepEqual(code.plan.chapters, D.scriptToV4(SCRIPT, { auto: true, hint: 'breakdown', read: r4, team: r4.team, sport: r4.sport }).chapters, 'exactly scriptToV4 (auto)');
 });
 
 await test('plan v4: the director with the house lessons, cached; Haiku cost reported', async () => {
   maker._test.PLAN_CACHE.clear();
-  const calls = mockAi([goodReply()]);
+  const calls = mockAi([{ ...goodReply(), treatment: TREATMENT }]);
+  // The lessons ride for the recipe the script reads as (an old style is only a hint).
   const lessons = { loadLessons: async ({ style }) => [{ style, lesson: 'Hotseat reels open on the presser.', evidence: 7 }] };
   const out = await T.planV4({ v: 4, script: SCRIPT, topic: TOPIC, esStyle: 'hotseat' }, track, {}, lessons);
   const again = await T.planV4({ v: 4, script: SCRIPT, topic: TOPIC, esStyle: 'hotseat' }, track, {}, lessons);
