@@ -194,7 +194,7 @@ const PHOTO_SHAPES = new Set(['bullets', 'story', 'quote', 'quote-stat', 'hero-s
 // layoutInput) instead of the code's readAsk: its headline, bullets, quotes
 // and the two sides of a comparison, word for word. timeoutMs caps each
 // designer call (the brief's own minute).
-async function design({ brief, research = null, rows = null, photos = null, subject = '', swipe = false, structures = null, track = {}, deps = {}, free = false, ask: givenAsk = null, versus = null, timeoutMs = 0 } = {}) {
+async function design({ brief, research = null, rows = null, photos = null, subject = '', swipe = false, structures = null, track = {}, deps = {}, free = false, ask: givenAsk = null, versus = null, timeoutMs = 0, count = 2 } = {}) {
   const started = clock.now();
   const ask = givenAsk ? { ...CORE.readAsk(''), ...givenAsk } : CORE.readAsk(brief);
   // The whole time this run may take (the caller's budget, else the module's own).
@@ -224,7 +224,7 @@ async function design({ brief, research = null, rows = null, photos = null, subj
   }
   const data = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who, photos: pool.slice(0, 4), versus });
   const palette = paletteFor(brief);
-  const picks = (Array.isArray(structures) && structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)).length ? structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)) : LAYOUT.structuresFor(data, 2)).slice(0, 2);
+  const picks = (Array.isArray(structures) && structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)).length ? structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)) : LAYOUT.structuresFor(data, 2)).slice(0, Math.max(1, Math.min(2, Number(count) || 2)));
   if (!picks.length) return { layouts: [], data: summary(data, shape), notes: ['This brief has nothing a new layout can show yet.'], ms: clock.now() - started, costUsd: cost };
   const one = async (structure, index) => {
     const other = picks[1 - index] ? LAYOUT.STRUCTURE_BY_ID[picks[1 - index]].name : '';

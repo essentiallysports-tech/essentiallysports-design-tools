@@ -406,6 +406,29 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   }
 }
 {
+  // A later carousel slide no template holds gets its own new layout (not a note).
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const brief = `SLIDE 1 - THE 2026 DRAFT'S TWO SURPRISES\n• Two picks nobody saw coming.\n• Both went in the top 11.\nSLIDE 2 - ${WAGLER}`;
+  const copy = [
+    { id: 'h1', slide: 1, role: 'headline', text: "THE 2026 DRAFT'S TWO SURPRISES" }, { id: 'b1', slide: 1, role: 'bullet', text: 'Two picks nobody saw coming.' }, { id: 'b2', slide: 1, role: 'bullet', text: 'Both went in the top 11.' },
+    ...WAGLER_COPY.map(c => ({ ...c, id: `w${c.id}`, slide: 2 })),
+  ];
+  planQueue.push({ structure: 'carousel', copy, instructions: WAGLER_INSTRUCTIONS, photos: [{ slide: 1, slot: 'main', who: 'Keaton Wagler' }, ...WAGLER_PHOTOS.map(p => ({ ...p, slide: 2 }))], research: [], slides: [
+    { n: 1, fit: 'good', designs: [{ template: 'asap-template-1', uses: ['h1', 'b1', 'b2'], why: 'Bullets', fields: { title: "The 2026 Draft's Two Surprises", rows: ['Two picks nobody saw coming.', 'Both went in the top 11.'] } }] },
+    { n: 2, fit: 'none', designs: [] },
+  ] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief });
+  eq(body.options[0].template, 'asap-template-1', 'later slide: slide 1 keeps its fitting bullet card');
+  const s2 = body.slides.find(x => x.n === 2);
+  ok(s2 && s2.slot === 1 && s2.option.template === 'ai-layout' && s2.option.structure === 'split-facts', `later slide: slide 2 (Left / Right) is a new side-by-side layout (${JSON.stringify(body.slides.map(x => [x.n, x.option.template, x.option.structure]))})`);
+  ok(!body.notes.some(n => /Slide 2 couldn't be designed/.test(n)), 'later slide: no "couldn\'t be designed" note');
+  const texts = sceneTexts(s2.option);
+  ok(['Keaton Wagler', 'Yaxel Lendeborg', ...WAGLER_COPY.map(c => c.text)].every(t => has(texts, t)), 'later slide: both players and every fact word for word');
+  ok(photoCalls.some(a => a.person === 'Yaxel Lendeborg'), 'later slide: the right-hand player\'s photo searched');
+  eq(body.slideCount, 2, 'later slide: two carousel slides');
+}
+{
   // The Azzi Google Doc: "Post 2 / Cover: … / SLIDE 1 - … / SLIDE 2 - …".
   reset();
   const cover = "HOW FOSTER CARE CHANGED AZZI FUDD'S LIFE FOREVER";

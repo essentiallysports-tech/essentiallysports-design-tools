@@ -481,15 +481,16 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   kept.filter(k => k.n === 1).forEach(k => { (seen.has(k.option.template) ? repeats : firsts).push(k); seen.add(k.option.template); });
   const options = [...firsts, ...repeats].slice(0, OPTION_COUNT).map(k => ({ ...k.option, source: 'ai', planned: true, uses: k.design.uses, ...(k.repaired ? { repaired: true } : {}) }));
   // Later slides: the first design that passed, in carousel order (slot 1 =
-  // the second slide).
+  // the second slide). A slide with none is "missing" (a new layout may hold it).
+  const missing = [];
   const slides = [...later].sort((a, b) => a - b).map(n => {
     const k = kept.find(x => x.n === n);
-    if (!k) { notes.push(`Slide ${n} couldn't be designed within the template limits, so that carousel slide keeps what it had.`); return null; }
+    if (!k) { missing.push(n); return null; }
     const title = (PLAN.slideCopy(plan, n).find(c => c.role === 'headline' || c.role === 'title') || PLAN.slideCopy(plan, n)[0] || {}).text || '';
     return { n, slot: n - 1, title, option: { ...k.option, source: 'ai', planned: true, uses: k.design.uses, id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 } };
   }).filter(Boolean);
   if (plan.posts > 1) notes.push(`This doc holds ${plan.posts} posts; this is post ${plan.post}. Paste another post on its own to design it.`);
-  return { options, slides, notes, cost };
+  return { options, slides, notes, cost, missing };
 }
 const planRepaired = options => options.some(o => o.repaired);
 
@@ -498,8 +499,8 @@ const planRepaired = options => options.some(o => o.repaired);
 // none, never someone else), then the LAYOUT-AI designer (_layout-ai.js) on
 // the plan's copy, with the time this brief has left (FrameUp's own code
 // version of the structure stands in when the designer can't finish).
-async function planLayouts(plan, { brief, track, elapsed, canAi, photoJob, sideJob, sport = '', team = '' }) {
-  const input = PLAN.layoutInput(plan, 1);
+async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canAi, photoJob = null, sideJob = null, sport = '', team = '' }) {
+  const input = PLAN.layoutInput(plan, n);
   const leftWho = input.photos[0]?.who || input.subject;
   const rightWho = input.versus?.b.name || '';
   // The full searches (vision + caption) started when the plan landed; a
@@ -525,7 +526,7 @@ async function planLayouts(plan, { brief, track, elapsed, canAi, photoJob, sideJ
   let res = null;
   try {
     res = await LAYOUT_AI.design({
-      brief, ask: input.ask, versus: input.versus, subject: input.subject, photos, swipe: false,
+      brief, ask: input.ask, versus: input.versus, subject: input.subject, photos, swipe: n > 1, count,
       track: { ...track, feature: LAYOUT_AI.FEATURE }, deps: { aiCall: deps.aiLayout },
       free: !canAi || budget < 12000, timeoutMs: budget,
     });
@@ -735,7 +736,10 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     const fallback = PLAN.planFromVersus(CORE.readVersus(words0), words0);
     if (fallback) { plan = fallback; planPath = 'fallback-versus'; }
   }
-  const rankingToCheck = intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items');
+  // The code's ranking read only guards a ranking the plan itself would make
+  // without research (names nobody checked); it never overrides the plan's
+  // reading of a brief that isn't a list ("Both went in the top 11.").
+  const rankingToCheck = intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items') && Boolean(plan?.slides.some(sl => sl.designs.some(d => /^listicle/.test(d.template))));
   // A plan with designs, or one that says no fixed template holds slide 1
   // (fit partial / none: a new layout is made for it below).
   const usePlan = Boolean(plan && !plan.research.length && !rankingToCheck && (plan.slides.some(sl => sl.designs.length) || (layouts && workspace === 'instagram' && plan.slides.some(sl => sl.n === 1 && sl.fit !== 'good'))));
@@ -762,15 +766,29 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     // or a Left / Right slide has no two-sided design): a NEW layout from the
     // plan's copy and photos leads; fixed designs stay only if they keep the
     // structure (owner: "create a new template based on the data").
-    if (workspace === 'instagram' && layouts && PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)) {
-      const made = await planLayouts(plan, { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, sideJob, sport: ctx.sport, team: plan.team || intent.team || '' });
-      cost += made.cost;
-      if (made.options.length) {
-        options = [...made.options, ...options.filter(o => PLAN.keepsStructure(plan, o, 1))].slice(0, OPTION_COUNT);
-        subject = made.subject || subject;
-        notes.push(...made.notes);
+    // Later carousel slides the same way: a slide no fixed template holds
+    // gets one new layout (one structure), designed beside slide 1's.
+    const need = workspace === 'instagram' && layouts ? plan.slides.map(sl => sl.n).filter((n, i, all) => all.indexOf(n) === i).filter(n => (n === 1
+      ? PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)
+      : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n))) : [];
+    const team = plan.team || intent.team || '';
+    const made = await Promise.all(need.map(n => planLayouts(plan, n === 1
+      ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, sideJob, sport: ctx.sport, team }
+      : { n, count: 1, brief: words0, track, elapsed, canAi, sport: ctx.sport, team })));
+    need.forEach((n, i) => {
+      const m = made[i];
+      cost += m.cost;
+      if (!m.options.length) return;
+      if (n === 1) {
+        options = [...m.options, ...options.filter(o => PLAN.keepsStructure(plan, o, 1))].slice(0, OPTION_COUNT);
+        subject = m.subject || subject;
+        notes.push(...m.notes);
+        return;
       }
-    }
+      const title = (PLAN.slideCopy(plan, n).find(c => c.role === 'headline' || c.role === 'title') || PLAN.slideCopy(plan, n)[0] || {}).text || '';
+      planSlides = [...planSlides.filter(x => x.n !== n), { n, slot: n - 1, title, option: { ...m.options[0], id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 } }].sort((a, b) => a.n - b.n);
+    });
+    (done.missing || []).filter(n => !planSlides.some(x => x.n === n)).forEach(n => notes.push(`Slide ${n} couldn't be designed within the template limits, so that carousel slide keeps what it had.`));
   }
   const planUsed = usePlan && options.length > 0;
   const ask = workspace === 'instagram' ? INTENT.promptBlock(intent, web) : '';

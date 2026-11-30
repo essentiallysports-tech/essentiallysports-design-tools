@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 4): later carousel slides get a new layout too (branch fix/qa-editor)
+- Status: committed on fix/qa-editor (off main dee60c4, verified live by the coordinator), not pushed. Server only: no cache keys, no migration, no env vars.
+- brief-design.js: after the plan's designs are checked, every slide that no fixed template holds (`needsLayout`: fit partial / none, nothing passed, or a Left / Right slide with no two-sided design) gets a new layout; slide 1's and the later slides' run side by side. Later slides get ONE structure each (`_layout-ai.js design` new `count` param; the swipe zone kept clear) with a caption-only photo search per person on that slide; the layout replaces the slide's fixed design and keeps its carousel slot. The "Slide N couldn't be designed" note now only shows when the layout failed too.
+- The code's ranking guard no longer overrides the plan's reading: it applies only when the plan itself designs a ranking without research (live risk: "Both went in the top 11." made a carousel brief skip the plan).
+- Cost: a later slide that needs a layout adds one designer call (~$0.05-0.07; code version when time is short).
+- Tests: test-brief-plan 111 (+6: a carousel whose slide 2 is Left / Right: slide 1 keeps its bullet card, slide 2 is a side-by-side layout in slot 1 with both players and every fact, Lendeborg's photo searched, no note), test-gen-iq 241, test-layout-ai 25, test-brief-design 176, test-brief-edit 205, check-generate-eval blocking ok, copy lint ok.
+
 ## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 3): consistent Wagler results: Opus then Sonnet plan, a two-sided safety net, no black photo slot (branch fix/qa-editor)
 - Status: committed on fix/qa-editor (off main 1af21f8), not pushed. No migration, no env vars, AI caps unchanged. Cache keys (index.html): frameup-brief.js and frameup-layout-ai.js -> 20261130-plan4. FEATURE_ROUTES: brief-design-plan timeout 26 -> 34 s (latency 30 s); new row brief-design-plan-fast (fast = Sonnet 5.5, 20 s).
 - Live (coordinator): the direct API call was right (plan, Side by side + Draft Night Cards, both photos, 27 s, $0.11) but the UI run a minute earlier was the regex path: the bullet card on an empty black photo, page layouts as one vertical list, "No ES photo of Keaton Wagler and Yaxel Lendeborg" (two names searched as one). The plan step had failed / timed out and the fallback did not know two sides.
