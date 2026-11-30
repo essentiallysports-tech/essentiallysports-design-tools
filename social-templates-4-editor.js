@@ -243,9 +243,21 @@
       const by = (band.y + L.pad) * s;
       const bw = L.shot.w * s;
       const bh = L.shot.h * s;
-      const fill = teamFill(team, '#2A2D34');
-      ctx.fillStyle = fill;
-      ctx.fillRect(bx, by, bw, bh);
+      const fill = teamFill(team, row.photo.colors[0] || '#2A2D34');
+      const cutout = row.photo.cutout && imageFor(row.photo.src);
+      if (cutout && window.FrameUpHeadshots?.backdrop) {
+        // A cut-out stands on the team-colour gradient the headshot library uses.
+        const tone = FrameUpHeadshots.backdrop(team?.colors?.length ? team.colors : row.photo.colors);
+        const grad = ctx.createRadialGradient(bx + bw / 2, by + bh * 0.42, 0, bx + bw / 2, by + bh * 0.42, Math.max(bw, bh) * 0.8);
+        grad.addColorStop(0, tone.inner);
+        grad.addColorStop(1, tone.outer);
+        ctx.fillStyle = grad;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = tone.base; // (recorded as the box colour for QA)
+      } else {
+        ctx.fillStyle = fill;
+        ctx.fillRect(bx, by, bw, bh);
+      }
       const logo = team ? g('getListicleLogoImage') && getListicleLogoImage(teamSrc(team)) : null;
       const hasPhoto = Boolean(row.photo.src && imageFor(row.photo.src));
       if (logo && logo.naturalWidth > 0) {
@@ -266,7 +278,7 @@
       }
       if (!drawSlotPhoto(ctx, row.photo, bx, by, bw, bh, { anchorY: 0.42, share: 0.5 }) && !(logo && logo.naturalWidth > 0)) drawSilhouette(ctx, bx, by, bw, bh, 'rgba(255,255,255,0.18)');
       // The team's colour stays visible under a full photo: a bar along the box's foot.
-      if (team) {
+      if (team && !row.photo.cutout) {
         ctx.fillStyle = fill;
         ctx.fillRect(bx, by + bh - 8 * s, bw, 8 * s);
       }
@@ -571,7 +583,7 @@
       const w = c.w * s;
       const h = c.h * s;
       const team = teamOf(row.team);
-      const stripH = Math.round(Math.max(24, Math.min(40, c.h * 0.27))) * s;
+      const stripH = Math.round(Math.max(24, Math.min(40, c.h * 0.25))) * s;
       // Card + white strip.
       ctx.fillStyle = '#F7F7F7';
       ctx.fillRect(x, y, w, h);
@@ -588,9 +600,12 @@
 
       // Logo, centred in the card above the strip (right of the rank tab).
       const tab = Math.round(Math.max(28, Math.min(48, c.h * 0.36))) * s;
-      const areaY = y + 6 * s;
-      const areaH = h - stripH - 12 * s;
-      const logoBox = Math.min(areaH, w - tab * 2 - 12 * s);
+      // Logos 15% larger than a padded fit (coordinator, 2026-11-30): they
+      // may use the card down to 2px above the strip and reach the tab's edge.
+      const areaY = y + 2 * s;
+      const areaH = h - stripH - 4 * s;
+      const padded = Math.min(h - stripH - 12 * s, w - tab * 2 - 12 * s);
+      const logoBox = Math.min(padded * 1.15, areaH, w - tab * 2 + 4 * s);
       if (team) {
         call('drawStatTemplateLogo', ctx, { src: teamSrc(team) }, x + (w - logoBox) / 2, areaY + (areaH - logoBox) / 2, logoBox, logoBox, s);
       } else if (row.name) {
@@ -704,6 +719,7 @@
         <span class="tpl4-photo__name">${has ? esc(photo.name || 'Photo added') : 'No photo yet'}</span>
         <div class="tpl4-photo__actions">
           ${btn(has ? 'Replace' : 'Upload', `data-tpl4-upload="${index}"`)}
+          ${btn('Headshot', `data-tpl4-headshot="${index}"`)}
           ${btn('ES Image Pool', `data-tpl4-pool="${index}" data-tpl4-who="${esc(who)}"`)}
           ${has ? btn('Remove', `data-tpl4-remove="${index}"`) : ''}
         </div>
@@ -884,6 +900,37 @@
     const payload = await search(query);
     return (payload?.results || []).filter(r => r && (r.proxyUrl || r.sourceUrl)).slice(0, 12);
   }
+  // A player's transparent headshot (frameup-headshots.js, /api/headshots,
+  // ESPN): -> a slot photo { cutout, auto: name, colors } or null.
+  async function headshotFor(name, { team = '', league = '' } = {}) {
+    const api = window.FrameUpHeadshots;
+    const clean = String(name || '').replace(/\b(jr|sr|ii|iii)\.?$/i, '').trim();
+    if (!api?.search || clean.length < 3) return null;
+    const res = await api.search(clean, { team, league });
+    const best = res?.ok ? res.results?.[0] : null;
+    if (!best?.url) return null;
+    return {
+      src: best.proxyUrl || best.url,
+      name: (api.creditLine?.(best) || best.name || clean),
+      cutout: best.transparent !== false,
+      auto: String(name || '').trim(),
+      colors: Array.isArray(best.teamColors) ? best.teamColors : [],
+    };
+  }
+  // Stat Table: a typed (or AI-filled) name brings its headshot, unless the
+  // slot holds a photo the person chose. A new name replaces an auto one.
+  async function autoHeadshot(index) {
+    const d = dataOf('stat-table');
+    const row = d.rows[index];
+    if (!row?.name || (row.photo.src && !row.photo.auto) || row.photo.auto === row.name) return false;
+    const team = teamOf(row.team);
+    let photo = null;
+    try { photo = await headshotFor(row.name, { team: team?.name || '', league: d.league }); } catch (error) { photo = null; }
+    const now = dataOf('stat-table').rows[index];
+    if (!photo || !now || now.name !== row.name || (now.photo.src && !now.photo.auto)) return false;
+    slotSet('stat-table', index, photo);
+    return true;
+  }
   function renderPool(box, results, type, index) {
     const grid = results.length
       ? `<div class="tpl4-pool__grid">${results.map((r, i) => `<button type="button" data-tpl4-pool-pick="${index}:${i}" aria-label="Use ${esc(r.title || `photo ${i + 1}`)}"><img src="${esc(r.proxyUrl || r.sourceUrl)}" alt="" loading="lazy"></button>`).join('')}</div>`
@@ -939,6 +986,7 @@
     const d = dataOf(type);
     if (type === 'stat-table' && t.matches('[data-tpl4-league]')) { setData(type, T.statTable.updateField(d, 'league', t.value), { rebuild: true }); return; }
     if (type === 'stat-table' && t.matches('select[data-tpl4-row]')) { setData(type, T.statTable.updateRow(d, Number(t.dataset.tpl4Row), { team: t.value })); return; }
+    if (type === 'stat-table' && t.matches('input[data-tpl4-row][data-tpl4-key="name"]')) { autoHeadshot(Number(t.dataset.tpl4Row)); return; }
     if (type === 'power-rankings' && t.matches('[data-tpl4-pr-league]')) { setData(type, T.powerRankings.forLeague(d, t.value, teamsOf(t.value)), { rebuild: true }); return; }
     if (type === 'power-rankings' && t.matches('select[data-tpl4-pr-row]')) { setData(type, T.powerRankings.updateRow(d, Number(t.dataset.tpl4PrRow), { team: t.value }), { rebuild: true }); return; }
     if (type === 'power-rankings' && t.matches('input[data-tpl4-pr-row]')) { setData(type, T.powerRankings.updateRow(d, Number(t.dataset.tpl4PrRow), { change: t.value })); t.value = dataOf(type).rows[Number(t.dataset.tpl4PrRow)]?.change || '–'; return; }
@@ -960,6 +1008,18 @@
     if (ds.tpl4Upload !== undefined) { fieldsOf(type)?.querySelector(`[data-tpl4-file="${ds.tpl4Upload}"]`)?.click(); return; }
     if (ds.tpl4Pool !== undefined) { openPool(type, Number(ds.tpl4Pool), ds.tpl4Who || ''); return; }
     if (ds.tpl4Remove !== undefined) { slotSet(type, Number(ds.tpl4Remove), null); return; }
+    if (ds.tpl4Headshot !== undefined) {
+      const index = Number(ds.tpl4Headshot);
+      const item = type === 'stat-table' ? d.rows[index] : d.panels[index];
+      if (!item?.name) { call('showToast', 'Type the player\'s name first'); return; }
+      t.disabled = true;
+      const team = type === 'stat-table' ? teamOf(item.team) : null;
+      headshotFor(item.name, { team: team?.name || '', league: type === 'stat-table' ? d.league : '' })
+        .then(photo => { if (photo) slotSet(type, index, photo); else call('showToast', `No headshot found for ${item.name}`); })
+        .catch(() => call('showToast', 'Headshots could not be reached'))
+        .finally(() => { t.disabled = false; });
+      return;
+    }
     if (ds.tpl4PoolPick !== undefined) {
       const [index, at] = ds.tpl4PoolPick.split(':').map(Number);
       const box = t.closest('[data-tpl4-pool-box]');
@@ -1098,7 +1158,12 @@
     const tasks = items.map(async (item, index) => {
       if (item.photo.src || !item.name) return;
       const mine = given.find(p => lastName(p.who || p.person || p.title) === lastName(item.name) && lastName(item.name));
-      let photo = mine ? { src: mine.url, name: mine.title || item.name, focus: focusFrom(mine) } : null;
+      let photo = null;
+      // Stat Table: the player's headshot (the reference look); else the brief's photo / the pool.
+      if (type === 'stat-table') {
+        try { photo = await headshotFor(item.name, { team: teamOf(item.team)?.name || '', league: d.league }); } catch (error) { photo = null; }
+      }
+      if (!photo && mine) photo = { src: mine.url, name: mine.title || item.name, focus: focusFrom(mine) };
       if (!photo) {
         try {
           const found = (await poolSearch(item.name.replace(/\b(jr|sr|ii|iii)\.?$/i, '').trim()))[0];

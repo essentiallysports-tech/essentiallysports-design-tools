@@ -133,7 +133,7 @@
   //   zoom 1-3, dx / dy -1..1 (pan inside the box) }.
   // src: an upload (blob: / data:image), an ES Image Pool link
   // (/api/es-image-search?…, https://…) or a bundled sample (assets/…).
-  const PHOTO_SRC = /^(?:blob:|data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,|https:\/\/|\/api\/es-image-search\?|assets\/[a-z0-9/_.-]+\.(?:webp|png|jpe?g|svg)$)/i;
+  const PHOTO_SRC = /^(?:blob:|data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,|https:\/\/|\/api\/es-image-search\?|\/api\/headshots\?|assets\/[a-z0-9/_.-]+\.(?:webp|png|jpe?g|svg)$)/i;
   function normalizeFocus(value) {
     if (!value || typeof value !== 'object') return null;
     const x = clamp(value.x, 0, 1, NaN);
@@ -154,6 +154,12 @@
       zoom: src ? Math.round(clamp(source.zoom, 1, 3, 1) * 100) / 100 : 1,
       dx: src ? Math.round(clamp(source.dx, -1, 1, 0) * 100) / 100 : 0,
       dy: src ? Math.round(clamp(source.dy, -1, 1, 0) * 100) / 100 : 0,
+      // A transparent player cut-out (FrameUpHeadshots): drawn bottom-anchored
+      // on the team-colour box. auto = the name it was looked up for (a new
+      // name looks up a new one; a photo the person chose is never replaced).
+      cutout: Boolean(src && source.cutout),
+      auto: src ? cleanText(source.auto, 40, '') : '',
+      colors: src && Array.isArray(source.colors) ? source.colors.map(cleanColor).filter(Boolean).slice(0, 2) : [],
     };
   }
   const isPhotoSource = src => PHOTO_SRC.test(String(src || ''));
@@ -171,6 +177,14 @@
     const p = photo || {};
     if (!(iw > 0 && ih > 0 && bw > 0 && bh > 0)) return { x: 0, y: 0, w: bw, h: bh };
     const cover = Math.max(bw / iw, bh / ih);
+    // A cut-out: the whole head and shoulders, standing on the box's foot.
+    if (p.cutout) {
+      const kc = Math.max(cover, (bh * 0.96) / ih) * Math.max(1, Number(p.zoom) || 1);
+      const cw = iw * kc;
+      const ch = ih * kc;
+      const cx = Math.min(0, Math.max(bw - cw, (bw - cw) / 2 + (Number(p.dx) || 0) * (cw - bw) / 2));
+      return { x: cx, y: bh - ch, w: cw, h: ch };
+    }
     let k = cover;
     const focus = p.focus && p.focus.h > 0 ? p.focus : null;
     if (focus && o.share > 0) k = Math.max(cover, Math.min(cover * o.maxZoom, (o.share * bh) / (focus.h * ih)));

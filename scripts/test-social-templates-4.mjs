@@ -91,6 +91,10 @@ const eq = (a, b, message) => { assert.deepEqual(a, b, message); passed += 1; };
   const k = c.w / 1000;
   ok(Math.abs(c.x + 500 * k - 100) < 1 && Math.abs(c.y + 200 * k - 80) < 1 && Math.abs(200 * k - 100) < 1, `a headshot centres the face and sizes it to half the box (${JSON.stringify(c)})`);
   eq(T.normalizePhoto({ src: 'javascript:alert(1)' }).src, '', 'unsafe photo sources are dropped');
+  const cut = T.normalizePhoto({ src: '/api/headshots?img=1', cutout: true, auto: 'Joel Embiid', colors: ['#006bb6', 'x'] });
+  eq([cut.cutout, cut.auto, cut.colors], [true, 'Joel Embiid', ['#006BB6']], 'a headshot cut-out keeps its flag, the name it was found for and its team colours');
+  const cr = T.cropRect(1040, 760, 200, 170, cut);
+  ok(Math.abs(cr.y + cr.h - 170) < 1e-6 && cr.x <= 0 && cr.x + cr.w >= 200 - 1e-6, `a cut-out stands on the box's foot, full width (${JSON.stringify(cr)})`);
   ok(T.isPhotoSource('blob:http://x/1') && T.isPhotoSource('/api/es-image-search?image=a') && T.isPhotoSource('https://image-cdn.essentiallysports.com/a.jpg'), 'uploads, pool and CDN photos are allowed');
 
   const R = T.powerRankings;

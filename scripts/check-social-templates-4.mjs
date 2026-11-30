@@ -19,7 +19,7 @@
 //      TPL4_SHOTS=<dir> saves every export as PNG.
 import fs from 'node:fs';
 import path from 'node:path';
-import { findChrome, startServer, startChrome, sleep, FAKE_SESSION } from './_qa-chrome.mjs';
+import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg } from './_qa-chrome.mjs';
 
 const CHROME = findChrome();
 if (!CHROME) { console.log('social templates 4: skipped (no Chrome found; set CHROME_PATH)'); process.exit(0); }
@@ -32,11 +32,21 @@ const POOL = [
   { title: 'Sample golf photo', proxyUrl: '/api/es-image-search?image=golf', sourceUrl: 'https://image-cdn.essentiallysports.com/golf.jpg' },
 ];
 const searches = [];
+const headshotSearches = [];
+const CUTOUT = figureSvg({ pose: 'bust', cutout: true, colour: '#006BB6', w: 1040, h: 760 });
 const { server, base } = await startServer({
-  // The pool's image proxy: the bundled sample photos.
-  extra: url => (url.pathname === '/api/es-image-search' && url.searchParams.get('image')
-    ? { type: 'image/webp', body: fs.readFileSync(path.resolve(`assets/infographics/sample-${url.searchParams.get('image') === 'golf' ? 'golf' : 'tennis'}.webp`)) }
-    : null),
+  // The pool's image proxy: the bundled sample photos. Headshots: a
+  // transparent cut-out (as ESPN's PNGs are) and team colours.
+  extra: url => {
+    if (url.pathname === '/api/es-image-search' && url.searchParams.get('image')) return { type: 'image/webp', body: fs.readFileSync(path.resolve(`assets/infographics/sample-${url.searchParams.get('image') === 'golf' ? 'golf' : 'tennis'}.webp`)) };
+    if (url.pathname === '/api/headshots' && url.searchParams.get('img')) return { type: 'image/svg+xml', body: CUTOUT };
+    if (url.pathname === '/api/headshots' && url.searchParams.get('name')) {
+      headshotSearches.push(url.searchParams.get('name'));
+      const name = url.searchParams.get('name');
+      return { type: 'application/json', body: JSON.stringify(/nobody/i.test(name) ? { ok: false, reason: 'not-found', error: 'No headshot found.' } : { ok: true, source: 'espn', best: { name, team: 'Philadelphia 76ers', league: 'nba', url: 'https://a.espncdn.com/i/headshots/nba/players/full/1.png', proxyUrl: `/api/headshots?img=${encodeURIComponent(name)}`, credit: 'Headshot: ESPN', source: 'espn', teamColors: ['#006BB6', '#ED174C'], transparent: true }, alternates: [] }) };
+    }
+    return null;
+  },
   api: (req, url) => {
     if (url.pathname === '/api/es-image-search') { searches.push(url.searchParams.get('query')); return { status: 200, body: { source: 'mcp-agency', results: POOL } }; }
     return null;
@@ -245,6 +255,22 @@ const panel = await ev(`(async () => {
   const zoom = document.getElementById('stat-table-fields').querySelector('[data-tpl4-zoom="0"]');
   zoom.value = '180'; zoom.dispatchEvent(new Event('input', { bubbles: true }));
   out.zoom = ESSocialTpl4.dataOf('stat-table').rows[0].photo.zoom;
+  // A typed name brings the headshot (row 2 had none); the chosen photo on row 1 stays.
+  const nameIn = document.querySelector('#stat-table-fields input[data-tpl4-row="1"][data-tpl4-key="name"]');
+  nameIn.value = 'Kelly Oubre Jr.'; nameIn.dispatchEvent(new Event('input', { bubbles: true })); nameIn.dispatchEvent(new Event('change', { bubbles: true }));
+  for (let i = 0; i < 40 && !ESSocialTpl4.dataOf('stat-table').rows[1].photo.src; i += 1) await wait(100);
+  const r1 = ESSocialTpl4.dataOf('stat-table').rows[1].photo;
+  out.typed = [r1.cutout, r1.auto, /headshots/.test(r1.src)];
+  const name0 = document.querySelector('#stat-table-fields input[data-tpl4-row="0"][data-tpl4-key="name"]');
+  name0.value = 'Someone Else'; name0.dispatchEvent(new Event('input', { bubbles: true })); name0.dispatchEvent(new Event('change', { bubbles: true }));
+  await wait(400);
+  out.keptChosen = /image=golf/.test(ESSocialTpl4.dataOf('stat-table').rows[0].photo.src);
+  // A cut-out draws inside its box, on the team colour.
+  render(); flushPendingRender(); await wait(300);
+  const rec = window.__rec; Object.assign(rec, { on: true, text: [], images: [] }); try { renderExportImage(); } finally { rec.on = false; }
+  const boxes = ESSocialTpl4._qa.photoDraws;
+  const cut = rec.images.filter(i => i.cw === 1080 && /headshots/.test(i.src));
+  out.cutInside = cut.length > 0 && cut.every(i => boxes.some(b => i.x >= b.x - 0.5 && i.y >= b.y - 0.5 && i.x + i.w <= b.x + b.w + 0.5 && i.y + i.h <= b.y + b.h + 0.5));
   // Power rankings: paste a ranking.
   await __setType('power-rankings');
   const pr = document.getElementById('power-rankings-fields');
@@ -282,6 +308,9 @@ ok(panel.cols === 4 && panel.rows === 5, `panel: a column and a row added (${pan
 ok(/image=golf/.test(panel.poolSrc || ''), `panel: the ES Image Pool fills the slot (${panel.poolSrc})`);
 ok(panel.focus && Math.abs(panel.focus.x + panel.focus.w / 2 - 0.3) < 0.05, `panel: a click on the thumbnail sets the focus (${JSON.stringify(panel.focus)}, thumb ${JSON.stringify(panel.thumbRect)})`);
 ok(panel.zoom === 1.8, `panel: zoom (${panel.zoom})`);
+ok(JSON.stringify(panel.typed) === JSON.stringify([true, 'KELLY OUBRE JR.', true]), `panel: a typed name fetches the player's cut-out headshot (${JSON.stringify(panel.typed)})`);
+ok(panel.keptChosen, 'panel: a photo the person chose is never replaced by a headshot');
+ok(panel.cutInside, 'panel: the cut-out headshot is drawn inside its box');
 ok(JSON.stringify(panel.paste) === JSON.stringify(['nfl-buf:-', 'nfl-chi:+2', 'nfl-det:-1', 'nfl-phi:+3', 'nfl-kc:-2']), `panel: a pasted ranking fills the grid (${JSON.stringify(panel.paste)})`);
 ok(panel.pasteCount === 8 && /Hogwarts/.test(panel.pasteStatus), `panel: unknown names are reported (${panel.pasteCount}, ${panel.pasteStatus})`);
 ok(panel.cellMove === '+4', `panel: a cell's move (${panel.cellMove})`);
@@ -315,13 +344,13 @@ const brief = await ev(`(async () => {
   await api.apply(option, { brief: 'Sixers stat leaders tonight: Brown 25/11/5, Edgecombe 21/3/5' });
   for (let i = 0; i < 40 && !ESSocialTpl4.dataOf('stat-table').rows.every(r => r.photo.src); i += 1) await wait(100);
   const d = ESSocialTpl4.dataOf('stat-table');
-  return { type: state.postType, title: d.title, rows: d.rows.map(r => r.name + ':' + r.stats.join('/') + ':' + r.team), photos: d.rows.map(r => Boolean(r.photo.src)) };
+  return { type: state.postType, title: d.title, rows: d.rows.map(r => r.name + ':' + r.stats.join('/') + ':' + r.team), photos: d.rows.map(r => Boolean(r.photo.src)), cutouts: d.rows.map(r => r.photo.cutout && /headshots/.test(r.photo.src)) };
 })()`);
 ok(!brief.missing, 'brief: frameup-brief-apply.js loads');
 ok(brief.type === 'stat-table' && brief.title === 'SIXERS STAT LEADERS TONIGHT', `brief: the option opens as a Stat Table (${JSON.stringify(brief)})`);
 ok(JSON.stringify(brief.rows) === JSON.stringify(['JAYLEN BROWN:25/11/5:nba-phi', 'VJ EDGECOMBE:21/3/5:nba-phi']), `brief: rows, stats and the team (${JSON.stringify(brief.rows)})`);
-ok(brief.photos?.every(Boolean), `brief: every headshot filled from the ES Image Pool (${JSON.stringify(brief.photos)})`);
-ok(searches.some(q => /brown/i.test(q || '')) && searches.some(q => /edgecombe/i.test(q || '')), `brief: the pool is searched by each player's name (${JSON.stringify(searches.slice(-4))})`);
+ok(brief.photos?.every(Boolean) && brief.cutouts?.every(Boolean), `brief: every headshot is the player's cut-out (${JSON.stringify([brief.photos, brief.cutouts])})`);
+ok(headshotSearches.some(q => /brown/i.test(q || '')) && headshotSearches.some(q => /edgecombe/i.test(q || '')), `brief: headshots looked up by each player's name (${JSON.stringify(headshotSearches.slice(-4))})`);
 
 // ─── Autosave: reload and restore ──────────────────────────────────────────
 const saved = await ev(`(async () => {
