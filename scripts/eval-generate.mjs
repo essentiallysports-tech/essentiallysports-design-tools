@@ -327,6 +327,10 @@ async function runMocked() {
   // Brief intelligence (gen-iq): the web fact check and the light-tier reads
   // (the ask, the critic) are their own deps; mocked mode never reaches the web.
   B.deps.aiWebResearch = async () => { throw new Error('eval: no web research in mocked mode'); };
+  // The AI-first plan (brief-design-plan): the original cases test the
+  // writer path, so the plan is not available unless a case scripts one
+  // (the brief zoo, scripts/eval-brief-zoo.mjs).
+  B.deps.aiPlan = async () => { const e = new Error('eval: no plan in mocked mode'); e.code = 'free-mode'; throw e; };
   // The light model knows a nickname only when the case says so (facts.tags).
   B.deps.aiLight = async args => {
     if (/main athlete/.test(String(args?.system || ''))) {

@@ -273,7 +273,10 @@
     let filled = 0;
     for (const [i, slide] of slides.slice(0, room).entries()) {
       if (!slide?.option?.template) continue;
-      call('switchInstagramSlide', i + 1);
+      // The server says which carousel slot each slide fills (1 = the second
+      // slide); older replies fill them in order.
+      const slot = Number.isInteger(slide.slot) && slide.slot >= 1 && slide.slot <= room ? slide.slot : i + 1;
+      call('switchInstagramSlide', slot);
       try {
         await step(() => serial(() => applyNow(slide.option, ctxFor(i))));
         filled += 1;

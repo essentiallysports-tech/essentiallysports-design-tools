@@ -841,8 +841,22 @@
   const SLIDE_RE = /^\s*slide\s*#?\s*(\d{1,2})\b\s*[-–—:.)|]*\s*(.*)$/i;
   const BULLET_RE = /^\s*(?:[•●◦○▪▫■□‣⁃∙·*–—-]|\(?[a-z]\))\s*/;
   const stripBullet = line => clean(String(line || '').replace(BULLET_RE, ''));
+  // The no-AI fallback's only cleanup (the AI plan reads instructions itself):
+  // photo notes in brackets ("(pic left: X)", "[photo: Y]"), "Photo: …" /
+  // "Note: …" lines and bare "Left:" / "Right:" labels are instructions, not
+  // copy (live 2026-11-30: they were printed on a bullet card).
+  const NOTE_RE = /[([]\s*(?:pic|pics|photo|photos|picture|image|img|visual|graphic|bg|background)\b[^)\]]*[)\]]/gi;
+  const NOTE_LINE_RE = /^\s*(?:pic|photo|picture|image|visual|graphic|background|layout|colou?rs?|design note|note to (?:the )?designer|notes?)\s*(?:left|right)?\s*:.*$/i;
+  const BARE_LABEL_RE = /^\s*(?:left|right|left side|right side|bullets?|copy|text|body)\s*:?\s*$/i;
+  function stripInstructions(brief) {
+    return String(brief || '').replace(/\r/g, '').split('\n')
+      .map(line => line.replace(NOTE_RE, ' ').replace(/[ \t]{2,}/g, ' ').trimEnd())
+      .filter(line => !NOTE_LINE_RE.test(line) && !BARE_LABEL_RE.test(line))
+      .join('\n');
+  }
+  const LABEL_LEAD_RE = /^\s*(?:headline|title|cover)\s*:\s*/i;
   function readSections(brief) {
-    const lines = String(brief || '').replace(/\r/g, '').split('\n');
+    const lines = stripInstructions(brief).split('\n');
     const sections = [];
     let cur = null;
     lines.forEach(line => {
@@ -852,7 +866,7 @@
     });
     return sections.map(section => {
       const rows = section.lines.map(stripBullet).filter(Boolean);
-      const title = section.title || rows.shift() || '';
+      const title = (section.title || rows.shift() || '').replace(LABEL_LEAD_RE, '');
       return { n: section.n, title, bullets: rows.slice(0, 12), text: [title, ...rows].join('\n') };
     }).filter(section => section.title);
   }
@@ -967,7 +981,7 @@
   // A carousel brief ("SLIDE 1 - …", "SLIDE 2 - …") is read by its first
   // slide; every slide keeps its own title and bullets (ask.sections).
   function readAsk(brief) {
-    const full = String(brief || '');
+    const full = stripInstructions(brief);
     const sections = readSections(full);
     const own = sections.length ? null : readBullets(full);
     const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true } : own);
@@ -1084,6 +1098,6 @@
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readSections, readBullets, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readSections, readBullets, stripInstructions, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
   };
 }));

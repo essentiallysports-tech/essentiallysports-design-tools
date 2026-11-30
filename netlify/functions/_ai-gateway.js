@@ -316,6 +316,8 @@ const FEATURE_ROUTES = Object.freeze([
   // Design from a brief (brief-design.js)
   { feature: 'brief-design', tier: 'reason', timeoutMs: 25000, latencyMs: 22000, why: 'Fills the shortlisted templates from the brief: picks the template' },
   { feature: 'brief-design-repair', tier: 'reason', timeoutMs: 15000, why: 'Repairs a fill that failed the checks' },
+  { feature: 'brief-design-plan', tier: 'reason', timeoutMs: 26000, latencyMs: 24000, why: 'AI-first: understands any brief (copy vs instructions, structure) and plans the designs per slide' },
+  { feature: 'brief-design-plan-repair', tier: 'reason', timeoutMs: 12000, why: 'One repair turn for plan designs that failed a hard check' },
   { feature: 'brief-design-rewrite', tier: 'reason', timeoutMs: 20000, latencyMs: 15000, why: 'Rewrite buttons on a brief design' },
   { feature: 'brief-design-photo', tier: 'vision', timeoutMs: 20000, why: 'Photo pick for a brief design' },
   // Layout AI (_layout-ai.js via brief-design modes 'layout' / 'layout-critic', flag ?layouts=on)
