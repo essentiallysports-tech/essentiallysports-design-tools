@@ -286,6 +286,35 @@ test('routes: the designer on the reason tier, the critic on vision', () => {
   assert.ok(GW.expectedMs('anthropic/claude-opus-5.5', AI.MAX_TOKENS.design) < AI.LIMITS.designMs, 'Opus fits the design call');
 });
 
+// QA-EDITOR lane: two sides with their own facts (the brief's AI plan read of
+// a Left / Right brief), each side's photo and facts on its own side.
+test('versus: two sides, names, their facts word for word, a photo each', () => {
+  const brief = 'Headline: June 2026\nLeft:\n• Pick No. 5, Clippers\n• Age 19\n• Cost them Ivica Zubac\nRight:\n• Pick No. 11, Warriors\n• Age 23\n• Oldest first-rounder in the draft';
+  const versus = { a: { name: 'Keaton Wagler', facts: ['Pick No. 5, Clippers', 'Age 19', 'Cost them Ivica Zubac'] }, b: { name: 'Yaxel Lendeborg', facts: ['Pick No. 11, Warriors', 'Age 23', 'Oldest first-rounder in the draft'] } };
+  const photos = [{ url: 'https://img.test/wagler.jpg', title: 'Keaton Wagler' }, { url: 'https://img.test/lendeborg.jpg', title: 'Yaxel Lendeborg' }];
+  const d = L.dataFrom({ brief, ask: { headline: 'June 2026' }, versus, photos });
+  assert.equal(L.shapeOf(d), 'versus');
+  assert.deepEqual(L.structuresFor(d, 2), ['split-facts', 'versus-cards']);
+  assert.deepEqual(d.bullets, [], 'the sides are not a bullet list');
+  for (const st of ['split-facts', 'versus-cards']) {
+    const { scene, issues } = build(st, d);
+    assert.deepEqual(issues, [], `${st}: compiles`);
+    const v = L.validate(scene, d);
+    assert.ok(v.ok, `${st}: ${v.errors.map(e => e.msg).join(' | ')}`);
+    const texts = scene.layers.filter(l => l.text).map(l => l.text.toLowerCase());
+    [...versus.a.facts, ...versus.b.facts, 'keaton wagler', 'yaxel lendeborg', 'june 2026'].forEach(t => assert.ok(texts.includes(t.toLowerCase()), `${st}: shows "${t}"`));
+    const ph = scene.layers.filter(l => l.type === 'photo');
+    assert.deepEqual(ph.map(l => l.src), photos.map(p => p.url), `${st}: Wagler's photo first (left / top), Lendeborg's second`);
+  }
+  // A missing fact is caught (none dropped).
+  const { scene } = build('split-facts', d);
+  scene.layers = scene.layers.filter(l => l.slot !== 'factsB.2.text' && l.slot !== 'factsB.2');
+  assert.ok(L.validate(scene, d).errors.some(e => e.rule === 'user-text' && /Oldest/.test(e.msg)), 'a dropped side fact is an error');
+  // The designer is told the sides.
+  const block = AI.dataBlock(d, { structure: 'split-facts', other: '', photos: d.photos });
+  assert.ok(/versus\.a\.name: "Keaton Wagler" \(left\)/.test(block) && /factsA\.0: text="Pick No\. 5, Clippers"/.test(block) && /subject\.1: Yaxel Lendeborg/.test(block));
+});
+
 for (const t of tests) {
   try { await t.fn(); passed += 1; } catch (error) { console.log(`FAIL ${t.name}\n  ${String(error.message || error).split('\n').slice(0, 6).join('\n  ')}`); process.exitCode = 1; }
 }

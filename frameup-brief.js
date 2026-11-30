@@ -868,7 +868,8 @@
     const timeout = setTimeout(() => controller.abort(), 60000);
     let data;
     try {
-      data = await post({ mode: 'design', workspace: ws, brief, ownPhoto: Boolean(ownPhoto) }, controller.signal);
+      // layouts: the AI-layouts switch (on unless ?layouts=off): the server may design a new layout for a slide no template holds.
+      data = await post({ mode: 'design', workspace: ws, brief, ownPhoto: Boolean(ownPhoto), layouts: window.FrameUpLayoutAI?.enabled?.() !== false }, controller.signal);
     } catch (error) {
       clearTimeout(timeout);
       if (running !== controller) return;
@@ -1018,7 +1019,11 @@
     for (const i of todo) {
       if (session !== mine || controller.signal.aborted) return;
       try {
-        const shot = await api.thumb(mine.options[i], ctxFor(i), THUMB_W);
+        // A new layout draws from its own scene (no editor frame needed).
+        const option = mine.options[i];
+        const shot = option.template === 'ai-layout' && option.scene && window.FrameUpLayoutAI?.snapshot
+          ? await window.FrameUpLayoutAI.snapshot(option.scene, THUMB_W)
+          : await api.thumb(option, ctxFor(i), THUMB_W);
         if (session !== mine) return;
         if (!shot) { els.opts.querySelector(`[data-option="${i}"]`)?.classList.remove('is-loading'); continue; }
         mine.thumbs[i] = shot.dataUrl;

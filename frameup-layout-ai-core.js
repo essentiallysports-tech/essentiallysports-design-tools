@@ -135,6 +135,12 @@
     const metrics = ra.map(s => ({ label: s.label, a: s.value, b: (rb.find(x => x.label === s.label) || {}).value || '' })).filter(m => m.a && m.b);
     return metrics.length >= 2 ? { a: { name: names[0] }, b: { name: names[1] }, metrics } : null;
   }
+  function readVersus(v) {
+    if (!v || typeof v !== 'object') return null;
+    const side = x => ({ name: clean(x?.name || ''), facts: (Array.isArray(x?.facts) ? x.facts : []).map(f => ({ text: clean(typeof f === 'string' ? f : f?.text) })).filter(f => f.text).slice(0, 5) });
+    const out = { a: side(v.a), b: side(v.b) };
+    return out.a.facts.length && out.b.facts.length ? out : null;
+  }
   // Schedule lines: "Sat 7:30 PM - Chiefs at Bills (Highmark Stadium)".
   const WHEN_RE = /^\s*((?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?(?:,?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2})?(?:,?\s+\d{1,2}(?::\d\d)?\s*(?:am|pm|a\.m\.|p\.m\.)?(?:\s*(?:et|pt|ct|mt))?)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?(?:\s*(?:et|pt|ct|mt))?)?)\s*[-–—:|]\s*(.+)$/i;
   function readSchedule(brief) {
@@ -164,7 +170,10 @@
     return m ? { name: clean(m[1]), value: clean(m[2]) } : { name: clean(cell), value: '' };
   }
 
-  function dataFrom({ brief = '', ask = null, research = null, photos = [], rows = null, subject = '', team = '' } = {}) {
+  // versus (from the brief's AI plan, QA-EDITOR lane): two sides, each a name
+  // and its own facts as the person wrote them ("Left: • Pick No. 5, Clippers
+  // • Age 19 / Right: …"): { a: { name, facts: [text] }, b: { … } }.
+  function dataFrom({ brief = '', ask = null, research = null, photos = [], rows = null, subject = '', team = '', versus = null } = {}) {
     const a = ask || {};
     const text = String(brief || '');
     const data = {
@@ -217,7 +226,9 @@
       data.rows = research.items.map((it, i) => ({ rank: String(it.rank || i + 1), name: clean(it.name), team: clean(it.team || ''), value: clean(it.value || it.metric1 || ''), note: clean(it.metric2 || ''), photo: String(it.photo || '') })).filter(r => r.name);
     }
     data.rows = data.rows.slice(0, 10);
-    data.compare = readCompare(text, a);
+    data.versus = readVersus(versus);
+    if (data.versus) data.bullets = [];
+    data.compare = data.versus ? null : readCompare(text, a);
     if (!data.timeline.length && !data.rows.length) data.sides = readSides(data.headline || text.split('\n')[0]);
     if (research?.quote?.text && !data.quotes.length) data.quotes = [{ text: clean(research.quote.text), by: clean(research.quote.by || research.quote.speaker || '') }];
     // A one-line brief that is a statement (not an instruction) is its own headline, word for word.
@@ -226,7 +237,7 @@
       && !/^(?:make|create|design|do|give|build|need|want|show|rank|list|top\s+\d|can you|could you|please|i need|i want)\b/i.test(oneLine)
       && data.stats.length < 2 && !data.quotes.length && !data.rows.length && !data.compare && !data.schedule.length && !data.timeline.length) data.headline = oneLine;
     // A story's own sentences (after a labelled headline), kept word for word.
-    if (data.headline && !data.bullets.length && !data.timeline.length && !data.rows.length) {
+    if (data.headline && !data.bullets.length && !data.timeline.length && !data.rows.length && !data.versus) {
       const rest = clean(text.replace(/^\s*headline\s*:.*$/im, '').replace(/^\s*slide\s*\d+\s*[-:–].*$/im, ''));
       if (rest && norm(rest) !== norm(data.headline) && rest.length >= 30 && rest.length <= 400) data.body = rest;
     }
@@ -243,6 +254,7 @@
 
   // ─── 2. Data shape -> structures ─────────────────────────────────────────
   function shapeOf(data = {}) {
+    if (data.versus) return 'versus';
     if (data.rows?.length >= 3) return 'ranked';
     if (data.compare?.metrics?.length >= 2) return 'comparison';
     if (data.schedule?.length >= 2) return 'schedule';
@@ -268,6 +280,8 @@
     { id: 'hero-stat', name: 'Hero stat + supporting stats', shapes: ['stats', 'hero-stat', 'result', 'quote-stat'], about: 'One giant number as the focal point with its label, two or three supporting stats in a row beneath.', guide: 'The hero number 300-420px tall in the accent, its label under it; supporting stats in equal cells with dividers. One focal point: everything else smaller.', fits: d => ((d.stats?.length || 0) >= 1 || Boolean(d.record)) && !d.quotes?.length && !d.bullets?.length },
     { id: 'stat-bars', name: 'Mini bar chart', shapes: ['stats', 'ranked', 'comparison'], about: 'Horizontal bars sized from the real numbers (the bars macro computes the lengths).', guide: 'Use the "bars" macro over stats or rows. Labels left, bars in the accent, values at the bar end. Headline above.', fits: d => (d.stats || []).filter(s => !Number.isNaN(num(s.value))).length >= 3 || (d.rows || []).filter(r => !Number.isNaN(num(r.value))).length >= 3 },
     { id: 'comparison-grid', name: 'Comparison grid', shapes: ['comparison', 'before-after'], about: 'Two named columns, a row per metric, values side by side, the better value highlighted.', guide: 'Names as headers (pill or display), metric labels in a centre column, values large; alternate row panels; the winner of each row in the accent.', fits: d => (d.compare?.metrics?.length || 0) >= 2 },
+    { id: 'split-facts', name: 'Side by side', shapes: ['versus'], about: 'Two people (or teams) side by side: a photo of each on top, the name under it, then that side\'s own facts stacked; the headline across the top.', guide: 'Headline (bind "headline") across the top from y=214. Two equal columns (x 50..520 and 560..1030, 40px gutter, or a colour field per side). Each column: photo "subject" (left) / "subject.1" (right) in a rounded rect ~470x420, the name (bind "versus.a.name" / "versus.b.name") in display caps under it, then a repeat over "factsA" / "factsB" binding item.text in body/condensed type, 28-40px, one fact per row with an accent marker. Keep the right column\'s last fact above y=1190 (swipe zone).', fits: d => Boolean(d.versus?.a?.facts?.length && d.versus?.b?.facts?.length) },
+    { id: 'versus-cards', name: 'Versus cards', shapes: ['versus'], about: 'Two stacked cards, one per side: a photo at the card\'s edge, the name large, its facts beside it; a VS mark between the cards.', guide: 'Headline on top from y=214. Card A from y~420, card B from y~820 (each ~360 tall, x 50..1030): photo "subject" / "subject.1" in the left 300px of its card (round or rect), name (bind "versus.a.name" / "versus.b.name") in display caps, the facts as a repeat over "factsA" / "factsB" (item.text) in body type. A small "VS" pill between the cards.', fits: d => Boolean(d.versus?.a?.facts?.length && d.versus?.b?.facts?.length) },
     { id: 'split-versus', name: 'Split versus', shapes: ['comparison'], about: 'The canvas split in two colour fields, one side per subject, metrics stacked on each side.', guide: 'Left field one colour, right field another (team colours), a centre divider with a "VS" mark. Each side: name, then its values stacked.', fits: d => (d.compare?.metrics?.length || 0) >= 2 },
     { id: 'quote-stat', name: 'Quote + stat', shapes: ['quote-stat', 'quote'], about: 'The exact quote large with oversized quote marks, the speaker, and a stat box that backs it up.', guide: 'Quote in display type (or pill boxes), oversized quote marks in the accent; speaker name pill; a stat box at the foot with the number and its label.', fits: d => (d.quotes?.length || 0) >= 1 },
     { id: 'quote-card', name: 'Quote card', shapes: ['quote-stat', 'quote'], about: 'The quote centred on a clean card with an accent edge; the stat as a ribbon under it.', guide: 'One large card, the quote centred in display type, the speaker in condensed caps under it, a coloured ribbon with the stat number at the foot.', fits: d => (d.quotes?.length || 0) >= 1 },
@@ -278,6 +292,7 @@
   ];
   const STRUCTURE_BY_ID = Object.fromEntries(STRUCTURES.map(s => [s.id, s]));
   const PREFERRED = {
+    versus: ['split-facts', 'versus-cards'],
     ranked: ['ranked-photo-list', 'podium', 'stat-bars'],
     comparison: ['comparison-grid', 'split-versus', 'stat-bars'],
     schedule: ['schedule-list', 'numbered-cards'],
@@ -330,9 +345,11 @@
   // ─── 4. Compile: spec -> compose scene ───────────────────────────────────
   // Paths: "headline", "bullets.2" (= bullets.2.text), "rows.0.name",
   // "compare.metrics.1.a", "item.text" / "item.n" inside a repeat.
-  const ITEM_DEFAULT = { bullets: 'text', timeline: 'text', rows: 'name', stats: 'value', quotes: 'text', schedule: 'what', sides: 'text', metrics: 'label' };
+  const ITEM_DEFAULT = { bullets: 'text', timeline: 'text', rows: 'name', stats: 'value', quotes: 'text', schedule: 'what', sides: 'text', metrics: 'label', facts: 'text', factsA: 'text', factsB: 'text' };
   function lookup(data, path, item = null, index = 0) {
-    const parts = String(path || '').split('.').filter(Boolean);
+    let parts = String(path || '').split('.').filter(Boolean);
+    // "factsA.0" is versus.a.facts.0 (a repeat's slot name).
+    if (parts[0] === 'factsA' || parts[0] === 'factsB') parts = ['versus', parts[0] === 'factsA' ? 'a' : 'b', 'facts', ...parts.slice(1)];
     if (!parts.length) return { ok: false, value: '' };
     if (parts[0] === 'item') {
       if (!item) return { ok: false, value: '' };
@@ -367,7 +384,7 @@
   }
   // Text the person wrote (kept word for word): headline, bullets, quotes, steps.
   function isUserField(coll, field) {
-    return (coll === 'bullets' && field === 'text') || (coll === 'quotes' && field === 'text') || (coll === 'timeline' && field === 'text') || (coll === 'sides' && field === 'text') || (coll === 'schedule' && field === 'what');
+    return (['facts', 'factsA', 'factsB'].includes(coll) && field === 'text') || (coll === 'bullets' && field === 'text') || (coll === 'quotes' && field === 'text') || (coll === 'timeline' && field === 'text') || (coll === 'sides' && field === 'text') || (coll === 'schedule' && field === 'what');
   }
   const caseFor = layer => layer.case || (layer.font === 'display' || layer.font === 'pill' || layer.box || layer.type === 'pill' ? 'upper' : 'as-is');
   const applyCase = (text, how) => (how === 'upper' ? upper(text) : how === 'title' ? titleCase(text) : clean(text));
@@ -379,7 +396,9 @@
       if (!layer || typeof layer !== 'object') return;
       if (layer.type === 'repeat') {
         const over = String(layer.over || '');
-        const list = over === 'metrics' ? (data.compare?.metrics || []) : (Array.isArray(data[over]) ? data[over] : null);
+        const list = over === 'metrics' ? (data.compare?.metrics || [])
+          : over === 'factsA' || over === 'factsB' ? (data.versus?.[over === 'factsA' ? 'a' : 'b']?.facts || null)
+            : (Array.isArray(data[over]) ? data[over] : null);
         if (!list) { issues.push({ rule: 'schema', msg: `repeat #${li + 1}: unknown collection "${over}"` }); return; }
         const from = Math.max(0, Number(layer.from) || 0);
         const count = Math.min(list.length - from, Math.max(0, Number(layer.count) || list.length));
@@ -583,6 +602,13 @@
       data.compare.metrics.forEach((m, i) => need.push({ slot: `compare.metrics.${i}`, text: m.label, field: 'label', soft: true }));
     }
     (data.schedule || []).forEach((s, i) => need.push({ slot: `schedule.${i}`, text: s.what, field: 'what' }));
+    if (data.versus) {
+      ['a', 'b'].forEach(k => {
+        const v = data.versus[k];
+        if (v.name) need.push({ slot: `versus.${k}`, text: v.name, field: 'name' });
+        v.facts.forEach((f, i) => need.push({ slot: `facts${k.toUpperCase()}.${i}`, text: f.text, alt: `versus.${k}.facts.${i}` }));
+      });
+    }
     return need;
   }
   const slotBase = slot => String(slot || '').replace(/\.(?:text|name|what|label)$/, '');
@@ -929,6 +955,57 @@
           ] },
         ],
       };
+    },
+    // Two sides with their own facts (the AI plan's Left / Right): a photo
+    // per side when the pool has one, the name, the facts word for word.
+    'split-facts'(d) {
+      const v = d.versus;
+      const n = Math.max(v.a.facts.length, v.b.facts.length);
+      const colW = 465;
+      const xs = [SAFE, W - SAFE - colW];
+      const photoTop = d.headline ? 350 : CONTENT_TOP;
+      const layers = [
+        { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+        { type: 'shape', shape: 'rect', x: W / 2, y: 0, w: W / 2, h: H, color: '$bg2' },
+        head(d, CONTENT_TOP, 110, { size: 104, maxLines: 1, align: 'center' }),
+      ];
+      ['a', 'b'].forEach((k, i) => {
+        const photo = d.photos?.[i];
+        const nameY = photo ? photoTop + 420 : photoTop;
+        if (photo) layers.push({ type: 'photo', photo: i ? 'subject.1' : 'subject', x: xs[i], y: photoTop, w: colW, h: 400, mask: 'round', radius: 24 });
+        if (v[k].name) layers.push({ type: 'text', role: 'name', bind: `versus.${k}.name`, x: xs[i], y: nameY, w: colW, h: 100, font: 'display', size: 64, minSize: 36, maxLines: 2, lineHeight: 0.92, color: '$ink', align: 'left', valign: 'top' });
+        const top = nameY + (v[k].name ? 120 : 0);
+        const rowH = Math.floor((1200 - top) / n);
+        layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x: xs[i], y: top, dy: rowH, layers: [
+          { type: 'shape', shape: 'rect', x: 0, y: 8, w: 8, h: Math.max(24, rowH - 34), color: '$accent' },
+          { type: 'text', role: 'body', bind: 'item.text', x: 26, y: 0, w: colW - 26, h: rowH - 18, font: 'body', size: 38, minSize: 34, maxLines: 3, lineHeight: 1.12, color: '$ink', align: 'left', valign: 'top' },
+        ] });
+      });
+      return { structure: 'split-facts', name: 'Side by side', tone: 'dark', why: 'Each player on his own side: his photo, his name and his facts.', layers };
+    },
+    'versus-cards'(d) {
+      const v = d.versus;
+      const cardH = 390;
+      const ys = [d.headline ? 350 : CONTENT_TOP, (d.headline ? 350 : CONTENT_TOP) + cardH + 40];
+      const layers = [
+        { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
+        head(d, CONTENT_TOP, 110, { size: 104, maxLines: 1 }),
+      ];
+      ['a', 'b'].forEach((k, i) => {
+        const y = ys[i];
+        const photo = d.photos?.[i];
+        const tx = photo ? SAFE + 340 : SAFE + 30;
+        const tw = W - SAFE - 30 - tx;
+        layers.push({ type: 'shape', shape: 'rect', x: SAFE, y, w: W - SAFE * 2, h: cardH, color: '$deep', radius: 16 });
+        if (photo) layers.push({ type: 'photo', photo: i ? 'subject.1' : 'subject', x: SAFE, y, w: 310, h: cardH, mask: 'round', radius: 16 });
+        if (v[k].name) layers.push({ type: 'text', role: 'name', bind: `versus.${k}.name`, x: tx, y: y + 24, w: tw, h: 80, font: 'display', size: 64, minSize: 36, maxLines: 1, color: '$ink', align: 'left', valign: 'top' });
+        const top = y + (v[k].name ? 120 : 30);
+        const rowH = Math.floor((y + cardH - 16 - top) / v[k].facts.length);
+        layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x: tx, y: top, dy: rowH, layers: [
+          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: tw, h: rowH - 8, font: 'body', size: 36, minSize: 34, maxLines: 2, lineHeight: 1.1, color: '$ink', align: 'left', valign: 'top' },
+        ] });
+      });
+      return { structure: 'versus-cards', name: 'Versus cards', tone: 'dark', why: 'One card per player, his facts beside his photo.', layers };
     },
     'split-versus'(d) {
       const m = d.compare.metrics.slice(0, 4);

@@ -172,6 +172,8 @@ const deps = {
   aiEdit: callEdit,
   // The "understand the brief" call (brief-design-plan: reason = Opus 5.5,
   // with the context pack) and its one repair turn.
+  // A new layout for a slide no fixed template holds (LAYOUT-AI designer).
+  aiLayout: args => aiCall({ ...args, fallbackTier: BRIEF_WRITER_TIER }),
   aiPlan: args => aiCall({ feature: args.track?.feature || 'brief-design-plan', system: args.system, messages: args.messages, json: true, effort: args.effort, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace, fallbackTier: 'best' }),
   fetchArticle,
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
@@ -436,6 +438,77 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
 }
 const planRepaired = options => options.some(o => o.repaired);
 
+// The new layout(s) for slide 1 from the plan: the photos each side's
+// directive names (verified ES Image Pool photos; a side without one gets
+// none, never someone else), then the LAYOUT-AI designer (_layout-ai.js) on
+// the plan's copy, with the time this brief has left (FrameUp's own code
+// version of the structure stands in when the designer can't finish).
+async function planLayouts(plan, { brief, track, elapsed, canAi, photoJob, sideJob, sport = '', team = '' }) {
+  const input = PLAN.layoutInput(plan, 1);
+  const leftWho = input.photos[0]?.who || input.subject;
+  const rightWho = input.versus?.b.name || '';
+  // The full searches (vision + caption) started when the plan landed; a
+  // caption-only one per side answers within ~7 s, so the layout never waits
+  // on vision. The full result wins when it is already in.
+  const settle = p => { const box = { done: false, value: null }; Promise.resolve(p).then(v => { box.done = true; box.value = v; }, () => { box.done = true; }); return box; };
+  const fullLeft = settle(photoJob);
+  const fullRight = settle(sideJob);
+  const hintFor = who => plan.photos.find(p => squash(p.who) === squash(who))?.team || team;
+  const fast = who => (who ? verifiedPhotos(who, { sport, team: hintFor(who), track: { ...track, feature: 'brief-design-photo' }, ms: LIMITS.photoFastMs, captionOnly: true }).catch(() => null) : null);
+  const wait = Math.max(2500, Math.min(LIMITS.photoFastMs + 500, LIMITS.doneBy - elapsed() - 20000));
+  const [fastLeft, fastRight] = await Promise.all([timebox(fast(leftWho), wait, null), rightWho ? timebox(fast(rightWho), wait, null) : null]);
+  const pick = (res, who) => {
+    const p = (res?.photos || []).find(x => x.verified) || null;
+    return p ? { url: p.url, title: `${who} (${cut(p.title, 60)})`, person: who, verified: true, focus: p.focus || null } : null;
+  };
+  const best = (full, quick, who) => (full.done && pick(full.value, who)) || pick(quick, who);
+  const left = best(fullLeft, fastLeft, leftWho);
+  const right = rightWho ? best(fullRight, fastRight, rightWho) : null;
+  // Photo slots are positional (subject = left, subject.1 = right).
+  const photos = left ? [left, ...(right ? [right] : [])] : [];
+  const budget = LIMITS.doneBy - elapsed() - 3000;
+  let res = null;
+  try {
+    res = await LAYOUT_AI.design({
+      brief, ask: input.ask, versus: input.versus, subject: input.subject, photos, swipe: false,
+      track: { ...track, feature: LAYOUT_AI.FEATURE }, deps: { aiCall: deps.aiLayout },
+      free: !canAi || budget < 12000, timeoutMs: budget,
+    });
+  } catch (error) {
+    if (isBudgetError(error)) throw error;
+    console.error('brief-design plan layout failed:', String(error?.message || error).slice(0, 200));
+  }
+  const layouts = (res?.layouts || []).filter(l => l && l.ok && l.scene);
+  const data = res?.dataModel ? { ...res.dataModel, brief: String(res.dataModel.brief || '').slice(0, 2000), photos: (res.dataModel.photos || []).slice(0, 4) } : null;
+  const notes = [];
+  if (layouts.length && input.versus && !left) notes.push(`No ES photo of ${leftWho} was found, so the layout has no photos yet: add them in the AI Layout panel.`);
+  else if (layouts.length && input.versus && !right) notes.push(`No ES photo of ${rightWho} was found, so that side has no photo yet: add one in the AI Layout panel.`);
+  return {
+    cost: Number(res?.costUsd) || 0,
+    subject: input.subject,
+    notes,
+    options: layouts.map(l => ({
+      id: l.id, template: 'ai-layout', label: `New layout · ${l.name}`, why: l.why || 'Designed for this brief\'s data.', layout: 'default', fields: {}, lines: [], listicle: null,
+      scene: l.scene, structure: l.structure, layoutSource: l.source, isNewLayout: true, serverLayout: true, source: 'ai-layout', planned: true, confidence: 'high',
+      layoutData: data, layoutPhotos: (res.photos || []).slice(0, 4).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })),
+    })),
+  };
+}
+
+// The right-hand person of a comparison: the pool by name, then (a college
+// or lesser-known player) by name with the team or school the plan or ES
+// tags give.
+async function sidePhotos(who, { plan, others = [], ...opts }) {
+  const first = await subjectPhotos(who, { ...opts, others }).catch(() => null);
+  if (first?.photos?.length) return first;
+  // The team or school the plan names for this photo (a college player's
+  // pool captions name his school), caption evidence only.
+  const hint = plan?.photos?.find(p => squash(p.who) === squash(who))?.team || '';
+  if (!hint) return first;
+  const more = await verifiedPhotos(who, { ...opts, team: hint, others, ms: Math.min(LIMITS.photoFastMs, opts.ms || LIMITS.photoFastMs), captionOnly: true }).catch(() => null);
+  return more?.photos?.length ? { ...more, visionChecked: false } : first;
+}
+
 // The rules' own fill, no AI: Generate's draftPlan for its templates, the
 // core's for the rest. Only words from the brief.
 function rulesOptions(workspace, brief, shortlist, ctx) {
@@ -487,7 +560,7 @@ function lockShortlist(workspace, shortlist, intent) {
 const optionKey = option => `${option.template}|${option.lines.join('|')}|${(option.listicle?.rows || []).map(r => r.entity).join('|')}`;
 
 // ─── Design ────────────────────────────────────────────────────────────────
-async function design({ workspace, brief, ownPhoto = false, event, token, email }) {
+async function design({ workspace, brief, ownPhoto = false, event, token, email, layouts = true }) {
   const started = clock.now();
   const elapsed = () => clock.now() - started;
   const links = CORE.linksIn(brief);
@@ -622,7 +695,20 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email 
     const photoOpts = { sport: ctx.sport, team: plan.team || intent.team, track: { ...track, feature: 'brief-design-photo' }, ms: Math.min(LIMITS.photoMs, LIMITS.doneBy - elapsed() - 6000) };
     if (!ownPhoto && subject && squash(subject) !== squash(subjectGuess)) photoJobFinal = subjectPhotos(subject, { ...photoOpts, others: plan.photos.map(p => p.who).filter(w => w !== subject) }).catch(() => null);
     const right = plan.photos.find(p => p.slide === 1 && p.slot === 'right');
-    if (right && squash(right.who) !== squash(subject)) sideJob = subjectPhotos(right.who, { ...photoOpts, others: [subject] }).then(res => (res ? { ...res, who: right.who, slot: 'right' } : null)).catch(() => null);
+    if (right && squash(right.who) !== squash(subject)) sideJob = sidePhotos(right.who, { ...photoOpts, others: [subject], plan }).then(res => (res ? { ...res, who: right.who, slot: 'right' } : null)).catch(() => null);
+    // Slide 1 that no fixed template holds (the plan says so, nothing passed,
+    // or a Left / Right slide has no two-sided design): a NEW layout from the
+    // plan's copy and photos leads; fixed designs stay only if they keep the
+    // structure (owner: "create a new template based on the data").
+    if (workspace === 'instagram' && layouts && PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)) {
+      const made = await planLayouts(plan, { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, sideJob, sport: ctx.sport, team: plan.team || intent.team || '' });
+      cost += made.cost;
+      if (made.options.length) {
+        options = [...made.options, ...options.filter(o => PLAN.keepsStructure(plan, o, 1))].slice(0, OPTION_COUNT);
+        subject = made.subject || subject;
+        notes.push(...made.notes);
+      }
+    }
   }
   const planUsed = usePlan && options.length > 0;
   const ask = workspace === 'instagram' ? INTENT.promptBlock(intent, web) : '';
@@ -1105,7 +1191,10 @@ exports.handler = withAiMode(async function handler(event) {
       const research = body.research && typeof body.research === 'object' ? { items: (Array.isArray(body.research.items) ? body.research.items : []).slice(0, 10), sources: (Array.isArray(body.research.sources) ? body.research.sources : []).slice(0, 3), facts: (Array.isArray(body.research.facts) ? body.research.facts : []).slice(0, 12), quote: body.research.quote || null } : null;
       const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && /^(?:https:\/\/|\/api\/)/.test(String(p.url || ''))).slice(0, 6);
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 10).map(r => ({ rank: cut(r?.rank, 4), name: cut(r?.name, 60), team: cut(r?.team, 60), value: cut(r?.value, 40), note: cut(r?.note, 60), photo: /^(?:https:\/\/|\/api\/|data:image\/)/.test(String(r?.photo || '')) ? String(r.photo).slice(0, 200000) : '' })) : null;
-      const result = await LAYOUT_AI.design({ brief, research, rows, photos: photos.length ? photos : null, subject: cut(body.subject, 80), swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured() });
+      // The brief's AI plan (from the design reply): its copy, not the regex read.
+      const plan = body.plan && typeof body.plan === 'object' ? PLAN.normalisePlan({ copy: Array.isArray(body.plan.copy) ? body.plan.copy.slice(0, 80) : [], photos: Array.isArray(body.plan.photos) ? body.plan.photos.slice(0, 8) : [], slides: [] }, brief) : null;
+      const input = plan?.copy.length ? PLAN.layoutInput(plan, 1) : null;
+      const result = await LAYOUT_AI.design({ brief, research, rows, photos: photos.length ? photos : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}) });
       return json(200, { ...result, mode: free ? 'free' : (gatewayConfigured() ? 'ai' : 'code') });
     }
     // LAYOUT-AI lane (end)
@@ -1117,7 +1206,7 @@ exports.handler = withAiMode(async function handler(event) {
     }
     if (overHour && !free) return json(429, { error: "You've made a lot of designs this hour. Take a short break and try again soon.", reason: 'limit' });
     try {
-      const result = await design({ workspace, brief, ownPhoto: body.ownPhoto === true, event, token, email: auth.user.email });
+      const result = await design({ workspace, brief, ownPhoto: body.ownPhoto === true, event, token, email: auth.user.email, layouts: body.layouts !== false });
       return json(result.status, result.body);
     } catch (error) {
       // Anything unexpected: still a design, from the brief's own words.

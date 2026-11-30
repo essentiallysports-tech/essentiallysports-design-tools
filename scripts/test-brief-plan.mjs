@@ -181,18 +181,19 @@ const textOf = option => JSON.stringify(option.fields);
 const PRINTED = /pic left|pic right|headline:|left:|right:|slide \d+:|post 2|cover:|slide 1 -/i;
 
 {
-  // Wagler / Lendeborg: the first plan has the live failure (raw card) and a
-  // squeezed Head-to-Head; ONE repair turn gives the named card.
+  // Wagler / Lendeborg (layouts switched off): the first plan has the live
+  // failure (raw card) and a squeezed Head-to-Head; ONE repair turn gives the
+  // named card.
   reset();
   planQueue.push({ structure: 'comparison', posts: 1, post: 1, subject: 'Keaton Wagler', sport: 'NBA', team: '', copy: WAGLER_COPY, instructions: WAGLER_INSTRUCTIONS, photos: WAGLER_PHOTOS, research: [], slides: [{ n: 1, shape: 'comparison', designs: [RAW_CARD, SQUEEZED_H2H] }], notes: [] });
   planQueue.push({ slides: [{ n: 1, designs: [NAMED_CARD] }] });
-  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER, layouts: false });
   eq(status, 200, 'wagler: 200');
   eq(planCalls.length, 2, 'wagler: one understand call and ONE repair turn');
   eq(planCalls[0].track.feature, 'brief-design-plan', 'wagler: the understand call is its own feature (reason tier)');
   ok(/Pick No\. 5/.test(planCalls[1].messages[0].content) && /Problems:/.test(planCalls[1].messages[0].content) && /pic left/i.test(planCalls[1].messages[0].content), 'wagler: the repair gets the exact problems');
   eq(writerCalls.length, 0, 'wagler: no second writer call (the plan holds the designs)');
-  eq(body.options.length, 1, 'wagler: one option (nothing else holds two players\' bullets)');
+  eq(body.options.length, 1, 'wagler, layouts off: one option (nothing else holds two players\' bullets)');
   const card = body.options[0];
   eq([card.template, card.fields.title], ['asap-template-1', 'June 2026'], 'wagler: "Headline: June 2026" -> the headline is "June 2026"');
   ok(WAGLER_COPY.every(c => card.fields.rows.join('\n').includes(c.text) || card.fields.title === c.text), 'wagler: every line word for word');
@@ -211,10 +212,102 @@ const PRINTED = /pic left|pic right|headline:|left:|right:|slide \d+:|post 2|cov
   reset();
   planQueue.push({ structure: 'comparison', copy: WAGLER_COPY, instructions: WAGLER_INSTRUCTIONS, photos: WAGLER_PHOTOS, research: [], slides: [{ n: 1, designs: [RAW_CARD, NAMED_CARD] }] });
   planQueue.push({ slides: [{ n: 1, designs: [RAW_CARD] }] });
-  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER, layouts: false });
   eq(body.options.map(o => o.template), ['asap-template-1'], 'no override: the good design stays, the bad one is dropped');
   ok(!body.options.some(o => PRINTED.test(textOf(o))), 'no override: the raw lines never come back');
   eq(body.options[0].fields.rows, NAMED_CARD.fields.rows, 'no override: the AI\'s rows are kept as it mapped them');
+}
+// The live answer (2026-11-30, main 9ac8cc8): a bullet card that lost which
+// facts are whose, and a Two-Person Quote printing "Pick No. 5, Clippers" as
+// a quote. Now: a fact in a quote slot is refused, and the NEW layout leads.
+const QUOTE_MISUSE = { template: 'double-entity-quote', uses: ['c2', 'c5'], why: 'Two players side by side', fields: { a: { quote: 'Pick No. 5, Clippers', name: 'Keaton Wagler', context: 'Age 19' }, b: { quote: 'Pick No. 11, Warriors', name: 'Yaxel Lendeborg', context: 'Age 23' } } };
+const WAGLER_PLAN = { structure: 'comparison', posts: 1, post: 1, subject: 'Keaton Wagler', sport: 'NBA', team: '', copy: WAGLER_COPY, instructions: WAGLER_INSTRUCTIONS, photos: WAGLER_PHOTOS, research: [], slides: [{ n: 1, shape: 'comparison', fit: 'partial', designs: [NAMED_CARD, QUOTE_MISUSE] }], notes: [] };
+const sceneTexts = option => (option.scene?.layers || []).filter(l => l.text).map(l => ({ text: String(l.text), x: l.x, y: l.y, slot: l.slot || '' }));
+const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLowerCase());
+{
+  const plan = PLAN.normalisePlan(WAGLER_PLAN, WAGLER);
+  const roles = PLAN.roleProblems(plan.slides[0].designs[1], plan);
+  ok(roles.some(p => /Pick No\. 5, Clippers/.test(p.msg) && /quote/.test(p.msg)), 'role check: a fact in a quote slot is refused');
+  eq(PLAN.roleProblems(plan.slides[0].designs[0], plan), [], 'role check: the card\'s rows take facts');
+  const input = PLAN.layoutInput(plan, 1);
+  eq([input.ask.headline, input.versus.a.name, input.versus.b.name, input.versus.a.facts.length, input.versus.b.facts.length], ['June 2026', 'Keaton Wagler', 'Yaxel Lendeborg', 3, 3], 'layout input: the headline, each side\'s name (from its photo note) and its own facts');
+  ok(PLAN.needsLayout(plan, [{ n: 1, option: { template: 'asap-template-1' } }], 1), 'a Left / Right slide with only a one-list design needs a new layout');
+  ok(!PLAN.needsLayout({ ...plan, slides: [{ n: 1, fit: 'good', designs: [] }] }, [{ n: 1, option: { template: 'stats-double-ent' } }], 1), 'a two-sided design that fits needs no new layout');
+}
+{
+  // Layouts on (the default): the designer can't answer (code version stands in).
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  planQueue.push(WAGLER_PLAN);
+  planQueue.push({ slides: [{ n: 1, designs: [NAMED_CARD] }] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  eq(status, 200, 'wagler layout: 200');
+  ok(/only takes quote/.test(planCalls[1]?.messages?.[0]?.content || ''), 'wagler layout: the repair is told a fact can\'t be a quote');
+  const lead = body.options[0];
+  eq([lead.template, lead.serverLayout, lead.isNewLayout], ['ai-layout', true, true], 'wagler layout: a NEW layout leads');
+  ok(body.options.every(o => o.template === 'ai-layout'), `wagler layout: no one-list card or fake quote next to it (${body.options.map(o => o.template)})`);
+  const texts = sceneTexts(lead);
+  ok(has(texts, 'June 2026'), 'wagler layout: the headline "June 2026"');
+  const wag = has(texts, 'Keaton Wagler');
+  const len = has(texts, 'Yaxel Lendeborg');
+  ok(wag && len, 'wagler layout: both players named');
+  const side = name => (lead.structure === 'split-facts' ? (t => (name === 'a' ? t.x < 540 : t.x >= 540)) : (t => (name === 'a' ? t.y < len.y : t.y > len.y)));
+  ok(WAGLER_COPY.filter(c => c.role === 'left').every(c => { const t = has(texts, c.text); return t && side('a')(t); }), 'wagler layout: Wagler\'s three facts word for word, on his side');
+  ok(WAGLER_COPY.filter(c => c.role === 'right').every(c => { const t = has(texts, c.text); return t && side('b')(t); }), 'wagler layout: Lendeborg\'s three facts word for word, on his side');
+  ok(!texts.some(t => PRINTED.test(t.text)), 'wagler layout: no label or photo note printed');
+  const photos = (lead.scene.layers || []).filter(l => l.type === 'photo').sort((a, b) => a.x - b.x || a.y - b.y);
+  eq(photos.length, 2, 'wagler layout: two photos');
+  ok(/Keaton%20Wagler/.test(photos[0].src) && /Yaxel%20Lendeborg/.test(photos[1].src), 'wagler layout: Wagler\'s verified photo on his side, Lendeborg\'s on his');
+  eq(lead.layoutSource, 'code-fallback', 'wagler layout: the code\'s version stood in for the designer');
+  ok(lead.layoutData?.versus?.a?.facts?.length === 3, 'wagler layout: the option carries its data (the AI Layout panel edits it)');
+  eq(body.subject, 'Keaton Wagler', 'wagler layout: the subject');
+}
+{
+  // The designer answers: its spec is checked and used.
+  reset();
+  const LAYOUT = require(path.join(root, 'frameup-layout-ai-core.js'));
+  T.deps.aiLayout = async args => {
+    const content = String(args.messages?.[0]?.content || '');
+    if (!/Your structure: split-facts/.test(content)) throw new Error('only one');
+    ok(/versus\.a\.name: "Keaton Wagler" \(left\)/.test(content) && /factsB\.2: text="Oldest first-rounder in the draft"/.test(content), 'designer: told the two sides and each side\'s facts');
+    const d = LAYOUT.dataFrom({ brief: WAGLER, ask: { headline: 'June 2026' }, versus: { a: { name: 'Keaton Wagler', facts: ['x'] }, b: { name: 'Yaxel Lendeborg', facts: ['y'] } }, photos: [{ url: 'u1' }, { url: 'u2' }] });
+    return { text: JSON.stringify({ ...LAYOUT.fallbackSpec('split-facts', { ...d, versus: { a: { name: 'Keaton Wagler', facts: [1, 2, 3].map(() => ({ text: 'x' })) }, b: { name: 'Yaxel Lendeborg', facts: [1, 2, 3].map(() => ({ text: 'y' })) } } }), name: 'Draft night' }), cost: 0.05 };
+  };
+  planQueue.push(WAGLER_PLAN);
+  planQueue.push({ slides: [{ n: 1, designs: [NAMED_CARD] }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  const ai = body.options.find(o => o.layoutSource === 'ai');
+  ok(ai && ai.structure === 'split-facts' && /Draft night/.test(ai.label), `designer: its layout is an option (${body.options.map(o => `${o.structure}:${o.layoutSource}`)})`);
+}
+{
+  // Lendeborg not in the pool: his side has no photo (never someone else's), and the note says so.
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const realFind = T.deps.findPhotos;
+  T.deps.findPhotos = async args => (/Lendeborg/.test(args.person || '') ? { ok: true, photos: [] } : realFind(args));
+  planQueue.push(WAGLER_PLAN);
+  planQueue.push({ slides: [{ n: 1, designs: [NAMED_CARD] }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  T.deps.findPhotos = realFind;
+  const photos = (body.options[0].scene?.layers || []).filter(l => l.type === 'photo');
+  ok(photos.length === 1 && /Keaton%20Wagler/.test(photos[0].src), 'no right photo: only Wagler\'s photo, on the left');
+  ok(body.notes.some(n => /No ES photo of Yaxel Lendeborg/.test(n)), 'no right photo: the note says so');
+}
+{
+  // A college player the pool only knows with his school: the plan's team
+  // hint for that photo finds him (caption evidence).
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const realFind = T.deps.findPhotos;
+  T.deps.findPhotos = async (args, ctx) => (/Lendeborg/.test(args.person || '') && args.team !== 'Michigan Wolverines' ? { ok: true, photos: [] } : realFind(args, ctx));
+  planQueue.push({ ...WAGLER_PLAN, photos: [WAGLER_PHOTOS[0], { ...WAGLER_PHOTOS[1], team: 'Michigan Wolverines' }] });
+  planQueue.push({ slides: [{ n: 1, designs: [NAMED_CARD] }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  T.deps.findPhotos = realFind;
+  ok(photoCalls.some(a => /Lendeborg/.test(a.person) && a.team === 'Michigan Wolverines'), 'side photo: searched again with his school');
+  const photos = (body.options[0].scene?.layers || []).filter(l => l.type === 'photo').sort((a, b) => a.x - b.x || a.y - b.y);
+  ok(photos.length === 2 && /Yaxel%20Lendeborg/.test(photos[1].src), 'side photo: found with the school, on his side');
+  eq(body.sidePhotos?.[0]?.who, 'Yaxel Lendeborg', 'side photo: returned as sidePhotos');
 }
 {
   // The Azzi Google Doc: "Post 2 / Cover: … / SLIDE 1 - … / SLIDE 2 - …".

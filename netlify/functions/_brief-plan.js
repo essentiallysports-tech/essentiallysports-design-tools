@@ -35,10 +35,23 @@ const CORE = require('../../frameup-brief-core.js');
 const RULES = require('../../frameup-rules.js');
 
 const MAX_SLIDES = 5;
-const ROLES = ['headline', 'subhead', 'bullet', 'left', 'right', 'quote', 'speaker', 'stat', 'caption', 'title', 'text'];
+const ROLES = ['headline', 'subhead', 'bullet', 'left', 'right', 'quote', 'speaker', 'stat', 'caption', 'title', 'text', 'name'];
 // Roles that must be on the slide's design (a caption goes with the post; a
 // quote template may show no speaker).
 const REQUIRED_ROLES = new Set(['headline', 'subhead', 'bullet', 'left', 'right', 'quote', 'stat', 'title', 'text']);
+// Each template slot takes copy of these roles only (QA 2026-11-30: "Pick
+// No. 5, Clippers" was printed as a QUOTE on the Two-Person Quote). A path
+// ending in "*" covers every item of a list. Slots not listed take any role.
+const SLOT_ROLES = {
+  quote: { 'lines': ['quote'] },
+  'long-quote': { text: ['quote'] },
+  'double-entity-quote': { 'a.quote': ['quote'], 'b.quote': ['quote'], 'a.name': ['speaker', 'name', 'left'], 'b.name': ['speaker', 'name', 'right'] },
+  'stats-single-ent': { 'stats': ['stat'], headline: ['headline', 'title', 'name', 'subhead'] },
+  'stats-double-ent': { 'a.stats': ['stat', 'left'], 'b.stats': ['stat', 'right'], headline: ['headline', 'title', 'subhead'], 'a.name': ['name', 'left', 'speaker'], 'b.name': ['name', 'right', 'speaker'] },
+  'player-stat-line': { stats: ['stat'] },
+  'team-record': { record: ['stat', 'headline', 'text'] },
+  'asap-template-1': { title: ['headline', 'title', 'subhead'] },
+};
 
 // Same text, ignoring case, spacing, curly quotes and dash styles.
 const norm = text => String(text ?? '').normalize('NFKC')
@@ -62,7 +75,7 @@ function systemPrompt(workspace, generateShapes = {}) {
     `You are the senior designer-editor at EssentiallySports (ES). A teammate pasted a brief into the FrameUp ${CORE.WORKSPACES[workspace]} editor. Briefs come in every shape: Google Doc pastes, Slack one-liners, labelled fields, photo notes, multi-post docs, Q&A, tables, emoji, prose. Read it like an experienced editor, then plan the design.`,
     '',
     'STEP 1. Separate COPY from INSTRUCTIONS.',
-    '- copy = the words the person wants ON the design, exactly as they wrote them (same words, same order; you may not fix, shorten or reword them). Give each its role: headline, subhead, bullet, left (a left-side item of a comparison), right, quote (the words said), speaker, stat, caption (post caption, not on the design), title (a list title), text.',
+    '- copy = the words the person wants ON the design, exactly as they wrote them (same words, same order; you may not fix, shorten or reword them). Give each its role: headline, subhead, bullet, left (a left-side item of a comparison), right, name (a person or side named in the copy), quote (words someone actually SAID), speaker, stat, caption (post caption, not on the design), title (a list title), text. A slot only takes copy of its own kind: a quote slot only a quote, a stat slot only a stat; never print a fact as a quote.',
     '- instructions = everything that tells the designer what to do and is NEVER printed: labels ("Headline:", "Subhead:", "Left:", "Right:", "Cover:", "Slide 2:", "Post 2", "Title:", "Bullets:", "Caption:"), photo directives ("(pic left: Keaton Wagler on 2026 draft night)", "photo: …", "use a celebration photo"), layout and colour wishes, notes to the designer. A label is not part of the copy that follows it: "Headline: June 2026" -> the headline is "June 2026".',
     '- Names in a photo directive are WHO the photo shows (photos). They may also label a side of a comparison when the copy needs it (a side\'s name field), but the directive text itself is never printed.',
     '',
@@ -73,6 +86,7 @@ function systemPrompt(workspace, generateShapes = {}) {
     '',
     'STEP 3. Designs. For slide 1 give 2-3 designs with DIFFERENT templates that can each hold ALL of that slide\'s copy within the hard limits below (1 only when truly nothing else fits). For each later slide give the best design (one alternative at most). Each design holds every copy line of its slide word for word (only casing and line breaks may change; a stat line may be split into its value and label, e.g. "Age 19" -> {"value": "19", "label": "AGE"}). If no template holds the copy as written, pick the closest two-person / list template that holds it and say what it leaves out in notes; never cut a line to make it fit. No text may overflow: if the copy is long, choose the template that fits it.',
     '- stats-double-ent (Head-to-Head Stats) and double-entity-quote (Two-Person Quote) show the two people side by side (a photo of each can be placed); the bullet card (asap-template-1) shows one photo.',
+    '- "fit" per slide: "good" when a design holds the copy AND its structure (two sides stay two sides, a quote stays a quote); "partial" when the closest template holds the words but loses the structure (e.g. two players\' facts merged into one list); "none" when nothing holds it. For partial / none, FrameUp designs a NEW layout for that slide from your copy and photos (two photos side by side, each side its own facts), so give only designs that honestly fit (or none).',
     '',
     'Templates (ids, exact field shapes; character limits are hard limits):',
     CORE.promptTemplates(workspace, values, generateShapes),
@@ -87,9 +101,9 @@ function systemPrompt(workspace, generateShapes = {}) {
     '{"structure": "single|carousel|comparison|list|quote|stats|story|ask", "posts": 1, "post": 1, "subject": "main person or team, as named", "sport": "NFL|NBA|WNBA|… or empty", "team": "full team name or empty",',
     ' "copy": [{"id": "c1", "slide": 1, "role": "headline", "text": "exact words"}],',
     ' "instructions": [{"text": "exact instruction text", "kind": "label|photo|layout|colour|note"}],',
-    ' "photos": [{"slide": 1, "slot": "main|left|right", "who": "full name", "moment": "short"}],',
+    ' "photos": [{"slide": 1, "slot": "main|left|right", "who": "full name", "team": "the team or school to look for them with (helps find the photo), or empty", "moment": "short"}],',
     ' "research": [],',
-    ' "slides": [{"n": 1, "shape": "comparison", "designs": [{"template": "<id>", "layout": "<layout id if listed>", "uses": ["c1", "c2"], "why": "max 140 chars, a finished statement", "fields": {...}}]}],',
+    ' "slides": [{"n": 1, "shape": "comparison", "fit": "good|partial|none", "designs": [{"template": "<id>", "layout": "<layout id if listed>", "uses": ["c1", "c2"], "why": "max 140 chars, a finished statement", "fields": {...}}]}],',
     ' "notes": ["short, plain notes for the teammate (what was left out and why), or none"]}',
   ].join('\n');
 }
@@ -152,11 +166,12 @@ function normalisePlan(parsed, brief) {
     .map(item => ({ text: CORE.clean(typeof item === 'string' ? item : item?.text), kind: String(item?.kind || 'note').slice(0, 12) }))
     .filter(item => item.text);
   const photos = (Array.isArray(parsed.photos) ? parsed.photos : []).slice(0, 8)
-    .map(p => ({ slide: Math.max(1, Number(p?.slide) || 1), slot: ['main', 'left', 'right'].includes(p?.slot) ? p.slot : 'main', who: CORE.clean(p?.who).slice(0, 60), moment: CORE.clean(p?.moment).slice(0, 80) }))
+    .map(p => ({ slide: Math.max(1, Number(p?.slide) || 1), slot: ['main', 'left', 'right'].includes(p?.slot) ? p.slot : 'main', who: CORE.clean(p?.who).slice(0, 60), team: CORE.clean(p?.team).slice(0, 60), moment: CORE.clean(p?.moment).slice(0, 80) }))
     .filter(p => p.who);
   const slides = (Array.isArray(parsed.slides) ? parsed.slides : []).slice(0, MAX_SLIDES).map((slide, i) => ({
     n: Math.max(1, Math.min(MAX_SLIDES, Number(slide?.n) || i + 1)),
     shape: CORE.clean(slide?.shape).slice(0, 24),
+    fit: ['good', 'partial', 'none'].includes(slide?.fit) ? slide.fit : 'good',
     designs: (Array.isArray(slide?.designs) ? slide.designs : []).slice(0, 3)
       .filter(d => d && typeof d.template === 'string' && d.fields && typeof d.fields === 'object')
       .map(d => ({ template: d.template.trim(), layout: d.layout, why: CORE.clean(d.why).slice(0, 160), uses: (Array.isArray(d.uses) ? d.uses : []).map(String).slice(0, 40), fields: d.fields })),
@@ -217,6 +232,8 @@ function designProblems(design, plan, n) {
   plan.copy.filter(c => c.slide === n && REQUIRED_ROLES.has(c.role)).forEach(item => {
     if (!holds(text, item) && !design.uses.includes(item.id)) problems.push({ code: 'dropped', msg: `it leaves out the ${item.role} "${item.text}" (every line of the slide is used)` });
   });
+  // Slot roles: a quote slot holds only quote copy, a stat slot only stats.
+  roleProblems(design, plan).forEach(p => problems.push(p));
   // Fit: the bullet card.
   if (design.template === 'asap-template-1') {
     const rows = Array.isArray(design.fields.rows) ? design.fields.rows : [];
@@ -225,6 +242,68 @@ function designProblems(design, plan, n) {
   }
   return problems;
 }
+
+// The strings at a slot path ("a.quote", "lines", "stats": every item).
+function slotStrings(fields, path) {
+  let cur = [fields];
+  for (const key of path.split('.')) cur = cur.flatMap(v => (v && typeof v === 'object' ? (Array.isArray(v) ? v.map(x => x?.[key]) : [v[key]]) : []));
+  return stringsIn(cur);
+}
+// -> [{ code: 'role', msg }] for copy placed in a slot of another kind.
+function roleProblems(design, plan) {
+  const slots = SLOT_ROLES[design.template];
+  if (!slots) return [];
+  const out = [];
+  Object.entries(slots).forEach(([path, roles]) => {
+    const text = squash(slotStrings(design.fields, path).join(' '));
+    if (!text.trim()) return;
+    plan.copy.forEach(item => {
+      if (roles.includes(item.role) || wordsOf(item.text).length < 2 || !text.includes(squash(item.text))) return;
+      out.push({ code: 'role', msg: `the ${item.role} "${item.text}" is in the ${path} slot, which only takes ${roles.join(' / ')} copy (a fact is never shown as a quote)` });
+    });
+  });
+  return out;
+}
+
+// What a new layout needs from the plan for slide n (frameup-layout-ai-core
+// dataFrom): the headline, bullets, quotes and, for a Left / Right slide, the
+// two sides (each side's name from the copy or its photo directive, its facts
+// word for word). -> { ask, versus, subject, photos: [{ slot, who }] }
+function layoutInput(plan, n = 1) {
+  const copy = plan.copy.filter(c => c.slide === n);
+  const of = role => copy.filter(c => c.role === role).map(c => c.text);
+  const left = of('left');
+  const right = of('right');
+  const photoFor = slot => plan.photos.find(p => p.slide === n && p.slot === slot) || null;
+  const names = of('name');
+  const versus = left.length && right.length ? {
+    a: { name: photoFor('left')?.who || names[0] || '', facts: left },
+    b: { name: photoFor('right')?.who || names[1] || '', facts: right },
+  } : null;
+  const quotes = of('quote').map((text, i) => ({ text, name: of('speaker')[i] || '' }));
+  const ask = { headline: (of('headline')[0] || of('title')[0] || ''), bullets: versus ? [] : [...of('bullet'), ...of('text')], quotes, stats: [] };
+  const lead = photoFor('left') || photoFor('main') || plan.photos.find(p => p.slide === n) || null;
+  return {
+    ask, versus,
+    subject: versus?.a.name || lead?.who || plan.subject || '',
+    photos: versus ? [photoFor('left') || { who: versus.a.name }, photoFor('right') || { who: versus.b.name }].filter(p => p.who) : (lead ? [lead] : []),
+  };
+}
+const TWO_SIDED = new Set(['stats-double-ent', 'double-entity-quote']);
+// Slide n needs a new layout: the plan says no fixed template fits (or only
+// loses the structure), nothing passed the checks, or a Left / Right slide
+// has no two-sided design left.
+function needsLayout(plan, kept, n = 1) {
+  const slide = plan.slides.find(sl => sl.n === n);
+  const mine = kept.filter(k => k.n === n);
+  const sided = plan.copy.some(c => c.slide === n && c.role === 'left') && plan.copy.some(c => c.slide === n && c.role === 'right');
+  if (slide && slide.fit !== 'good') return true;
+  if (!mine.length) return true;
+  return sided && !mine.some(k => TWO_SIDED.has(k.option.template));
+}
+// A fixed design honestly fits next to a new layout: it keeps a two-sided
+// slide two-sided.
+const keepsStructure = (plan, option, n = 1) => !(plan.copy.some(c => c.slide === n && c.role === 'left') && plan.copy.some(c => c.slide === n && c.role === 'right')) || TWO_SIDED.has(option.template);
 
 // Every design of the plan, checked: the plan's own problems plus the
 // caller's hard checks (checkOption: limits, brand lint, sourced numbers).
@@ -265,4 +344,4 @@ function repairPrompt(plan, failed, brief) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES };
+module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

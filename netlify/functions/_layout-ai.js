@@ -114,7 +114,7 @@ ${guideRules()}
 - {"type":"text","role":"headline|kicker|body|label|quote|name|highlight|number","bind":"<slot>" OR "text":"<design copy>","x","y","w","h","font":"display|condensed|body|pill","size":96,"minSize":40,"maxLines":3,"lineHeight":0.92,"color":"$ink","align":"left|center|right","valign":"top|middle|bottom","box":{"color":"$box"}? (ES pill boxes behind each line),"case":"upper|as-is"?}. Text shrinks between size and minSize to fit its box and maxLines.
 - {"type":"number","bind":"stats.0.value","labelBind":"stats.0.label"?,"x","y","w","h","size":360,"labelSize":44,"color":"$accent","labelColor":"$ink","align":"left|center|right"} (a giant stat with a small label under it).
 - {"type":"pill","role":"label|kicker|name","bind":"<slot>" OR "text":"...","x","y","h":46,"maxW":400,"color":"$tagInk","bg":"$tag","align":"left|right"} (a single ES pill; Acumin Black, solid).
-- Macro {"type":"repeat","over":"bullets|timeline|rows|stats|quotes|schedule|sides|metrics","from":0,"count":N?,"x":50,"y":480,"dy":120,"cols":1,"dx":0,"layers":[child layers with coordinates relative to the item origin, binding "item.<field>" / "item.n" (1,2,3...) / "item.rank", photo "item"]}. Use it for any list: it keeps the rhythm exact and the spec short.
+- Macro {"type":"repeat","over":"bullets|timeline|rows|stats|quotes|schedule|sides|metrics|factsA|factsB","from":0,"count":N?,"x":50,"y":480,"dy":120,"cols":1,"dx":0,"layers":[child layers with coordinates relative to the item origin, binding "item.<field>" / "item.n" (1,2,3...) / "item.rank", photo "item"]}. Use it for any list: it keeps the rhythm exact and the spec short.
 - Macro {"type":"bars","over":"stats|rows","x","y","w","h","color":"$accent","track":"$bg2","labelColor":"$ink","valueColor":"$ink"} (a horizontal bar chart; the code sizes the bars from the real numbers).
 
 ## Fonts and colours
@@ -123,7 +123,7 @@ ${guideRules()}
 
 ## Words and numbers (hard rules)
 - The person's words (headline, bullets, quotes, steps) are used WORD FOR WORD: always "bind" their slot, never retype or shorten them. Only casing and line breaks may change.
-- Bind EVERY bullet / step / row / quote / metric in the data (none dropped), each exactly once. Bind the headline once when the data has one.
+- Bind EVERY bullet / step / row / quote / metric / side fact (factsA, factsB) in the data (none dropped), each exactly once. Bind the headline once when the data has one. Two sides (versus): each side's name and facts stay on that side (left = versus.a, photo "subject"; right = versus.b, photo "subject.1").
 - "text" is only for short design copy where the brief gives none (a kicker like "FAMILY TIES", "BEFORE", "VS", a title when there is no headline), at most 6 words, never a paraphrase of the person's text.
 - Numbers only from the data (stats, rows, record, the brief). Ordinals 1..N come from "item.n" / "item.rank". Never invent a number, a name or a fact.
 - No placeholders, no empty boxes: every text layer has words, every photo slot a listed photo.
@@ -161,7 +161,13 @@ function dataBlock(data, { structure, other, photos }) {
     lines.push(`compare.a.name: "${data.compare.a.name}" | compare.b.name: "${data.compare.b.name}"`);
     list('metrics', data.compare.metrics, ['label', 'a', 'b']);
   }
-  lines.push(`## Photos (ES Image Pool, checked as the subject)\n${photos.length ? photos.map((p, i) => `subject${i ? `.${i}` : ''}: ${clean(p.title).slice(0, 90) || 'photo'}`).join('\n') : 'none: design without a subject photo layer'}`);
+  if (data.versus) {
+    lines.push(`Two sides. versus.a.name: "${data.versus.a.name}" (left) | versus.b.name: "${data.versus.b.name}" (right)`);
+    list('factsA', data.versus.a.facts, ['text']);
+    list('factsB', data.versus.b.facts, ['text']);
+  }
+  const who = (p, i) => (data.versus ? ` (${i ? 'right side' : 'left side'}${p.person ? `: ${clean(p.person)}` : ''})` : '');
+  lines.push(`## Photos (ES Image Pool, checked as the person named)\n${photos.length ? photos.map((p, i) => `subject${i ? `.${i}` : ''}: ${clean(p.title).slice(0, 90) || 'photo'}${who(p, i)}`).join('\n') : 'none: design without a subject photo layer'}`);
   lines.push(`## Your structure: ${structure} (${S.name})\n${S.about}\nGuide: ${S.guide}`);
   if (other) lines.push(`The other new layout for this brief is "${other}"; make yours clearly different in composition and tone.`);
   lines.push('Design it now. JSON only.');
@@ -181,12 +187,19 @@ function paletteFor(brief) {
     return { colors: ['#033162', '#0A7DFA', '#FFFFFF'], name: 'ES' };
   }
 }
-const PHOTO_SHAPES = new Set(['bullets', 'story', 'quote', 'quote-stat', 'hero-stat', 'before-after', 'timeline']);
+const PHOTO_SHAPES = new Set(['bullets', 'story', 'quote', 'quote-stat', 'hero-stat', 'before-after', 'timeline', 'versus']);
 
 // deps: { aiCall(args), subjectPhotos(subject, opts) -> { photos, cost }, resolveSubject(intent) -> name, readIntent(brief) }
-async function design({ brief, research = null, rows = null, photos = null, subject = '', swipe = false, structures = null, track = {}, deps = {}, free = false } = {}) {
+// ask / versus: the brief's AI plan read (brief-design.js, _brief-plan.js
+// layoutInput) instead of the code's readAsk: its headline, bullets, quotes
+// and the two sides of a comparison, word for word. timeoutMs caps each
+// designer call (the brief's own minute).
+async function design({ brief, research = null, rows = null, photos = null, subject = '', swipe = false, structures = null, track = {}, deps = {}, free = false, ask: givenAsk = null, versus = null, timeoutMs = 0 } = {}) {
   const started = clock.now();
-  const ask = CORE.readAsk(brief);
+  const ask = givenAsk ? { ...CORE.readAsk(''), ...givenAsk } : CORE.readAsk(brief);
+  // The whole time this run may take (the caller's budget, else the module's own).
+  const budget = Number(timeoutMs) > 0 ? Math.min(LIMITS.doneBy, Number(timeoutMs)) : LIMITS.doneBy;
+  const designMs = Math.max(4000, Math.min(LIMITS.designMs, budget - 1500));
   let cost = 0;
   const notes = [];
   // The subject (a first name completed from the brief / ES tags), when the client didn't send it.
@@ -199,7 +212,7 @@ async function design({ brief, research = null, rows = null, photos = null, subj
     } catch (error) { /* the ask's own subject */ }
   }
   who = who || clean(ask.subject);
-  const pre = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who });
+  const pre = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who, versus });
   const shape = LAYOUT.shapeOf(pre);
   // Photos: the client's (the brief server already checked them), else a quick
   // ES Image Pool search for the subject (caption + vision checked by findPhotos).
@@ -209,7 +222,7 @@ async function design({ brief, research = null, rows = null, photos = null, subj
     if (found?.photos?.length) pool = found.photos.filter(p => p.verified !== false);
     cost += Number(found?.cost) || 0;
   }
-  const data = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who, photos: pool.slice(0, 4) });
+  const data = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who, photos: pool.slice(0, 4), versus });
   const palette = paletteFor(brief);
   const picks = (Array.isArray(structures) && structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)).length ? structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)) : LAYOUT.structuresFor(data, 2)).slice(0, 2);
   if (!picks.length) return { layouts: [], data: summary(data, shape), notes: ['This brief has nothing a new layout can show yet.'], ms: clock.now() - started, costUsd: cost };
@@ -224,13 +237,13 @@ async function design({ brief, research = null, rows = null, photos = null, subj
     if (!free && deps.aiCall) {
       const messages = [{ role: 'user', content: dataBlock(data, { structure, other, photos: data.photos }) }];
       try {
-        const reply = await deps.aiCall({ feature: FEATURE, system: systemPrompt(), messages, json: true, maxTokens: MAX_TOKENS.design, timeoutMs: LIMITS.designMs, track: { ...track, task: FEATURE }, workspace: 'instagram' });
+        const reply = await deps.aiCall({ feature: FEATURE, system: systemPrompt(), messages, json: true, maxTokens: MAX_TOKENS.design, timeoutMs: designMs, track: { ...track, task: FEATURE }, workspace: 'instagram' });
         cost += Number(reply?.cost) || 0;
         spec = extractJson(reply?.text);
         if (spec) result = check(spec, data, { palette, swipe, structure });
         // One repair turn with the exact errors, if there is time.
-        if (result && !result.ok && clock.now() - started < LIMITS.repairBy) {
-          const left = LIMITS.doneBy - (clock.now() - started);
+        if (result && !result.ok && clock.now() - started < Math.min(LIMITS.repairBy, budget - 9000)) {
+          const left = budget - (clock.now() - started);
           const fix = await deps.aiCall({
             feature: `${FEATURE}-repair`, system: systemPrompt(), json: true, maxTokens: MAX_TOKENS.repair, timeoutMs: Math.min(LIMITS.repairMs, Math.max(6000, left - 2000)), track: { ...track, task: `${FEATURE}-repair` }, workspace: 'instagram',
             tier: left < 22000 ? 'fast' : undefined,

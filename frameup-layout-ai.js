@@ -17,13 +17,15 @@
 //
 //   Team layouts: "Save as template" keeps the scene's structure with every
 //   word replaced by its slot (frameup-layout-ai-core.js slotify). Stored in
-//   this browser (localStorage) until the frameup_team_layouts table exists
-//   (supabase/migrations/20261130150000_frameup_team_layouts.sql, not run yet),
-//   then in Supabase with RLS. Listed in the post-type picker under "Team layouts".
+//   Supabase (frameup_team_layouts, supabase/migrations/20261130150000_*,
+//   run 2026-11-30) with RLS, through the person's own session; this browser's
+//   copy (localStorage) is the fallback. Listed in the post-type picker under
+//   "Team layouts".
 //
-// Flag: OFF by default. ?layouts=on|off or localStorage 'frameup.layouts.v1' =
-// 'on'|'off'. Off: nothing is added to the brief flow or the picker; a design
-// saved as an AI layout still draws (so nobody's saved work breaks).
+// Flag: ON for everyone (owner, 2026-11-30). ?layouts=off (remembered in
+// localStorage 'frameup.layouts.v1') switches it off; ?layouts=on back on.
+// Off: nothing is added to the brief flow or the picker and the brief server
+// designs no layout; a design saved as an AI layout still draws.
 // frameup-compose.js and frameup-layout-ai-core.js load on first use.
 //
 // For other lanes: window.FrameUpLayoutAI.applyEditPatch(patch) edits the
@@ -43,8 +45,12 @@
   const API = '/api/brief-design';
   const FLAG_KEY = 'frameup.layouts.v1';
   const STORE_KEY = 'frameup.teamLayouts.v1';
-  // Flip to true once supabase/migrations/20261130150000_frameup_team_layouts.sql has run.
-  const CLOUD_TEAM_LAYOUTS = false;
+  // supabase/migrations/20261130150000_frameup_team_layouts.sql ran (owner
+  // approved, 2026-11-30): team layouts live in frameup_team_layouts, read and
+  // written with the person's own session (RLS); this browser's copy is the
+  // fallback when the table can't be reached.
+  const CLOUD_TEAM_LAYOUTS = true;
+  const UPLOAD_KEY = 'frameup.teamLayouts.uploaded.v1';
   const RENDER_SCALE = 2; // cached render: 2160 x 2700 (covers retina preview and 2x export)
   const THUMB_W = 360;
   const CRITIC_W = 540;
@@ -52,11 +58,14 @@
   function enabled() {
     try {
       const param = new URLSearchParams(location.search).get('layouts');
-      if (param === 'on' || param === 'off') return param === 'on';
+      if (param === 'on' || param === 'off') {
+        try { localStorage.setItem(FLAG_KEY, param); } catch (error) { /* not remembered */ }
+        return param === 'on';
+      }
       const saved = localStorage.getItem(FLAG_KEY);
       if (saved === 'on' || saved === 'off') return saved === 'on';
     } catch (error) { /* storage blocked */ }
-    return false;
+    return true;
   }
 
   // ─── Libraries (on first use) ─────────────────────────────────────────────
@@ -378,8 +387,8 @@
         const cloud = (data || []).map(row => ({ ...row.template, id: row.id, name: row.name, by: row.created_by_email, cloud: true }));
         mem = [...cloud, ...read().filter(t => !t.cloud)];
         cloudNote = '';
-      } catch (error) { cloudNote = 'Team layouts are saved in this browser until team storage is set up.'; }
-      return mem;
+      } catch (error) { cloudNote = 'Team layouts couldn\'t be reached, so this shows the ones saved in this browser.'; }
+      return read();
     }
     async function save(template) {
       const c = await client();
@@ -395,9 +404,42 @@
       if (!write([{ ...template, id }, ...read()])) throw new Error('This browser could not save the layout (storage is full or blocked).');
       return { where: 'browser' };
     }
-    function remove(id) { write(read().filter(t => t.id !== id)); }
+    async function remove(id) {
+      const item = read().find(t => t.id === id);
+      if (item?.cloud) {
+        const c = await client();
+        if (!c) throw new Error('Team layouts can\'t be reached right now. Try again in a moment.');
+        const { error } = await c.from('frameup_team_layouts').delete().eq('id', id);
+        if (error) throw new Error('Only the person who saved a team layout (or an admin) can delete it.');
+      }
+      write(read().filter(t => t.id !== id));
+    }
+    // Layouts saved in this browser before team storage: offered ONCE for
+    // upload to the team (ask(count) -> true to upload). Uploaded ones become
+    // team rows; the rest stay in this browser.
+    async function offerUpload(ask) {
+      let done = false;
+      try { done = localStorage.getItem(UPLOAD_KEY) === '1'; } catch (error) { done = false; }
+      const local = read().filter(t => !t.cloud);
+      if (done || !local.length) return { offered: false, uploaded: 0 };
+      const c = await client();
+      if (!c) return { offered: false, uploaded: 0 };
+      try { localStorage.setItem(UPLOAD_KEY, '1'); } catch (error) { /* asked once per session at worst */ }
+      if (!(await ask(local.length))) return { offered: true, uploaded: 0 };
+      let uploaded = 0;
+      for (const t of local) {
+        try {
+          const { id, cloud, by, ...template } = t;
+          const { data, error } = await c.from('frameup_team_layouts').insert({ name: t.name, structure: /^[a-z][a-z-]{1,39}$/.test(t.structure || '') ? t.structure : 'custom', template }).select('id').single();
+          if (error) throw error;
+          write(read().map(x => (x.id === t.id ? { ...x, id: data.id, cloud: true } : x)));
+          uploaded += 1;
+        } catch (error) { /* that one stays in this browser */ }
+      }
+      return { offered: true, uploaded };
+    }
     return {
-      cachedList: () => read(), refresh, save, remove, get: id => read().find(t => t.id === id) || null,
+      cachedList: () => read(), refresh, save, remove, offerUpload, get: id => read().find(t => t.id === id) || null,
       note: () => cloudNote || (CLOUD_TEAM_LAYOUTS ? '' : 'Saved in this browser for now; team sharing comes with the team storage update.'),
     };
   })();
@@ -484,7 +526,7 @@
 
   // ─── Design from a brief: new layouts beside the template matches ────────
   const STEP_TEXT = {
-    wait: 'New layouts: waiting for the checked facts…',
+    wait: 'New layouts: reading your brief first…',
     design: 'New layouts: designing two for your data…',
     draw: 'New layouts: drawing and checking them…',
     critic: 'New layouts: art-director pass…',
@@ -505,7 +547,10 @@
     if (IN_FRAME || !enabled() || ws !== 'instagram') return null;
     let ask = null;
     try { ask = window.FrameUpBriefCore?.readAsk?.(brief) || null; } catch (error) { ask = null; }
-    const waitForFacts = Boolean(ask?.needsResearch);
+    // The brief server's reply comes first: its AI plan (copy vs instructions,
+    // Left / Right sides) and checked facts feed the layouts, and when it
+    // already designed new layouts (a slide no template holds) none are added.
+    const waitForFacts = true;
     let giveReply;
     const replied = new Promise(resolve => { giveReply = resolve; });
     let hooks = null;
@@ -535,6 +580,9 @@
       if (waitForFacts) {
         const reply = await replied;
         if (!reply) return null;
+        if ((reply.options || []).some(o => o.serverLayout)) return { layouts: [], skipped: true };
+        const plan = reply.intent?.plan;
+        if (plan?.used && Array.isArray(plan.copy) && plan.copy.length) body.plan = { structure: plan.structure, copy: plan.copy, photos: plan.photos || [] };
         const web = reply.intent?.web;
         if (web?.items?.length || web?.facts?.length) body.research = { items: web.items || [], sources: web.sources || [], facts: web.facts || [], quote: web.quote || null };
         const rows = rowsFrom(reply);
@@ -559,7 +607,8 @@
       if (!session || !result?.layouts?.length) return;
       const C = Core();
       const currentOption = session.options[session.current];
-      const templateOptions = session.options.filter(o => !o.isNewLayout);
+      // The brief server's own layouts (a slide no template holds) stay.
+      const templateOptions = session.options.filter(o => !o.isNewLayout || o.serverLayout);
       const thumbsByOption = new Map(session.options.map((o, i) => [o, session.thumbs[i]]));
       const layoutOptions = result.layouts.map(l => ({
         id: l.id, template: TYPE, label: `New layout · ${l.name}`, why: l.verdict?.issues?.length && l.score < 7 ? `${l.why || 'Designed for this data.'}` : (l.why || 'Designed for this brief\'s data.'),
@@ -603,11 +652,28 @@
     const original = A.APPLIERS.instagram;
     const wrapped = async (option, ctx) => {
       if (option?.template !== TYPE) return original(option, ctx);
-      await put({ scene: option.scene, data: briefContext.data, photos: briefContext.photos });
+      // A layout the brief server designed carries its own data and photos.
+      await put({ scene: option.scene, data: option.layoutData || briefContext.data, photos: option.layoutPhotos || briefContext.photos });
     };
     wrapped.layoutAi = true;
     A.APPLIERS.instagram = wrapped;
     return true;
+  }
+
+  // The one-time question about layouts saved in this browser.
+  function askUpload(count) {
+    return new Promise(resolve => {
+      if (typeof window.showEsDialog !== 'function') { resolve(false); return; }
+      window.showEsDialog({
+        title: 'Share your saved layouts with the team?',
+        body: `You have ${count === 1 ? '1 layout' : `${count} layouts`} saved in this browser. Team layouts are now shared with everyone at ES. Upload ${count === 1 ? 'it' : 'them'} so the team can use ${count === 1 ? 'it' : 'them'} too?`,
+        actions: [
+          { label: 'Keep in this browser', variant: 'quiet', onClick: () => resolve(false) },
+          { label: 'Share with the team', variant: 'primary', onClick: () => resolve(true) },
+        ],
+        onClose: () => resolve(false),
+      });
+    });
   }
 
   // ─── Boot ─────────────────────────────────────────────────────────────────
@@ -615,7 +681,9 @@
     if (!register()) return false;
     wirePicker();
     syncPicker();
-    if (enabled()) TeamLayouts.refresh().then(syncPicker).catch(() => {});
+    if (enabled()) {
+      TeamLayouts.refresh().then(syncPicker).then(() => TeamLayouts.offerUpload(askUpload)).then(r => { if (r?.uploaded) { syncPicker(); toast(`Shared ${r.uploaded === 1 ? '1 layout' : `${r.uploaded} layouts`} with the team.`, 'success'); } }).catch(() => {});
+    }
     warmAll();
     return true;
   }
