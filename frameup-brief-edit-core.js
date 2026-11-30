@@ -255,6 +255,7 @@
     const options = Array.isArray(env.options) ? env.options : [];
     if (options.length > 1 && /\b(?:version|instead|option|switch|use the|go with|try the)\b/.test(text)) {
       const want = [
+        [/\bstat table\b|\bstats? rows\b/, 'stat-table'], [/\b(?:logo )?grid\b/, 'power-rankings'], [/\bthree[- ]up\b|\bpanels?\b/, 'three-up'], [/\bbullets? (?:and|with|\+) (?:a |the )?photo\b/, 'bullets-photo'],
         [/\btable\b/, 'listicle-type-1'], [/\branked list\b|\blist version\b|\bthe list\b/, 'listicle-type-2'], [/\bcover\b|\bheadline (?:version|post)\b/, 'cover'],
         [/\bstat line\b/, 'player-stat-line'], [/\bplayer stats\b|\bstats card\b/, 'stats-single-ent'], [/\bhead[- ]to[- ]head\b/, 'stats-double-ent'],
         [/\btimeline\b|\bbullets?\b/, 'asap-template-1'], [/\blong quote\b/, 'long-quote'], [/\bquote\b/, 'quote'], [/\bscore\b|\brecord\b/, 'team-record'],

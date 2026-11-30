@@ -51,6 +51,10 @@ const TEMPLATE_LINES = Object.freeze([
   'team-record (Team Record / Score): a final score, result or season record.',
   'listicle-type-1 (Rankings Table): a ranked table with stats.',
   'listicle-type-2 (Ranked List): a ranked list of names.',
+  'stat-table (Stat Table): 2-5 players in rows, headshot + name + the same 1-4 stat columns.',
+  'bullets-photo (Bullets + Photo): a headline, 1-4 bulleted points with grey-highlighted key words, a tall photo.',
+  'three-up (Three-Up Panels): 2-4 tall player photos with blue name pills and a caption each (an injury report).',
+  'power-rankings (Power Rankings Grid): a whole league ranked as a team-logo grid with up / down moves.',
 ]);
 
 const BRAND_LINES = Object.freeze([

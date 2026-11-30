@@ -64,7 +64,7 @@ const FAMILIES = {
   timeline: { primary: ['asap-template-1'], allowed: ['asap-template-1', 'cover'] },
   announcement: { primary: ['cover'], allowed: ['cover', 'quote', 'long-quote'] },
 };
-const PHOTO_TEMPLATES = new Set(['cover', 'quote', 'long-quote', 'stats-single-ent', 'player-stat-line', 'team-record', 'asap-template-1']);
+const PHOTO_TEMPLATES = new Set(['cover', 'quote', 'long-quote', 'stats-single-ent', 'player-stat-line', 'team-record', 'asap-template-1', 'bullets-photo']);
 const LIST_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2']);
 
 // ─── Reading the ask (code) ────────────────────────────────────────────────

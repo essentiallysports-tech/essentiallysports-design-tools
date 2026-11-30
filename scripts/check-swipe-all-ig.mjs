@@ -137,6 +137,10 @@ const RENDER = `async (swipe) => {
 
 const hit = (a, b, pad = 0) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
 const LOGO_ALWAYS_LEFT = new Set(['player-stat-line']);
+// Owner decision 2026-11-30: logo top-right with swipe, for exactly these four
+// templates (their references); an exception to SM-02. Every other template
+// still has to move the mark top-left when the button is on.
+const LOGO_RIGHT_WITH_SWIPE = new Set(['stat-table', 'bullets-photo', 'three-up', 'power-rankings']);
 const NO_ES_MARK = new Set(['double-entity-quote', 'team-record']); // these templates carry no ES mark (wordmark / none)
 const summary = [];
 for (const type of TYPES) {
@@ -164,7 +168,8 @@ for (const type of TYPES) {
     const m = Math.round(50 * on.scale);
     if (!NO_ES_MARK.has(type) && !(type.includes('quote') && type !== 'twitter-quote' && variant === 'plain')) {
       ok(on.logo.length === 1, `${id}: ES mark drawn once when on (got ${on.logo.length})`);
-      ok(on.logo[0] && Math.round(on.logo[0].x) === m && Math.round(on.logo[0].y) === m, `${id}: ES mark top-left with swipe (${JSON.stringify(on.logo[0])})`);
+      if (LOGO_RIGHT_WITH_SWIPE.has(type)) ok(on.logo[0] && Math.round(on.logo[0].x + on.logo[0].w) === on.W - m && Math.round(on.logo[0].y) === m, `${id}: ES mark top-right with swipe (owner decision 2026-11-30) (${JSON.stringify(on.logo[0])})`);
+      else ok(on.logo[0] && Math.round(on.logo[0].x) === m && Math.round(on.logo[0].y) === m, `${id}: ES mark top-left with swipe (${JSON.stringify(on.logo[0])})`);
       if (!LOGO_ALWAYS_LEFT.has(type)) ok(off.logo[0] && Math.round(off.logo[0].x + off.logo[0].w) === off.W - m, `${id}: ES mark top-right without swipe (${JSON.stringify(off.logo[0])})`);
     }
     // Nothing collides with the button, the mark or the wordmark.

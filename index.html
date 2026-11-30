@@ -891,7 +891,21 @@
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) #pill-position-card,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .advanced-card,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .canvas-primary-actions,
-  body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .image-tool-rail {
+  body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .image-tool-rail,
+  /* Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid
+     (social-templates-4-editor.js): their own fields; only Bullets + Photo
+     keeps the image tools (its photo is the main photo; the others have
+     photo slots in their fields). */
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .text-card > .tod-row,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .text-card > .input-wrap,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .color-card,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) #pill-position-card,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .advanced-card,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .canvas-primary-actions,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .studio-control-dock > .studio-dock-section,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .studio-control-dock > .studio-ai-section,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) [data-studio-accordion-section="images"],
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .image-tool-rail {
     display: none !important;
   }
   body:is([data-instagram-post-type="twitter-quote"], [data-instagram-post-type="twitter-multi"]) .text-card > .tod-row,
@@ -8431,9 +8445,13 @@ body[data-current-page="faq"] .faq-cta-art img {
           <option value="stats-double-ent">Head-to-Head Stats</option>
           <option value="player-stat-line">Player Stat Line</option>
           <option value="team-record">Team Record / Score</option>
+          <option value="stat-table">Stat Table</option>
           <option value="listicle-type-1">Rankings Table</option>
           <option value="listicle-type-2">Ranked List</option>
+          <option value="power-rankings">Power Rankings Grid</option>
           <option value="asap-template-1">Timeline</option>
+          <option value="bullets-photo">Bullets + Photo</option>
+          <option value="three-up">Three-Up Panels</option>
           <option value="twitter-quote">Tweet / X Post</option>
           <option value="twitter-multi">Multiple Tweets</option>
         </select>
@@ -8821,6 +8839,11 @@ body[data-current-page="faq"] .faq-cta-art img {
         </div>
         <p class="listicle-note">Add the action photo with the image tools. The outline follows the logo's team colour until you change it.</p>
       </div>
+      <!-- Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid: built by social-templates-4-editor.js. -->
+      <div class="listicle-fields tpl4-fields" id="stat-table-fields" aria-label="Stat Table"></div>
+      <div class="listicle-fields tpl4-fields" id="bullets-photo-fields" aria-label="Bullets and photo"></div>
+      <div class="listicle-fields tpl4-fields" id="three-up-fields" aria-label="Three-up panels"></div>
+      <div class="listicle-fields tpl4-fields" id="power-rankings-fields" aria-label="Power rankings grid"></div>
     </div>
 
     <div class="card pill-position-card" id="pill-position-card">
@@ -10042,6 +10065,8 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="listicle-type2-data.js?v=20261118-rel2"></script>
 <script src="asap-template-data.js?v=20261129-geniq9"></script>
 <script src="social-stat-templates.js?v=20261118-rel2"></script>
+<script src="social-templates-4.js?v=20261130-tpl4"></script>
+<script src="social-templates-4-editor.js?v=20261130-tpl4"></script>
 <script src="logo-library-data.js?v=20261118-rel2"></script>
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
@@ -10297,6 +10322,10 @@ function createDesignerState(defaultBottomAnchor) {
     asapTemplate1Data: ESAsapTemplate1.createDefaultData(),
     playerStatLineData: ESStatTemplates.playerStatLine.createDefaultData(),
     teamRecordData: ESStatTemplates.teamRecord.createDefaultData(),
+    statTableData: ESSocialTemplates4.statTable.createDefaultData(),
+    bulletsPhotoData: ESSocialTemplates4.bulletsPhoto.createDefaultData(),
+    threeUpData: ESSocialTemplates4.threeUp.createDefaultData(),
+    powerRankingsData: ESSocialTemplates4.powerRankings.createDefaultData(),
     lines: [],
     textByContext: {},
     designByContext: {},
@@ -11276,7 +11305,7 @@ function isCanvasImageEditAvailable() {
 function isListicleImageControlLocked() {
   if (activeWorkspace !== 'instagram') return false;
   const postType = state.postType || 'cover';
-  return postType === 'listicle-type-1' || postType === 'listicle-type-2';
+  return postType === 'listicle-type-1' || postType === 'listicle-type-2' || Boolean(window.ESSocialTpl4?.ownsPhotos());
 }
 
 function getImageToolScaleBounds(tool) {
@@ -12969,6 +12998,7 @@ function initUI() {
   initListicleType2Controls();
   initAsapTemplate1Controls();
   initStatTemplateControls();
+  window.ESSocialTpl4?.init();
   const longQuoteNameInput = document.getElementById('long-quote-name');
   if (longQuoteNameInput) {
     longQuoteNameInput.addEventListener('input', event => {
@@ -13246,7 +13276,7 @@ function onTextChange() {
   const ta = document.getElementById('pill-text');
   if (
     activeWorkspace === 'instagram' &&
-    ((state.postType || 'cover') === 'listicle-type-1' || (state.postType || 'cover') === 'listicle-type-2' || (state.postType || 'cover') === 'asap-template-1' || isStatTemplatePostType(state.postType))
+    ((state.postType || 'cover') === 'listicle-type-1' || (state.postType || 'cover') === 'listicle-type-2' || (state.postType || 'cover') === 'asap-template-1' || isStatTemplatePostType(state.postType) || window.ESSocialTpl4?.isOwn(state.postType))
   ) return;
   if (activeWorkspace === 'instagram' && (state.postType || 'cover') === 'double-entity-quote') {
     syncDoubleEntityLinesFromFields();
@@ -13973,6 +14003,12 @@ async function runAiImageSearch(query) {
 }
 
 async function applySelectedAiImageFromEsStorage(result) {
+  // Stat Table / Three-Up: the pick fills a photo slot (social-templates-4-editor.js).
+  if (await window.ESSocialTpl4?.takePoolImage(result)) {
+    setAiImagePickerOpen(false);
+    setCanvasAiSearchExpanded(false);
+    return;
+  }
   const query = aiImageLastQuery || getActiveHeadlineForImageSearch();
   const imageUrl = result.isHeadshot ? result.url : (result.proxyUrl || result.sourceUrl);
   if (!imageUrl) {
@@ -14208,6 +14244,7 @@ function getBrandMarkSize(width, height) {
 
 function isBrandLogoLoading() {
   if (isStatTemplateLogoLoading()) return true;
+  if (window.ESSocialTpl4?.isLoading()) return true;
   if (activeBrandLogo === 'custom' && customBrandPending && (activeWorkspace === 'instagram' || activeWorkspace === 'youtube')) return true;
   const brand = getActiveBrandLogo();
   if (!brand) return false;
@@ -14937,6 +14974,40 @@ const INSTAGRAM_POST_TYPES = {
     maxLines: 0,
     render: drawTeamRecordPost,
     getPayload: getTeamRecordPayload,
+  },
+  // Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid:
+  // social-templates-4.js (data) + social-templates-4-editor.js (drawing, panel).
+  'stat-table': {
+    label: 'Stat Table',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawStatTablePost,
+    getPayload: () => window.ESSocialTpl4.payload('stat-table'),
+  },
+  'bullets-photo': {
+    label: 'Bullets + Photo',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawBulletsPhotoPost,
+    getPayload: () => window.ESSocialTpl4.payload('bullets-photo'),
+  },
+  'three-up': {
+    label: 'Three-Up Panels',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawThreeUpPost,
+    getPayload: () => window.ESSocialTpl4.payload('three-up'),
+  },
+  'power-rankings': {
+    label: 'Power Rankings Grid',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawPowerRankingsPost,
+    getPayload: () => window.ESSocialTpl4.payload('power-rankings'),
   },
   'listicle-type-1': {
     label: 'Rankings Table',
@@ -19095,7 +19166,7 @@ function canStartTextDragAt(point) {
   const postType = state.postType || 'cover';
   if (
     activeWorkspace === 'instagram' &&
-    (postType === 'listicle-type-1' || postType === 'listicle-type-2' || postType === 'asap-template-1' || isStatTemplatePostType(postType))
+    (postType === 'listicle-type-1' || postType === 'listicle-type-2' || postType === 'asap-template-1' || isStatTemplatePostType(postType) || window.ESSocialTpl4?.isOwn(postType))
   ) return false;
   if (activeWorkspace === 'instagram' && ['long-quote', 'stats-single-ent', 'stats-double-ent', 'double-entity-quote'].includes(postType)) return false;
   if (activeWorkspace === 'reels' && getReelsFormatConfig().postType === 'stats-single-ent') return false;
@@ -20097,6 +20168,8 @@ const IMAGELESS_NEWSLETTER_ASSETS = new Set(['section-header', 'section-header-2
 
 function getMissingExportImage() {
   if (activeWorkspace === 'newsletter' && IMAGELESS_NEWSLETTER_ASSETS.has(activeNewsletterAsset)) return null;
+  // Stat Table / Three-Up / Power Rankings: their photos are their own slots.
+  if (window.ESSocialTpl4?.ownsPhotos()) return null;
   const tools = getAvailableImageTools();
   if (tools.includes('move') && !state.photo) return { label: 'background image', tool: 'move' };
   if (tools.includes('foreground-1')) {
@@ -21353,6 +21426,8 @@ setupInfographicCanvasDrag();
 function slideHasContent(slideState) {
   // An AI layout (frameup-layout-ai.js) carries its own words and photos.
   if (slideState?.postType === 'ai-layout' && slideState?.aiLayout?.scene) return true;
+  // The four list-look templates (social-templates-4-editor.js) always carry their content.
+  if (window.ESSocialTpl4?.isOwn(slideState?.postType)) return true;
   return Boolean(slideState?.photo) || (slideState?.lines || []).some(line => String(line || '').trim());
 }
 
@@ -21567,6 +21642,8 @@ function getExportIssues() {
       },
     });
   }
+  // Empty headshot / panel photo slots: social-templates-4-editor.js.
+  issues.push(...(window.ESSocialTpl4?.exportIssues?.() || []));
   // ES guideline nudges (font, copy, text size): frameup-editor-assist.js.
   issues.push(...(window.FrameUpEditorAssist?.exportIssues?.({ workspace: activeWorkspace, state }) || []));
   // Safe-zone nudges (YouTube timestamp corner): frameup-editor-ui.js.
@@ -22338,6 +22415,8 @@ function syncPostTypeControls() {
                         ? 'Player stat line'
                         : isInstagram && activeType === 'team-record'
                         ? 'Record or score'
+                        : isInstagram && window.ESSocialTpl4?.isOwn(activeType)
+                        ? INSTAGRAM_POST_TYPES[activeType].label
                         : 'Text on design';
   }
 
@@ -22412,6 +22491,7 @@ function syncPostTypeControls() {
     fields.classList.toggle('is-visible', isInstagram && activeType === type);
     if (isInstagram && activeType === type) syncStatTemplateControls(type);
   });
+  window.ESSocialTpl4?.syncAll(isInstagram, activeType);
   const hidePrimaryTextarea = (isInstagram && (
     activeType === 'stats-single-ent' ||
     activeType === 'stats-double-ent' ||
@@ -22421,7 +22501,8 @@ function syncPostTypeControls() {
     activeType === 'asap-template-1' ||
     activeType === 'twitter-quote' ||
     activeType === 'twitter-multi' ||
-    isStatTemplatePostType(activeType)
+    isStatTemplatePostType(activeType) ||
+    Boolean(window.ESSocialTpl4?.isOwn(activeType))
   )) || (isReels && activeType === 'stats-single-ent');
   textarea.closest('.input-wrap')?.classList.toggle('view-hidden', hidePrimaryTextarea);
   if (!hidePrimaryTextarea) {
@@ -22445,7 +22526,9 @@ function syncPostTypeControls() {
         activeType === 'listicle-type-1' ||
         activeType === 'listicle-type-2' ||
         // Tweet / X Post keeps the card: its headline pill uses the team colours.
-        activeType === 'twitter-multi'
+        activeType === 'twitter-multi' ||
+        // The four list-look templates take colours from each row's team.
+        Boolean(window.ESSocialTpl4?.isOwn(activeType))
       )) || (activeWorkspace === 'youtube' && !!state.youtubeQuote) || (isReels && activeType === 'quote')
     );
     colorCard.classList.toggle('is-hidden-for-newsletter-brand', isNewsletterBrandAsset);
@@ -25490,7 +25573,7 @@ loadFont().then(() => render());
 <script src="trends-logic.js?v=20261128-nba1" defer></script>
 <script src="frameup-home-today.js?v=20261128-ux2" defer></script>
 <script src="frameup-cloud-drafts.js?v=20261130-scale1"></script>
-<script src="frameup-templates.js?v=20261130-es1"></script>
+<script src="frameup-templates.js?v=20261130-tpl4"></script>
 <script src="frameup-spec.js?v=20261129-geniq2"></script>
 <script src="frameup-impact.js?v=20261118-rel1"></script>
 <script src="frameup-image-url.js?v=20261130-cdn1"></script>
@@ -25502,17 +25585,17 @@ loadFont().then(() => render());
 <script src="frameup-extras.js?v=20261120-rel4"></script>
 <script src="frameup-rules.js?v=20261125-pills"></script>
 <script src="es-guidelines.js?v=20261125-pills"></script>
-<script src="frameup-editor-assist.js?v=20261119-archivefi"></script>
+<script src="frameup-editor-assist.js?v=20261130-tpl4"></script>
 <!-- Editor UI styles load here, after first paint: they only style what frameup-editor-ui.js adds. -->
 <link rel="stylesheet" href="frameup-editor-ui.css?v=20261130-bar3">
 <script src="frameup-editor-ui.js?v=20261130-bar2"></script>
 <script src="frameup-inspector.js?v=20261128-ux2" defer></script>
 <!-- Guided right panel (Steps; desktop >= 901px). ?panel=classic brings back the long panel. -->
-<script src="frameup-panel-ux.js?v=20261201-pick2" defer></script>
+<script src="frameup-panel-ux.js?v=20261130-tpl4" defer></script>
 <!-- Layout AI (LAYOUT-AI lane): the AI Layout post type, brief layouts and Team layouts (on for everyone; ?layouts=off switches them off). frameup-compose.js loads on first use. -->
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261130-gen1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261130-plan6">
-<script src="frameup-brief.js?v=20261130-photo1"></script>
+<script src="frameup-brief.js?v=20261130-tpl4b"></script>
 </body>
 </html>

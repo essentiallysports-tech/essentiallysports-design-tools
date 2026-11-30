@@ -74,11 +74,13 @@
         call('syncMultiTweetFields');
         break;
       }
-      default: break;
+      // Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid
+      // (social-templates-4-editor.js): the data, then a photo per empty slot.
+      default: window.ESSocialTpl4?.applyBrief(option, ctx); break;
     }
   }
 
-  const PHOTO_OWN = new Set(['asap-template-1', 'twitter-quote']);
+  const PHOTO_OWN = new Set(['asap-template-1', 'twitter-quote', 'bullets-photo']);
   // Head-to-Head / Two-Person Quote draw a photo per person: side a in the
   // top slot (state.photo), side b in the bottom one (state.entityPhoto2).
   // Each verified photo goes to the side that names its person; a side with
@@ -381,7 +383,9 @@
         case 'asap-template-1': push(state.asapTemplate1Data?.title); (state.asapTemplate1Data?.rows || []).forEach(row => push(row.text)); return out;
         case 'twitter-quote': push(state.tweetQuote?.headline); push(state.tweetQuote?.url); return out;
         case 'twitter-multi': push(state.multiTweetHeadline); (state.multiTweets || []).forEach(t => push(t?.url)); return out;
-        default: (state.lines || []).forEach(push); return out;
+        default:
+          if (window.ESSocialTpl4?.isOwn(state.postType)) { window.ESSocialTpl4.textLines(state.postType).forEach(push); return out; }
+          (state.lines || []).forEach(push); return out;
       }
     }
     if (typeof currentText.more?.[activeWorkspace] === 'function') return currentText.more[activeWorkspace]();

@@ -124,8 +124,8 @@
   // lane's team templates) is a group of its own; anything left is "More".
   const SOCIAL_GROUPS = [
     ['covers', 'Covers & quotes', ['cover', 'quote', 'long-quote', 'double-entity-quote']],
-    ['stats', 'Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record']],
-    ['lists', 'Lists & timelines', ['listicle-type-1', 'listicle-type-2', 'asap-template-1']],
+    ['stats', 'Stats', ['stats-single-ent', 'stats-double-ent', 'player-stat-line', 'team-record', 'stat-table']],
+    ['lists', 'Lists & timelines', ['listicle-type-1', 'listicle-type-2', 'power-rankings', 'asap-template-1', 'bullets-photo', 'three-up']],
     ['tweets', 'Tweets', ['twitter-quote', 'twitter-multi']],
   ];
   const slug = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'group';

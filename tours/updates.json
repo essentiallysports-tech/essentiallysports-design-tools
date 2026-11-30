@@ -3,6 +3,55 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-11-30-social-templates-4",
+      "date": "2026-11-30",
+      "title": "Four new Social templates: Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid",
+      "items": [
+        {
+          "title": "Stat Table",
+          "text": "Two to five players in rows: a headshot on the team colour, the name and the same stat columns (PTS, REB, AST or your own, 1-4). Headshots crop to the face; click the face on a thumbnail to set it.",
+          "page": "index.html",
+          "route": "#instagram"
+        },
+        {
+          "title": "Power Rankings Grid",
+          "text": "A whole league ranked as a logo grid (NFL and NHL 32, NBA and MLB 30), with each team's move shown by green and red ES chevrons. Paste a ranking like \"1 Bills -, 2 Bears +2\" or edit each team.",
+          "page": "index.html",
+          "route": "#instagram"
+        },
+        {
+          "title": "Three-Up Panels and Bullets + Photo",
+          "text": "Three-Up shows two to four players side by side with a blue name pill and a caption each, like an injury report. Bullets + Photo puts up to four points next to a tall photo; wrap words in *asterisks* to highlight them.",
+          "page": "index.html",
+          "route": "#instagram"
+        },
+        {
+          "title": "Design from a brief picks them",
+          "text": "A brief like \"Sixers stat leaders tonight: Brown 25/11/5, Edgecombe 21/3/5\" opens a Stat Table, \"NFL week 9 power rankings\" the grid, and FrameUp looks up each player's photo in the ES Image Pool.",
+          "page": "index.html",
+          "route": "#instagram"
+        }
+      ],
+      "templates": [
+        [
+          "instagram",
+          "stat-table"
+        ],
+        [
+          "instagram",
+          "bullets-photo"
+        ],
+        [
+          "instagram",
+          "three-up"
+        ],
+        [
+          "instagram",
+          "power-rankings"
+        ]
+      ]
+    },
+    {
       "id": "2026-11-30-ai-layouts",
       "date": "2026-11-30",
       "title": "AI layouts: new templates designed from your brief's data",

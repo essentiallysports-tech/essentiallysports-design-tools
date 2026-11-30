@@ -25,6 +25,13 @@
     try { return typeof require === 'function' ? require('./frameup-editor-assist.js') : null; } catch (error) { return null; }
   };
 
+  // The four list-look Social templates (social-templates-4.js): rankings
+  // paste parser, team resolver, limits.
+  const tpl4 = () => {
+    if (root && root.ESSocialTemplates4) return root.ESSocialTemplates4;
+    try { return typeof require === 'function' ? require('./social-templates-4.js') : null; } catch (error) { return null; }
+  };
+
   const VERSION = '2026-11-27';
   const WORKSPACES = Object.freeze({ instagram: 'Social Media', newsletter: 'Newsletter', youtube: 'YouTube' });
 
@@ -77,6 +84,34 @@
         layouts: ['default'],
         use: 'Headline + bullet points card over a photo of the subject (like "Aaron Donald has already completed 2 workouts with Rams"): a headline plus 2-6 short rows. Use it for a headline with bullet facts (a Google Doc slide, a list of facts about one story) and for dated moments in time order. Rows only from the brief or the facts.',
         shape: '{"title": "10-140 chars, the headline (the brief\'s own headline word for word when it gives one)", "rows": ["3-200 chars each (long rows wrap): one bullet, copied word for word when the brief gives bullets, or a date, a dash, what happened", 2 to 6 rows, in the brief\'s order]}',
+      },
+      'stat-table': {
+        label: 'Stat Table',
+        photo: false,
+        layouts: ['default'],
+        use: 'Two to five players in rows, each with a headshot, the name and the same 1-4 stat columns (blue labels over dark number boxes): stat leaders from one game, a team\'s top performers, a few players compared on the same numbers. Use it when the brief gives several players\' lines ("Brown 25/11/5, Edgecombe 21/3/5"). FrameUp finds each player\'s headshot in the ES Image Pool.',
+        shape: '{"title": "4-80 chars, the headline (2 lines)", "league": "nba|nfl|mlb|nhl|wnba", "team": "the team when every player is on one team, else empty", "columns": ["1-5 chars each, 1 to 4 stat labels, e.g. PTS, REB, AST"], "rows": [{"name": "2-28 chars, the player", "team": "the player\'s team or empty", "stats": ["1-6 chars each, one value per column, in column order"]}, 2 to 5 rows, in the brief\'s order]}',
+      },
+      'bullets-photo': {
+        label: 'Bullets + Photo',
+        photo: true,
+        layouts: ['default'],
+        use: 'A headline, then 1-4 square-bulleted paragraphs on the left and a tall photo of the subject on the right: a short story about one person told in a few points ("he had to wait his turn"). Wrap the 1-3 words that carry each point in *asterisks* to highlight them in grey.',
+        shape: '{"title": "4-80 chars, the headline (2 lines)", "bullets": ["8-170 chars each (asterisks not counted), 1 to 4 bullets, each a full sentence-like point from the brief; wrap the key words of each in *asterisks*"]}',
+      },
+      'three-up': {
+        label: 'Three-Up Panels',
+        photo: false,
+        layouts: ['default'],
+        use: 'Two to four tall photo panels side by side, each a player with a blue ES name pill and a short white caption: an injury report, who is in or out, players to watch, award finalists. FrameUp finds each player\'s photo in the ES Image Pool.',
+        shape: '{"title": "4-80 chars, the headline, e.g. THE INJURY REPORT", "panels": [{"name": "2-28 chars, the player", "caption": "2-48 chars, the status or one fact, e.g. LOW BACK AND SCIATICA"}, 2 to 4 panels]}',
+      },
+      'power-rankings': {
+        label: 'Power Rankings Grid',
+        photo: false,
+        layouts: ['default'],
+        use: 'A full league\'s power rankings as a grid of team logos (NFL / NHL 32, NBA / MLB 30): each cell has the rank in the team\'s colour, the logo and the move since last week (up, down or level). Use it for "NFL week 9 power rankings" or a pasted full ranking; a short top-N list is a Ranked List instead.',
+        shape: '{"title": "4-80 chars, e.g. NFL WEEK 9 POWER RANKINGS", "league": "nfl|nba|mlb|nhl", "rows": [{"rank": 1, "team": "the team name as written", "change": "+2, -1 or - for no change"}, every team of the league in rank order (at least 8)]}',
       },
       'twitter-quote': {
         label: 'Tweet / X Post',
@@ -266,6 +301,49 @@
           if (rows.length < 1 || rows.length > 6 || rows.some(row => !row)) return { error: 'the card needs 1-6 rows of 3-200 chars' };
           return { fields: { title, rows }, lines: [title, ...rows] };
         }
+        case 'stat-table': {
+          const title = within(f.title, 4, 80);
+          const columns = (Array.isArray(f.columns) ? f.columns : []).map(c => within(c, 1, 5));
+          if (!title) return { error: 'the stat table needs a title of 4-80 chars' };
+          if (columns.length < 1 || columns.length > 4 || columns.some(c => !c)) return { error: 'the stat table needs 1-4 column labels of 1-5 chars' };
+          const rows = (Array.isArray(f.rows) ? f.rows : []).map(row => ({
+            name: within(row?.name, 2, 28),
+            team: clean(row?.team || '').slice(0, 40),
+            stats: (Array.isArray(row?.stats) ? row.stats : []).map(v => within(v, 1, 6)),
+          }));
+          if (rows.length < 2 || rows.length > 5) return { error: 'the stat table needs 2-5 rows' };
+          if (rows.some(row => !row.name || row.stats.length !== columns.length || row.stats.some(v => !v))) return { error: 'each stat table row needs a name (2-28 chars) and one value (1-6 chars) per column' };
+          const league = ['nba', 'nfl', 'mlb', 'nhl', 'wnba'].includes(String(f.league || '').toLowerCase()) ? String(f.league).toLowerCase() : 'nba';
+          const fields = { title, league, team: clean(f.team || '').slice(0, 40), columns: columns.map(c => c.toUpperCase()), rows };
+          return { fields, lines: [title, ...rows.flatMap(row => [row.name, ...row.stats.map((v, i) => `${v} ${fields.columns[i]}`)])] };
+        }
+        case 'bullets-photo': {
+          const title = within(f.title, 4, 80);
+          const bullets = (Array.isArray(f.bullets) ? f.bullets : []).map(b => clean(b)).filter(Boolean);
+          if (!title) return { error: 'the bullets card needs a title of 4-80 chars' };
+          if (bullets.length < 1 || bullets.length > 4 || bullets.some(b => b.replace(/\*/g, '').length < 8 || b.replace(/\*/g, '').length > 170)) return { error: 'the bullets card needs 1-4 bullets of 8-170 chars' };
+          return { fields: { title, bullets }, lines: [title, ...bullets.map(b => b.replace(/\*/g, ''))] };
+        }
+        case 'three-up': {
+          const title = within(f.title, 4, 80);
+          const panels = (Array.isArray(f.panels) ? f.panels : []).map(p => ({ name: within(p?.name, 2, 28), caption: within(p?.caption, 2, 48) }));
+          if (!title) return { error: 'the panels need a title of 4-80 chars' };
+          if (panels.length < 2 || panels.length > 4 || panels.some(p => !p.name || !p.caption)) return { error: 'three-up needs 2-4 panels, each a name (2-28 chars) and a caption (2-48 chars)' };
+          return { fields: { title, panels }, lines: [title, ...panels.flatMap(p => [p.name, p.caption])] };
+        }
+        case 'power-rankings': {
+          const T4 = tpl4();
+          const title = within(f.title, 4, 80);
+          const league = ['nfl', 'nba', 'mlb', 'nhl'].includes(String(f.league || '').toLowerCase()) ? String(f.league).toLowerCase() : '';
+          if (!title) return { error: 'the power rankings need a title of 4-80 chars' };
+          if (!league) return { error: 'the power rankings need the league: nfl, nba, mlb or nhl' };
+          const list = (Array.isArray(f.rows) ? f.rows : []).slice(0, 32);
+          const text = list.map((row, i) => `${Number(row?.rank) || i + 1} ${clean(row?.team || row?.name)} ${clean(row?.change ?? '-') || '-'}`).join('\n');
+          const parsed = T4 ? T4.powerRankings.parseRanking(text, league) : { rows: [], unknown: [] };
+          if (parsed.rows.length < 8) return { error: `the power rankings need at least 8 ${league.toUpperCase()} teams by name (read ${parsed.rows.length}${parsed.unknown.length ? `; not teams: ${parsed.unknown.slice(0, 3).join(', ')}` : ''})` };
+          const rows = parsed.rows.map(row => ({ rank: Number(row.rank), team: row.team, change: row.change || '-' }));
+          return { fields: { title, league, rows }, lines: [title] };
+        }
         case 'twitter-quote':
         case 'twitter-multi': {
           const headline = within(f.headline ?? '', 0, 22);
@@ -404,7 +482,7 @@
     if (!ask.quotes.length && ask.format !== 'quote' && ask.format !== 'two-quote') { scores.delete('quote'); scores.delete('long-quote'); scores.delete('double-entity-quote'); }
     if (!ask.record && ask.format !== 'result') scores.delete('team-record');
     if (!ask.h2h && ask.format !== 'comparison') scores.delete('stats-double-ent');
-    const WHY = { listicle: ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', bullets: 'A headline with its bullet facts', story: 'A story told in a few lines', tweet: 'It links an X post' };
+    const WHY = { listicle: ask.grid ? 'The whole league\'s power rankings' : ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'stat-rows': 'Stat lines for several players', panels: 'Several players, a photo and a line each', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', bullets: 'A headline with its bullet facts', story: 'A story told in a few lines', tweet: 'It links an X post' };
     askTemplates(ask).forEach((value, index) => {
       if (/^twitter/.test(value) && !tweets) return;
       add(value, 6 - index * 0.5, WHY[ask.format] || 'What the brief asks for');
@@ -412,6 +490,8 @@
     if (!scores.has('cover')) add('cover', 1, 'A headline over a photo');
     // A headline with bullet facts: the bullet card leads, the Cover follows.
     if (ask.format === 'bullets' && scores.get('cover')?.score >= scores.get('asap-template-1')?.score) add('asap-template-1', scores.get('cover').score - scores.get('asap-template-1').score + 0.5, 'A headline with its bullet facts');
+    // A headline with up to four points about one person: Bullets + Photo follows (never leads).
+    if (ask.format === 'bullets' && ask.bullets.length <= 4 && ask.bullets.every(b => clean(b).length <= 170)) add('bullets-photo', 2, 'A few points next to a photo');
     return [...scores.values()];
   }
 
@@ -498,6 +578,33 @@
         const title = clean(String(brief || '').replace(URL_RE, ' ').split(/[\n:]/)[0]).slice(0, 90);
         if (rows.length < 2 || title.length < 10) return null;
         return { title, rows };
+      }
+      if (template === 'stat-table') {
+        const read = readStatRows(brief);
+        if (!read) return null;
+        const title = recase(readAsk(brief).headline || clean(String(brief || '').split(/[\n:]/)[0]).replace(/[.!?]+$/, ''));
+        return title.length >= 4 && title.length <= 80 ? { title, league: read.league, columns: read.columns, rows: read.rows } : null;
+      }
+      if (template === 'power-rankings') {
+        const T4 = tpl4();
+        const league = leagueIn(brief) || 'nfl';
+        const parsed = T4 ? T4.powerRankings.parseRanking(String(brief || '').split('\n').slice(1).join('\n') || brief, league) : { rows: [] };
+        if (parsed.rows.length < 8) return null;
+        const title = recase(clean(String(brief || '').split(/\n|:/)[0]).slice(0, 80));
+        return title.length >= 4 ? { title, league, rows: parsed.rows.map(r => ({ rank: Number(r.rank), team: r.team, change: r.change || '-' })) } : null;
+      }
+      if (template === 'three-up') {
+        const lines = String(brief || '').split('\n').map(clean).filter(Boolean);
+        const panels = lines.slice(1).map(line => line.replace(/^[-•*\d.)\s]+/, '').match(/^([A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,2})\s*[:\-–—]\s*(.{2,48})$/)).filter(Boolean)
+          .map(m => ({ name: m[1], caption: m[2].replace(/[.]+$/, '') })).slice(0, 4);
+        const title = recase(lines[0] || '').replace(/[:.]+$/, '');
+        return panels.length >= 2 && title.length >= 4 && title.length <= 80 ? { title, panels } : null;
+      }
+      if (template === 'bullets-photo') {
+        const ask = readAsk(brief);
+        const bullets = ask.bullets.map(clean).filter(b => b.length >= 8 && b.length <= 170).slice(0, 4);
+        const title = recase(ask.headline || '');
+        return bullets.length >= 1 && title.length >= 4 && title.length <= 80 ? { title, bullets } : null;
       }
       if (template === 'twitter-quote' || template === 'twitter-multi') {
         const words = text.split(/[,.;:!?"“—\n]/)[0] || '';
@@ -1018,7 +1125,10 @@
     if (!ask) return [];
     const quoteFits = ask.quotes[0] && chunkWords(ask.quotes[0].text.replace(/[.,;:!]+$/, ''), 18, 3).length;
     switch (ask.format) {
-      case 'listicle': return ask.table && ask.table.rows[0]?.cells.length >= 2 ? ['listicle-type-1', 'listicle-type-2'] : ['listicle-type-2', 'listicle-type-1'];
+      case 'listicle': return ask.grid ? ['power-rankings', 'listicle-type-2', 'listicle-type-1']
+        : ask.table && ask.table.rows[0]?.cells.length >= 2 ? ['listicle-type-1', 'listicle-type-2'] : ['listicle-type-2', 'listicle-type-1'];
+      case 'stat-rows': return ['stat-table', 'listicle-type-1'];
+      case 'panels': return ['three-up', 'asap-template-1', 'cover'];
       case 'two-quote': return ['double-entity-quote'];
       case 'quote': return quoteFits || !ask.quotes.length ? ['quote', 'long-quote'] : ['long-quote', 'quote'];
       case 'comparison': return ['stats-double-ent'];
@@ -1061,6 +1171,49 @@
   }
   // A carousel brief ("SLIDE 1 - …", "SLIDE 2 - …") is read by its first
   // slide; every slide keeps its own title and bullets (ask.sections).
+  // The league a brief names (NFL / NBA / MLB / NHL / WNBA), or ''.
+  function leagueIn(text) {
+    const m = String(text || '').match(/\b(nfl|nba|mlb|nhl|wnba)\b/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+  // Several players' stat lines with the same numbers: "Brown 25/11/5,
+  // Edgecombe 21/3/5" or one a line "Tyrese Maxey: 31 PTS, 5 REB, 8 AST".
+  // -> { league, columns, rows: [{ name, stats }] } | null (2-5 rows).
+  function readStatRows(text) {
+    const src = String(text || '').replace(URL_RE, ' ');
+    let rows = [];
+    const SLASH = /([A-Z][A-Za-z'’.-]+(?:\s+(?:[A-Z][A-Za-z'’.-]+|Jr\.?|Sr\.?|II|III)){0,2})\s*[:(\-–]?\s*(\d{1,3}(?:\.\d)?(?:\s*\/\s*\d{1,3}(?:\.\d)?){1,3})(?![\d/])/g;
+    for (const m of src.matchAll(SLASH)) rows.push({ name: clean(m[1]), stats: m[2].split('/').map(v => v.trim()) });
+    let columns = null;
+    const hint = src.match(/\b([A-Za-z]{1,4})\s*\/\s*([A-Za-z]{1,4})(?:\s*\/\s*([A-Za-z]{1,4}))?(?:\s*\/\s*([A-Za-z]{1,4}))?\b/);
+    if (hint) {
+      const codes = hint.slice(1).filter(Boolean).map(statCodeOf);
+      if (codes.length >= 2 && codes.every(Boolean)) columns = codes;
+    }
+    if (rows.length < 2) {
+      // One player a line, each with the same labelled stats.
+      rows = [];
+      const labelled = [];
+      src.split('\n').forEach(line => {
+        const stats = statTokens(line);
+        const name = clean(line.slice(0, stats[0]?.at ?? 0).replace(/^[-•*\d.)\s]+/, '').replace(/[:\-–—,]+\s*$/, ''));
+        if (stats.length >= 2 && /^[A-Z]/.test(name) && name.split(' ').length <= 4) {
+          rows.push({ name, stats: stats.map(st => st.value) });
+          labelled.push(stats.map(st => st.label).join('/'));
+        }
+      });
+      if (rows.length >= 2 && new Set(labelled).size === 1) columns = labelled[0].split('/');
+      else rows = [];
+    }
+    const width = rows[0]?.stats.length || 0;
+    rows = rows.filter(row => row.stats.length === width).slice(0, 5);
+    if (rows.length < 2 || width < 1 || width > 4) return null;
+    const league = leagueIn(src) || 'nba';
+    const DEFAULTS = { nba: ['PTS', 'REB', 'AST', 'STL'], wnba: ['PTS', 'REB', 'AST', 'STL'], nfl: ['YDS', 'TD', 'INT', 'RTG'], mlb: ['H', 'HR', 'RBI', 'R'], nhl: ['G', 'A', 'PTS', 'SOG'] };
+    if (!columns || columns.length !== width) columns = (DEFAULTS[league] || DEFAULTS.nba).slice(0, width);
+    return { league, columns, rows };
+  }
+
   function readAsk(brief) {
     const full = stripInstructions(brief);
     const sections = readSections(full);
@@ -1095,7 +1248,18 @@
       .filter(name => name.length >= 3 && name !== name.toUpperCase());
     let format = 'open';
     let n = nMatch ? toNum(nMatch[1]) : null;
-    if (table) { format = 'listicle'; n = table.rows.length; }
+    // Several players with the same stat line (the Stat Table).
+    const statRows = readStatRows(raw);
+    // A whole league's power rankings (the grid): a league or a week is named
+    // and no short top N; a pasted list must be long (a top 5 stays a list).
+    const gridLeague = leagueIn(raw);
+    const grid = /\bpower rankings?\b/.test(ask) && !(n && n < 12) && (!table || table.rows.length >= 12) && Boolean(gridLeague && gridLeague !== 'wnba' || /\bweek \d{1,2}\b/.test(ask))
+      ? { league: gridLeague && gridLeague !== 'wnba' ? gridLeague : 'nfl' } : null;
+    // Several players, a photo and a line each (an injury report, who is out).
+    const panels = /\binjury report\b|\binjur(?:y|ies) (?:update|list|roundup)\b|\binjured list\b|\bwho(?:'s| is) out\b|\bstatus report\b|\bplayers to watch\b/.test(ask);
+    if (statRows && !h2h) { format = 'stat-rows'; }
+    else if (grid) { format = 'listicle'; }
+    else if (table) { format = 'listicle'; n = table.rows.length; }
     else if (listAsk) format = 'listicle';
     else if (quotes.length >= 2) format = 'two-quote';
     else if (h2h) format = 'comparison';
@@ -1107,6 +1271,7 @@
     else if (statWord) format = 'stats';
     else if (record) format = 'result';
     else if (/\bfinal score\b|\bscore today\b/.test(ask)) format = 'result';
+    else if (panels) format = 'panels';
     else if (timeline || /\btimeline\b|\bthrough the years\b/.test(ask)) format = 'timeline';
     else if (tweets) format = 'tweet';
     // A headline with bullet facts (a Google Doc slide): the bullet card, or a
@@ -1119,7 +1284,10 @@
     if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= (shape.section ? 1 : 2)) format = 'bullets';
     else if (format === 'open' && !tweets && text.length >= 200 && (text.match(/[.!?](?:\s|$)/g) || []).length >= 3) format = 'story';
     if (n !== null) n = Math.max(3, Math.min(10, n));
-    const needsResearch = format === 'listicle' ? !table
+    const needsResearch = format === 'stat-rows' ? false
+      : format === 'panels' ? namesIn(raw).length < 2
+      : format === 'listicle' && grid ? !(table && table.rows.length >= 8)
+      : format === 'listicle' ? !table
       : format === 'two-quote' ? quotes.length < 2
         : format === 'quote' ? !quotes.length
           : format === 'comparison' ? !h2h
@@ -1136,7 +1304,7 @@
             : mainName(names, shape?.headline || '') || names[0] || '';
     return {
       format, n: format === 'listicle' ? n : null, locked: !['open', 'timeline', 'tweet'].includes(format), needsResearch,
-      table, quotes, stats, h2h, record, timeline, tweets, raw, subject: clean(subject), subjects: [...new Set(names)].slice(0, 4), topic: topicOf(shape?.headline ? `${clean(subject)} ${shape.headline}` : text),
+      table, quotes, stats, h2h, record, timeline, tweets, raw, statRows, grid, subject: clean(subject), subjects: [...new Set(names)].slice(0, 4), topic: topicOf(shape?.headline ? `${clean(subject)} ${shape.headline}` : text),
       headline: shape?.headline ? clean(shape.headline) : (labelled ? clean(labelled[1]) : ''), bullets,
     };
   }
@@ -1155,6 +1323,10 @@
       'team-record': '{"record": "31-28", "subline": "CHIEFS OVER BILLS"}',
       'listicle-type-1': 'a top 5 table: title, three column headers, 5 rows with two values each',
       'listicle-type-2': 'a top 7 list: title, 7 rows of name + team/one fact',
+      'stat-table': '{"title": "Unstoppable across the board", "league": "nba", "team": "Philadelphia 76ers", "columns": ["PTS", "REB", "AST"], "rows": [{"name": "Jaylen Brown", "stats": ["25", "11", "5"]}, {"name": "VJ Edgecombe", "stats": ["21", "3", "5"]}]} for "Sixers stat leaders tonight: Brown 25/11/5, Edgecombe 21/3/5"',
+      'bullets-photo': '{"title": "He had to wait his turn", "bullets": ["Drafted in the *second round* in 2022", "Sat behind a veteran for *two seasons*", "Now he has the job"]}',
+      'three-up': '{"title": "The injury report", "panels": [{"name": "Joel Embiid", "caption": "Left knee soreness"}, {"name": "Paul George", "caption": "Low back and sciatica"}]}',
+      'power-rankings': '{"title": "NFL Week 9 power rankings", "league": "nfl", "rows": [{"rank": 1, "team": "Bills", "change": "-"}, {"rank": 2, "team": "Bears", "change": "+2"}, ... all 32 teams]}',
       'asap-template-1': '{"title": "Aaron Donald has already completed 2 workouts with Rams", "rows": ["5th August - 1st workout with Rams", "7th August - 2nd workout with Rams"]}; a Google Doc slide "SLIDE 1 - HEADLINE" + bullets -> that headline as the title, one row per bullet',
     },
   };
@@ -1179,6 +1351,6 @@
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readStatRows, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
   };
 }));

@@ -51,6 +51,10 @@ const SLOT_ROLES = {
   'player-stat-line': { stats: ['stat'] },
   'team-record': { record: ['stat', 'headline', 'text'] },
   'asap-template-1': { title: ['headline', 'title', 'subhead'] },
+  'stat-table': { title: ['headline', 'title', 'subhead'], 'rows.stats': ['stat'] },
+  'bullets-photo': { title: ['headline', 'title', 'subhead'], bullets: ['bullet', 'text', 'subhead', 'stat'] },
+  'three-up': { title: ['headline', 'title', 'subhead'] },
+  'power-rankings': { title: ['headline', 'title', 'subhead'] },
 };
 
 // Same text, ignoring case, spacing, curly quotes and dash styles.
@@ -89,6 +93,7 @@ function systemPrompt(workspace, generateShapes = {}) {
     '',
     'STEP 3. Designs. For slide 1 give 2-3 designs with DIFFERENT templates that can each hold ALL of that slide\'s copy within the hard limits below (1 only when truly nothing else fits). For each later slide give the best design (one alternative at most). Each design holds every copy line of its slide word for word (only casing and line breaks may change; a stat line may be split into its value and label, e.g. "Age 19" -> {"value": "19", "label": "AGE"}). If no template holds the copy as written, pick the closest two-person / list template that holds it and say what it leaves out in notes; never cut a line to make it fit. No text may overflow: if the copy is long, choose the template that fits it.',
     '- stats-double-ent (Head-to-Head Stats) and double-entity-quote (Two-Person Quote) show the two people side by side (a photo of each can be placed); the bullet card (asap-template-1) shows one photo.',
+    '- stat-table shows 2-5 players\' rows with a headshot each, three-up shows 2-4 players with a photo each (FrameUp finds those photos by name), power-rankings shows a whole league as a logo grid, bullets-photo shows a headline, 1-4 points and one photo.',
     '- "fit" per slide: "good" when a design holds the copy AND its structure (two sides stay two sides, a quote stays a quote); "partial" when the closest template holds the words but loses the structure (e.g. two players\' facts merged into one list); "none" when nothing holds it. For partial / none, FrameUp designs a NEW layout for that slide from your copy and photos (two photos side by side, each side its own facts), so give only designs that honestly fit (or none).',
     '',
     'Templates (ids, exact field shapes; character limits are hard limits):',
