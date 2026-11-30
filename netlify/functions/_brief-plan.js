@@ -289,6 +289,21 @@ function layoutInput(plan, n = 1) {
     photos: versus ? [photoFor('left') || { who: versus.a.name }, photoFor('right') || { who: versus.b.name }].filter(p => p.who) : (lead ? [lead] : []),
   };
 }
+// The code's own plan for a two-sided brief when the AI plan is unavailable
+// (frameup-brief-core.js readVersus): the same shape the model returns, so the
+// same checks, photo searches (one per side) and new layout run on it.
+function planFromVersus(versus, brief) {
+  if (!versus) return null;
+  let id = 0;
+  const item = (role, text) => ({ id: `c${id += 1}`, slide: 1, role, text });
+  const copy = [
+    ...(versus.headline ? [item('headline', versus.headline)] : []),
+    ...versus.a.facts.map(t => item('left', t)),
+    ...versus.b.facts.map(t => item('right', t)),
+  ];
+  const photos = [['left', versus.a.name], ['right', versus.b.name]].filter(([, who]) => who).map(([slot, who]) => ({ slide: 1, slot, who }));
+  return normalisePlan({ structure: 'comparison', posts: 1, post: 1, subject: versus.a.name || '', copy, instructions: [], photos, research: [], slides: [{ n: 1, shape: 'comparison', fit: 'none', designs: [] }], notes: [] }, brief);
+}
 const TWO_SIDED = new Set(['stats-double-ent', 'double-entity-quote']);
 // Slide n needs a new layout: the plan says no fixed template fits (or only
 // loses the structure), nothing passed the checks, or a Left / Right slide
@@ -344,4 +359,4 @@ function repairPrompt(plan, failed, brief) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

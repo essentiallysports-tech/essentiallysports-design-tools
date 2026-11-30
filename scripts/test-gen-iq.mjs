@@ -445,7 +445,10 @@ const CORE_ASK_BULLETS = () => require(path.join(root, 'frameup-brief-core.js'))
   T.deps.findPhotos = realFind;
   eq(status, 200, 'no photo: still a design');
   ok(!body.options.some(o => o.template === 'cover'), 'no photo: no Cover with an empty slot (an AI-named team is not a graphic)');
-  eq(body.options.map(o => o.template), ['asap-template-1'], 'no photo: the bullet card stays');
+  // Live 2026-11-30 (QA-EDITOR): the bullet card on an empty black photo shipped. Never again:
+  // FrameUp's own no-photo layouts of the same words take its place.
+  ok(body.options.length && body.options.every(o => o.template === 'ai-layout' && !(o.scene?.layers || []).some(l => l.type === 'photo')), `no photo: no empty photo slot ships; no-photo layouts instead (${body.options.map(o => o.template)})`);
+  ok(body.options.every(o => JSON.stringify(o.scene).includes(AZZI_HEAD.toUpperCase()) || JSON.stringify(o.scene).toLowerCase().includes(AZZI_HEAD.toLowerCase())), 'no photo: the layouts carry the headline');
   ok(body.notes.some(n => /No ES photo of Azzi Fudd/.test(n)), 'no photo: the note says so');
 }
 {

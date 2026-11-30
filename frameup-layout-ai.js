@@ -588,6 +588,9 @@
         const rows = rowsFrom(reply);
         if (rows) body.rows = rows;
         if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null }));
+        // A two-sided brief: the right-hand person's verified photo is the second slot (subject.1).
+        const side = reply.sidePhotos?.[0]?.photos?.[0];
+        if (side && body.photos?.length) body.photos = [body.photos[0], { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null }];
         if (reply.subject) body.subject = reply.subject;
       }
       setStep('design');

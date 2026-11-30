@@ -51,7 +51,7 @@ function fakeSupabase({ fail = false } = {}) {
   return { client: { from }, rows, calls };
 }
 
-function load({ supabase = null, local = [], uploaded = false } = {}) {
+function load({ supabase = null, local = [], uploaded = false, extra = {} } = {}) {
   const store = new Map();
   if (local.length) store.set('frameup.teamLayouts.v1', JSON.stringify(local));
   if (uploaded) store.set('frameup.teamLayouts.uploaded.v1', '1');
@@ -59,6 +59,7 @@ function load({ supabase = null, local = [], uploaded = false } = {}) {
   const window = {
     ESAuth: supabase ? { ensureSupabaseReady: async () => true, getSupabaseClient: () => supabase.client } : null,
     addEventListener() {},
+    ...extra,
   };
   window.top = window;
   const context = {
@@ -71,7 +72,12 @@ function load({ supabase = null, local = [], uploaded = false } = {}) {
   };
   vm.createContext(context);
   vm.runInContext(source, context);
-  return { T: window.FrameUpLayoutAI.TeamLayouts, store, AI: window.FrameUpLayoutAI };
+  return { T: window.FrameUpLayoutAI.TeamLayouts, store, AI: window.FrameUpLayoutAI, window };
+}
+// The page half with the brief flow: libraries present, the layout request captured.
+function loadPage(posted) {
+  const fetchWithAuth = async (url, init) => { posted.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ layouts: [], notes: [] }) }; };
+  return load({ extra: { FrameUpCompose: {}, FrameUpLayoutCore: {}, FrameUpBriefCore: { readAsk: () => ({}) }, ESAuth: { fetchWithAuth } } });
 }
 const template = name => ({ kind: 'layout-template', name, structure: 'split-facts', spec: { layers: [] }, needs: {} });
 
@@ -127,5 +133,26 @@ const template = name => ({ kind: 'layout-template', name, structure: 'split-fac
   const { T } = load({ local: [{ ...template('Mine'), id: 'local-a' }] });
   const r = await T.offerUpload(async () => true);
   eq(r.offered, false, 'no session: nothing offered');
+}
+{
+  // The page's own layout run (Design from a brief) waits for the brief
+  // reply and sends its AI plan and the right-hand player's photo, so a
+  // two-sided brief is never laid out as one list; when the server already
+  // designed layouts it sends nothing.
+  const posted = [];
+  const { AI, window } = loadPage(posted);
+  const run = AI.startBrief({ ws: 'instagram', brief: 'Left:\n• a\nRight:\n• b' });
+  ok(run && posted.length === 0, 'page run: nothing is sent before the brief reply');
+  run.reply({ options: [{ template: 'ai-layout' }], intent: { plan: { used: true, structure: 'comparison', copy: [{ id: 'c1', slide: 1, role: 'left', text: 'a' }], photos: [{ slide: 1, slot: 'left', who: 'X Y' }] } }, photos: [{ url: '/api/es-image-search?image=x', title: 'X Y', verified: true }], sidePhotos: [{ slot: 'right', who: 'Z W', photos: [{ url: '/api/es-image-search?image=z', title: 'Z W', verified: true }] }], subject: 'X Y' });
+  await run.done;
+  eq(posted.length, 1, 'page run: one layout request after the reply');
+  eq(posted[0].plan?.structure, 'comparison', 'page run: it sends the AI plan');
+  eq(posted[0].photos.map(p => p.url), ['/api/es-image-search?image=x', '/api/es-image-search?image=z'], 'page run: left photo first, the right-hand player second');
+  const posted2 = [];
+  const page2 = loadPage(posted2);
+  const run2 = page2.AI.startBrief({ ws: 'instagram', brief: 'x' });
+  run2.reply({ options: [{ template: 'ai-layout', serverLayout: true }] });
+  await run2.done;
+  eq(posted2.length, 0, 'page run: the server already made layouts, so none are asked for (no double cost)');
 }
 console.log(`team layouts cloud: ${passed} passed`);

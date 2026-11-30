@@ -318,6 +318,93 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
   eq([status, writerCalls.length, body.options[0]?.template], [200, 0, 'ai-layout'], 'fit none, no designs: the new layout, no writer call');
 }
+// ─── Robustness (live 2026-11-30: the UI run fell back to the regex path) ───
+{
+  // Opus times out -> the same plan on Sonnet; the path is logged.
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const tiers = [];
+  const realPlan = T.deps.aiPlan;
+  T.deps.aiPlan = async args => { tiers.push(args.tier || 'reason'); planCalls.push(args); if (!args.tier) throw new Error('The operation was aborted due to timeout'); return { text: JSON.stringify(WAGLER_PLAN), cost: 0.01, model: 'anthropic/claude-sonnet-5.5' }; };
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  T.deps.aiPlan = realPlan;
+  eq(tiers.slice(0, 2), ['reason', 'fast'], 'retry: Opus failed, the plan was asked of Sonnet');
+  eq(planCalls[1].track.feature, 'brief-design-plan-fast', 'retry: its own feature name');
+  eq(body.debug.path, 'plan-fast', 'retry: debug says the Sonnet plan designed it');
+  ok(body.intent.plan.attempts.length >= 2 && !body.intent.plan.attempts[0].ok && /timeout/.test(body.intent.plan.attempts[0].error) && body.intent.plan.attempts[1].ok, 'retry: both attempts logged in intent.plan');
+  eq(body.options[0].template, 'ai-layout', 'retry: the new layout leads');
+}
+{
+  // Opus is slow: Sonnet starts after planHedgeMs and the first good plan wins.
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const realPlan = T.deps.aiPlan;
+  const hedge = T.LIMITS.planHedgeMs;
+  T.LIMITS.planHedgeMs = 40;
+  T.deps.aiPlan = async args => { planCalls.push(args); if (!args.tier) await new Promise(r => setTimeout(r, 400)); return { text: JSON.stringify(WAGLER_PLAN), cost: 0.01 }; };
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  T.deps.aiPlan = realPlan;
+  T.LIMITS.planHedgeMs = hedge;
+  eq(body.debug.path, 'plan-fast', 'hedge: Sonnet answered first while Opus was still thinking');
+}
+{
+  // Both attempts fail: the code's own two-sided read (the safety net): the
+  // side-by-side layout leads, one photo search per player, no writer.
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const realPlan = T.deps.aiPlan;
+  T.deps.aiPlan = async args => { planCalls.push(args); throw new Error('gateway 529'); };
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: WAGLER });
+  T.deps.aiPlan = realPlan;
+  eq(status, 200, 'fallback: 200');
+  eq(planCalls.length, 2, 'fallback: Opus and Sonnet were both tried');
+  eq(body.debug.path, 'fallback-versus', 'fallback: the code read the two sides');
+  eq(writerCalls.length, 0, 'fallback: no single-list writer');
+  const lead = body.options[0];
+  eq([lead.template, lead.structure], ['ai-layout', 'split-facts'], 'fallback: the side-by-side layout leads');
+  const texts = sceneTexts(lead);
+  ok(['June 2026', 'Keaton Wagler', 'Yaxel Lendeborg', ...WAGLER_COPY.map(c => c.text)].every(t => has(texts, t)), 'fallback: headline, both names, every fact word for word');
+  ok(!texts.some(t => PRINTED.test(t.text)), 'fallback: no label or photo note printed');
+  ok(photoCalls.some(a => a.person === 'Keaton Wagler') && photoCalls.some(a => a.person === 'Yaxel Lendeborg'), 'fallback: a photo search per player');
+  ok(!photoCalls.some(a => / and /.test(a.person || '')), 'fallback: never "X and Y" as one person');
+  eq((lead.scene.layers || []).filter(l => l.type === 'photo').length, 2, 'fallback: two photos');
+  ok(!body.options.some(o => o.template === 'asap-template-1'), 'fallback: no one-list bullet card');
+  ok(body.intent.plan.used && body.intent.plan.path === 'fallback-versus', 'fallback: intent.plan tells the page (its layouts use the sides)');
+}
+{
+  // The writer names two people as one subject: the photo search takes one person.
+  reset();
+  const realPlan = T.deps.aiPlan;
+  T.deps.aiPlan = async () => { throw new Error('down'); };
+  writerQueue.push({ subject: 'LeBron James and Anthony Davis', sport: 'NBA', team: '', options: [{ template: 'cover', why: 'Headline', fields: { pills: ['Lakers Duo', 'Shines'] } }] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: 'Lakers duo shines in the win over the Suns' });
+  T.deps.aiPlan = realPlan;
+  eq(body.subject, 'LeBron James', 'subject: "X and Y" is two people; the first leads');
+}
+{
+  // No photo anywhere: a design with an empty (black) photo slot never ships.
+  reset();
+  noPhotos = true;
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  const AZ = 'SLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS\n' + AZZI_B1.map(b => `• ${b}`).join('\n');
+  const copy = [{ id: 'c1', slide: 1, role: 'headline', text: 'AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS' }, ...AZZI_B1.map((text, i) => ({ id: `c${i + 2}`, slide: 1, role: 'bullet', text }))];
+  planQueue.push({ structure: 'single', copy, instructions: [{ text: 'SLIDE 1 -', kind: 'label' }], photos: [{ slide: 1, slot: 'main', who: 'Azzi Fudd' }], research: [], slides: [{ n: 1, fit: 'good', designs: [{ template: 'asap-template-1', uses: copy.map(c => c.id), why: 'Bullets', fields: { title: 'Azzi Went From Being an Only Child to Having Two Brothers', rows: AZZI_B1 } }] }] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: AZ });
+  ok(status === 422 || !body.options.some(o => o.template === 'asap-template-1' || o.template === 'cover'), `no photo: no bullet card or Cover on an empty slot (${(body.options || []).map(o => o.template)})`);
+  ok((body.options || []).every(o => o.template !== 'ai-layout' || !(o.scene?.layers || []).some(l => l.type === 'photo')), 'no photo: the stand-in layouts have no photo slot');
+}
+{
+  // The page's own layout run (mode 'layout') on a two-sided brief: the sides,
+  // from the plan it sends or, with none, from the code's two-sided read.
+  for (const withPlan of [true, false]) {
+    reset();
+    const body = { mode: 'layout', workspace: 'instagram', brief: WAGLER, ...(withPlan ? { plan: { structure: 'comparison', copy: WAGLER_COPY, photos: WAGLER_PHOTOS } } : {}) };
+    const { status, body: res } = await call(body);
+    eq(status, 200, `page layouts (${withPlan ? 'plan' : 'no plan'}): 200`);
+    ok(res.dataModel?.versus?.a?.name === 'Keaton Wagler' && res.dataModel.versus.b.facts.length === 3 && !res.dataModel.bullets.length, `page layouts (${withPlan ? 'plan' : 'no plan'}): two sides, not one list`);
+    ok(res.structures?.[0] === 'split-facts', `page layouts (${withPlan ? 'plan' : 'no plan'}): a two-sided structure (${res.structures})`);
+  }
+}
 {
   // The Azzi Google Doc: "Post 2 / Cover: … / SLIDE 1 - … / SLIDE 2 - …".
   reset();

@@ -64,7 +64,7 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // The photo search runs beside the writer, so it may use most of its time:
 // the vision-checked search (photoMs) and a caption-only one (photoFastMs:
 // the person's full name in an ES Image Pool caption counts, no vision) race.
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, planMs: 26000, planRepairMs: 12000, doneBy: 54000 };
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, planMs: 34000, planFastMs: 20000, planHedgeMs: 20000, planRepairMs: 12000, doneBy: 54000 };
 // ─── Models (AI-CORE: _ai-call.js aiCall + _ai-gateway.js FEATURE_ROUTES) ──
 // Every model call goes through aiCall with the FrameUp context pack: the
 // feature name picks the route (brief-design: reason = Opus 5.5, falling back
@@ -174,7 +174,7 @@ const deps = {
   // with the context pack) and its one repair turn.
   // A new layout for a slide no fixed template holds (LAYOUT-AI designer).
   aiLayout: args => aiCall({ ...args, fallbackTier: BRIEF_WRITER_TIER }),
-  aiPlan: args => aiCall({ feature: args.track?.feature || 'brief-design-plan', system: args.system, messages: args.messages, json: true, effort: args.effort, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace, fallbackTier: 'best' }),
+  aiPlan: args => aiCall({ feature: args.track?.feature || 'brief-design-plan', ...(args.tier ? { tier: args.tier } : {}), system: args.system, messages: args.messages, json: true, effort: args.effort, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace, fallbackTier: 'best' }),
   fetchArticle,
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
@@ -383,6 +383,61 @@ function checkOption(workspace, raw, ctx, index) {
   };
 }
 
+// ─── The understand step: Opus, then Sonnet ────────────────────────────────
+// The plan on the reason tier (Opus 5.5), with time for a loaded day (~34 s).
+// If it fails, or has not answered after planHedgeMs, the same call starts on
+// the fast tier (Sonnet 5.5) and the first good plan wins. Every attempt is
+// logged (intent.plan.attempts, debug.planAttempts). -> { plan, tier, attempts }
+function runPlan({ workspace, brief, ownPhoto, track, elapsed, onCost = () => {} }) {
+  const attempts = [];
+  const system = PLAN.systemPrompt(workspace, GEN.TEMPLATES);
+  const messages = [{ role: 'user', content: PLAN.userPrompt({ brief, ownPhoto }) }];
+  const attempt = tier => {
+    const t0 = clock.now();
+    const timeoutMs = tier === 'fast'
+      ? Math.max(6000, Math.min(LIMITS.planFastMs, LIMITS.doneBy - elapsed() - 14000))
+      : Math.max(8000, Math.min(LIMITS.planMs, LIMITS.doneBy - elapsed() - 16000));
+    return deps.aiPlan({ workspace, system, messages, maxTokens: 3600, timeoutMs, ...(tier === 'fast' ? { tier: 'fast' } : {}), track: { ...track, feature: tier === 'fast' ? 'brief-design-plan-fast' : 'brief-design-plan' } })
+      .then(reply => {
+        onCost(Number(reply?.cost) || 0);
+        const plan = PLAN.normalisePlan(PLAN.extractJson(reply?.text), brief);
+        attempts.push({ tier, ok: Boolean(plan), ms: clock.now() - t0, model: String(reply?.model || ''), ...(plan ? {} : { error: 'the reply was not a plan' }) });
+        return { plan };
+      }, error => {
+        attempts.push({ tier, ok: false, ms: clock.now() - t0, error: String(error?.message || error).slice(0, 120) });
+        if (isBudgetError(error) || error?.code === 'free-mode') return { plan: null, stop: true };
+        console.error(`brief-design plan (${tier}) failed:`, String(error?.message || error).slice(0, 200));
+        return { plan: null };
+      });
+  };
+  return new Promise(resolve => {
+    let done = false;
+    let pending = 0;
+    let fastStarted = false;
+    let timer = null;
+    const finish = value => { if (done) return; done = true; clearTimeout(timer); resolve({ ...value, attempts }); };
+    const startFast = () => {
+      if (fastStarted || done) return;
+      fastStarted = true;
+      clearTimeout(timer);
+      if (LIMITS.doneBy - elapsed() < 20000) { if (!pending) finish({ plan: null }); return; }
+      run('fast');
+    };
+    function run(tier) {
+      pending += 1;
+      attempt(tier).then(res => {
+        pending -= 1;
+        if (res.plan) { finish({ plan: res.plan, tier: tier === 'fast' ? 'fast' : 'reason' }); return; }
+        if (res.stop) { finish({ plan: null }); return; }
+        if (!fastStarted) startFast();
+        else if (!pending) finish({ plan: null });
+      });
+    }
+    timer = setTimeout(startFast, LIMITS.planHedgeMs);
+    run('reason');
+  });
+}
+
 // ─── The AI's plan, validated (QA-EDITOR lane) ─────────────────────────────
 // Each design of the plan is checked against the plan itself (copy word for
 // word, no instruction printed, no line dropped, fits) and the template rules
@@ -479,7 +534,6 @@ async function planLayouts(plan, { brief, track, elapsed, canAi, photoJob, sideJ
     console.error('brief-design plan layout failed:', String(error?.message || error).slice(0, 200));
   }
   const layouts = (res?.layouts || []).filter(l => l && l.ok && l.scene);
-  const data = res?.dataModel ? { ...res.dataModel, brief: String(res.dataModel.brief || '').slice(0, 2000), photos: (res.dataModel.photos || []).slice(0, 4) } : null;
   const notes = [];
   if (layouts.length && input.versus && !left) notes.push(`No ES photo of ${leftWho} was found, so the layout has no photos yet: add them in the AI Layout panel.`);
   else if (layouts.length && input.versus && !right) notes.push(`No ES photo of ${rightWho} was found, so that side has no photo yet: add one in the AI Layout panel.`);
@@ -487,12 +541,18 @@ async function planLayouts(plan, { brief, track, elapsed, canAi, photoJob, sideJ
     cost: Number(res?.costUsd) || 0,
     subject: input.subject,
     notes,
-    options: layouts.map(l => ({
-      id: l.id, template: 'ai-layout', label: `New layout · ${l.name}`, why: l.why || 'Designed for this brief\'s data.', layout: 'default', fields: {}, lines: [], listicle: null,
-      scene: l.scene, structure: l.structure, layoutSource: l.source, isNewLayout: true, serverLayout: true, source: 'ai-layout', planned: true, confidence: 'high',
-      layoutData: data, layoutPhotos: (res.photos || []).slice(0, 4).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })),
-    })),
+    options: toLayoutOptions(res),
   };
+}
+// A LAYOUT-AI result as brief options (the page opens them as 'ai-layout').
+function toLayoutOptions(res) {
+  const layouts = (res?.layouts || []).filter(l => l && l.ok && l.scene);
+  const data = res?.dataModel ? { ...res.dataModel, brief: String(res.dataModel.brief || '').slice(0, 2000), photos: (res.dataModel.photos || []).slice(0, 4) } : null;
+  return layouts.map(l => ({
+    id: l.id, template: 'ai-layout', label: `New layout · ${l.name}`, why: l.why || 'Designed for this brief\'s data.', layout: 'default', fields: {}, lines: [], listicle: null,
+    scene: l.scene, structure: l.structure, layoutSource: l.source, isNewLayout: true, serverLayout: true, source: 'ai-layout', planned: true, confidence: 'high',
+    layoutData: data, layoutPhotos: (res.photos || []).slice(0, 4).map(p => ({ url: p.url, title: p.title || '', focus: p.focus || null })),
+  }));
 }
 
 // The right-hand person of a comparison: the pool by name, then (a college
@@ -591,11 +651,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   //     instructions, structure, designs per slide) while the facts load.
   //     The code's read above is only a hint and the no-AI fallback.
   const planJob = canAi && workspace === 'instagram'
-    ? deps.aiPlan({
-      workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
-      messages: [{ role: 'user', content: PLAN.userPrompt({ brief: words0, ownPhoto }) }],
-      maxTokens: 3600, timeoutMs: Math.max(8000, Math.min(LIMITS.planMs, LIMITS.doneBy - elapsed() - 20000)), track: { ...track, feature: 'brief-design-plan' },
-    }).then(reply => ({ reply }), error => { if (!isBudgetError(error) && error?.code !== 'free-mode') console.error('brief-design plan failed:', String(error?.message || error).slice(0, 200)); return null; })
+    ? runPlan({ workspace, brief: words0, ownPhoto, track, elapsed, onCost: c => { cost += c; } })
     : Promise.resolve(null);
   // 2. Facts: ES, X posts, the team's template stats and (when the ask needs
   //    them) one web check through the Gateway, all at once.
@@ -669,11 +725,15 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   // that asks for research, or a ranking nobody pasted (the names must be
   // checked live), goes the research path below with the writer.
   const planned = await planJob;
-  let plan = null;
+  let plan = planned?.plan || null;
+  let planPath = plan ? `plan-${planned.tier}` : '';
   let planSlides = [];
-  if (planned?.reply) {
-    cost += Number(planned.reply.cost) || 0;
-    plan = PLAN.normalisePlan(PLAN.extractJson(planned.reply.text), words0);
+  // No AI plan (both attempts failed, or no AI): the code's own read of a
+  // two-sided brief is the safety net, so Left / Right still gets each
+  // player's side, a photo search per side and the new layout.
+  if (!plan && workspace === 'instagram' && layouts) {
+    const fallback = PLAN.planFromVersus(CORE.readVersus(words0), words0);
+    if (fallback) { plan = fallback; planPath = 'fallback-versus'; }
   }
   const rankingToCheck = intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items');
   // A plan with designs, or one that says no fixed template holds slide 1
@@ -690,7 +750,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     options.forEach(o => { o.sport = o.sport || ctx.sport; o.team = o.team || ctx.team; });
     // Who the photos show: the plan's directive for slide 1, else its subject.
     const lead = plan.photos.find(p => p.slide === 1 && p.slot !== 'right') || plan.photos[0];
-    subject = lead?.who || plan.subject || subject;
+    subject = CORE.peopleIn(lead?.who || plan.subject || '')[0] || subject;
     // The photo search follows the plan: its subject (the code's guess may be
     // someone else, or a photo note), and the right-hand person of a
     // comparison ("(pic right: X)") as the second photo.
@@ -752,7 +812,8 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       const parsed = GEN.extractJson(reply.text) || {};
       ctx.sport = cut(parsed.sport, 20) || ctx.sport;
       ctx.team = cut(parsed.team, 40) || ctx.team;
-      subject = intent.format === 'listicle' ? '' : (cut(parsed.subject, 60) || subject);
+      // One person ("X and Y" is two people: the first leads the photo).
+      subject = intent.format === 'listicle' ? '' : (CORE.peopleIn(cut(parsed.subject, 60))[0] || subject);
       aiSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, MAX_SLIDES) : [];
       const raw = (Array.isArray(parsed.options) ? parsed.options : []).slice(0, OPTION_COUNT + 1);
       const failed = [];
@@ -940,11 +1001,17 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   if (!ownPhoto && !photos.length && !teamGraphic && options.some(needsPhoto)) {
     const before = options.length;
     const noSlot = options.filter(o => !needsPhoto(o));
-    // Every option needs a photo: the bullet card still reads (its card holds
-    // the story); a Cover with nothing behind it never ships.
-    options = noSlot.length ? noSlot : options.filter(o => o.template === 'asap-template-1').slice(0, 1);
+    // Every option needs a photo: none ships with an empty black slot (live
+    // 2026-11-30: the bullet card on black). FrameUp's own no-photo layouts
+    // for the same words take their place (code-built, no AI cost).
+    let stand = [];
+    if (!noSlot.length && workspace === 'instagram' && layouts) {
+      const res = await LAYOUT_AI.design({ brief: words0, photos: [], subject: '', free: true, track: { ...track, feature: LAYOUT_AI.FEATURE } }).catch(() => null);
+      stand = toLayoutOptions(res).filter(o => !(o.scene?.layers || []).some(l => l.type === 'photo')).slice(0, OPTION_COUNT);
+    }
+    options = noSlot.length ? noSlot : stand;
     if (options.length < before) iq.dropped.push('photo-slot');
-    if (!noSlot.length && options.length) notes.push(`No ES photo${subject ? ` of ${subject}` : ''} was found: add one with the Photo button.`);
+    if (!noSlot.length && options.length) notes.push(`No ES photo${subject ? ` of ${subject}` : ''} was found, so these are layouts without a photo. Add one with the Photo button for the photo templates.`);
     if (!options.length && before) {
       return { status: 422, body: { error: `No ES photo${subject ? ` of ${subject}` : ''} was found for this design. Add your own photo (Photo button) and design again.`, reason: 'no-photo', shortlist, notes: notes.filter(Boolean) } };
     }
@@ -1071,8 +1138,10 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
           items: (web.items || []).slice(0, 10).map(it => ({ rank: it.rank, name: it.name, team: it.team || '', value: it.value || '', metric1: it.metric1 || '', metric2: it.metric2 || '' })), facts: (web.facts || []).slice(0, 12), quote: web.quote || null } : null,
         rebuilt: iq.rebuilt, dropped: iq.dropped, critic: iq.critic,
         // AI-first: how the brief was read (copy vs instructions, structure).
-        ...(plan ? { plan: { used: planUsed, structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, research: plan.research, repaired: planRepaired(options) } } : {}),
+        ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
       },
+      // Which path designed this (plan-reason, plan-fast, fallback-versus, legacy) and every plan attempt.
+      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [] },
       ms: clock.now() - started,
       costUsd: Number(cost.toFixed(5)),
     },
@@ -1195,7 +1264,8 @@ exports.handler = withAiMode(async function handler(event) {
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 10).map(r => ({ rank: cut(r?.rank, 4), name: cut(r?.name, 60), team: cut(r?.team, 60), value: cut(r?.value, 40), note: cut(r?.note, 60), photo: /^(?:https:\/\/|\/api\/|data:image\/)/.test(String(r?.photo || '')) ? String(r.photo).slice(0, 200000) : '' })) : null;
       // The brief's AI plan (from the design reply): its copy, not the regex read.
       const plan = body.plan && typeof body.plan === 'object' ? PLAN.normalisePlan({ copy: Array.isArray(body.plan.copy) ? body.plan.copy.slice(0, 80) : [], photos: Array.isArray(body.plan.photos) ? body.plan.photos.slice(0, 8) : [], slides: [] }, brief) : null;
-      const input = plan?.copy.length ? PLAN.layoutInput(plan, 1) : null;
+      // No plan from the page: the code's read of a two-sided brief, never one list.
+      const input = plan?.copy.length ? PLAN.layoutInput(plan, 1) : (() => { const fv = PLAN.planFromVersus(CORE.readVersus(brief), brief); return fv ? PLAN.layoutInput(fv, 1) : null; })();
       const result = await LAYOUT_AI.design({ brief, research, rows, photos: photos.length ? photos : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}) });
       return json(200, { ...result, mode: free ? 'free' : (gatewayConfigured() ? 'ai' : 'code') });
     }

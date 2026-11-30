@@ -855,6 +855,44 @@
       .join('\n');
   }
   const LABEL_LEAD_RE = /^\s*(?:headline|title|cover)\s*:\s*/i;
+  // The no-AI read of a two-sided brief ("Left: • … / Right: • …", with
+  // "(pic left: X)" / "(pic right: Y)" or "Left: X" naming each side): the
+  // safety net when the AI plan is unavailable (live 2026-11-30: the regex path
+  // made one list and searched "X and Y" as one person).
+  // -> { headline, a: { name, facts }, b: { name, facts } } or null.
+  const SIDE_RE = /^\s*(left|right)(?:\s+side)?\s*[:\-–—]\s*(.*)$/i;
+  const PIC_SIDE_RE = side => new RegExp(`[([]\\s*(?:pic|pics|photo|picture|image|img)s?\\s*(?:on\\s+the\\s+)?${side}\\s*[:\\-–—]\\s*([^)\\]]+)[)\\]]`, 'i');
+  const looksLikeName = text => /^[A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,3}$/.test(clean(text)) && !/\d/.test(text);
+  // "Keaton Wagler on 2026 draft night" -> "Keaton Wagler".
+  const personOf = text => clean(String(text || '').replace(/\s+(?:on|at|in|during|after|before|from|celebrating|holding|wearing|with|at the)\b.*$/i, '').replace(/['’]s\b.*$/, ''));
+  function readVersus(brief) {
+    const raw = String(brief || '').replace(/\r/g, '');
+    const sides = { left: { name: '', facts: [] }, right: { name: '', facts: [] } };
+    let side = null;
+    raw.split('\n').forEach(line => {
+      const bare = line.replace(NOTE_RE, ' ');
+      if (!clean(bare)) return;
+      const m = bare.match(SIDE_RE);
+      if (m) {
+        side = m[1].toLowerCase();
+        const rest = clean(m[2]);
+        if (rest && looksLikeName(rest) && !sides[side].name) sides[side].name = rest;
+        else if (rest) sides[side].facts.push(stripBullet(rest));
+        return;
+      }
+      // Another label ends a side ("Headline:", "Caption:", "Slide 3:").
+      if (/^\s*[A-Za-z][A-Za-z ]{1,20}:\s*/.test(bare) && !BULLET_RE.test(bare)) { side = null; return; }
+      if (side) { const fact = stripBullet(bare); if (fact) sides[side].facts.push(fact); }
+    });
+    ['left', 'right'].forEach(k => { if (!sides[k].name) { const m = raw.match(PIC_SIDE_RE(k)); if (m) sides[k].name = personOf(m[1]); } });
+    if (!sides.left.facts.length || !sides.right.facts.length) return null;
+    const headline = clean((raw.match(/^\s*(?:headline|title)\s*:\s*(.+)$/im) || [])[1] || '');
+    return { headline, a: { name: sides.left.name, facts: sides.left.facts.slice(0, 5) }, b: { name: sides.right.name, facts: sides.right.facts.slice(0, 5) } };
+  }
+  // One person per subject: "X and Y", "X & Y", "X / Y", "X vs Y" -> [X, Y].
+  function peopleIn(name) {
+    return clean(name).split(/\s+(?:and|&|vs\.?|versus|v\.?|with)\s+|\s*[\/,;|+]\s*/i).map(clean).filter(Boolean);
+  }
   function readSections(brief) {
     const lines = stripInstructions(brief).split('\n');
     const sections = [];
@@ -1098,6 +1136,6 @@
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readSections, readBullets, stripInstructions, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
   };
 }));

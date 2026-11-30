@@ -897,6 +897,8 @@
       // The brief's own headline (Edit with AI keeps it word for word).
       intent: data.intent ? { headline: data.intent.headline || '' } : null,
     };
+    // Which path designed it (plan-reason / plan-fast / fallback-versus / legacy), for QA.
+    try { root.dataset.briefPath = data.debug?.path || ''; } catch (error) { /* no root */ }
     layoutRun?.reply(data); // LAYOUT-AI lane
     renderOptions();
     // A carousel brief: slide 1 of the carousel gets the options, the next
