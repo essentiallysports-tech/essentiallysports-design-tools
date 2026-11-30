@@ -674,6 +674,19 @@ function splitName(name) {
   const parts = clean(name).split(' ').filter(Boolean).map(word => (/^[a-z]/.test(word) ? word[0].toUpperCase() + word.slice(1) : word));
   return { first: parts.length > 1 ? parts[0] : '', last: parts.length > 1 ? parts.slice(1).join(' ') : (parts[0] || ''), full: parts.join(' ') };
 }
+// The headline and its bullet lines as Cover pills, each line starting a new
+// pill (4 pills of 20 characters at most), else [].
+function allLinePills(title, bullets = []) {
+  if (!bullets.length || bullets.length > 3) return [];
+  const out = [];
+  for (const line of [title, ...bullets.map(clean)]) {
+    const chunk = CORE.chunkWords(line, 20, 4);
+    if (!chunk.length) return [];
+    out.push(...chunk);
+  }
+  return out.length <= 4 ? out : [];
+}
+
 function buildFromBrief(intent) {
   const ask = intent?.ask;
   if (!ask) return [];
@@ -723,7 +736,14 @@ function buildFromBrief(intent) {
     const title = CORE.recase(head);
     // The person's own words, as written: the card wraps long rows.
     const rows = (ask.bullets.length ? ask.bullets : sentences.slice(1)).map(clean).filter(row => row.length >= 3 && row.length <= 200).slice(0, 6);
-    if (title.length >= 10 && title.length <= 140 && rows.length >= 2) add({ ...base, postType: 'asap-template-1', title, fields: { title, rows }, why: 'The headline with its facts, as bullets.', photoQuery: intent.subject || '', briefOnly: true });
+    // A bullets headline is the person's own (a short slide title like "Our
+    // call" is fine); a story's first sentence must read as a headline.
+    const minTitle = intent.format === 'bullets' ? 2 : 10;
+    if (title.length >= minTitle && title.length <= 140 && rows.length >= (intent.format === 'bullets' ? 1 : 2)) add({ ...base, postType: 'asap-template-1', title, fields: { title, rows }, why: 'The headline with its facts, as bullets.', photoQuery: intent.subject || '', briefOnly: true });
+    // A short slide (a title and one or two lines) fits whole on a Cover:
+    // every line, word for word, each starting its own pill.
+    const all = allLinePills(title, intent.format === 'bullets' ? ask.bullets : []);
+    if (all.length && ask.bullets.length) add({ ...base, postType: 'cover', title, fields: { pills: all }, why: 'Your headline and its line over a photo.', photoQuery: intent.subject || '', allLines: true });
     const pills = CORE.chunkWords(title, 20, 4);
     if (pills.length) add({ ...base, postType: 'cover', title, fields: { pills }, why: 'Your headline over a photo.', photoQuery: intent.subject || '' });
   }
@@ -779,7 +799,7 @@ function buildBest(intent, web) {
 // reworded, shortened or dropped is put back as written. -> true if changed.
 function keepBullets(template, fields, intent) {
   const bullets = intent?.format === 'bullets' ? (intent.bullets || intent.ask?.bullets || []) : [];
-  if (template !== 'asap-template-1' || !fields || bullets.length < 2) return false;
+  if (template !== 'asap-template-1' || !fields || !bullets.length) return false;
   const want = bullets.slice(0, 6).map(clean);
   const rows = Array.isArray(fields.rows) ? fields.rows.map(row => clean(typeof row === 'string' ? row : row?.text)) : [];
   if (rows.length === want.length && rows.every((row, i) => squash(row) === squash(want[i]))) return false;
@@ -867,6 +887,18 @@ function keepUserText(template, fields, intent) {
   if (keepHeadline(template, fields, intent) === 'unfit') return false;
   return keepQuotes(template, fields, intent) !== 'unfit';
 }
+// A headline-with-bullets slide shows every line the person wrote (QA
+// 2026-11-30: "SLIDE 3 - Our call / - Indiana wins the East" came back as
+// "OUR CALL" alone). -> the lines (headline, then up to 6 bullets) the design
+// does not show word for word; [] when it holds them all or is not that shape.
+function missingLines(fields, intent) {
+  if (!fields || intent?.format !== 'bullets') return [];
+  const head = clean(intent.headline || intent.ask?.headline || '');
+  const bullets = (intent.bullets || intent.ask?.bullets || []).slice(0, 6).map(clean);
+  const shown = squash(stringsIn(fields).join(' '));
+  return [head, ...bullets].filter(line => squash(line).trim() && !shown.includes(squash(line)));
+}
+
 // -> true (put back) | false (already right / no headline) | 'unfit' (this
 // template can't hold the headline whole: never a shortened version).
 function keepHeadline(template, fields, intent) {
@@ -877,6 +909,9 @@ function keepHeadline(template, fields, intent) {
   if (template === 'cover') {
     const pills = Array.isArray(fields.pills) ? fields.pills : [];
     if (same(pills.join(' '))) return false;
+    // The headline followed by its own bullet lines (a short carousel slide).
+    const bullets = intent?.format === 'bullets' ? (intent.bullets || intent.ask?.bullets || []) : [];
+    if (bullets.length && squash(pills.join(' ')) === squash([head, ...bullets].join(' '))) return false;
     const fit = CORE.chunkWords(head, 20, 4);
     if (!fit.length) return 'unfit';
     fields.pills = fit;
@@ -884,7 +919,7 @@ function keepHeadline(template, fields, intent) {
   }
   if (template === 'asap-template-1') {
     if (same(fields.title)) return false;
-    if (head.length < 10 || head.length > 140) return 'unfit';
+    if (head.length < 2 || head.length > 140) return 'unfit';
     fields.title = head;
     return true;
   }
@@ -1060,7 +1095,7 @@ function hostOf(url) {
 
 module.exports = {
   VERSION, FAMILIES, PHOTO_TEMPLATES, LIST_TEMPLATES, PLACEHOLDER_RE, PUNT_RE, isPunt, cleanWhy,
-  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, keepQuotes, keepUserText, isVagueAsk, echoesAsk, deEcho, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
+  readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, keepQuotes, keepUserText, missingLines, allLinePills, isVagueAsk, echoesAsk, deEcho, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
   buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
   checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,

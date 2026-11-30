@@ -78,10 +78,10 @@
   "important": 489
  },
  "editor-polish.css": {
-  "colour": 56,
+  "colour": 30,
   "font": 0,
-  "radius": 6,
-  "important": 335
+  "radius": 4,
+  "important": 333
  },
  "es-motion.css": {
   "colour": 33,
@@ -99,7 +99,7 @@
   "colour": 40,
   "font": 0,
   "radius": 0,
-  "important": 11
+  "important": 13
  },
  "frameup-editor-assist.css": {
   "colour": 24,
@@ -108,7 +108,7 @@
   "important": 0
  },
  "frameup-editor-ui.css": {
-  "colour": 97,
+  "colour": 92,
   "font": 0,
   "radius": 2,
   "important": 21
@@ -138,10 +138,10 @@
   "important": 5
  },
  "frameup-panel-ux.css": {
-  "colour": 41,
+  "colour": 0,
   "font": 0,
-  "radius": 3,
-  "important": 27
+  "radius": 0,
+  "important": 17
  },
  "frameup-posted.css": {
   "colour": 30,

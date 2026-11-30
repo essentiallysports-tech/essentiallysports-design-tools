@@ -258,10 +258,12 @@
         case 'asap-template-1': {
           // Long rows wrap in the card (it steps its type down to fit), so a
           // person's full bullet fits as written.
-          const title = within(f.title, 10, 140);
+          // A carousel slide's own short title ("Our call") with one line is
+          // the person's words: 2+ chars and 1+ rows (QA 2026-11-30).
+          const title = within(f.title, 2, 140);
           const rows = (Array.isArray(f.rows) ? f.rows : []).map(row => within(typeof row === 'string' ? row : row?.text, 3, 200));
-          if (!title) return { error: 'the card title needs 10-140 chars' };
-          if (rows.length < 2 || rows.length > 6 || rows.some(row => !row)) return { error: 'the card needs 2-6 rows of 3-200 chars' };
+          if (!title) return { error: 'the card title needs 2-140 chars' };
+          if (rows.length < 1 || rows.length > 6 || rows.some(row => !row)) return { error: 'the card needs 1-6 rows of 3-200 chars' };
           return { fields: { title, rows }, lines: [title, ...rows] };
         }
         case 'twitter-quote':
@@ -839,8 +841,22 @@
   const SLIDE_RE = /^\s*slide\s*#?\s*(\d{1,2})\b\s*[-–—:.)|]*\s*(.*)$/i;
   const BULLET_RE = /^\s*(?:[•●◦○▪▫■□‣⁃∙·*–—-]|\(?[a-z]\))\s*/;
   const stripBullet = line => clean(String(line || '').replace(BULLET_RE, ''));
+  // The no-AI fallback's only cleanup (the AI plan reads instructions itself):
+  // photo notes in brackets ("(pic left: X)", "[photo: Y]"), "Photo: …" /
+  // "Note: …" lines and bare "Left:" / "Right:" labels are instructions, not
+  // copy (live 2026-11-30: they were printed on a bullet card).
+  const NOTE_RE = /[([]\s*(?:pic|pics|photo|photos|picture|image|img|visual|graphic|bg|background)\b[^)\]]*[)\]]/gi;
+  const NOTE_LINE_RE = /^\s*(?:pic|photo|picture|image|visual|graphic|background|layout|colou?rs?|design note|note to (?:the )?designer|notes?)\s*(?:left|right)?\s*:.*$/i;
+  const BARE_LABEL_RE = /^\s*(?:left|right|left side|right side|bullets?|copy|text|body)\s*:?\s*$/i;
+  function stripInstructions(brief) {
+    return String(brief || '').replace(/\r/g, '').split('\n')
+      .map(line => line.replace(NOTE_RE, ' ').replace(/[ \t]{2,}/g, ' ').trimEnd())
+      .filter(line => !NOTE_LINE_RE.test(line) && !BARE_LABEL_RE.test(line))
+      .join('\n');
+  }
+  const LABEL_LEAD_RE = /^\s*(?:headline|title|cover)\s*:\s*/i;
   function readSections(brief) {
-    const lines = String(brief || '').replace(/\r/g, '').split('\n');
+    const lines = stripInstructions(brief).split('\n');
     const sections = [];
     let cur = null;
     lines.forEach(line => {
@@ -850,7 +866,7 @@
     });
     return sections.map(section => {
       const rows = section.lines.map(stripBullet).filter(Boolean);
-      const title = section.title || rows.shift() || '';
+      const title = (section.title || rows.shift() || '').replace(LABEL_LEAD_RE, '');
       return { n: section.n, title, bullets: rows.slice(0, 12), text: [title, ...rows].join('\n') };
     }).filter(section => section.title);
   }
@@ -965,10 +981,10 @@
   // A carousel brief ("SLIDE 1 - …", "SLIDE 2 - …") is read by its first
   // slide; every slide keeps its own title and bullets (ask.sections).
   function readAsk(brief) {
-    const full = String(brief || '');
+    const full = stripInstructions(brief);
     const sections = readSections(full);
     const own = sections.length ? null : readBullets(full);
-    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets } : own);
+    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true } : own);
     ask.sections = sections;
     return ask;
   }
@@ -1015,8 +1031,11 @@
     // A headline with bullet facts (a Google Doc slide): the bullet card, or a
     // Cover with the headline. A long story with no other shape: a Cover, then
     // the card with its key facts.
+    // A carousel slide's title with even ONE line under it ("SLIDE 3 - Our
+    // call" / "- Indiana wins the East") is a headline with its facts: both
+    // lines are the person's words and both go on the design (QA 2026-11-30).
     const bullets = shape?.bullets || [];
-    if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= 2) format = 'bullets';
+    if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= (shape.section ? 1 : 2)) format = 'bullets';
     else if (format === 'open' && !tweets && text.length >= 200 && (text.match(/[.!?](?:\s|$)/g) || []).length >= 3) format = 'story';
     if (n !== null) n = Math.max(3, Math.min(10, n));
     const needsResearch = format === 'listicle' ? !table
@@ -1079,6 +1098,6 @@
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readSections, readBullets, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readSections, readBullets, stripInstructions, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
   };
 }));

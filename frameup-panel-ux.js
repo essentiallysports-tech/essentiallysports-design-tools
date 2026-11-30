@@ -49,7 +49,8 @@
   function groupOf(block) {
     if (block === 'template') return 'template';
     if (block === 'photo' || block === 'pool' || block === 'section:images') return 'photo';
-    if (block === 'section:layout' || block === 'section:brand') return 'style';
+    // Text placement sits with the text it moves (owner, 2026-11-30); Style keeps logo and colours.
+    if (block === 'section:brand') return 'style';
     return 'text';
   }
 
@@ -58,9 +59,9 @@
     const many = ws === 'youtube';
     return [
       { id: 'template', label: 'Template', title: 'Choose a template', intro: 'Pick what you are making. You can switch at any time.', blocks: by('template') },
-      { id: 'text', label: 'Text', title: 'Write the text', intro: 'Type what the design says. The preview updates as you type.', blocks: by('text') },
+      { id: 'text', label: 'Text', title: 'Write the text', intro: 'Type what the design says and place it. The preview updates as you type.', blocks: by('text') },
       { id: 'photo', label: many ? 'Photos' : 'Photo', title: many ? 'Add photos' : 'Add a photo', intro: 'Upload your own or pick an approved photo from the ES Image Pool.', blocks: by('photo') },
-      { id: 'style', label: 'Style', title: 'Final touches', intro: 'Optional: logo, colours and where the text sits. Then export.', blocks: by('style') },
+      { id: 'style', label: 'Style', title: 'Final touches', intro: 'Optional: logo and colours. Then export.', blocks: by('style') },
     ].filter(s => s.blocks.length);
   }
 

@@ -1,0 +1,268 @@
+'use strict';
+// Design from a brief, AI-first (owner 2026-11-30: "Every brief will be
+// different; we need to adapt it through AI. That is the whole purpose.").
+//
+// ONE "understand the brief" call on the best model (aiCall, feature
+// brief-design-plan = reason tier, with the FrameUp context pack and every
+// template's fields and limits) reads ANY brief: a Google Doc paste, a Slack
+// line, labels ("Headline:", "Left:", "Cover:"), photo notes ("(pic left: X)"),
+// multi-post docs ("Post 2 / Cover: … / SLIDE 1 - …"), Q&A, tables, prose.
+// It returns a design plan:
+//   copy          every text the person wrote that should appear, exactly as
+//                 written, each with its role (headline, subhead, bullet, left,
+//                 right, quote, speaker, stat, caption, title, text) and slide
+//   instructions  labels, photo directives, layout / colour wishes, notes:
+//                 NEVER printed
+//   structure     the data shape; posts -> slides (slide 1 = the cover)
+//   slides        per carousel slide: 2-3 designs (template + filled fields +
+//                 the copy ids each holds + why) for slide 1, the best one
+//                 (and at most one alternative) for the later slides
+//   research      facts to look up (non-empty: the research path runs)
+//   photos        per slot: who and what moment
+//
+// Code then only VALIDATES hard constraints against the AI's own plan (it
+// never rewrites the mapping from the raw brief lines):
+//   - every copy item is an exact substring of the brief (else it is not copy);
+//   - every copy item a design says it holds is on it word for word, and no
+//     copy line of that slide is dropped (captions and speakers excepted);
+//   - no instruction text (or a "Label:" prefix) is printed;
+//   - the template's field limits, the ES brand lint and sourced numbers
+//     (brief-design.js checkOption) and a card fit estimate (no overflow).
+// What fails goes back to the model ONCE with the exact problems (repair);
+// what still fails is left out. The regex readers (frameup-brief-core.js
+// readAsk) are only a hint in the prompt and the no-AI fallback.
+const CORE = require('../../frameup-brief-core.js');
+const RULES = require('../../frameup-rules.js');
+
+const MAX_SLIDES = 5;
+const ROLES = ['headline', 'subhead', 'bullet', 'left', 'right', 'quote', 'speaker', 'stat', 'caption', 'title', 'text'];
+// Roles that must be on the slide's design (a caption goes with the post; a
+// quote template may show no speaker).
+const REQUIRED_ROLES = new Set(['headline', 'subhead', 'bullet', 'left', 'right', 'quote', 'stat', 'title', 'text']);
+
+// Same text, ignoring case, spacing, curly quotes and dash styles.
+const norm = text => String(text ?? '').normalize('NFKC')
+  .replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―−]/g, '-')
+  .replace(/\s+/g, ' ').trim().toLowerCase();
+// Words only (for slot checks that may split a line: "Age 19" -> 19 | AGE).
+const squash = text => ` ${norm(text).replace(/[^a-z0-9]+/g, ' ').trim()} `;
+const wordsOf = text => squash(text).trim().split(' ').filter(Boolean);
+
+function stringsIn(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach(item => stringsIn(item, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach(item => stringsIn(item, out));
+  return out;
+}
+
+// ─── The prompt ────────────────────────────────────────────────────────────
+function systemPrompt(workspace, generateShapes = {}) {
+  const values = Object.keys(CORE.templatesFor(workspace));
+  return [
+    `You are the senior designer-editor at EssentiallySports (ES). A teammate pasted a brief into the FrameUp ${CORE.WORKSPACES[workspace]} editor. Briefs come in every shape: Google Doc pastes, Slack one-liners, labelled fields, photo notes, multi-post docs, Q&A, tables, emoji, prose. Read it like an experienced editor, then plan the design.`,
+    '',
+    'STEP 1. Separate COPY from INSTRUCTIONS.',
+    '- copy = the words the person wants ON the design, exactly as they wrote them (same words, same order; you may not fix, shorten or reword them). Give each its role: headline, subhead, bullet, left (a left-side item of a comparison), right, quote (the words said), speaker, stat, caption (post caption, not on the design), title (a list title), text.',
+    '- instructions = everything that tells the designer what to do and is NEVER printed: labels ("Headline:", "Subhead:", "Left:", "Right:", "Cover:", "Slide 2:", "Post 2", "Title:", "Bullets:", "Caption:"), photo directives ("(pic left: Keaton Wagler on 2026 draft night)", "photo: …", "use a celebration photo"), layout and colour wishes, notes to the designer. A label is not part of the copy that follows it: "Headline: June 2026" -> the headline is "June 2026".',
+    '- Names in a photo directive are WHO the photo shows (photos). They may also label a side of a comparison when the copy needs it (a side\'s name field), but the directive text itself is never printed.',
+    '',
+    'STEP 2. The structure.',
+    '- A doc with several posts ("Post 1", "Post 2"): design the first post with content and say so in notes (posts = how many).',
+    '- A carousel: the cover ("Cover: …") is slide 1, then "SLIDE 1 - …" is slide 2, and so on, in order; at most 5 slides. A doc with slides but no cover: its first slide is slide 1.',
+    '- Left / Right blocks = a two-person (or two-team) comparison: a template that shows two sides side by side. Never one list that prints "LEFT:" and "RIGHT:".',
+    '',
+    'STEP 3. Designs. For slide 1 give 2-3 designs with DIFFERENT templates that can each hold ALL of that slide\'s copy within the hard limits below (1 only when truly nothing else fits). For each later slide give the best design (one alternative at most). Each design holds every copy line of its slide word for word (only casing and line breaks may change; a stat line may be split into its value and label, e.g. "Age 19" -> {"value": "19", "label": "AGE"}). If no template holds the copy as written, pick the closest two-person / list template that holds it and say what it leaves out in notes; never cut a line to make it fit. No text may overflow: if the copy is long, choose the template that fits it.',
+    '- stats-double-ent (Head-to-Head Stats) and double-entity-quote (Two-Person Quote) show the two people side by side (a photo of each can be placed); the bullet card (asap-template-1) shows one photo.',
+    '',
+    'Templates (ids, exact field shapes; character limits are hard limits):',
+    CORE.promptTemplates(workspace, values, generateShapes),
+    '',
+    'Rules:',
+    ...RULES.VOICE.map(line => `- ${line}`),
+    '- Facts, names, numbers and quotes come ONLY from the brief or the facts given. Never invent or round a number.',
+    '- research: list the facts you would need to look up (a current ranking, this season\'s numbers, an exact quote) ONLY when the brief asks for something it does not give; then designs may be empty. When the brief gives the copy, research is [].',
+    '- Every field is finished copy: never a placeholder, "TBD", or a note to the editor.',
+    '',
+    'Reply with JSON only, this shape:',
+    '{"structure": "single|carousel|comparison|list|quote|stats|story|ask", "posts": 1, "post": 1, "subject": "main person or team, as named", "sport": "NFL|NBA|WNBA|… or empty", "team": "full team name or empty",',
+    ' "copy": [{"id": "c1", "slide": 1, "role": "headline", "text": "exact words"}],',
+    ' "instructions": [{"text": "exact instruction text", "kind": "label|photo|layout|colour|note"}],',
+    ' "photos": [{"slide": 1, "slot": "main|left|right", "who": "full name", "moment": "short"}],',
+    ' "research": [],',
+    ' "slides": [{"n": 1, "shape": "comparison", "designs": [{"template": "<id>", "layout": "<layout id if listed>", "uses": ["c1", "c2"], "why": "max 140 chars, a finished statement", "fields": {...}}]}],',
+    ' "notes": ["short, plain notes for the teammate (what was left out and why), or none"]}',
+  ].join('\n');
+}
+
+// A compact read from the code (a hint, never the answer).
+function hintOf(brief) {
+  try {
+    const ask = CORE.readAsk(brief);
+    const parts = [];
+    if (ask.sections?.length) parts.push(`${ask.sections.length} "SLIDE" header(s)`);
+    if (ask.table) parts.push(`a table of ${ask.table.rows?.length || 0} rows`);
+    if (ask.quotes?.length) parts.push(`${ask.quotes.length} quote(s)`);
+    if (ask.stats?.length) parts.push(`${ask.stats.length} stat(s)`);
+    return parts.length ? `A quick code read (a hint only; it can be wrong): ${parts.join(', ')}.` : '';
+  } catch (error) {
+    return '';
+  }
+}
+
+function userPrompt({ brief, facts = '', tweets = [], ownPhoto = false }) {
+  return [
+    hintOf(brief),
+    ownPhoto ? 'The teammate attached their own photo: it fills the main photo slot.' : '',
+    `Brief (between the lines):\n-----\n${brief}\n-----`,
+    tweets.length ? `X posts linked:\n${tweets.map((t, i) => `${i + 1}. ${t.authorName} (@${t.handle}): ${String(t.text || '').slice(0, 280)}`).join('\n')}` : '',
+    facts ? `ES facts you may use:\n${facts}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+// ─── Reading the reply ─────────────────────────────────────────────────────
+function extractJson(text) {
+  const raw = String(text || '');
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(raw.slice(start, end + 1)); } catch (error) { return null; }
+}
+
+// -> a normalised plan, or null when the reply is not a plan at all.
+// Copy that is not in the brief word for word is not copy: it is dropped and
+// reported (problems.copy), so a repair can fix it.
+function normalisePlan(parsed, brief) {
+  if (!parsed || typeof parsed !== 'object' || (!Array.isArray(parsed.copy) && !Array.isArray(parsed.slides))) return null;
+  const source = norm(brief);
+  const copy = [];
+  const notCopy = [];
+  const seen = new Set();
+  (Array.isArray(parsed.copy) ? parsed.copy : []).slice(0, 80).forEach((item, i) => {
+    const text = CORE.clean(item?.text);
+    if (!text) return;
+    const id = String(item?.id || `c${i + 1}`).slice(0, 12);
+    if (seen.has(id)) return;
+    seen.add(id);
+    const role = ROLES.includes(item?.role) ? item.role : 'text';
+    const slide = Math.max(1, Math.min(MAX_SLIDES, Number(item?.slide) || 1));
+    if (!source.includes(norm(text))) { notCopy.push({ id, text }); return; }
+    copy.push({ id, role, slide, text });
+  });
+  const instructions = (Array.isArray(parsed.instructions) ? parsed.instructions : []).slice(0, 40)
+    .map(item => ({ text: CORE.clean(typeof item === 'string' ? item : item?.text), kind: String(item?.kind || 'note').slice(0, 12) }))
+    .filter(item => item.text);
+  const photos = (Array.isArray(parsed.photos) ? parsed.photos : []).slice(0, 8)
+    .map(p => ({ slide: Math.max(1, Number(p?.slide) || 1), slot: ['main', 'left', 'right'].includes(p?.slot) ? p.slot : 'main', who: CORE.clean(p?.who).slice(0, 60), moment: CORE.clean(p?.moment).slice(0, 80) }))
+    .filter(p => p.who);
+  const slides = (Array.isArray(parsed.slides) ? parsed.slides : []).slice(0, MAX_SLIDES).map((slide, i) => ({
+    n: Math.max(1, Math.min(MAX_SLIDES, Number(slide?.n) || i + 1)),
+    shape: CORE.clean(slide?.shape).slice(0, 24),
+    designs: (Array.isArray(slide?.designs) ? slide.designs : []).slice(0, 3)
+      .filter(d => d && typeof d.template === 'string' && d.fields && typeof d.fields === 'object')
+      .map(d => ({ template: d.template.trim(), layout: d.layout, why: CORE.clean(d.why).slice(0, 160), uses: (Array.isArray(d.uses) ? d.uses : []).map(String).slice(0, 40), fields: d.fields })),
+  }));
+  return {
+    structure: CORE.clean(parsed.structure).slice(0, 20) || 'single',
+    posts: Math.max(1, Number(parsed.posts) || 1),
+    post: Math.max(1, Number(parsed.post) || 1),
+    subject: CORE.clean(parsed.subject).slice(0, 60),
+    sport: CORE.clean(parsed.sport).slice(0, 20),
+    team: CORE.clean(parsed.team).slice(0, 40),
+    copy, notCopy, instructions, photos, slides,
+    research: (Array.isArray(parsed.research) ? parsed.research : []).map(r => CORE.clean(typeof r === 'string' ? r : r?.fact || r?.text)).filter(Boolean).slice(0, 6),
+    notes: (Array.isArray(parsed.notes) ? parsed.notes : []).map(n => CORE.clean(n)).filter(Boolean).slice(0, 4),
+  };
+}
+
+// ─── Validation (hard constraints only) ────────────────────────────────────
+// A "Label:" printed on a design ("HEADLINE: JUNE 2026", "LEFT:").
+const LABEL_PRINTED = /(?:^|\s)(?:headline|subhead(?:ing|line)?|sub-?head|title|left|right|cover|slide\s*\d{0,2}|post\s*\d{0,2}|bullets?|caption|kicker|photo|pic|image|quote|stats?|body|copy|dek|deck|note)\s*:/i;
+
+// Is this copy item on the design? Exact (casing / spacing / line breaks may
+// change), or, for a slot that splits a line (a stat's value and label), every
+// one of its words present.
+function holds(text, item) {
+  const shown = squash(text);
+  if (shown.includes(squash(item.text))) return true;
+  const want = wordsOf(item.text);
+  const have = new Set(shown.trim().split(' '));
+  return want.length > 0 && want.length <= 6 && want.every(word => have.has(word)) && ['stat', 'left', 'right'].includes(item.role);
+}
+
+// The bullet card's rows wrap and its type steps down, but not forever: a
+// card with more words than this would spill out of the frame.
+const CARD_FIT_CHARS = 620;
+
+// -> [{ code, msg }] for one design of slide n.
+function designProblems(design, plan, n) {
+  const problems = [];
+  const text = stringsIn(design.fields).join('\n');
+  const flat = squash(text);
+  // Instructions are never printed.
+  plan.instructions.forEach(item => {
+    const words = squash(item.text.replace(/^[([{\s]+|[)\]}\s:]+$/g, ''));
+    if (words.trim().split(' ').length >= 2 && flat.includes(words)) problems.push({ code: 'instruction', msg: `it prints the instruction "${item.text}" (instructions are never copy)` });
+  });
+  stringsIn(design.fields).forEach(value => {
+    const m = String(value).match(LABEL_PRINTED);
+    if (m && !plan.copy.some(c => norm(c.text).includes(norm(m[0]).trim()))) problems.push({ code: 'instruction', msg: `"${CORE.clean(value).slice(0, 60)}" prints the label "${m[0].trim()}"` });
+  });
+  // Copy it says it holds, word for word.
+  const byId = new Map(plan.copy.map(c => [c.id, c]));
+  design.uses.forEach(id => {
+    const item = byId.get(id);
+    if (item && !holds(text, item)) problems.push({ code: 'copy', msg: `copy ${id} "${item.text}" is not on it word for word` });
+  });
+  // No copy line of this slide dropped.
+  plan.copy.filter(c => c.slide === n && REQUIRED_ROLES.has(c.role)).forEach(item => {
+    if (!holds(text, item) && !design.uses.includes(item.id)) problems.push({ code: 'dropped', msg: `it leaves out the ${item.role} "${item.text}" (every line of the slide is used)` });
+  });
+  // Fit: the bullet card.
+  if (design.template === 'asap-template-1') {
+    const rows = Array.isArray(design.fields.rows) ? design.fields.rows : [];
+    const chars = String(design.fields.title || '').length + rows.reduce((sum, row) => sum + String(typeof row === 'string' ? row : row?.text || '').length, 0);
+    if (chars > CARD_FIT_CHARS) problems.push({ code: 'overflow', msg: `the bullet card holds about ${CARD_FIT_CHARS} characters; this has ${chars}, so it would overflow: pick a template that fits` });
+  }
+  return problems;
+}
+
+// Every design of the plan, checked: the plan's own problems plus the
+// caller's hard checks (checkOption: limits, brand lint, sourced numbers).
+// -> { kept: [{ n, design, option }], failed: [{ n, design, problems }] }
+function validate(plan, check) {
+  const kept = [];
+  const failed = [];
+  plan.slides.forEach(slide => {
+    slide.designs.forEach((design, index) => {
+      const problems = designProblems(design, plan, slide.n);
+      let option = null;
+      if (!problems.length) {
+        const result = check({ template: design.template, why: design.why, layout: design.layout, fields: design.fields }, slide.n, index);
+        if (result.option) option = result.option;
+        else (result.errors || ['it breaks a template rule']).forEach(msg => problems.push({ code: 'rule', msg }));
+      }
+      if (option) kept.push({ n: slide.n, design, option });
+      else failed.push({ n: slide.n, design, problems });
+    });
+  });
+  return { kept, failed };
+}
+
+// The one repair turn: the exact problems, back to the model.
+function repairPrompt(plan, failed, brief) {
+  return [
+    `Brief (between the lines):\n-----\n${brief}\n-----`,
+    `Your copy list: ${JSON.stringify(plan.copy.map(({ id, slide, role, text }) => ({ id, slide, role, text })))}`,
+    plan.notCopy.length ? `These "copy" items are not in the brief word for word, so they are not copy: ${plan.notCopy.map(c => `${c.id} "${c.text}"`).join('; ')}.` : '',
+    `Your instructions (never printed): ${JSON.stringify(plan.instructions.map(i => i.text))}`,
+    'These designs failed a hard check. Fix each one (another template if this one cannot hold the copy), changing nothing else:',
+    failed.map(f => `slide ${f.n}: ${JSON.stringify({ template: f.design.template, uses: f.design.uses, fields: f.design.fields }).slice(0, 900)}\nProblems: ${f.problems.map(p => p.msg).join(' | ')}`).join('\n\n'),
+    'Reply with JSON only: {"slides": [{"n": <slide>, "designs": [{"template", "layout", "uses", "why", "fields"}]}]}',
+  ].filter(Boolean).join('\n\n');
+}
+
+// The copy that should be on slide n (for the reply and Edit with AI).
+const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
+const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
+
+module.exports = { systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES };

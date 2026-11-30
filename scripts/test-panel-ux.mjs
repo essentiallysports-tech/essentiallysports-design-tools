@@ -30,7 +30,7 @@ assert.equal(P.MODE_KEY, 'frameup.panel');
 assert.equal(P.groupOf('template'), 'template');
 assert.equal(P.groupOf('section:content'), 'text');
 assert.equal(P.groupOf('section:widgetMain'), 'text');
-assert.equal(P.groupOf('section:layout'), 'style');
+assert.equal(P.groupOf('section:layout'), 'text', 'Text placement lives in the Text step');
 assert.equal(P.groupOf('section:brand'), 'style');
 assert.equal(P.groupOf('section:images'), 'photo');
 assert.equal(P.groupOf('photo'), 'photo');

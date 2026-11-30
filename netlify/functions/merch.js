@@ -449,6 +449,10 @@ function trendOf(body = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   return normalizeTrend({ ...raw, category: raw.category || raw.sport || '' }, '');
 }
+// At least two characters with a letter or digit in them.
+const hasWords = text => String(text || '').trim().length >= 2 && /[\p{L}\p{N}]/u.test(String(text || ''));
+// A short line with no sentence around it (a slogan the person wants on the shirt).
+const isSlogan = text => { const t = String(text || '').trim(); return hasWords(t) && t.length <= 60 && t.split(/\s+/).length <= 8 && !/[.!?]\s+\S/.test(t); };
 function sourceFor(content, trend) {
   const corpus = trend ? trendResearch(trend).corpus : '';
   return [content, corpus].filter(Boolean).join('\n');
@@ -696,6 +700,7 @@ async function runConcepts(designMode, { content, source, collection, count, tea
   const n = pro ? LIMITS.proConcepts : count;
   const ask = [
     `Source (the only facts, numbers and quotes you may use, plus any word or number already on the design):\n"""${content}"""`,
+    isSlogan(content) ? 'The source is a short line, not a story: it IS the slogan. Every concept puts these exact words on the shirt (split across rows if needed) and builds the rest from them. Do not ask for more, and do not add facts, numbers or quotes that are not in it.' : '',
     research ? research.section : '',
     pro && research?.ideas ? research.ideas : '',
     collection ? `Collection: ${collection}.` : 'Mix the collections that fit the source.',
@@ -750,8 +755,10 @@ async function conceptsMode(body, track) {
   const started = Date.now();
   let content = contentOf(body);
   const trend = trendOf(body);
-  if (content.length < 20 && !(trend && content.length + trend.title.length >= 20)) return json(400, { ok: false, reason: 'input', error: 'Paste the story, quote or moment first (a sentence or more).' });
-  if (content.length < 3 && trend) content = trend.title;
+  // A short line ("Knicks in 6", "Ball don't lie") is a slogan, not missing input: the
+  // page's own placeholder suggests one. Only an empty brief (no letter or digit) is refused.
+  if (!hasWords(content) && !(trend && hasWords(trend.title))) return json(400, { ok: false, reason: 'input', error: 'Type a line, quote or stat first.' });
+  if (!hasWords(content) && trend) content = trend.title;
   const want = designModeOf(body);
   const collection = COLLECTIONS.includes(body.collection) ? body.collection : '';
   const count = Math.max(1, Math.min(LIMITS.concepts, Math.round(Number(body.count) || LIMITS.basicConcepts)));
@@ -1668,7 +1675,7 @@ exports._test = {
   FEATURES, CAPS, LIMITS, COLLECTIONS, BLANKS, NOT_SET_UP, NO_PUSH, InlineRules, rules, usingDesignRules: () => Boolean(MerchRules),
   MERCH_TIERS, MERCH_TIMEOUTS, AI_TIER, PRO_TIER, shapeConcept, pickArea, listAreas, regionsFor, qualifies, normalizeTemplate, snapshotTemplate, templateFor, suggestedRetail, colorsFor, baseFor, sizesFor, photosOf, codeCopy, caps, capsFor, countCreate, pushers, HISTORY,
   uploadHostOk, refreshPatch,
-  contentOf, trendOf, sourceFor, designModeOf, shapeElements, shapeFit, codeIntent, applyIntent, heuristicMoment, lineFromHeadline, headlineLine, MOMENT_SCORES, G,
+  contentOf, trendOf, sourceFor, hasWords, isSlogan, designModeOf, shapeElements, shapeFit, codeIntent, applyIntent, heuristicMoment, lineFromHeadline, headlineLine, MOMENT_SCORES, G,
   setClientFactory(fn) { clientFactory = fn; },
   setTrendsSource(fn) { trendsSource = fn; },
   brainstorm, partialItems, partialPlan, momentLine, SPORT_LABEL,

@@ -188,7 +188,7 @@
       const plain = c => { const x = { ...c }; delete x.image; delete x.thumb; return x; };
       function snapshot() {
         if (!state.concepts.length || state.product || state.making) return null;
-        const base = { v: 1, at: Date.now(), step: state.step === 'publish' ? 'publish' : 'designs', text: val('mx-text'), url: val('mx-url'), selected: state.selected, plan: state.plan, madeMode: state.madeMode, conceptsFree: state.conceptsFree, fellBack: state.fellBack, made: state.made || null, trend: state.trend || null };
+        const base = { v: 1, at: Date.now(), step: state.step === 'publish' ? 'publish' : 'designs', text: val('mx-text'), url: val('mx-url'), selected: state.selected, plan: state.plan, madeMode: state.madeMode, conceptsFree: state.conceptsFree, conceptsFailed: Boolean(state.conceptsFailed), fellBack: state.fellBack, made: state.made || null, trend: state.trend || null };
         let concepts = state.concepts.map(plain);
         let json = JSON.stringify({ ...base, concepts });
         // Too big: keep the picked design and its neighbours first.
@@ -256,6 +256,13 @@
       if (r === 'daily-cap') return { kind: 'cap', text: error.message || 'You’ve reached today’s limit for new products. It resets tomorrow.' };
       if (error.status === 429) return { kind: 'rate', text: 'Fourthwall is busy (5 requests a minute). Wait a minute, then try again.' };
       return { kind: 'error', text: error.message || 'Something went wrong. Try again.' };
+    }
+    // Why a concepts call failed, for the banner over the ready-made designs. The server's
+    // own words are plain English; a dropped connection gets a plain line too.
+    function conceptsFailure(error) {
+      if (error.status === 429 || error.reason === 'limit') return { kind: 'rate', text: error.message || 'You’ve used a lot of AI this hour. Try again soon.' };
+      if (!error.status) return { kind: 'error', text: error.message && !/fetch|network/i.test(error.message) ? error.message : 'The AI didn’t answer (connection problem).' };
+      return { kind: 'error', text: error.message || 'The AI didn’t answer. Try again.' };
     }
     // Merch interaction events. The usage log takes only take-actions, so AI
     // runs that make something are logged as 'generate' (tool merch); pure
@@ -708,7 +715,7 @@
       state.busy = 'concepts';
       syncCreateBtn();
       go('designs');
-      let concepts = null, free = false, data = null, freeWhy = '';
+      let concepts = null, free = false, data = null, freeWhy = '', failed = null;
       try {
         const body = { mode: 'concepts', content, [AI_KEY]: asked };
         if (trend) body.trend = trend;
@@ -716,24 +723,38 @@
         data = await api(body, { signal: m.abort.signal });
         if (data.free || !Array.isArray(data.concepts) || !data.concepts.length) free = true; else concepts = data.concepts;
         if (free && data?.fellBack) freeWhy = data.fellBack;
+        // Every AI design failed the print checks: not free mode, say what happened.
+        if (free && !freeWhy && data?.reason === 'ai-invalid') failed = { kind: 'error', text: 'The AI’s designs didn’t pass the print checks.' };
       } catch (error) {
         if (error.name === 'AbortError' || state.making !== m) return; // Stop
-        const why = explain(error);
-        if (why.kind === 'setup' || why.kind === 'error' || why.kind === 'rate') free = true; // designs never need Fourthwall: fall back to code concepts
-        if (why.kind === 'rate' || why.kind === 'cap') banner(why.kind, why.text);
+        if (error.status === 400) {
+          // The brief itself was refused: back to it with the reason (no ready-made designs).
+          endMaking(); state.busy = ''; syncCreateBtn();
+          go('content', { focus: 'none' });
+          setText('mx-content-meta', error.message || 'Type a line, quote or stat first.');
+          $('mx-text')?.focus();
+          return;
+        }
+        // Designs never need Fourthwall or the AI: fall back to ready-made designs, with the real reason.
+        free = true;
+        failed = conceptsFailure(error);
       }
       if (state.making !== m) return;
       if (free) {
-        if (!freeWhy) banner('free', 'Free mode: designs are made without AI this time. They still follow the ES style.'); // a Pro fallback is explained in the studio
+        // "Free mode" only when AI is off or capped; any other failure says what went wrong.
+        if (failed) banner(failed.kind, `${failed.text} These designs were made without AI.`);
+        else if (!freeWhy) banner('free', 'Free mode: designs are made without AI this time. They still follow the ES style.'); // a Pro fallback is explained in the studio
         concepts = await P('fallbackConcepts')({ ...content, trend, collection: state.collection });
         if (state.making !== m) return;
         state.conceptsFree = true;
+        state.conceptsFailed = Boolean(failed);
         state.plan = null;
         state.madeMode = 'free';
         state.fellBack = asked === 'pro' ? freeWhy : '';
       } else {
-        if ($('mx-banner')?.dataset.kind === 'free') banner(null);
+        if (['free', 'error', 'rate'].includes($('mx-banner')?.dataset.kind)) banner(null);
         state.conceptsFree = false;
+        state.conceptsFailed = false;
         state.plan = data.plan && (data.plan.idea || data.plan.angle) ? data.plan : null;
         const dm = data[AI_KEY];
         state.madeMode = dm === 'pro' || dm === 'basic' ? dm : asked;
@@ -841,7 +862,7 @@
       const fell = making ? '' : m === 'free' && state.fellBack ? `Pro wasn’t used (${FELL_SHORT[state.fellBack] || 'not available'}), so these were made without AI. They still follow the ES style.` : FELL[state.fellBack] || (state.fellBack ? 'Pro wasn’t used this time, so Basic made these.' : '');
       show('mx-fell', Boolean(fell));
       setText('mx-fell', fell);
-      setText('mx-designs-sub', state.conceptsFree ? `Made without AI${state.fellBack ? ' this time' : ' (free mode)'}. Pick a design and edit it by hand.` : 'Pick a design, then edit it by hand or tell the AI what to change.');
+      setText('mx-designs-sub', state.conceptsFree ? `Made without AI${state.fellBack || state.conceptsFailed ? ' this time' : ' (free mode)'}. Pick a design and edit it by hand.` : 'Pick a design, then edit it by hand or tell the AI what to change.');
       const p = making ? null : state.plan;
       show('mx-idea', Boolean(p));
       if ($('mx-idea-text')) {
@@ -4084,7 +4105,7 @@
         const url = $('mx-url'); if (url && d.url) url.value = d.url;
         state.concepts = d.concepts;
         state.selected = d.concepts.some(c => c.id === d.selected) ? d.selected : d.concepts[0].id;
-        state.plan = d.plan || null; state.madeMode = d.madeMode || ''; state.conceptsFree = Boolean(d.conceptsFree); state.fellBack = d.fellBack || '';
+        state.plan = d.plan || null; state.madeMode = d.madeMode || ''; state.conceptsFree = Boolean(d.conceptsFree); state.conceptsFailed = Boolean(d.conceptsFailed); state.fellBack = d.fellBack || '';
         state.made = d.made || state.made; if (d.trend) state.trend = d.trend;
         renderUrl(); renderChip(); syncContent(); syncCreateBtn();
         go('designs', { focus: 'none' });

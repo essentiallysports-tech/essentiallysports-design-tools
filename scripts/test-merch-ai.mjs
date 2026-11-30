@@ -227,6 +227,27 @@ await test('concepts: a trend headline counts as source; AI ideas do not', async
   assert.equal(r.body.concepts.length, 1, JSON.stringify(r.body));
   assert.equal(r.body.concepts[0].elements[0].text, '32');
 });
+await test('concepts: a short line is a slogan, not missing input (QA: "Knicks in 6" said Free mode)', async () => {
+  fresh();
+  const knicks = { ...good, title: 'Knicks in 6', team: { id: 'nyk', name: 'Knicks' }, rights: [{ kind: 'team', text: 'Knicks' }], palette: { a: '#006BB6', b: '#F58426', ink: '#ffffff' }, stack: [{ text: 'KNICKS', size: 'big', fill: 'a', ink: 'white' }, { text: 'IN 6', size: 'big', fill: 'b', ink: 'white' }] };
+  messagesHandler = aiJson({ plan: { idea: 'Knicks in 6', angle: 'The fan call' }, concepts: [knicks] });
+  for (const designMode of ['pro', 'basic']) {
+    aiCalls = []; M.reset();
+    const r = await call({ mode: 'concepts', content: { text: 'Knicks in 6', url: '', trend: null }, designMode });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(!r.body.free, `${designMode}: the AI ran`);
+    assert.equal(r.body.concepts.length, 1);
+    assert.match(JSON.stringify(aiCalls[0].messages), /it IS the slogan/, 'the AI is told the line is the slogan');
+  }
+  assert.equal(M.isSlogan("Ball don't lie"), true);
+  assert.equal(M.isSlogan(SOURCE), false, 'a story is not a slogan');
+  assert.equal(M.hasWords('6'), false);
+  assert.equal(M.hasWords('A1'), true);
+  aiCalls = []; M.reset();
+  messagesHandler = aiJson({ concepts: [good] });
+  await call({ mode: 'concepts', content: SOURCE });
+  assert.ok(!/it IS the slogan/.test(JSON.stringify(aiCalls[0].messages)), 'a story gets no slogan line');
+});
 await test('concepts: invented numbers and quotes are rejected', async () => {
   fresh();
   messagesHandler = aiJson({ concepts: [quoteGood, quoteFake, { ...good, stack: [{ text: '7 TITLES', size: 'big', fill: 'a', ink: 'white' }] }] });

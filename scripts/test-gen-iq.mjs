@@ -478,6 +478,61 @@ const CORE_ASK_BULLETS = () => require(path.join(root, 'frameup-brief-core.js'))
 }
 
 {
+  // Live QA 2026-11-30 (QA-EDITOR lane): a 3-slide brief whose last slide is
+  // a title with ONE dash line. Slides 1-2 came out word for word; slide 3
+  // showed "OUR CALL" and dropped "Indiana wins the East". Owner: the
+  // person's text is used word for word and no line is ever dropped.
+  const CORE = require(path.join(root, 'frameup-brief-core.js'));
+  const FEVER = [
+    "SLIDE 1 - Caitlin Clark's Fever are rebuilding around her",
+    '- Indiana kept its young core together this summer',
+    '- Every move this offseason was made with Clark in mind',
+    'SLIDE 2 - The pieces around her',
+    '- Aliyah Boston anchors the paint',
+    '- Kelsey Mitchell stays in the backcourt',
+    'SLIDE 3 - Our call',
+    '- Indiana wins the East',
+  ].join('\n');
+  const sec = CORE.readAsk(FEVER).sections;
+  eq(sec.map(x => [x.n, x.title, x.bullets]), [[1, "Caitlin Clark's Fever are rebuilding around her", ['Indiana kept its young core together this summer', 'Every move this offseason was made with Clark in mind']], [2, 'The pieces around her', ['Aliyah Boston anchors the paint', 'Kelsey Mitchell stays in the backcourt']], [3, 'Our call', ['Indiana wins the East']]], 'one-line slide: the reader keeps the dash line as the slide\'s bullet');
+  const one = I.readIntent('SLIDE 3 - Our call\n• Indiana wins the East', { now: NOW });
+  eq([one.format, one.headline, one.bullets], ['bullets', 'Our call', ['Indiana wins the East']], 'one-line slide: a title with one line is a headline with its facts');
+  eq(I.missingLines({ pills: ['Our Call'] }, one), ['Indiana wins the East'], 'one-line slide: a Cover with the title alone is missing the line');
+  eq(I.missingLines({ pills: ['Our Call', 'Indiana Wins the', 'East'] }, one), [], 'one-line slide: title + line across pills holds every word');
+  eq(I.allLinePills('Our call', ['Indiana wins the East']), ['Our call', 'Indiana wins the', 'East'], 'one-line slide: each line starts its own pill');
+  const keep = { pills: ['Our call', 'Indiana wins the', 'East'] };
+  eq(I.keepHeadline('cover', keep, one), false, 'one-line slide: keepHeadline leaves the title + line Cover alone (never cut back to the title)');
+  const built = I.buildFromBrief(one);
+  ok(built.some(spec => spec.postType === 'asap-template-1' && spec.fields.title === 'Our call' && spec.fields.rows.join() === 'Indiana wins the East'), 'one-line slide: the rules build the bullet card with the short title and its one line');
+  // The main brief's single-slide read is unchanged: two lines are still needed outside slides.
+  eq(CORE.readAsk('Our call\n- Indiana wins the East').format, 'open', 'outside a SLIDE header, a title + one dash line is not a bullets brief');
+
+  // End to end: the writer drops the line on slide 3 (the live failure).
+  const slideOf = (n, title, rows) => ({ n, template: 'asap-template-1', fields: { title, rows } });
+  reset();
+  aiQueue.push({ subject: 'Caitlin Clark', sport: 'WNBA', team: 'Indiana Fever', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: "Caitlin Clark's Fever are rebuilding around her", rows: sec[0].bullets } }],
+    slides: [slideOf(2, 'The pieces around her', sec[1].bullets), { n: 3, template: 'cover', fields: { pills: ['OUR CALL'] } }] });
+  let res = await call({ mode: 'design', workspace: 'instagram', brief: FEVER });
+  eq(res.status, 200, 'fever e2e: 200');
+  eq(res.body.slideCount, 3, 'fever e2e: three slides');
+  eq(res.body.slides.map(x => [x.n, x.slot]), [[2, 1], [3, 2]], 'fever e2e: every later slide is designed, each with its carousel slot');
+  const s3 = JSON.stringify(res.body.slides[1].option.fields);
+  ok(/Our call/i.test(s3) && /Indiana wins the/i.test(s3) && /East/.test(s3), `fever e2e: slide 3 says "Our call" AND "Indiana wins the East" (${s3})`);
+  eq(res.body.slides[1].option.source, 'rules', 'fever e2e: the writer\'s line-dropping Cover is not used');
+  eq(res.body.slides[0].option.fields.rows, sec[1].bullets, 'fever e2e: slide 2 word for word');
+  ok(/every line under it used word for word/.test(aiCalls[0].messages[0].content), 'fever e2e: the writer is told never to drop a slide line');
+  // No photo anywhere: the Cover can't ship, the bullet card still carries both lines.
+  reset();
+  const realFind = T.deps.findPhotos;
+  T.deps.findPhotos = async () => ({ ok: true, photos: [] });
+  aiQueue.push({ subject: 'Caitlin Clark', sport: 'WNBA', team: '', options: [{ template: 'asap-template-1', why: 'Bullets', fields: { title: "Caitlin Clark's Fever are rebuilding around her", rows: sec[0].bullets } }], slides: [] });
+  res = await call({ mode: 'design', workspace: 'instagram', brief: FEVER });
+  T.deps.findPhotos = realFind;
+  const last = res.body.slides?.find(x => x.n === 3)?.option;
+  ok(last && last.template === 'asap-template-1' && last.fields.title === 'Our call' && last.fields.rows.filter(Boolean).join() === 'Indiana wins the East', `fever e2e, no photo: slide 3 is the bullet card with both lines (${JSON.stringify(last?.fields)})`);
+}
+
+{
   // The ES Image Pool as it answered live (2026-11-29): "Azzi Fudd" gives
   // generic event shots first and her own captioned photo further down;
   // "Azzi Fudd UConn" has it near the top. The real findPhotos runs (caption

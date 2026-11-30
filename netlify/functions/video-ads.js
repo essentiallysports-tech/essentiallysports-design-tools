@@ -1593,6 +1593,11 @@ function copyContext(body, { claims = null } = {}) {
   const typedItems = strings(body.items, 3, 200);
   const headlines = [...new Set([...trend.related.map(r => r.title), ...strings(body.headlines, 8, 200), ...typedItems].filter(Boolean))].slice(0, 10);
   const factsText = [trend.title, ...headlines, ...teams, notes, clipText].filter(Boolean).join(' ');
+  // The copy already on the ad (QA 2026-11-30: "Write 3 options" with nothing picked was a 400
+  // although the page always has copy). Used only when there is no other brief, and never as a
+  // source of facts: a number or claim in it still has to come from the facts or approved claims.
+  const cur = body.current && typeof body.current === 'object' ? body.current : null;
+  const current = cur ? clean([cur.headline, ...(Array.isArray(cur.body) ? cur.body : [cur.body])].map(x => clean(x, 300)).filter(Boolean).join(' '), 600) : '';
   const facts = {
     text: factsText,
     // Grounding for headlines.
@@ -1602,7 +1607,8 @@ function copyContext(body, { claims = null } = {}) {
     claims: (Array.isArray(claims) ? claims : brand.verifiedClaims || []).slice(0, 12),
     teams,
   };
-  return { brand, sport, trend, teams, color, notes, clipText, factsText, facts, headlines, typedItems };
+  const briefless = !trend.title && !teams.length && !notes && !color && !typedItems.length;
+  return { brand, sport, trend, teams, color, notes, clipText, factsText, facts, headlines, typedItems, current: briefless ? current : '' };
 }
 
 function contextLines(ctx) {
@@ -1614,6 +1620,7 @@ function contextLines(ctx) {
     ctx.color ? `Colour theme of this ad set: ${ctx.color.label.toLowerCase()} teams` : '',
     ctx.clipText ? `The clip's post says: ${ctx.clipText}` : '',
     ctx.notes ? `Editor's notes: ${ctx.notes}` : '',
+    ctx.current ? `No moment, team or note was picked. The ad's current copy is below: write fresh options on the same idea for ${ctx.brand.label}. Keep no number, count or claim from it unless it is in the approved claims. Current copy: ${ctx.current}` : '',
     ctx.facts.claims.length ? `Approved claims about ${ctx.brand.label} (the only claims allowed, copy them exactly): ${ctx.facts.claims.map(c => `"${c}"`).join(', ')}` : '',
   ].filter(Boolean);
 }
@@ -1994,7 +2001,7 @@ const COPY_CACHE = new Map();
 const COPY_TTL_MS = 10 * 60 * 1000;
 function copyKey(body) {
   const pick = k => (Array.isArray(body[k]) ? body[k].slice(0, 12).map(x => (typeof x === 'string' ? x : JSON.stringify(x))) : clean(typeof body[k] === 'object' ? JSON.stringify(body[k]) : body[k], 600));
-  return JSON.stringify(['brandId', 'sport', 'style', 'set', 'trend', 'title', 'team', 'teams', 'color', 'notes', 'clip', 'items', 'headlines', 'hasClip'].map(k => (k === 'set' || k === 'hasClip' ? body[k] === true : pick(k))));
+  return JSON.stringify(['brandId', 'sport', 'style', 'set', 'trend', 'title', 'team', 'teams', 'color', 'notes', 'clip', 'items', 'headlines', 'hasClip', 'current'].map(k => (k === 'set' || k === 'hasClip' ? body[k] === true : pick(k))));
 }
 function copyCached(body) {
   const hit = COPY_CACHE.get(copyKey(body));
@@ -2015,7 +2022,7 @@ async function copy(body, track) {
   const { brand, facts } = ctx;
   const wantStyle = STYLES.includes(body.style) ? body.style : '';
   const dailySet = body.set === true && !wantStyle;
-  if (!ctx.trend.title && !ctx.teams.length && !ctx.notes && !ctx.color && !ctx.typedItems.length) {
+  if (!ctx.trend.title && !ctx.teams.length && !ctx.notes && !ctx.color && !ctx.typedItems.length && !ctx.current) {
     return { ok: false, status: 400, error: 'Pick a clip, a moment or a colour first, or write a note about the ad.' };
   }
   const [learned, ranking] = await Promise.all([lessons(brand, ctx.sport, track.token, wantStyle), styleRanking(brand, ctx.sport, track.token)]);
@@ -2374,7 +2381,7 @@ async function freeCopy(body, track) {
   const ctx = copyContext(body, { claims: claims.claims });
   ctx.brand = { ...ctx.brand, verifiedClaims: claims.claims, claimsApproved: claims.approved };
   const { brand, facts } = ctx;
-  if (!ctx.trend.title && !ctx.teams.length && !ctx.notes && !ctx.color && !ctx.typedItems.length) {
+  if (!ctx.trend.title && !ctx.teams.length && !ctx.notes && !ctx.color && !ctx.typedItems.length && !ctx.current) {
     return { ok: false, status: 400, error: 'Pick a clip, a moment or a colour first, or write a note about the ad.' };
   }
   const wantStyle = STYLES.includes(body.style) ? body.style : '';
