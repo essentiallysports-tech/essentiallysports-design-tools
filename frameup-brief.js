@@ -724,6 +724,8 @@
       closeDock();
     });
     panel.addEventListener('click', event => {
+      const noteButton = event.target.closest('[data-brief-note]');
+      if (noteButton && panel.contains(noteButton)) { noteAction(noteButton.dataset.briefNote); return; }
       const button = event.target.closest('[data-brief], [data-how], [data-option]');
       if (!button || !panel.contains(button)) return;
       if (button.dataset.how) { closeMenu(); rewrite(button.dataset.how); return; }
@@ -912,6 +914,19 @@
       if (slides.length) {
         const filled = await Apply().applySlides(slides, i => ({ ...ctxFor(0), photo: (() => { const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex]; return p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null; })(), palette: 0 }), asOneStep);
         if (filled) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
+      }
+      // A carousel brief of N slides: slides N+1..5 still holding an earlier
+      // draft are emptied (each its own undo step) so they never ship with
+      // it; "Put them back" restores them in one click.
+      const count = Math.min(5, Math.max(Number(data.slideCount) || 0, slides.length ? slides.length + 1 : 0));
+      if (count >= 2) {
+        const cleared = await Apply().clearSlidesAfter(count - 1, asOneStep);
+        if (cleared.length) {
+          session.cleared = cleared;
+          const nums = cleared.map(c => c.slot + 1);
+          const which = nums.length === 1 ? `Slide ${nums[0]}` : `Slides ${nums[0]}-${nums[nums.length - 1]}`;
+          session.flash = { tone: 'info', text: `${which} still held an earlier design, so ${nums.length === 1 ? 'it was' : 'they were'} cleared.`, actions: [{ label: nums.length === 1 ? 'Put it back' : 'Put them back', note: 'putback' }] };
+        }
       }
     } catch (error) {
       running = null;
@@ -1107,8 +1122,12 @@
     els.another.hidden = canvasOnly;
     els.rewrite.closest('.fu-brief__menu-wrap').hidden = canvasOnly || !session.brief;
     const notes = noteList({ notes: session.notes, warnings: option.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
-    els.notes.innerHTML = notes.map(note => `<li class="fu-brief__note" data-tone="${note.tone}">${esc(note.text)}</li>`).join('');
-    els.notes.hidden = !notes.length;
+    // One note that needs an answer (cleared slides, a rewrite with no new
+    // version) leads, with its buttons.
+    const flash = session.flash;
+    const flashHtml = flash ? `<li class="fu-brief__note fu-brief__note--act" data-tone="${flash.tone || 'info'}" role="status"><span class="fu-brief__note-text">${esc(flash.text)}</span>${(flash.actions || []).length ? `<span class="fu-brief__note-acts">${flash.actions.map(a => `<button type="button" class="fu-brief__btn fu-brief__note-btn"${a.how ? ` data-how="${esc(a.how)}"` : ''}${a.note ? ` data-brief-note="${esc(a.note)}"` : ''}>${esc(a.label)}</button>`).join('')}</span>` : ''}</li>` : '';
+    els.notes.innerHTML = flashHtml + notes.map(note => `<li class="fu-brief__note" data-tone="${note.tone}">${esc(note.text)}</li>`).join('');
+    els.notes.hidden = !notes.length && !flash;
     try { window.FrameUpBriefEdit?.paint?.(); } catch (error) { /* the edit box is optional */ }
     paintStrip();
   }
@@ -1128,6 +1147,20 @@
   function another() {
     if (!session) return;
     pick((session.current + 1) % session.options.length);
+  }
+
+  // The flash note's own buttons.
+  async function noteAction(what) {
+    if (!session || running) return;
+    if (what === 'putback' && session.cleared?.length) {
+      setBusy(true);
+      const back = await Apply().putBackSlides(session.cleared, asOneStep).catch(() => 0);
+      session.cleared = null;
+      session.flash = back ? { tone: 'good', text: back === 1 ? 'The earlier slide is back.' : `The ${back} earlier slides are back.` } : { tone: 'warn', text: 'Those slides could not be put back. Undo on each slide still works.' };
+      announce(session.flash.text);
+      setBusy(false);
+      paintResult();
+    }
   }
 
   async function rewrite(how) {

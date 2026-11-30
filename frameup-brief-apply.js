@@ -313,6 +313,34 @@
     return filled;
   }
 
+  // A carousel brief that fills slides 1..N: the slides after it that still
+  // hold an earlier design are emptied, each as its own undo step, and their
+  // snapshots come back for "Put them back". -> [{ slot, snapshot }]
+  async function clearSlidesAfter(lastSlot, step = task => task()) {
+    if (activeWorkspace !== 'instagram' || !has('switchInstagramSlide') || !has('resetInstagramSlide')) return [];
+    const total = Array.isArray(window.FrameUpEditorBridge?.instagramSlideStates) ? window.FrameUpEditorBridge.instagramSlideStates.length : 5;
+    const cleared = [];
+    for (let slot = Math.max(1, lastSlot + 1); slot < total; slot += 1) {
+      if (has('instagramSlideIsBlank') && call('instagramSlideIsBlank', window.FrameUpEditorBridge?.instagramSlideStates?.[slot])) continue;
+      call('switchInstagramSlide', slot);
+      let snapshot = null;
+      try { await step(() => serial(async () => { snapshot = call('resetInstagramSlide'); })); } catch (error) { snapshot = null; }
+      if (snapshot) cleared.push({ slot, snapshot });
+    }
+    call('switchInstagramSlide', 0);
+    return cleared;
+  }
+  // Puts cleared slides back (each its own undo step), then returns to slide 1.
+  async function putBackSlides(cleared, step = task => task()) {
+    let back = 0;
+    for (const { slot, snapshot } of cleared || []) {
+      call('switchInstagramSlide', slot);
+      try { await step(() => serial(async () => { if (call('restoreInstagramSlide', snapshot)) back += 1; })); } catch (error) { /* that slide stays empty */ }
+    }
+    call('switchInstagramSlide', 0);
+    return back;
+  }
+
   // A small picture of an option (the renderer frame calls this).
   const thumb = (option, ctx = {}, width = 360) => serial(async () => {
     await applyNow(option, ctx);
@@ -655,7 +683,7 @@
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 
   window.FrameUpBriefApply = Object.freeze({
-    APPLIERS, LAYOUTS, apply, applyNow, applySlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
+    APPLIERS, LAYOUTS, apply, applyNow, applySlides, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
     currentText, placeKey, currentTemplate, checks, repair, rechunk, has, call, wait, nextFrame,
   });
 })();

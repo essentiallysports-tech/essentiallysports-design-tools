@@ -22612,6 +22612,54 @@ function clearInstagramSlide() {
   return true;
 }
 
+// Design from a brief (frameup-brief-apply.js clearSlidesAfter): a carousel
+// brief that fills slides 1..N empties the later slides, template and all, so
+// an earlier draft's slides 4-5 never ship with it. A blank slide is the
+// fresh state: no words or photo, the default template, its template data
+// untouched.
+function instagramSlideIsBlank(slideState) {
+  if (!slideState) return true;
+  if (slideHasContent(slideState)) return false;
+  const fresh = createDesignerState(WORKSPACES.instagram.defaultBottomAnchor);
+  if ((slideState.postType || 'cover') !== fresh.postType) return false;
+  return Object.keys(fresh).filter(key => /Data$/.test(key)).every(key => slideState[key] == null || JSON.stringify(slideState[key]) === JSON.stringify(fresh[key]));
+}
+// Empties the active slide (template and all) -> its snapshot to put back, or
+// null when it was already blank.
+function resetInstagramSlide() {
+  if (!prepareInstagramSlideChange() || instagramSlideIsBlank(state)) return null;
+  const before = cloneDesignValue(state);
+  const fresh = createDesignerState(WORKSPACES.instagram.defaultBottomAnchor);
+  Object.keys(state).forEach(key => { delete state[key]; });
+  Object.assign(state, fresh);
+  restoreTextContext();
+  restoreMediaContext();
+  const textarea = document.getElementById('pill-text');
+  if (textarea) textarea.value = '';
+  syncWorkspaceControls();
+  updateInstagramSlideNavigation();
+  renderRestoredContextNow();
+  updatePillTextHint();
+  autoGrowTextarea(textarea);
+  return before;
+}
+// Puts a snapshot from resetInstagramSlide back on the active slide.
+function restoreInstagramSlide(snapshot) {
+  if (!snapshot || !prepareInstagramSlideChange()) return false;
+  Object.keys(state).forEach(key => { delete state[key]; });
+  Object.assign(state, cloneDesignValue(snapshot), { isDraggingText: false });
+  restoreTextContext();
+  restoreMediaContext();
+  const textarea = document.getElementById('pill-text');
+  if (textarea) textarea.value = (state.lines || []).join('\n');
+  syncWorkspaceControls();
+  updateInstagramSlideNavigation();
+  renderRestoredContextNow();
+  updatePillTextHint();
+  autoGrowTextarea(textarea);
+  return true;
+}
+
 // Read-only view of editor state for frameup-editor-ui.js (let/const bindings
 // are not on window).
 window.FrameUpEditorBridge = {
@@ -25251,7 +25299,7 @@ loadFont().then(() => render());
 <!-- Layout AI (LAYOUT-AI lane): the AI Layout post type, brief layouts and Team layouts (on for everyone; ?layouts=off switches them off). frameup-compose.js loads on first use. -->
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261130-plan4"></script>
-<link rel="stylesheet" href="frameup-brief.css?v=20261130-composer2">
-<script src="frameup-brief.js?v=20261130-plan5"></script>
+<link rel="stylesheet" href="frameup-brief.css?v=20261130-plan6">
+<script src="frameup-brief.js?v=20261130-plan6"></script>
 </body>
 </html>

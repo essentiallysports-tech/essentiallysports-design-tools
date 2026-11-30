@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 6): stale carousel slides cleared, with undo and "Put them back" (branch fix/qa-editor)
+- Status: committed on fix/qa-editor, not pushed. Cache keys (index.html): frameup-brief.js and frameup-brief.css -> 20261130-plan6 (frameup-brief.js loads frameup-brief-apply.js). No migration, no env vars.
+- Live QA: a 3-slide carousel brief left slides 4-5 holding the previous draft (they would ship with "Export all"). Chosen behaviour (safer and clearer than asking first): clear them, each as its own undo step, and say so with one-click "Put them back".
+- index.html: `instagramSlideIsBlank` (no words or photo, the default template, its template data untouched), `resetInstagramSlide` (empties the active slide, template and all, and returns its snapshot), `restoreInstagramSlide(snapshot)`.
+- frameup-brief-apply.js: `clearSlidesAfter(lastSlot, step)` empties every non-blank slide after the brief's last slide (each through asOneStep, so Undo on that slide brings it back) and `putBackSlides`. frameup-brief.js: after a carousel brief of N >= 2 slides, slides N+1..5 are cleared; a note that needs an answer leads the notes ("Slides 4-5 still held an earlier design, so they were cleared." + "Put them back"; then "The 2 earlier slides are back."). A plain one-slide brief never touches other slides. The note pattern (`session.flash`, `.fu-brief__note--act`) is shared with the Punchier fix.
+- Tests: check-brief-design 0 failures (+4: slides 4-5 from an earlier draft are emptied, the note and button show, a UI sweep of that state at 1440 / 375, "Put them back" restores both and returns to slide 1, the note confirms), test-brief-plan 114, test-gen-iq 241, test-brief-design 176, check-generate-eval blocking ok, test-panel-ux ok, lint, inline-syntax ok.
+
 ## 2026-11-30 — Suhail (Claude, QA-EDITOR lane, slice 5): a photo per player on Head-to-Head and Two-Person Quote (branch fix/qa-editor)
 - Status: committed on fix/qa-editor (off main bdf5015), not pushed. Cache key (index.html): frameup-brief.js -> 20261130-plan5 (it loads frameup-brief-apply.js). No migration, no env vars.
 - Before: the two-person templates (index.html draws state.photo in the top slot and state.entityPhoto2 in the bottom one) got no photos from a brief at all (frameup-spec.js PHOTO_TYPES leaves them out).

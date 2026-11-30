@@ -677,6 +677,10 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 }
 .fu-brief__note[data-tone="good"]::before { background: var(--fb-good); }
 .fu-brief__note[data-tone="warn"]::before { background: var(--fb-warn); }
+/* A note that needs an answer (cleared slides, no new rewrite): its buttons sit under the text. */
+.fu-brief__note--act { display: grid; gap: var(--es-space-2, 8px); color: var(--fb-ink); }
+.fu-brief__note-acts { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
+.fu-brief__note-btn { height: 32px; padding: 0 12px; }
 
 /* ─── Edit with AI (frameup-brief-edit.js) ────────────────────────────── */
 /* A design opened from the canvas has no options to pick or brief to rewrite. */

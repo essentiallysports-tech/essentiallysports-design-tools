@@ -485,6 +485,9 @@ try {
 
   // ── A Google Doc carousel brief: slide 1 gets the options, slides 2-3 theirs.
   mode = 'carousel';
+  // An earlier draft left slides 4-5 filled (QA 2026-11-30: they stayed after a 3-slide brief).
+  await evaluate(`(() => { switchInstagramSlide(3); const t = document.getElementById('pill-text'); t.value = 'OLD SLIDE FOUR'; t.dispatchEvent(new Event('input', { bubbles: true })); flushPendingTextChange(); switchInstagramSlide(4); switchInstagramPostType('asap-template-1'); return true; })()`);
+  await sleep(300);
   await evaluate(`switchInstagramSlide(2), true`);
   await typeBrief('SLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS\n• When Azzi was a toddler, she was adopted by Tim Fudd.\n• Tim and Katie brought two boys into their family.\nSLIDE 2 - THE BROTHERS ARE HER BIGGEST FANS\n• They travel to her games.\n• Courtside for the title.\nSLIDE 3 - IN HER OWN WORDS\n"They are the reason I play," Azzi Fudd said.');
   await submit();
@@ -499,6 +502,12 @@ try {
   expect(await evaluate(`instagramSlideStates[1].postType === 'asap-template-1' && instagramSlideStates[1].asapTemplate1Data.title === 'The Brothers Are Her Biggest Fans'`), 'carousel: slide 2 is its bullet card with its own title');
   expect(await evaluate(`instagramSlideStates[2].postType === 'quote'`), 'carousel: slide 3 is the quote');
   expect(await evaluate(`/Slides 2-3 of the carousel/.test(document.querySelector('.fu-brief-dock').textContent)`), 'carousel: the panel says slides 2-3 were filled');
+  expect(await evaluate(`instagramSlideIsBlank(instagramSlideStates[3]) && instagramSlideIsBlank(instagramSlideStates[4])`), 'carousel: the stale slides 4-5 are emptied');
+  expect(await evaluate(`/Slides 4-5 still held an earlier design/.test(document.querySelector('.fu-brief__note--act')?.textContent || '') && Boolean(document.querySelector('[data-brief-note="putback"]'))`), 'carousel: the panel says so, with "Put them back"');
+  await sweep('stale-slides', { widths: [1440, 375] });
+  await evaluate(`document.querySelector('[data-brief-note="putback"]').click(), true`);
+  expect(await waitFor(`instagramSlideStates[3].lines[0] === 'OLD SLIDE FOUR' && instagramSlideStates[4].postType === 'asap-template-1' && activeInstagramSlide === 0`, 6000), 'carousel: "Put them back" restores slides 4-5 and returns to slide 1');
+  expect(await waitFor(`/earlier slides are back/.test(document.querySelector('.fu-brief__note--act')?.textContent || '')`, 3000), 'carousel: the note confirms it');
 
   // ── Head-to-Head: each player's verified photo on his side (sidePhotos).
   mode = 'h2h';
