@@ -72,10 +72,10 @@ const startOfDay = ms => Math.floor(ms / DAY) * DAY;
 const safeError = error => String(error?.message || error || 'failed').replace(/sbp_[A-Za-z0-9_]+/g, '[token]').slice(0, 160);
 
 // ── Management API ─────────────────────────────────────────────────────────
-async function mgmtGet(path, cfg, fetchImpl = fetch) {
+async function mgmtGet(path, cfg, fetchImpl = fetch, timeoutMs = 10000) {
   const response = await fetchImpl(`${MGMT_BASE}/projects/${cfg.ref}${path}`, {
     headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw Object.assign(new Error(`Management API ${response.status}`), { status: response.status });
@@ -95,7 +95,8 @@ async function readEdgeLogDay(cfg, dayStart, fetchImpl) {
     iso_timestamp_start: new Date(dayStart).toISOString().replace('.000Z', 'Z'),
     iso_timestamp_end: new Date(dayStart + DAY - 60000).toISOString().replace('.000Z', 'Z'),
   });
-  const data = await mgmtGet(`/analytics/endpoints/logs?${params}`, cfg, fetchImpl);
+  // A whole day of edge logs can take well over 10 s to scan.
+  const data = await mgmtGet(`/analytics/endpoints/logs?${params}`, cfg, fetchImpl, 25000);
   if (data?.error) throw new Error(typeof data.error === 'string' ? data.error : (data.error.message || 'Logs query failed'));
   return Array.isArray(data?.result) ? data.result : [];
 }
@@ -225,8 +226,12 @@ async function collectEgress({ cfg, now, cycle, stored, fetchImpl }) {
   let cached = priorCached ? Number(priorCached.value) || 0 : 0;
   let covered = prior ? Number(prior.covered_days) : 0;
   let days = 0;
-  for (let day = from; day <= lastComplete; day += DAY) {
-    const est = await estimateEgressDay(cfg, day, fetchImpl);
+  // Days are read in parallel (each logs scan can take 10-25 s; the function
+  // has 60 s). A day that fails stops the run, so a day is never skipped.
+  const dayList = [];
+  for (let day = from; day <= lastComplete; day += DAY) dayList.push(day);
+  const ests = await Promise.all(dayList.map(day => estimateEgressDay(cfg, day, fetchImpl)));
+  for (const est of ests) {
     egress += est.egress;
     cached += est.cached_egress;
     covered += 1;
