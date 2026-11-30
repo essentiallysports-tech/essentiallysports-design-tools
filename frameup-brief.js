@@ -539,8 +539,21 @@
   // for the resize to settle. (A debounced place() kept being pushed back by
   // the ResizeObserver while thumbnails loaded, leaving the dock where the old
   // width had it: off screen after 1440 -> 1024 / 375 under load.)
+  // (A frame, or 80 ms when frames don't run: a hidden or busy tab.)
   let placeFrame = 0;
-  const placeSoon = () => { if (placeFrame) return; placeFrame = requestAnimationFrame(() => { placeFrame = 0; place(); }); };
+  let placeTimer = null;
+  const placeSoon = () => {
+    if (placeFrame || placeTimer) return;
+    const run = () => {
+      if (placeFrame) cancelAnimationFrame(placeFrame);
+      clearTimeout(placeTimer);
+      placeFrame = 0;
+      placeTimer = null;
+      place();
+    };
+    placeFrame = requestAnimationFrame(run);
+    placeTimer = setTimeout(run, 80);
+  };
   const scheduleFit = () => { placeSoon(); clearTimeout(fitTimer); fitTimer = setTimeout(() => { place(); fitCanvas(); }, 240); };
 
   // ─── Paint: one place that turns the state into the page ─────────────────
