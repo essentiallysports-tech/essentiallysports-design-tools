@@ -384,7 +384,10 @@ const plainName = name => clean(name).normalize('NFD').replace(/[\u0300-\u036f]/
 const queryFor = subject => {
   if (subject.kind === 'person') {
     const plain = plainName(subject.name);
-    return [['person', subject.name], subject.team && ['person', `${subject.name} ${subject.team}`], plain !== subject.name && ['person', plain]].filter(Boolean);
+    // The canonical name can drop the brief's accents ("Nikola Jokić" ->
+    // alias "Nikola Jokic"): the written spelling is searched first then.
+    const written = subject.written && subject.written !== subject.name && plainName(subject.written).toLowerCase() === plain.toLowerCase() ? subject.written : '';
+    return [written && ['person', written], ['person', subject.name], subject.team && ['person', `${subject.name} ${subject.team}`], plain !== subject.name && ['person', plain]].filter(Boolean);
   }
   return [['team', subject.full && subject.full !== subject.name ? subject.full : subject.name], subject.full && subject.full !== subject.name && ['team', subject.name]].filter(Boolean);
 };
