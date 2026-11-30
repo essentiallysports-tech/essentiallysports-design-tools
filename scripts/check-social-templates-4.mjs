@@ -127,7 +127,9 @@ const CHECK = `(type) => {
   const safe = { x: 50, y: 50, w: 980, h: 1250 };
   const texts = rec.text.filter(t => t.cw === 1080);
   texts.forEach(t => { if (!inside(t, safe)) out.bad.push('outside the safe area: ' + t.t); });
-  if (on) texts.forEach(t => { if (hit(t, { x: 830, y: 1244, w: 200, h: 56 })) out.bad.push('over the swipe button: ' + t.t); });
+  if (on) texts.forEach(t => { if (hit(t, { x: 830 - 24, y: 1244 - 24, w: 224, h: 80 })) out.bad.push('within 24px of the swipe button: ' + t.t); });
+  // Headline top-left, clear of the ES mark top-right (owner decision 2026-11-30, swipe on or off).
+  texts.filter(t => t.y < 200).forEach(t => { if (t.x + t.w > 1030 - 122 - 40) out.bad.push('headline runs into the ES mark: ' + t.t); if (t.x < 49) out.bad.push('headline not at the left edge: ' + t.t); });
   // Words never overlap each other.
   for (let i = 0; i < texts.length; i += 1) for (let j = i + 1; j < texts.length; j += 1) if (hit(texts[i], texts[j]) && texts[i].t !== texts[j].t) { const a = texts[i], b = texts[j]; const ov = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x); const oh = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); if (ov > 1 && oh > 1) out.bad.push('words overlap: ' + a.t + ' / ' + b.t); }
   const body = texts.filter(t => t.y > 200);

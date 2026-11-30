@@ -64,8 +64,18 @@
   // Export waits for these (index.html isBrandLogoLoading).
   function isLoading() {
     if (typeof state === 'undefined' || !isOwn(state.postType)) return false;
-    const srcs = slotPhotos(state.postType, dataOf(state.postType)).map(p => p.src).filter(Boolean);
-    return srcs.some(src => { const e = images.get(src); return !e || (!e.ready && !e.failed); });
+    const d = dataOf(state.postType);
+    const srcs = slotPhotos(state.postType, d).map(p => p.src).filter(Boolean);
+    if (srcs.some(src => { const e = images.get(src); return !e || (!e.ready && !e.failed); })) return true;
+    // Team logos (the grid, the headshot watermarks): wait until each is in or failed.
+    const teamIds = state.postType === 'power-rankings' ? d.rows.map(r => r.team) : state.postType === 'stat-table' ? d.rows.map(r => r.team) : [];
+    return teamIds.filter(Boolean).some(id => {
+      const src = teamSrc(teamOf(id));
+      if (!src || !g('getListicleLogoImage')) return false;
+      if (getListicleLogoImage(src)) return false;
+      const entry = typeof listicleLogoCache !== 'undefined' ? listicleLogoCache.get(src) : null;
+      return Boolean(entry && !entry.failed);
+    });
   }
   function slotPhotos(type, data) {
     if (type === 'stat-table') return data.rows.map(r => r.photo);
@@ -191,15 +201,26 @@
     call('ensureStatTemplateFonts');
     ctx.clearRect(0, 0, W, H);
     drawListicleTexture(ctx, W, H, s);
-    drawListicleHeading(ctx, W, s, title);
-    // Where the headline ends (the same fit drawListicleHeading makes).
+    // Headline top-left, ES mark top-right, with or without the swipe button:
+    // owner decision 2026-11-30 for these four templates (their references),
+    // an explicit exception to SM-02 (mark top-left with the swipe button).
+    // The headline box stops 48px short of the mark, as drawListicleHeading's does.
     let titleBottom = 154;
-    if (g('fitListicleBlockInBox') && g('getBrandMarkSize') && String(title || '').trim()) {
-      const markW = getBrandMarkSize(122, 104).width;
+    const markW = g('getBrandMarkSize') ? getBrandMarkSize(122, 104).width : 122;
+    if (g('fitListicleBlockInBox') && String(title || '').trim()) {
       const boxW = Math.min(810, W / s - 100 - markW - 48);
       const fit = fitListicleBlockInBox(ctx, title, boxW * s, 158 * s, 2, 88 * s, 42 * s);
+      ctx.save();
+      ctx.fillStyle = '#08090A';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = headFont(fit.size);
+      const ascent = ctx.measureText(fit.lines[0] || 'A').actualBoundingBoxAscent || fit.capAscent;
+      fit.lines.forEach((line, i) => ctx.fillText(line, 50 * s, 50 * s + ascent + i * fit.lineHeight));
+      ctx.restore();
       titleBottom = 50 + fit.renderedHeight / s;
     }
+    drawEsLogoMark(ctx, W - 50 * s - Math.round(122 * s), 50 * s, Math.round(122 * s), Math.round(104 * s), 'right');
     const frame = T.frameFor(titleBottom);
     ctx.save();
     ctx.strokeStyle = T.COLORS.rule;
@@ -448,11 +469,10 @@
   // The largest pill size at which these name lines fit maxW (staggered).
   function pillSizeFor(ctx, lines, maxW, s) {
     const { l: padL, r: padR } = PILL_PAD();
-    const stagger = 22 * s;
     let size = 58 * s;
     for (; size > 24 * s; size -= 1) {
       ctx.font = headFont(size);
-      const widest = Math.max(0, ...lines.map((line, i) => ctx.measureText(line).width + size * (padL + padR) + (i ? stagger : 0)));
+      const widest = Math.max(0, ...lines.map((line, i) => ctx.measureText(line).width + size * (padL + padR) + (i ? size * 0.38 : 0)));
       if (widest <= maxW) break;
     }
     return size;
@@ -460,7 +480,8 @@
   function drawNamePills(ctx, lines, x, bottom, size, s) {
     if (!lines.length) return bottom;
     const { l: padL, r: padR } = PILL_PAD();
-    const stagger = 22 * s;
+    // The ES stagger scales with the pill (22px at full size).
+    const stagger = size * 0.38;
     ctx.font = headFont(size);
     const pillH = Math.round(size * 0.94);
     const cap = capOf(ctx, size);
@@ -490,16 +511,19 @@
     const padOf = box => Math.max(14, Math.min(22, box.w * 0.07)) * s;
     const innerOf = box => box.w * s - padOf(box) * 2;
     // A long hyphenated surname may take a third pill rather than shrink every panel.
-    const pillLines = data.panels.map((p, i) => {
+    // ONE pill size for the whole set (owner, 2026-11-30): the largest size at
+    // which every panel's name fits its panel, each name breaking onto more
+    // lines (first name / surname, then after a hyphen) before anything shrinks.
+    const options = data.panels.map(p => {
       const two = T.nameLines(p.name);
       const three = T.nameLines(p.name, true);
-      return three.length > two.length && pillSizeFor(ctx, two, innerOf(L.panels[i]), s) < 40 * s ? three : two;
+      return three.length > two.length ? [two, three] : [two];
     });
-    // One size for all, unless one name would drag every panel below 34px:
-    // that panel alone goes smaller.
-    const pillFits = pillLines.map((lines, i) => pillSizeFor(ctx, lines, innerOf(L.panels[i]), s));
-    const roomy = pillFits.filter(size => size >= 34 * s);
-    const pillSize = roomy.length ? Math.min(...roomy) : Math.min(...pillFits);
+    const bestFit = (opts, i) => Math.max(...opts.map(lines => pillSizeFor(ctx, lines, innerOf(L.panels[i]), s)));
+    const pillSize = Math.min(...options.map(bestFit));
+    // Each panel: the fewest lines that hold the name at that size.
+    const pillLines = options.map((opts, i) => opts.find(lines => pillSizeFor(ctx, lines, innerOf(L.panels[i]), s) >= pillSize) || opts[opts.length - 1]);
+    const pillFits = pillLines.map(() => pillSize);
     const captionFit = data.panels.map((p, i) => {
       const words = p.caption.split(/\s+/).filter(Boolean).map(text => ({ text }));
       let size = 32 * s;

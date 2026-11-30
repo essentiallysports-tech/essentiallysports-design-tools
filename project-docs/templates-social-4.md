@@ -14,8 +14,9 @@ by `scripts/test-social-templates-4.mjs`). Drawing, photo slots and panels:
 | `power-rankings` | Power Rankings Grid | `drawPowerRankingsPost` | `state.powerRankingsData` | `#power-rankings-fields` |
 
 All four share the ES list look of the Rankings Table / Ranked List: paper texture
-(`drawListicleTexture`), headline + ES mark (`drawListicleHeading`: mark top-right, top-left
-with the swipe button), a 4px rule 34px under the headline, content 30px under the rule, the
+(`drawListicleTexture`), headline top-left + ES mark top-right ALWAYS, swipe button on or off
+(owner decision 2026-11-30, an exception to SM-02 for these four only; the other templates move
+the mark top-left with the swipe button; check-swipe-all-ig.mjs LOGO_RIGHT_WITH_SWIPE), a 4px rule 34px under the headline, content 30px under the rule, the
 grey swipe button (`drawSwipeButton`) bottom-right. With the swipe button on, content stops at
 y 1220 (button + 24px gap); off, at 1300 (the 50px safe area).
 
