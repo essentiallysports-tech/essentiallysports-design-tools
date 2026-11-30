@@ -1335,22 +1335,35 @@ const PHOTO_PICK_MAX = 5;
 // for 30 minutes (one vision call per story, not one per "Try again").
 const PHOTO_PICK_CACHE = new Map();
 const PHOTO_PICK_TTL_MS = 30 * 60 * 1000;
+// Across instances (_ai-shared-cache.js): the same person and photo URLs get
+// the same pick for 30 days. Key: routed model, prompt version, person, URLs.
+const SHARED_CACHE = require('./_ai-shared-cache.js');
+const PHOTO_PICK_SHARED = 'photo-pick';
+const photoPickPrompt = person => `Which photo best shows ${person} for a sports Instagram post? Prefer ${person} clearly visible and recognisable (ideally alone, face visible, sharp). Avoid graphics, collages, text-heavy images and photos of other people. Reply with JSON only: {"best": <photo number, or 0 if none shows ${person}>}`;
+const photoPickParts = (person, shown) => [SHARED_CACHE.routedModel({ feature: 'generate-photo-pick', tier: 'main' }), SHARED_CACHE.promptVersion('v1', photoPickPrompt('{person}')), squash(person).trim(), ...shown.map(candidate => String(candidate.sourceUrl || ''))];
 async function pickPhoto(person, candidates, track) {
   if (!person || candidates.length < 2 || !gatewayConfigured()) return { index: 0, cost: 0, picked: false, rejected: false };
   const shown = candidates.slice(0, PHOTO_PICK_MAX);
   const key = `${squash(person).trim()}|${shown.map(candidate => candidate.sourceUrl).join('|')}`;
   const hit = PHOTO_PICK_CACHE.get(key);
   if (hit && clock.now() - hit.at < PHOTO_PICK_TTL_MS) return { ...hit.result, cost: 0, cached: true };
+  const shared = await SHARED_CACHE.get(PHOTO_PICK_SHARED, photoPickParts(person, shown));
+  if (shared && (shared.picked || shared.rejected) && Number(shared.index) >= 0 && Number(shared.index) < shown.length) {
+    const result = { index: Number(shared.index), cost: 0, picked: shared.picked === true, rejected: shared.rejected === true };
+    PHOTO_PICK_CACHE.set(key, { at: clock.now(), result });
+    return { ...result, cached: true };
+  }
   const result = await pickPhotoNow(person, shown, track);
   // Only real answers are kept (a timeout or a failed call is tried again next time).
   if (result.picked || result.rejected) {
     if (PHOTO_PICK_CACHE.size > 200) PHOTO_PICK_CACHE.clear();
     PHOTO_PICK_CACHE.set(key, { at: clock.now(), result });
+    await SHARED_CACHE.set(PHOTO_PICK_SHARED, photoPickParts(person, shown), { index: result.index, picked: result.picked, rejected: result.rejected }, SHARED_CACHE.TTL_DAYS.vision);
   }
   return result;
 }
 async function pickPhotoNow(person, shown, track) {
-  const content = [{ type: 'text', text: `Which photo best shows ${person} for a sports Instagram post? Prefer ${person} clearly visible and recognisable (ideally alone, face visible, sharp). Avoid graphics, collages, text-heavy images and photos of other people. Reply with JSON only: {"best": <photo number, or 0 if none shows ${person}>}` }];
+  const content = [{ type: 'text', text: photoPickPrompt(person) }];
   shown.forEach((candidate, index) => content.push({ type: 'text', text: `Photo ${index + 1}:` }, { type: 'image', source: { type: 'url', url: candidate.sourceUrl } }));
   try {
     // AI-CORE: the photo pick's route (vision = Opus 5.5, 30 s), Haiku last.
@@ -2641,7 +2654,7 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 // Pure helpers, exported for scripts/test-es-generate.mjs.
-exports._test = { intentDeps, briefIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
+exports._test = { intentDeps, briefIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoPickParts, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
 
 // ── Reels 2.0: lane B ── ES data for the Reels ideas room and news reels
 // (netlify/functions/_reel-ideas.js). Additive: the same functions Generate

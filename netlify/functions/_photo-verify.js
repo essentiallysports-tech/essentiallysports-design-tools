@@ -528,14 +528,46 @@ function normalizeRow(row) {
 // One call for a subject's photos. deps.gateway: _ai-gateway.js; deps.model: a tier.
 // Returns { verdicts: Map(stem -> verdict), cost, called, cached }.
 const VISION_TIER = () => process.env.GENERATE_PHOTO_VERIFY_TIER || 'best';
+// Shared cache (across instances, _ai-shared-cache.js): one row per photo
+// verdict, 30 days. Key: model, prompt version, subject (kind, name, team),
+// the photo's stem and caption. The in-memory VERDICTS Map stays in front.
+const SHARED = require('./_ai-shared-cache.js');
+const SHARED_FEATURE = 'photo-verify';
+const SHARED_TTL_DAYS = SHARED.TTL_DAYS.vision;
+let promptV = '';
+function verifyPromptVersion() {
+  if (!promptV) {
+    const photo = [{ sourceUrl: 'x' }];
+    promptV = SHARED.promptVersion('v1', verifyPrompt({ kind: 'person', name: 'A', team: 'B', teamColors: ['red'], number: '1', opponents: ['C'], others: ['D'] }, photo), verifyPrompt({ kind: 'team', name: 'B', full: 'B', teamColors: ['red'] }, photo), normalizeRow.toString());
+  }
+  return promptV;
+}
+function sharedParts(subject, photo, stem) {
+  const model = SHARED.routedModel({ feature: 'generate-photo-pick', task: 'gen-photo-verify', tier: VISION_TIER() });
+  const caption = (clean(photo.caption) || clean(photo.title)).slice(0, 220);
+  return [model, verifyPromptVersion(), subject.kind || '', norm(subject.name).trim(), norm(subject.team || '').trim(), String(stem || ''), caption];
+}
 async function verifyWithVision(subject, photos, { gateway, track = {}, stemOf = p => p.sourceUrl, max = 12, timeoutMs = 16000 } = {}) {
   const verdicts = new Map();
-  const unseen = [];
+  let unseen = [];
   photos.forEach(photo => {
     const hit = VERDICTS.get(verdictKey(subject, stemOf(photo)));
     if (hit && clock.now() - hit.at < VERDICT_TTL_MS) verdicts.set(stemOf(photo), hit.value);
     else unseen.push(photo);
   });
+  if (unseen.length && gateway?.aiText) {
+    const shared = await SHARED.getMany(SHARED_FEATURE, unseen.map(photo => sharedParts(subject, photo, stemOf(photo))));
+    const still = [];
+    unseen.forEach((photo, i) => {
+      const value = shared[i];
+      if (value && typeof value === 'object' && value.match) {
+        verdicts.set(stemOf(photo), value);
+        if (VERDICTS.size > VERDICT_MAX) VERDICTS.delete(VERDICTS.keys().next().value);
+        VERDICTS.set(verdictKey(subject, stemOf(photo)), { at: clock.now(), value });
+      } else still.push(photo);
+    });
+    unseen = still;
+  }
   if (!unseen.length || !gateway?.aiText) return { verdicts, cost: 0, called: false, cached: verdicts.size };
   const shown = unseen.slice(0, max);
   const content = [{ type: 'text', text: verifyPrompt(subject, shown) }];
@@ -545,6 +577,7 @@ async function verifyWithVision(subject, photos, { gateway, track = {}, stemOf =
   });
   try {
     const { text, cost } = await gateway.aiText({ tier: VISION_TIER(), messages: [{ role: 'user', content }], effort: 'low', maxTokens: 1600, timeoutMs, track: { ...track, feature: 'generate-photo-pick', task: 'gen-photo-verify' } });
+    const fresh = [];
     parseRows(text).forEach(row => {
       const photo = shown[Number(row.n) - 1];
       if (!photo) return;
@@ -552,7 +585,9 @@ async function verifyWithVision(subject, photos, { gateway, track = {}, stemOf =
       verdicts.set(stemOf(photo), value);
       if (VERDICTS.size > VERDICT_MAX) VERDICTS.delete(VERDICTS.keys().next().value);
       VERDICTS.set(verdictKey(subject, stemOf(photo)), { at: clock.now(), value });
+      fresh.push({ keyParts: sharedParts(subject, photo, stemOf(photo)), value });
     });
+    if (fresh.length) await SHARED.setMany(SHARED_FEATURE, fresh, SHARED_TTL_DAYS);
     return { verdicts, cost: Number(cost) || 0, called: true, cached: photos.length - unseen.length };
   } catch {
     return { verdicts, cost: 0, called: false, cached: photos.length - unseen.length };
@@ -619,5 +654,5 @@ module.exports = {
   evidence, teamEvidence, consensusTeam, decide, verifyWithVision, verifyPrompt, visionUrl,
   peopleIn, teamOfIn, teamsIn, headlineLead, isPerson, sameTeam, decap,
   VERDICTS, OFF_FIELD,
-  _test: { clock, norm, nearlySame, normalizeRow, boxOf, headOf, parseRows, fileWordsOf, teamIndex },
+  _test: { clock, norm, nearlySame, normalizeRow, boxOf, headOf, parseRows, fileWordsOf, teamIndex, sharedParts, SHARED_FEATURE, SHARED_TTL_DAYS },
 };
