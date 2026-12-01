@@ -1,5 +1,6 @@
-/* Reels Studio shell (UX4, 2026-12-01). Page behaviour for the fixed-height
-   layout: the inspector tabs on Review, Left / Right between scenes, a plain
+/* Reels Studio shell (UX4, 2026-12-01; SIMPLE, 2026-12-01). Page behaviour for
+   the fixed-height layout: the reel settings row on Review (Captions switch,
+   Voice / Music / How the AI built this / More popovers), Left / Right between scenes, a plain
    progress line while the reel is made, and issues that jump to their scene.
    It reads the page through window.ReelMakerCtx (reel-maker.js) and the DOM;
    it never touches planning, sourcing, the engine or export. Layout lives in
@@ -17,7 +18,9 @@
     'Checking every scene': 'Matching each picture to its words and checking every number.',
     'Building your reel': 'Putting the scenes together.',
   };
-  const TABS = ['scene', 'plan', 'audio', 'more'];
+  // SIMPLE (2026-12-01): Scene is always shown; Voice, Music, How the AI built
+  // this and More open as popovers over it from one row of reel settings.
+  const POPS = ['audio', 'music', 'plan', 'more'];
 
   function boot(ctx) {
     if (!ctx || boot.done) return;
@@ -28,32 +31,77 @@
     const lint = $('rm-lint');
     const ready = $('rm-ready');
 
-    // ── Inspector tabs: Scene · AI plan · Audio · More ─────────────────────
+    // ── Reel settings: one popover at a time (Voice · Music · How the AI built this · More) ──
+    let opener = null;
     function showTab(name, { focus = false } = {}) {
-      if (!pane || !tabs || !TABS.includes(name)) return;
-      pane.dataset.tab = name;
-      tabs.querySelectorAll('[data-tab]').forEach(btn => {
-        const on = btn.dataset.tab === name;
-        btn.setAttribute('aria-selected', String(on));
-        btn.tabIndex = on ? 0 : -1;
-        if (on && focus) btn.focus();
-      });
-      TABS.forEach(t => { const panel = $(`rm-itab-${t}`); if (panel) panel.hidden = t !== name; });
+      if (!pane || !tabs) return;
+      const pop = POPS.includes(name) ? name : '';
+      pane.dataset.tab = pop || 'scene';
+      tabs.querySelectorAll('[data-tab]').forEach(btn => btn.setAttribute('aria-expanded', String(btn.dataset.tab === pop)));
+      POPS.forEach(t => { const panel = $(`rm-itab-${t}`); if (panel) panel.hidden = t !== pop; });
+      if (pop) {
+        closePop();
+        const panel = $(`rm-itab-${pop}`);
+        const top = $('rm-insp-top');
+        if (top) pane.style.setProperty('--rm-pop-top', `${top.offsetTop + top.offsetHeight + 8}px`);
+        // A popover shows its sections open (their headers are the popover's own title).
+        panel?.querySelectorAll('details.rm-fold').forEach(d => { d.open = true; });
+        if (focus) panel?.focus({ preventScroll: true });
+      }
+    }
+    function closeTab({ restore = true } = {}) {
+      const open = pane?.dataset.tab;
+      if (!open || open === 'scene') return;
+      showTab('scene');
+      if (restore) $(`rm-itab-${open}-tab`)?.focus({ preventScroll: true });
     }
     if (tabs) {
       tabs.addEventListener('click', event => {
         const btn = event.target.closest('[data-tab]');
-        if (btn) showTab(btn.dataset.tab);
-      });
-      tabs.addEventListener('keydown', event => {
-        const at = TABS.indexOf(document.activeElement?.dataset?.tab);
-        if (at < 0) return;
-        const to = { ArrowRight: (at + 1) % TABS.length, ArrowLeft: (at + TABS.length - 1) % TABS.length, Home: 0, End: TABS.length - 1 }[event.key];
-        if (to == null) return;
-        event.preventDefault();
-        showTab(TABS[to], { focus: true });
+        if (!btn) return;
+        opener = btn;
+        if (pane.dataset.tab === btn.dataset.tab) closeTab();
+        else showTab(btn.dataset.tab, { focus: event.detail === 0 });
       });
     }
+    pane?.addEventListener('click', event => { if (event.target.closest('[data-pop-close]')) closeTab(); });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !pane || !pane.dataset.tab || pane.dataset.tab === 'scene' || document.querySelector('dialog[open]')) return;
+      if (lint && !lint.hidden) return;
+      event.preventDefault();
+      closeTab();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!pane || !pane.dataset.tab || pane.dataset.tab === 'scene') return;
+      if (event.target.closest('.rm-pop, #rm-insp-tabs, .es-toast, #rm-toasts, dialog')) return;
+      closeTab({ restore: false });
+    });
+
+    // ── Captions On / Off (the engine reads the plan's captions flag; REELS-DESIGN adds ctx.setCaptions) ──
+    const capBtn = $('rm-captions-toggle');
+    const capsOn = () => !(state.plan && state.plan.captions === false);
+    function paintCaptions() {
+      if (!capBtn) return;
+      const on = capsOn();
+      capBtn.setAttribute('aria-checked', String(on));
+      capBtn.title = on ? 'Captions are on. Click to turn them off.' : 'Captions are off. Click to turn them on.';
+      const meta = $('rm-captions-meta');
+      if (meta) meta.textContent = on ? 'On' : 'Off';
+    }
+    capBtn?.addEventListener('click', () => {
+      if (!state.plan) return;
+      const on = !capsOn();
+      if (typeof ctx.setCaptions === 'function') ctx.setCaptions(on);
+      state.plan.captions = on;
+      if (typeof ctx.setCaptions !== 'function') ctx.rebuild?.();
+      paintCaptions();
+      ctx.logEvent?.('edit', { what: on ? 'captions-on' : 'captions-off' });
+      ctx.toast?.(on ? 'Captions on.' : 'Captions off. Your reel exports without them.');
+    });
+    ctx.on('plan', paintCaptions);
+    ctx.on('rebuild', paintCaptions);
+    paintCaptions();
+
     // A new reel opens on Scene. Choosing a scene, or Swap on a card, shows the scene editor.
     ctx.on('plan', () => showTab('scene'));
     document.addEventListener('click', event => {
@@ -79,6 +127,7 @@
         ready?.focus();
       }
     });
+    ready?.addEventListener('click', () => { if (pane?.dataset.tab && pane.dataset.tab !== 'scene') showTab('scene'); });
     document.addEventListener('pointerdown', event => {
       if (!lint || lint.hidden) return;
       if (event.target.closest('#rm-lint, #rm-ready, #rm-actions')) return;
@@ -118,7 +167,7 @@
       if (state.step !== 'edit' && state.step !== 'export') return;
       if (!state.plan || state.view === 'carousel') return;
       const t = event.target;
-      if (t.closest?.('input, textarea, select, [contenteditable], [role="radio"], [role="tab"], [role="slider"], dialog, #rm-device, #rm-transport')) return;
+      if (t.closest?.('input, textarea, select, [contenteditable], [role="radio"], [role="tab"], [role="slider"], [role="switch"], dialog, .rm-pop, #rm-device, #rm-transport')) return;
       const list = state.plan.beats || [];
       const at = list.findIndex(b => b.id === state.selected);
       const next = list[at + (event.key === 'ArrowRight' ? 1 : -1)];

@@ -739,7 +739,8 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   // (frameup-brief.js moved on to 20261201-qotdai1: Quote of the Day from the AI box.)
   // (reel-maker.js moved on to 20261201-director1: the Reels DIRECTOR lane.)
   // (reel-maker.js moved on to 20261201-clips3: the CLIPS lane review fixes.)
-  const later = { 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2|clips3|clips4|clips5' };
+  // (reel-maker.js moved on to 20261201-simple1: the REELS-SIMPLE lane, a simpler Review.)
+  const later = { 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2|clips3|clips4|clips5|simple1' };
   for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-(?:busy1${later[file] || ''})"`), `${page} ${file}`);
 });
 

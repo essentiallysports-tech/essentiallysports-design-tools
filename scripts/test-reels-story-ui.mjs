@@ -143,7 +143,8 @@ t('Review: chapter strip, Ready to post badge, Ask AI and three folds', () => {
   const review = between('id="rm-pane-edit"', 'id="rm-pane-export"');
   const folds = [...review.matchAll(/<details class="rm-fold" id="([\w-]+)"/g)].map(m => m[1]);
   assert.deepEqual(folds, ['rm-voice', 'rm-captions', 'rm-details'], `Review folds: ${folds}`);
-  assert.match(review, /Voice &amp; music/);
+  assert.match(review, /id="rm-voice"[\s\S]*?<span class="rm-fold__title">Voice</, 'the Voice popover');
+  assert.match(review, /id="rm-captions-toggle"[^>]*role="switch"|role="switch"[^>]*id="rm-captions-toggle"/, 'a Captions on / off switch');
   assert.match(js, /Ready to post/, 'the badge says Ready to post');
   assert.match(js, /[Ss]wap/, 'scenes offer Swap');
 });
