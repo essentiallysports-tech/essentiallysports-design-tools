@@ -71,6 +71,14 @@ exports.handler = async function handler(event) {
   } catch (error) {
     console.warn(JSON.stringify({ event: 'ai-cache-purge-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
   }
+  // Usage logs older than 8 days go to the daily rollups here (same two-cron
+  // rule). OFF unless FRAMEUP_USAGE_RETENTION=on (_usage-retention.js). Soft-fail.
+  try {
+    const retention = await require('./_usage-retention.js').runRetention();
+    if (retention && retention.ok === false) console.warn(JSON.stringify({ event: 'usage-retention-in-budget-watch', ...retention }));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'usage-retention-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
+  }
   // The player headshot index rides this cron too (same two-cron rule). Weekly per league
   // (headshots-sync.js skips leagues synced in the last 7 days, college 30), incremental and
   // time-bounded (up to 45 s of what is left of this function's 90 s). Soft-fail; no AI, no images stored.
