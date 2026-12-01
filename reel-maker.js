@@ -1622,7 +1622,7 @@
   // Until one exists, a minimal one sits in the preview controls.
   document.addEventListener('click', event => { if (event.target.closest?.('[data-captions-toggle]')) setCaptions(!state.captionsOn); });
   function mountCaptionToggle() {
-    if (document.querySelector('[data-captions-toggle]') || !els.size) return;
+    if (document.querySelector('[data-captions-toggle], #rm-captions-toggle') || !els.size) return;
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'rm-icon-btn';
