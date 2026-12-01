@@ -215,7 +215,13 @@
     if (location.hash === '#competitors') setTimeout(() => open({ focus: false }), 0);
 
     // ── API ──
+    // The "FrameUp was updated" banner's Reload waits while a competitor
+    // check runs (frameup-update-check.js markBusy); not for the status read.
     async function api(body) {
+      const releaseBusy = body && body.mode !== 'status' ? window.FrameUpUpdate?.markBusy?.('run') : null;
+      try { return await apiInner(body); } finally { releaseBusy?.(); }
+    }
+    async function apiInner(body) {
       if (!window.ESAuth?.fetchWithAuth) throw Object.assign(new Error('Sign-in is still loading. Try again in a moment.'), { status: 0 });
       const response = await window.ESAuth.fetchWithAuth('/api/meta-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await response.json().catch(() => ({}));

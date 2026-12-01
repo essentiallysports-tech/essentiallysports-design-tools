@@ -37,7 +37,7 @@
 //     not on file:// or other non-http pages.
 //
 // Safety: Reload never auto-runs. It first waits for anything open (a dialog,
-// an upload or export that called markBusy), then flushes the editor's
+// an upload, export, AI run or recording that called markBusy), then flushes the editor's
 // autosave (FrameUpAutosave.saveNow), any page hook (onBeforeReload) and the
 // unsaved-form checks pages register for log-out (FrameUpProfileMenu). If
 // anything is left unsaved it asks again instead of reloading. Pages that
@@ -47,8 +47,18 @@
 // Upload guard: guardUpload(proceed) re-checks the version; when the tab is
 // stale it asks the person to reload before creating an image link.
 //
-// API: window.FrameUpUpdate = { check, isStale, guardUpload, markBusy,
-//      onBeforeReload, reload, dismiss }
+// Busy (markBusy): markBusy(label) returns a release function. Each call is
+// its own token, so overlapping runs work: Reload waits until every token is
+// released. Release is safe to call twice. Labels: 'upload', 'recording',
+// 'run' (AI generation, renders), 'work' (exports; the default). While any
+// token is held the banner may still show, but Reload is aria-disabled with a
+// short note, and it comes back by itself when the last token is released
+// (it never reloads on its own: pages without autosave would lose the
+// result). Every change fires a 'frameup:busychange' window event
+// ({ detail: { busy, label } }). All tokens are dropped on pagehide.
+//
+// API: window.FrameUpUpdate = { check, isStale, isBusy, guardUpload,
+//      markBusy, onBeforeReload, reload, dismiss }
 (() => {
   'use strict';
 
@@ -245,14 +255,58 @@
   }
 
   // ─── Busy state: uploads / exports in progress ──────────────────────────
+  // Most important first: the note names the one that matters most.
+  const BUSY_ORDER = ['upload', 'recording', 'run', 'work'];
+
   function markBusy(label = 'work') {
     const id = ++busySeq;
-    busy.set(id, String(label));
-    return () => { busy.delete(id); };
+    busy.set(id, BUSY_ORDER.includes(String(label)) ? String(label) : 'work');
+    busyChanged();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      busy.delete(id);
+      busyChanged();
+    };
+  }
+
+  const isBusy = () => busy.size > 0;
+
+  function busyLabel() {
+    if (!busy.size) return '';
+    const labels = new Set(busy.values());
+    return BUSY_ORDER.find(label => labels.has(label)) || 'work';
+  }
+
+  // Keeps a shown banner in step: Reload waits (aria-disabled + note) while
+  // anything is busy and comes back when the last token is released.
+  function busyChanged() {
+    const label = busyLabel();
+    try {
+      const Event = window.CustomEvent;
+      if (typeof Event === 'function') window.dispatchEvent?.(new Event('frameup:busychange', { detail: { busy: Boolean(label), label } }));
+    } catch (error) { /* optional */ }
+    if (!banner || banner.hidden || running) return;
+    if (label) setWaiting(label);
+    else if (banner.dataset.waiting) showBanner();
+  }
+
+  function setWaiting(label) {
+    const { reloadBtn } = parts();
+    if (!banner) return;
+    if (label) {
+      banner.dataset.waiting = label;
+      reloadBtn?.setAttribute?.('aria-disabled', 'true');
+      setMessage(BUSY_COPY[label] || BUSY_COPY.work);
+    } else {
+      delete banner.dataset.waiting;
+      reloadBtn?.removeAttribute?.('aria-disabled');
+    }
   }
 
   function busyReason() {
-    if (busy.size) return [...busy.values()].includes('upload') ? 'upload' : 'work';
+    if (busy.size) return busyLabel();
     try {
       const open = [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
         .filter(el => isShown(el) && !(banner && banner.contains?.(el)));
@@ -274,6 +328,8 @@
   const BUSY_COPY = {
     upload: 'An upload is running. Reload when it finishes.',
     work: 'An export is running. Reload when it finishes.',
+    run: 'Finishing your current run. Reload when it’s done.',
+    recording: 'A recording is running. Reload when it stops.',
     dialog: 'Close the open window first, then reload.',
   };
 
@@ -338,6 +394,9 @@
       showBanner({ confirmUnsaved: true, message: COPY.memory });
       return 'confirm';
     }
+    // A run may have started while the hooks were saving: never reload mid-run.
+    const late = busyReason();
+    if (late) { showBanner(); setMessage(BUSY_COPY[late]); return 'busy'; }
     try { window.location.reload(); } catch (error) { /* nothing more to do */ }
     // Still here a moment later: the person picked Stay on "Leave site?".
     clearTimeout(restoreTimer);
@@ -426,12 +485,31 @@
     if (!banner) banner = build();
     if (!banner.parentNode) document.body.appendChild(banner);
     banner.hidden = false;
+    watchToast();
     banner.dataset.confirm = confirmUnsaved ? 'unsaved' : '';
     banner.classList.toggle('is-prominent', reason === 'upload');
     const { reloadBtn } = parts();
     if (reloadBtn) reloadBtn.textContent = confirmUnsaved ? 'Reload anyway' : 'Reload';
     setMessage(confirmUnsaved ? (message ? `${message} Reload anyway?` : COPY.unsaved) : reason === 'upload' ? COPY.upload : bodyCopy());
+    if (!running) setWaiting(busyLabel());
     if (focus) reloadBtn?.focus?.();
+  }
+
+  // The What's new card sits bottom right; on mid-width screens the banner
+  // is lifted just above it (es-ui.css). Keep the lift equal to its height.
+  let toastWatch = null;
+  function liftForToast() {
+    if (!banner?.style) return;
+    let box = null;
+    try { box = document.querySelector?.('.fu-tour-toast')?.getBoundingClientRect?.() || null; } catch (error) { box = null; }
+    if (box && box.height && window.innerHeight) banner.style.setProperty('--es-update-lift', `${Math.round(window.innerHeight - box.top + 12)}px`);
+    else banner.style.removeProperty?.('--es-update-lift');
+  }
+  function watchToast() {
+    liftForToast();
+    if (toastWatch || typeof MutationObserver !== 'function' || !document.body?.nodeType) return;
+    toastWatch = new MutationObserver(() => liftForToast());
+    toastWatch.observe(document.body, { childList: true });
   }
 
   function dismiss() {
@@ -466,6 +544,7 @@
   window.FrameUpUpdate = Object.freeze({
     check: () => check({ force: true, minGap: 0 }),
     isStale,
+    isBusy,
     guardUpload,
     markBusy,
     onBeforeReload,
@@ -486,6 +565,8 @@
     document.addEventListener('visibilitychange', onVisibility);
     // Shown again from the back / forward cache: this page kept running.
     window.addEventListener?.('pageshow', event => { if (event?.persisted) check().finally(schedule); });
+    // Leaving the page: nothing is running here any more.
+    window.addEventListener?.('pagehide', () => { if (busy.size) { busy.clear(); busyChanged(); } });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });

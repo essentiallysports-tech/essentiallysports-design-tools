@@ -560,6 +560,7 @@
         if (focus && dialog.open) focus.focus();
       }
       function stopStream() {
+        releaseRecording();
         cancelAnimationFrame(rec.raf);
         clearInterval(rec.timer);
         rec.token += 1;
@@ -631,6 +632,7 @@
         rec.chunks = [];
         rec.recorder.addEventListener('dataavailable', event => { if (event.data && event.data.size) rec.chunks.push(event.data); });
         rec.recorder.addEventListener('stop', () => {
+          releaseRecording();
           const blob = new Blob(rec.chunks, { type: rec.recorder.mimeType || type || 'audio/webm' });
           const cancelled = rec.cancelled;
           rec.cancelled = false;
@@ -647,7 +649,11 @@
         if (count) count.textContent = '';
         setStatus('Recording. Read your script.');
         rec.startedAt = performance.now();
-        rec.recorder.start(250);
+        // The update banner's Reload waits until this take stops (frameup-update-check.js).
+        releaseRecording();
+        rec.releaseBusy = window.FrameUpUpdate?.markBusy?.('recording') || null;
+        rec.recorder.addEventListener('error', releaseRecording);
+        try { rec.recorder.start(250); } catch (error) { releaseRecording(); throw error; }
         rec.timer = setInterval(() => {
           const s = (performance.now() - rec.startedAt) / 1000;
           const el = body.querySelector('[data-ri-time]');
@@ -655,6 +661,11 @@
           body.querySelector('[data-ri-rec]')?.classList.toggle('is-ending', s > LIMITS.maxSeconds - 10);
           if (s >= LIMITS.maxSeconds) { rec.capped = true; stopRecording(); }
         }, 200);
+      }
+      function releaseRecording() {
+        const release = rec.releaseBusy;
+        rec.releaseBusy = null;
+        release?.();
       }
       function stopRecording({ cancel = false } = {}) {
         clearInterval(rec.timer);
@@ -665,7 +676,8 @@
         setError('');
         view('working');
         let out;
-        try { out = await run(text => setStatus(text)); } catch (error) { out = { ok: false, error: (error && error.message) || 'That did not work. Try again.' }; }
+        const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+        try { out = await run(text => setStatus(text)); } catch (error) { out = { ok: false, error: (error && error.message) || 'That did not work. Try again.' }; } finally { releaseBusy?.(); }
         if (out && out.ok) { setStatus(''); dropTake(); view('idle'); dialog.close(); return; }
         setStatus('');
         view(rec.blob ? 'review' : 'idle');

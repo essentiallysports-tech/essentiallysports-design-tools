@@ -17,6 +17,7 @@
 // Every network call is mocked: no AI, no Supabase, no ES, no web.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -585,6 +586,66 @@ const has = (texts, want) => texts.find(t => t.text.toLowerCase() === want.toLow
   }
   eq(LC.dataFrom({ brief: 'x', ask: { headline: 'h' }, photos: [{ missing: true }, right] }).photos.map(x => x.url), [right.url], 'dataFrom: no two sides, no hole');
   eq(LC.dataFrom({ brief: 'x', ask: { headline: 'h' }, versus, photos: [{ url: 'https://x/chase.jpg', verified: true }, { missing: true }] }).photos.length, 1, 'dataFrom: a trailing hole goes');
+}
+
+{
+  // Live zoo 2026-12-01 (versus-colon): "Jokic vs Embiid" with a "Name:" line
+  // each. The plan read a list (the bullet card) and named only "Nikola Jokić"
+  // (accented) for the photo. The side-label check compared "jokić" squashed
+  // to "joki" with "Jokic:", so it saw no label: no repair, no comparison, no
+  // Embiid search, Jokić alone on the card. The page's layout panel then got
+  // the reply's photos (all Jokić) as slots: Jokić on both sides.
+  const VS = 'Jokic vs Embiid this season\nJokic: 26.4 PPG, 12.4 RPG\nEmbiid: 34.7 PPG, 11.0 RPG';
+  const LIVE = { structure: 'list', posts: 1, post: 1, subject: 'Nikola Jokić', sport: 'NBA', team: '', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Jokic vs Embiid this season' }, { id: 'c2', slide: 1, role: 'bullet', text: 'Jokic: 26.4 PPG, 12.4 RPG' }, { id: 'c3', slide: 1, role: 'bullet', text: 'Embiid: 34.7 PPG, 11.0 RPG' }], instructions: [], photos: [{ slide: 1, slot: 'main', who: 'Nikola Jokić' }], sides: [], research: [], slides: [{ n: 1, shape: 'list', fit: 'good', designs: [{ template: 'asap-template-1', uses: ['c1', 'c2', 'c3'], why: 'The headline with its facts', fields: { title: 'Jokic vs Embiid this season', rows: ['Jokic: 26.4 PPG, 12.4 RPG', 'Embiid: 34.7 PPG, 11.0 RPG'] } }] }], notes: [] };
+  const live = PLAN.normalisePlan(LIVE, VS);
+  ok(PLAN.planProblems(live).some(p => p.code === 'side-label' && p.id === 'c2'), 'versus-colon live: "Nikola Jokić" (accented) names the "Jokic:" line as a side label');
+  eq(PLAN.planProblems(live, VS).filter(p => p.code === 'side-label').map(p => p.id), ['c2', 'c3'], 'versus-colon live: with the brief, "Embiid:" is a side label too (the brief sets the two against each other)');
+  eq(PLAN.stripLabels(live, VS).copy.map(c => c.text), ['Jokic vs Embiid this season', '26.4 PPG, 12.4 RPG', '34.7 PPG, 11.0 RPG'], 'versus-colon: a cut label leaves the rest verbatim');
+  eq(PLAN.labelLead({ role: 'bullet', slide: 1, text: 'Jokić: 26.4 PPG' }, { photos: [{ slide: 1, who: 'Nikola Jokic' }], sides: [] }), 'Jokić: ', 'an accented label is cut as written');
+  const sided = PLAN.normalisePlan({ ...LIVE, structure: 'comparison', copy: [{ id: 'c2', role: 'left', text: '26.4 PPG, 12.4 RPG' }, { id: 'c3', role: 'right', text: '34.7 PPG, 11.0 RPG' }], sides: [{ side: 'left', name: 'Jokić' }, { side: 'right', name: 'Embiid' }], photos: [{ slot: 'main', who: 'Nikola Jokić' }, { slot: 'main', who: 'Joel Embiid' }], slides: [] }, VS);
+  eq(sided.sides.map(x => x.name), ['Jokić', 'Embiid'], 'an accented side name is still a name from the brief');
+  const si = PLAN.layoutInput(sided, 1);
+  eq([si.sideWho.left, si.sideWho.right], ['Nikola Jokić', 'Joel Embiid'], 'each side searches its own full name (accents folded when matching)');
+  // End to end: the live plan, and a repair that comes back just as wrong.
+  reset();
+  T.deps.aiLayout = async () => { throw new Error('designer down'); };
+  planQueue.push(LIVE, LIVE);
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: VS });
+  eq(status, 200, 'versus-colon live: 200');
+  eq(planCalls.length, 2, 'versus-colon live: the side labels go back to the model once');
+  eq(body.debug?.planFix, 'fallback-versus', 'versus-colon live: still a list after the repair -> the code\'s read of the two sides');
+  const lead = body.options[0];
+  const layer = slot => (lead.scene?.layers || []).find(l => l.type === 'photo' && l.photoSlot === slot);
+  ok(PLAN.sidedOption(lead), `versus-colon live: a two-sided design leads (${lead.template}:${lead.structure || ''})`);
+  ok(layer('subject') && /Joki/.test(decodeURIComponent(layer('subject').src)), 'versus-colon live: Jokić on the left');
+  ok(layer('subject.1') && /Embiid/.test(decodeURIComponent(layer('subject.1').src)), `versus-colon live: Embiid on the right (${(lead.scene?.layers || []).filter(l => l.type === 'photo').map(l => `${l.photoSlot}=${l.src}`)})`);
+  ok(photoCalls.some(a => /Embiid/.test(a.person || '')) && (body.sidePhotos || []).some(sp => /Embiid/.test(sp.who)), 'versus-colon live: Embiid searched and in the reply');
+  ok(photoCalls.filter(a => a.person).every(a => !/Embiid/.test(a.person) || !/Joki/.test(a.person)), 'one person per search');
+  // The page's layout panel (layout mode) with the reply's photos: alternates of ONE person.
+  reset();
+  const jok = n => ({ url: `/api/es-image-search?image=jokic-${n}`, title: `Nikola Jokic #15 of the Denver Nuggets (${n})`, verified: true });
+  const lay = await call({ mode: 'layout', workspace: 'instagram', brief: VS, subject: 'Nikola Jokic', photos: [jok(1), jok(2), jok(3)] });
+  const shown = (lay.body.layouts || []).flatMap(l => (l.scene?.layers || []).filter(x => x.type === 'photo').map(x => `${x.photoSlot}=${x.src}`));
+  ok(lay.body.layouts?.length && shown.length, 'layout mode: two-sided layouts made');
+  ok(!shown.some(x => x.startsWith('subject.1=')), `layout mode: Jokić's second photo never fills Embiid's side (${shown})`);
+  const emb = { url: '/api/es-image-search?image=embiid-1', title: 'Joel Embiid #21 of the Philadelphia 76ers', verified: true };
+  eq(T.sidePhotoSlots([jok(1), emb], PLAN.layoutInput(PLAN.planFromVersus(require(path.join(root, 'frameup-brief-core.js')).readVersus(VS), VS), 1), 'Nikola Jokic').map(p => p.url), [jok(1).url, emb.url], 'layout mode: the page\'s [main, side] pair keeps one person per side');
+  eq(T.sidePhotoSlots([emb, jok(1)], { versus: { a: { name: 'Jokic' }, b: { name: 'Embiid' } }, sideWho: { left: 'Jokic', right: 'Embiid' } }, 'Joel Embiid').map(p => p.url), [jok(1).url, emb.url], 'layout mode: each photo on the side its caption names');
+  eq(T.sidePhotoSlots([{ missing: true }, emb], { versus: { a: { name: 'Jokic' }, b: { name: 'Embiid' } }, sideWho: { left: 'Jokic', right: 'Embiid' } }, 'Jokic').map(p => p.url || 'hole'), ['hole', emb.url], 'layout mode: a left hole keeps the right photo right');
+  // The page tags its [main, side] pair: a side photo whose caption names
+  // neither person, or both, still lands on the right (review, 2026-12-01).
+  const two = { versus: { a: { name: 'Jokic' }, b: { name: 'Embiid' } }, sideWho: { left: 'Nikola Jokić', right: 'Joel Embiid' } };
+  const mainP = { url: '/api/es-image-search?image=j', title: 'USATSI_123', person: 'Nikola Jokić' };
+  [{ title: 'imago1004' }, { title: 'NBA: Boston Celtics at Philadelphia 76ers' }, { title: 'Joel Embiid #21 drives past Nikola Jokic #15' }, { title: '' }].forEach(t => {
+    const sideP = { url: '/api/es-image-search?image=e', ...t, person: 'Joel Embiid', side: 1 };
+    eq(T.sidePhotoSlots([mainP, sideP], two, 'Nikola Jokić').map(p => p.url), [mainP.url, sideP.url], `layout mode: the tagged side photo stays right (caption "${t.title}")`);
+    eq(T.sidePhotoSlots([mainP, { ...sideP, person: '' }], two, 'Nikola Jokić').map(p => p.url), [mainP.url, sideP.url], `layout mode: the page's side mark alone keeps it right (caption "${t.title}")`);
+  });
+  // Tagged alternates of one person never fill the other side.
+  eq(T.sidePhotoSlots([mainP, { ...mainP, url: '/api/es-image-search?image=j2', title: 'imago9' }], two, 'Nikola Jokić').map(p => p.url), [mainP.url], 'layout mode: a tagged second Jokić photo never fills Embiid\'s side');
+  // The page sends the tags (frameup-layout-ai.js).
+  const pageJs = fs.readFileSync(path.join(root, 'frameup-layout-ai.js'), 'utf8');
+  ok(/person: reply\.sidePhotos\[0\]\.who \|\| '', side: 1/.test(pageJs) && /person: reply\.subject \|\| ''/.test(pageJs), 'layout page: photos sent with person tags and the side mark');
 }
 
 console.log(`brief plan tests: ${passed} passed`);

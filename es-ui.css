@@ -2119,6 +2119,14 @@ html[data-theme="dark"] .es-update-banner__close { color: var(--es-slate-100); }
     width: auto;
   }
 }
+/* The What's new card (bottom right, 380px) overlaps the banner between the
+   phone layout and about 1180px. While that card is open, lift the banner
+   just above it instead. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  body:has(.fu-tour-toast) .es-update-banner {
+    bottom: calc(var(--es-update-lift, 160px) + env(safe-area-inset-bottom, 0px));
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .es-update-banner { animation: none; }
 }

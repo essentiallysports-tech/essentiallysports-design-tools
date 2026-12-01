@@ -940,6 +940,8 @@ html[data-theme="dark"] .fa-chat__chips .es-chip svg{color:#7DB8FF}
       const pending = log('assistant', 'Working on it…');
       pending.classList.add('fa-chat__msg--busy');
       paint();
+      // The update banner's Reload waits for this change (frameup-update-check.js).
+      const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
       try {
         const res = await task();
         pending.remove();
@@ -951,6 +953,7 @@ html[data-theme="dark"] .fa-chat__chips .es-chip svg{color:#7DB8FF}
         entry.chat.pop();
         log('assistant', error?.reason === 'weekly-limit' || error?.reason === 'team-limit' || error?.reason === 'feature-off' ? error.message : `That did not work: ${error?.message || 'try again in a moment.'}`);
       } finally {
+        releaseBusy?.();
         busy = false;
         paint();
         input.focus({ preventScroll: true });
@@ -974,7 +977,8 @@ html[data-theme="dark"] .fa-chat__chips .es-chip svg{color:#7DB8FF}
         log('user', chipLabel(item));
         busy = true;
         paint();
-        applyImprovement(designId, item.id).finally(() => { busy = false; paint(); });
+        const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+        applyImprovement(designId, item.id).finally(() => { releaseBusy?.(); busy = false; paint(); });
       } else if (btn.dataset.faSay) run(() => ask(designId, btn.dataset.faSay), btn.dataset.faSay);
     };
     const onKey = event => {

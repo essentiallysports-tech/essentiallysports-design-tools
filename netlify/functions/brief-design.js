@@ -110,7 +110,9 @@ const timebox = (promise, ms, fallback) => {
 };
 const tokenOf = event => String(event.headers?.authorization || event.headers?.Authorization || '').replace(/^Bearer\s+/i, '');
 const cut = (value, max) => CORE.clean(value).slice(0, max);
-const squash = text => ` ${String(text || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9]+/g, ' ').trim()} `;
+// Accents folded ("Jokić" = "Jokic"): one person's name keys one photo search
+// and one side however the plan, the brief or the pool spell it.
+const squash = text => ` ${String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9]+/g, ' ').trim()} `;
 
 // ─── Facts ─────────────────────────────────────────────────────────────────
 // An ES article by its link: the WordPress post with that slug.
@@ -470,8 +472,16 @@ const planRepaired = options => options.some(o => o.repaired);
 // Still wrong: a comparison falls back to the code's read of the two sides
 // (planFromVersus); a leftover label is cut from its line (the rest is the
 // person's words, verbatim). -> { plan, cost, fix: '' | 'repaired' | 'fallback-versus' | 'stripped' }
+// The code's read names each side as the brief does ("Jokic"); the model's
+// plan may know the full name ("Nikola Jokić"): each side's photo search uses
+// it (same surname), never another side's person.
+function withFullNames(fallback, plan) {
+  const last = t => squash(t).trim().split(' ').pop() || '';
+  const full = who => (plan?.photos || []).map(p => p.who).find(w => w.split(' ').length > 1 && last(w) === last(who)) || who;
+  return { ...fallback, photos: fallback.photos.map(p => ({ ...p, who: full(p.who) })), subject: fallback.subject ? full(fallback.subject) : fallback.subject };
+}
 async function reviewPlan(plan, { workspace, brief, track, elapsed }) {
-  const problems = PLAN.planProblems(plan);
+  const problems = PLAN.planProblems(plan, brief);
   if (!problems.length) return { plan, cost: 0, fix: '' };
   let cost = 0;
   if (elapsed() < LIMITS.doneBy - LIMITS.planFixMs - 18000) {
@@ -483,17 +493,17 @@ async function reviewPlan(plan, { workspace, brief, track, elapsed }) {
     if (reply) {
       cost += Number(reply.cost) || 0;
       const fixed = PLAN.normalisePlan(PLAN.extractJson(reply.text), brief);
-      if (fixed && fixed.copy.length && !PLAN.planProblems(fixed).some(p => p.code === 'sides' || p.code === 'side-label')) {
-        const clean = !PLAN.planProblems(fixed).length;
-        return { plan: clean ? fixed : PLAN.stripLabels(fixed), cost, fix: clean ? 'repaired' : 'stripped' };
+      if (fixed && fixed.copy.length && !PLAN.planProblems(fixed, brief).some(p => p.code === 'sides' || p.code === 'side-label')) {
+        const clean = !PLAN.planProblems(fixed, brief).length;
+        return { plan: clean ? fixed : PLAN.stripLabels(fixed, brief), cost, fix: clean ? 'repaired' : 'stripped' };
       }
     }
   }
   if (problems.some(p => p.code === 'sides' || p.code === 'side-label')) {
     const fallback = PLAN.planFromVersus(CORE.readVersus(brief), brief);
-    if (fallback) return { plan: fallback, cost, fix: 'fallback-versus' };
+    if (fallback) return { plan: withFullNames(fallback, plan), cost, fix: 'fallback-versus' };
   }
-  return { plan: PLAN.stripLabels(plan), cost, fix: 'stripped' };
+  return { plan: PLAN.stripLabels(plan, brief), cost, fix: 'stripped' };
 }
 
 // The new layout(s) for slide 1 from the plan: the photos each side's
@@ -532,9 +542,13 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
   // The brief's own per-person search (started when the plan landed), each
   // side by its own person; else the jobs handed in plus a caption-only search.
   const viaJob = (who, other, role) => personJob(who, { sport, team: input.versus ? (plan.photos.find(p => squash(p.who) === squash(who))?.team || '') : hintFor(who), others: [other].filter(Boolean), plan }, role).result(wait).then(res => pick(res, who));
-  const [left, right] = personJob
-    ? await Promise.all([leftWho ? viaJob(leftWho, rightWho, 'left') : null, rightWho ? viaJob(rightWho, leftWho, 'right') : null])
-    : await Promise.all([sidePick(leftJob, leftWho), sidePick(sideJob ? Promise.resolve(sideJob).then(res => (res && sameWho(res.who, rightWho) ? res : null)) : null, rightWho)]);
+  // Two sides that resolve to one person ("Jokic" / "Nikola Jokić") search once, for the left.
+  const oneWho = sameWho(leftWho, rightWho);
+  const [left, rightPick] = personJob
+    ? await Promise.all([leftWho ? viaJob(leftWho, rightWho, 'left') : null, rightWho && !oneWho ? viaJob(rightWho, leftWho, 'right') : null])
+    : await Promise.all([sidePick(leftJob, leftWho), sidePick(sideJob && !oneWho ? Promise.resolve(sideJob).then(res => (res && sameWho(res.who, rightWho) ? res : null)) : null, oneWho ? '' : rightWho)]);
+  // The same picture on both sides is one person twice: the right side stays empty.
+  const right = rightPick && !(left && left.url === rightPick.url) ? rightPick : null;
   // Photo slots by side (subject = left, subject.1 = right): a side with no
   // photo keeps its slot empty (the layout gives it a colour field), so a
   // found photo is never dropped or moved to the other side.
@@ -564,6 +578,47 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
     // What the layout was given per side (a later photo re-lays it out).
     sides: input.versus ? { leftWho, rightWho, left: Boolean(left), right: Boolean(right), input } : null,
   };
+}
+// A two-sided layout's photos from the page (layout mode): the page sends the
+// design reply's photos, which are ALTERNATES of one person (the reply's
+// subject), plus the other side's photo when the reply had one. Read as slots,
+// a second alternate of the subject filled the other side (live zoo
+// 2026-12-01, versus-colon: Jokic on both sides, Embiid none). Each photo goes
+// to the side whose person it names (its person tag, else its title: the pool
+// caption names who is in it); an untagged photo naming neither side counts as
+// the subject's. The page tags each photo (person, and side 1 on the other
+// side's photo) so a caption naming both or neither still lands right; the
+// caption read is only for an untagged photo. A side with no photo of its own person stays empty
+// ({ missing } on the left), never the other side's person.
+function sidePhotoSlots(photos, input, subject = '') {
+  const list = (photos || []).filter(p => p && (p.url || p.missing));
+  const real = list.filter(p => p.url);
+  if (!real.length) return [];
+  const last = t => squash(t).trim().split(' ').pop() || '';
+  const names = [input.sideWho?.left || input.versus?.a?.name || '', input.sideWho?.right || input.versus?.b?.name || ''];
+  const keys = names.map(last);
+  const names2 = (t, k) => Boolean(k) && squash(t).includes(` ${k} `);
+  const sideOf = p => {
+    const tag = p.person ? keys.findIndex(k => k && last(p.person) === k) : -1;
+    if (tag >= 0) return tag;
+    // The page's own side mark (its [main, side] pair: the side photo is 1),
+    // so a caption naming both people or neither never drops it.
+    if (p.side === 0 || p.side === 1) return p.side;
+    const hits = keys.map(k => names2(p.title || '', k));
+    if (hits[0] !== hits[1]) return hits[0] ? 0 : 1;
+    return -1;
+  };
+  const home = Math.max(0, keys.findIndex(k => k && last(subject) === k));
+  const slots = [null, null];
+  real.forEach((p, i) => {
+    let at = sideOf(p);
+    // Untagged, naming neither side: the subject's (the reply's photos are
+    // the subject's). The page's own [main, side] pair keeps its order.
+    if (at < 0) at = list.length === 2 && list[0].missing && i === 0 ? 1 : home;
+    if (!slots[at]) slots[at] = { ...p, person: p.person || names[at] };
+  });
+  if (!slots[0] && !slots[1]) return [];
+  return slots[1] ? [slots[0] || { missing: true, person: names[0] }, slots[1]] : [slots[0]];
 }
 // A LAYOUT-AI result as brief options (the page opens them as 'ai-layout').
 function toLayoutOptions(res) {
@@ -1169,7 +1224,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       const known = async (k, who) => have[k] || (slideOneSides[k] && job(who) ? firstChecked(await job(who).result(0), who) : null);
       const [l, r] = await Promise.all([known('left', slideOneSides.leftWho), known('right', slideOneSides.rightWho)]);
       const input = slideOneSides.input;
-      const res = await LAYOUT_AI.design({ brief: words0, ask: input.ask, versus: input.versus, subject: input.subject, photos: [l || { missing: true, person: slideOneSides.leftWho }, ...(r ? [r] : [])], count: 1, free: true, track: { ...track, feature: LAYOUT_AI.FEATURE } }).catch(() => null);
+      const res = await LAYOUT_AI.design({ brief: words0, ask: input.ask, versus: input.versus, subject: input.subject, photos: [l || { missing: true, person: slideOneSides.leftWho }, ...(r && !(l && l.url === r.url) ? [r] : [])], count: 1, free: true, track: { ...track, feature: LAYOUT_AI.FEATURE } }).catch(() => null);
       const again = toLayoutOptions(res);
       if (again.length) {
         options = [{ ...again[0], why: again[0].why || 'Both sides with their photos.' }, ...options].slice(0, OPTION_COUNT);
@@ -1451,13 +1506,16 @@ exports.handler = withAiMode(async function handler(event) {
       }
       const research = body.research && typeof body.research === 'object' ? { items: (Array.isArray(body.research.items) ? body.research.items : []).slice(0, 10), sources: (Array.isArray(body.research.sources) ? body.research.sources : []).slice(0, 3), facts: (Array.isArray(body.research.facts) ? body.research.facts : []).slice(0, 12), quote: body.research.quote || null } : null;
       // { missing: true } holds the left side's slot when only the right side has a photo.
-      const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && (/^(?:https:\/\/|\/api\/)/.test(String(p.url || '')) || p.missing === true)).slice(0, 6).map(p => (p.missing === true && !p.url ? { missing: true, person: cut(p.person, 60) } : p));
+      const photos = (Array.isArray(body.photos) ? body.photos : []).filter(p => p && (/^(?:https:\/\/|\/api\/)/.test(String(p.url || '')) || p.missing === true)).slice(0, 6).map(p => (p.missing === true && !p.url ? { missing: true, person: cut(p.person, 60) } : { ...p, person: cut(p.person, 60), side: p.side === 0 || p.side === 1 ? p.side : undefined }));
       const rows = Array.isArray(body.rows) ? body.rows.slice(0, 10).map(r => ({ rank: cut(r?.rank, 4), name: cut(r?.name, 60), team: cut(r?.team, 60), value: cut(r?.value, 40), note: cut(r?.note, 60), photo: /^(?:https:\/\/|\/api\/|data:image\/)/.test(String(r?.photo || '')) ? String(r.photo).slice(0, 200000) : '' })) : null;
       // The brief's AI plan (from the design reply): its copy, not the regex read.
       const plan = body.plan && typeof body.plan === 'object' ? PLAN.normalisePlan({ copy: Array.isArray(body.plan.copy) ? body.plan.copy.slice(0, 80) : [], photos: Array.isArray(body.plan.photos) ? body.plan.photos.slice(0, 8) : [], sides: Array.isArray(body.plan.sides) ? body.plan.sides.slice(0, 10) : [], slides: [] }, brief) : null;
       // No plan from the page: the code's read of a two-sided brief, never one list.
       const input = plan?.copy.length ? PLAN.layoutInput(plan, 1) : (() => { const fv = PLAN.planFromVersus(CORE.readVersus(brief), brief); return fv ? PLAN.layoutInput(fv, 1) : null; })();
-      const result = await LAYOUT_AI.design({ brief, research, rows, photos: photos.length ? photos : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}) });
+      // Two sides: each photo on the side of the person it shows, never the
+      // subject's alternates on the other side.
+      const sided = input?.versus ? sidePhotoSlots(photos, input, cut(body.subject, 80)) : photos;
+      const result = await LAYOUT_AI.design({ brief, research, rows, photos: sided.length ? sided : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}) });
       return json(200, { ...result, mode: free ? 'free' : (gatewayConfigured() ? 'ai' : 'code') });
     }
     // LAYOUT-AI lane (end)
@@ -1484,4 +1542,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

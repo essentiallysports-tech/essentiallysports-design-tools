@@ -158,7 +158,13 @@
     if (text && !RAW.test(text) && text.length <= 200 && (status < 500 || data?.reason === 'feature-off' || data?.skipped)) return text;
     return FRIENDLY;
   }
+  // The "FrameUp was updated" banner's Reload waits while the AI designs
+  // (frameup-update-check.js markBusy; released on errors and aborts too).
   async function post(body, signal) {
+    const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+    try { return await postInner(body, signal); } finally { releaseBusy?.(); }
+  }
+  async function postInner(body, signal) {
     const doFetch = window.ESAuth?.fetchWithAuth || fetch;
     let response;
     try {

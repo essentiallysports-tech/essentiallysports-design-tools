@@ -234,7 +234,18 @@
     function demoQuiet() { return demo && !document.documentElement.hasAttribute('data-mx-leave-warn'); }
 
     // ── API ──
-    async function api(body, { signal } = {}) {
+    // The "FrameUp was updated" banner's Reload waits while designs are made,
+    // refined or put on Fourthwall (frameup-update-check.js markBusy). Those
+    // functions hold a token for their whole run (try/finally: released on
+    // errors and aborts too). A no-op when the checker did not load.
+    const markBusy = label => window.FrameUpUpdate?.markBusy?.(label) || (() => {});
+    // Lists and lookups: not a run.
+    const QUIET_MODES = new Set(['status', 'list', 'moments', 'collections', 'sales', 'templates', 'brainstorm-get']);
+    async function api(body, opts) {
+      const release = QUIET_MODES.has(body && body.mode) ? () => {} : markBusy(/^upload/.test(body && body.mode) ? 'upload' : 'run');
+      try { return await apiInner(body, opts); } finally { release(); }
+    }
+    async function apiInner(body, { signal } = {}) {
       if (demo && window.MerchDemo) {
         // Sample data: long enough for the making checklist to show.
         await wait(body.mode === 'concepts' || body.mode === 'brainstorm-turn' ? 1400 : body.mode === 'brainstorm-open' ? 900 : 150, signal);
@@ -703,7 +714,9 @@
       syncContent();
     }
 
-    async function createDesigns() {
+    async function createDesigns() { const release = markBusy('run'); try { return await createDesignsInner(); } finally { release(); } }
+
+    async function createDesignsInner() {
       if (state.making || !hasContent()) return;
       const content = contentPayload();
       const trend = trendBody();
@@ -2044,7 +2057,8 @@
     }
     on('mx-chat-note', 'click', e => { if (e.target.closest('[data-chat-undo]')) undo(); });
     const forServer = c => { const { designedStack, ...rest } = c; return rest; };
-    async function refine(instruction) {
+    async function refine(...args) { const release = markBusy('run'); try { return await refineInner(...args); } finally { release(); } }
+    async function refineInner(instruction) {
       const c = selectedConcept();
       if (!c || state.refining || state.making) return;
       const text = String(instruction || '').trim().slice(0, 300);
@@ -2611,7 +2625,8 @@
       renderVariants();
       show('mx-adcta', Boolean(selectedConcept()) && !liveShown());
     }
-    async function requestMockups() {
+    async function requestMockups() { const release = markBusy('run'); try { return await requestMockupsInner(); } finally { release(); } }
+    async function requestMockupsInner() {
       const gate = pushAllowed();
       if (!gate.ok) { mockStatus(gate.text); return; }
       if (blockingChecks().length) { mockStatus('Fix the print check first.'); return; }
@@ -2840,7 +2855,8 @@
 
     // ── Create on Fourthwall, then the live panel replaces the form ──
     on('mx-create-fw', 'click', () => createOnFourthwall());
-    async function createOnFourthwall() {
+    async function createOnFourthwall() { const release = markBusy('upload'); try { return await createOnFourthwallInner(); } finally { release(); } }
+    async function createOnFourthwallInner() {
       const gate = pushAllowed();
       if (!gate.ok) { setText('mx-pub-blocker', gate.text); show('mx-pub-blocker', true); return false; }
       if (state.busy !== 'create' && pubBlocker() === ACK_BLOCKER) { state.ackTried = true; syncPublish(); $('mx-ack')?.focus(); return false; }
@@ -3077,7 +3093,8 @@
       if (restore && state.quickReturn?.isConnected) state.quickReturn.focus({ preventScroll: true });
       state.quickReturn = null;
     }
-    async function runQuick() {
+    async function runQuick() { const release = markBusy('run'); try { return await runQuickInner(); } finally { release(); } }
+    async function runQuickInner() {
       const c = selectedConcept();
       if (!c || state.quickBlock || !$('mx-quick-ack')?.checked) return;
       state.quick = true;

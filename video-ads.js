@@ -211,7 +211,19 @@
     if (status === 401) return 'Your sign-in expired. Refresh the page and try again.';
     return data?.error || `Something went wrong (${status}). Try again.`;
   }
+  // The "FrameUp was updated" banner's Reload waits while an AI run, a clip
+  // download or an export is on (frameup-update-check.js markBusy). The
+  // functions that write, check, fetch or export hold a token for their whole
+  // run (try/finally: released on errors and cancels too). A no-op when the
+  // checker did not load.
+  const markBusy = label => window.FrameUpUpdate?.markBusy?.(label) || (() => {});
+  // Background lists (library, trends, claims, suggestions): not a run.
+  const QUIET_MODES = new Set(['library', 'trends', 'claims', 'moments-with-clips', 'suggest-style']);
   async function callApi(body) {
+    const release = QUIET_MODES.has(body && body.mode) ? () => {} : markBusy('run');
+    try { return await callApiInner(body); } finally { release(); }
+  }
+  async function callApiInner(body) {
     if (!window.ESAuth?.fetchWithAuth) throw new Error('Sign-in is still loading. Try again in a moment.');
     const response = await window.ESAuth.fetchWithAuth('/api/video-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json().catch(() => null);
@@ -1106,7 +1118,8 @@
   };
   // "@NFL", but "r/nfl" for a subreddit.
   const atHandle = h => { const v = String(h || '').replace(/^@/, ''); return /^r\//.test(v) ? v : `@${v}`; };
-  async function downloadClip(variant, meta) {
+  async function downloadClip(...args) { const release = markBusy('run'); try { return await downloadClipInner(...args); } finally { release(); } }
+  async function downloadClipInner(variant, meta) {
     if (!variant?.url) { toast('That clip has no video file. Try another one.', { tone: 'bad' }); return false; }
     loadingClip = meta.url || variant.url;
     renderFound();
@@ -1263,7 +1276,8 @@
     const ok = await downloadClip(variant, { ...data, from: 'link' });
     if (ok) { renderLink({ state: 'ready', data, chosen, loading: false }); measureLinkClip(); }
   }
-  async function loadLink(url, button) {
+  async function loadLink(...args) { const release = markBusy('run'); try { return await loadLinkInner(...args); } finally { release(); } }
+  async function loadLinkInner(url, button) {
     const found = LK ? LK.detect(url) : null;
     if (LK && !found) {
       renderLink({ state: 'fail', data: { reason: 'bad-url', error: 'That doesn’t look like a link. Paste the full address, starting with https://' } });
@@ -1642,7 +1656,8 @@
   // Searches: one per tab, so switching tabs keeps each tab's results.
   const finds = { team: null, color: null, moment: null };
   const findTokens = { team: 0, color: 0, moment: 0 };
-  async function findClips(kind, params, { label = '', teams: previewTeams = [] } = {}) {
+  async function findClips(...args) { const release = markBusy('run'); try { return await findClipsInner(...args); } finally { release(); } }
+  async function findClipsInner(kind, params, { label = '', teams: previewTeams = [] } = {}) {
     const key = kind === 'color' ? colorKey() : kind === 'team' ? teamKey() : JSON.stringify(params);
     const token = ++findTokens[kind];
     finds[kind] = { key, status: 'loading', teams: previewTeams, clips: [], error: '', label, params };
@@ -2923,7 +2938,8 @@
       + state.variants.map((v, i) => variantCard(v, i, { applied: state.appliedVariant === i })).join('')
       + (fixed.length ? `<p class="va-hint va-autofixed">${ICON.check}<span>Auto-fixed: ${esc(fixed.slice(0, 2).join(' · '))}</span></p>` : '');
   }
-  async function generateDrafts() {
+  async function generateDrafts() { const release = markBusy('run'); try { return await generateDraftsInner(); } finally { release(); } }
+  async function generateDraftsInner() {
     if (state.draftsStatus === 'loading' || aiBusyText()) return;
     openAi({ focus: false });
     state.aiView = 'options';
@@ -3086,7 +3102,8 @@
         ${i.state === 'fixed' ? `<span class="va-gram__done">${ICON.check}Fixed</span>` : i.state === 'stale' ? '<span class="va-gram__done is-stale">Text changed</span>' : `<button class="es-btn es-btn--sm" type="button" data-gfix="${n}" aria-label="Fix: ${esc(i.original)} to ${esc(i.suggestion)}">Fix</button>`}
       </li>`).join('')}</ul>`;
   }
-  async function checkGrammar() {
+  async function checkGrammar() { const release = markBusy('run'); try { return await checkGrammarInner(); } finally { release(); } }
+  async function checkGrammarInner() {
     if (aiBusyText()) return;
     openAi({ focus: false });
     state.aiView = 'grammar';
@@ -3244,7 +3261,8 @@
     els.thread.scrollTop = els.thread.scrollHeight;
     renderAi();
   }
-  async function sendChat(text) {
+  async function sendChat(...args) { const release = markBusy('run'); try { return await sendChatInner(...args); } finally { release(); } }
+  async function sendChatInner(text) {
     const content = String(text || '').trim();
     if (!content || aiBusyText()) return null;
     openAi({ focus: false });
@@ -3576,7 +3594,8 @@
   // Resolves to the files written: [{ style, sizeId, fileName, href, mb }].
   // items (optional): [{ style, copy, angle }] for a daily set: each angle's
   // own copy, all recorded in the same single pass as the sizes.
-  async function exportSizes(sizeIds, { styles = [state.style], items = null } = {}) {
+  async function exportSizes(...args) { const release = markBusy('work'); try { return await exportSizesInner(...args); } finally { release(); } }
+  async function exportSizesInner(sizeIds, { styles = [state.style], items = null } = {}) {
     if (exporting) { exporting.cancel(); return null; }
     if (!hasClip()) { els.exportStatus.textContent = 'Add a clip first.'; return null; }
     const mimeType = pickFormat();
@@ -4198,7 +4217,8 @@
       <div class="va-claims-editor__acts"><button class="es-btn es-btn--sm" type="button" data-act="save-claims">Save claims</button><span class="va-hint" id="va-claims-status" role="status"></span></div>`;
     box.querySelector('input')?.focus();
   }
-  async function saveClaimsEdit() {
+  async function saveClaimsEdit() { const release = markBusy('run'); try { return await saveClaimsEditInner(); } finally { release(); } }
+  async function saveClaimsEditInner() {
     const box = document.getElementById('va-claims-editor');
     const status = document.getElementById('va-claims-status');
     if (!box) return;
@@ -4264,7 +4284,8 @@
     toast(`Writing about today’s top ${SPORT_LABEL[top.sport] || ''} moment: ${top.title}`, { timeout: 4200 });
     return true;
   }
-  async function makeSet() {
+  async function makeSet() { const release = markBusy('run'); try { return await makeSetInner(); } finally { release(); } }
+  async function makeSetInner() {
     if (state.set.status === 'loading') return;
     state.set = { ...state.set, status: 'loading', error: '', angles: [], editing: -1 };
     renderSet();
@@ -4576,7 +4597,8 @@
     if (preflightView.rating && preflightView.ratingSig !== ratingSignature()) preflightView = { issues: preflightView.issues };
     renderPreflight();
   }
-  async function applyFix(fix, angleIndex) {
+  async function applyFix(...args) { const release = markBusy('run'); try { return await applyFixInner(...args); } finally { release(); } }
+  async function applyFixInner(fix, angleIndex) {
     if (Number.isInteger(angleIndex) && angleIndex >= 0 && state.set.editing !== angleIndex) editAngle(angleIndex);
     if (fix === 'make-animated') { useStill('animated'); runPreflight(); return; }
     if (fix === 'to-copy') { goStep('copy'); return; }
@@ -4604,7 +4626,8 @@
     runPreflight();
     toast('Fixed.', { action: { label: 'Undo', fn: () => { undo(); runPreflight(); } }, timeout: 3000 });
   }
-  async function scoreAd() {
+  async function scoreAd() { const release = markBusy('run'); try { return await scoreAdInner(); } finally { release(); } }
+  async function scoreAdInner() {
     if (!window.VideoAdsRating) { preflightView = { ...preflightView, ratingStatus: 'error', error: 'The AI score didn’t load. Refresh the page.' }; renderPreflight(); return; }
     if (!hasClip()) { preflightView = { ...preflightView, ratingStatus: 'error', error: 'Add a background first so there are frames to score.' }; renderPreflight(); return; }
     const sig = ratingSignature();

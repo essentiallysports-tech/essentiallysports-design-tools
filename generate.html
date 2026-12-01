@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
   <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
   <link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
-<link rel="stylesheet" href="es-ui.css?v=20261201-reload2">
+<link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
   <link rel="stylesheet" href="trends.css?v=20261130-polish2c">
@@ -51,7 +51,7 @@
   <script src="site-chrome.js?v=20261120-rel2"></script>
 <script src="frameup-ai-mode.js?v=20261129-aicore1"></script>
 <script src="app-shell.js?v=20261129-aicore1"></script>
-<script src="frameup-update-check.js?v=20261201-reload2"></script>
+<script src="frameup-update-check.js?v=20261201-busy2"></script>
 <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
 <script src="frameup-tour.js?v=20261117-tour1"></script>
 <script src="tours/updates.js?v=20261121-notes"></script>
@@ -67,7 +67,7 @@
 <script src="frameup-cutout.js?v=20261120-img1" defer></script>
 <script src="frameup-assets.js?v=20261130-genlive" defer></script>
 <script src="generate-focus.js?v=20261122-rel" defer></script>
-<script src="generate-assistant.js?v=20261125-framing" defer></script>
+<script src="generate-assistant.js?v=20261201-busy1" defer></script>
 <script src="generate-gate.js?v=20261130-genset1" defer></script>
 <script src="generate-creative.js?v=20261130-genset1" defer></script>
 <script src="frameup-learning.js?v=20261122-rel" defer></script><!-- gen4-learning: export / shuffle capture -->
@@ -1270,8 +1270,13 @@
         if ((!active || active === document.body) && target) target.focus({ preventScroll: true });
       }
 
+      // While a run is on, the "FrameUp was updated" banner's Reload waits
+      // (frameup-update-check.js markBusy). Optional: the page works without it.
+      let releaseRun = null;
       function setBusy(value) {
         busy = value;
+        if (value && !releaseRun) releaseRun = window.FrameUpUpdate?.markBusy?.('run') || null;
+        else if (!value && releaseRun) { releaseRun(); releaseRun = null; }
         els.submit.disabled = value;
         els.submit.classList.toggle('is-busy', value);
         els.trending.disabled = value;
@@ -1537,14 +1542,20 @@
       }
       async function callApi(path, body) {
         if (!window.ESAuth?.fetchWithAuth) throw new Error('Sign-in is still loading. Try again in a moment.');
-        const response = await window.ESAuth.fetchWithAuth(path, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(withTrend(path, body)),
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok) throw Object.assign(new Error(friendlyError(response.status, data)), { reason: data?.reason || '', status: response.status });
-        return data;
+        // Reload waits for every AI call (card actions and the assistant too).
+        const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+        try {
+          const response = await window.ESAuth.fetchWithAuth(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(withTrend(path, body)),
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok) throw Object.assign(new Error(friendlyError(response.status, data)), { reason: data?.reason || '', status: response.status });
+          return data;
+        } finally {
+          releaseBusy?.();
+        }
       }
       // Server errors in plain words (like Video Ads' friendlyError): the
       // server's own calm sentence for caps and paused features, never a raw
@@ -1846,7 +1857,18 @@
 
       // Ask the director for directions (a new brief, New directions, or a
       // more/less steer). keep: directions to keep at the top (more like this).
-      async function requestDirections({ more = [], less = [], keep = [] } = {}) {
+      // A throw after the API call (a non-JSON answer, a render error) still
+      // ends the run, so the update banner's Reload never stays locked.
+      async function requestDirections(options) {
+        try {
+          return await requestDirectionsInner(options);
+        } catch (error) {
+          els.directions.removeAttribute('aria-busy');
+          if (busy) setBusy(false);
+          setNotice('Could not get directions', ` ${error?.message || 'Something went wrong.'} Your brief is still here.`, '', { label: 'Try again', run: () => requestDirections(options) });
+        }
+      }
+      async function requestDirectionsInner({ more = [], less = [], keep = [] } = {}) {
         const brief = lastBrief;
         setBusy(true);
         setNotice('');
@@ -2402,7 +2424,15 @@
       }
 
       // ── Card actions ──────────────────────────────────────────────────────
+      // Card actions (rewrite, scene image, try again, download...): Reload
+      // waits until the action and its repaint are done.
       els.grid.addEventListener('click', async event => {
+        const button = event.target.closest('[data-act]');
+        if (!button?.closest('.gen-card')?._spec || button.disabled || button.dataset.act === 'edit') { onCardAct(event); return; }
+        const releaseBusy = window.FrameUpUpdate?.markBusy?.(button.dataset.act === 'download' ? 'work' : 'run');
+        try { await onCardAct(event); } finally { releaseBusy?.(); }
+      });
+      async function onCardAct(event) {
         const button = event.target.closest('[data-act]');
         const card = button?.closest('.gen-card');
         if (!card?._spec || button.disabled) return;
@@ -2641,7 +2671,7 @@
             restoreFocus(button.isConnected ? button : card.querySelector('[data-act="again"]'));
           }
         }
-      });
+      }
 
       els.grid.addEventListener('submit', event => {
         const form = event.target.closest('[data-photo-search]');
@@ -2689,6 +2719,7 @@
         setBar.zip.setAttribute('aria-busy', 'true');
         const label = setBar.zip.lastChild.textContent;
         setBar.zip.lastChild.textContent = `Exporting ${specs.length}…`;
+        const releaseBusy = window.FrameUpUpdate?.markBusy?.('work');
         try {
           const api = await renderer();
           if (!api.exportSet) throw new Error('Reload the page to download sets.');
@@ -2701,6 +2732,7 @@
         } catch (error) {
           setNotice('Set download failed', ` ${error.message || 'Try again.'}`, '', { label: 'Try again', run: () => setBar.zip.click() });
         } finally {
+          releaseBusy?.();
           setBar.zip.lastChild.textContent = label;
           setBar.zip.disabled = false;
           setBar.zip.removeAttribute('aria-busy');

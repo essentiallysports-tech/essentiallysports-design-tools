@@ -586,12 +586,20 @@
     drawFrame();
   }
 
+  // The "FrameUp was updated" banner's Reload waits while one of these runs
+  // (frameup-update-check.js). Returns a release function; a no-op when the
+  // checker did not load.
+  function markBusy(label) {
+    return window.FrameUpUpdate?.markBusy?.(label) || function () {};
+  }
+
   async function transcribeVideo() {
     if (!state.videoLoaded || !state.videoFile) return;
 
     setStep('transcribe');
     els.transcribeBtn.disabled = true;
     setStatus(els.transcribeStatus, 'Making captions…');
+    var releaseBusy = markBusy('run');
     try {
       var result = await transcribeUploadedClip(state.videoFile);
       state.captions = normalizeSegments(formatCaptionBeats(result.segments || []));
@@ -611,6 +619,7 @@
       setStep('transcribe');
       setStatus(els.transcribeStatus, error.message || 'Could not generate captions. Try another clip or add captions manually.', 'error');
     } finally {
+      releaseBusy();
       els.transcribeBtn.disabled = false;
     }
   }
@@ -1811,6 +1820,7 @@
     if (!caption || !prompt) return;
     els.intelBtn.disabled = true;
     setStatus(els.intelStatus, 'Rewriting…');
+    var releaseBusy = markBusy('run');
     try {
       var result = await postJson(videoIntelligenceUrl(), {
         action: 'style',
@@ -1832,6 +1842,7 @@
     } catch (error) {
       setStatus(els.intelStatus, error.message || 'Could not apply that change.', 'error');
     } finally {
+      releaseBusy();
       els.intelBtn.disabled = !state.selectedCaptionId;
     }
   }
@@ -2229,7 +2240,16 @@
       if (event.data && event.data.size) state.recordedChunks.push(event.data);
     };
     state.recorder.onstop = onExportStopped;
-    state.recorder.start();
+    // Held from start until the file is downloaded (or the recorder fails).
+    var releaseExport = markBusy('recording');
+    state.releaseExport = function () { state.releaseExport = null; releaseExport(); };
+    state.recorder.onerror = function () { if (state.releaseExport) state.releaseExport(); };
+    try {
+      state.recorder.start();
+    } catch (error) {
+      state.releaseExport();
+      throw error;
+    }
     state.recording = true;
     els.exportBtn.textContent = 'Stop and download';
     setStatus(els.exportStatus, stream.getAudioTracks().length
@@ -2263,6 +2283,10 @@
   }
 
   function onExportStopped() {
+    try { saveExport(); } finally { if (state.releaseExport) state.releaseExport(); }
+  }
+
+  function saveExport() {
     var format = state.exportFormat || { mimeType: 'video/webm', ext: 'webm' };
     var blob = new Blob(state.recordedChunks, { type: format.mimeType });
     var url = URL.createObjectURL(blob);

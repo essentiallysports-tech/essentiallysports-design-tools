@@ -513,7 +513,14 @@
   }
 
   // ─── Server calls ─────────────────────────────────────────────────────────
+  // Every call holds a 'run' token, so the "FrameUp was updated" banner's
+  // Reload waits for it (frameup-update-check.js markBusy; released on errors
+  // and aborts too). A no-op when the checker did not load.
   async function post(body, signal) {
+    const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+    try { return await postInner(body, signal); } finally { releaseBusy?.(); }
+  }
+  async function postInner(body, signal) {
     const doFetch = window.ESAuth?.fetchWithAuth || fetch;
     const response = await doFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal });
     const data = await response.json().catch(() => ({}));
@@ -642,21 +649,28 @@
         if (web?.items?.length || web?.facts?.length) body.research = { items: web.items || [], sources: web.sources || [], facts: web.facts || [], quote: web.quote || null };
         const rows = rowsFrom(reply);
         if (rows) body.rows = rows;
-        if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null }));
+        // Each photo says who is in it (person): the server puts it on that
+        // person's side instead of guessing from the caption.
+        if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null, person: reply.subject || '' }));
         // A two-sided brief: the right-hand person's verified photo is the second slot (subject.1).
         const side = reply.sidePhotos?.[0]?.photos?.[0];
         // No left photo: the left slot stays empty ({ missing }), never the right photo moved left.
-        if (side) body.photos = [body.photos?.[0] || { missing: true }, { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null }];
+        if (side) body.photos = [body.photos?.[0] || { missing: true }, { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null, person: reply.sidePhotos[0].who || '', side: 1 }];
         if (reply.subject) body.subject = reply.subject;
       }
       setStep('design');
-      const started = performance.now();
-      const designed = await post(body, signal);
-      if (!designed.layouts?.length) return { layouts: [], notes: designed.notes || [], designed };
-      const C = Core();
-      const data = designed.dataModel || C.dataFrom({ brief, ask, rows: body.rows || null, research: body.research || null, subject: designed.data?.subject || '', photos: designed.photos || [] });
-      const improved = await improve(designed.layouts.map(l => ({ id: l.id, scene: l.scene, name: l.name, why: l.why, structure: l.structure, source: l.source })), { brief, data, signal, onStep: setStep });
-      return { ...improved, data, photos: designed.photos || [], designed, ms: Math.round(performance.now() - started) };
+      // The whole design -> critic -> improve run holds one 'run' token (taken
+      // only once the brief's reply is in, so a brief that fails never leaks it).
+      const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+      try {
+        const started = performance.now();
+        const designed = await post(body, signal);
+        if (!designed.layouts?.length) return { layouts: [], notes: designed.notes || [], designed };
+        const C = Core();
+        const data = designed.dataModel || C.dataFrom({ brief, ask, rows: body.rows || null, research: body.research || null, subject: designed.data?.subject || '', photos: designed.photos || [] });
+        const improved = await improve(designed.layouts.map(l => ({ id: l.id, scene: l.scene, name: l.name, why: l.why, structure: l.structure, source: l.source })), { brief, data, signal, onStep: setStep });
+        return { ...improved, data, photos: designed.photos || [], designed, ms: Math.round(performance.now() - started) };
+      } finally { releaseBusy?.(); }
     })();
     run.then(r => { result = r || { layouts: [] }; if (hooks) deliver(); else paintStatus(); })
       .catch(error => { if (error?.name === 'AbortError') return; failed = 'New layouts are unavailable right now; the template matches are ready.'; paintStatus(); });
