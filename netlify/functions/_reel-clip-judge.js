@@ -43,7 +43,7 @@ const MAX_FRAME_CHARS = 90000;
 // Key: the primary model, the prompt version, the clip URL and the subjects
 // (key, label, moment), so another reel's subjects never reuse it.
 const SHARED = require('./_ai-shared-cache.js');
-const SHARED_FEATURE = 'clip-judge';
+const SHARED_CACHE_NS = 'clip-judge';
 const SHARED_TTL_DAYS = SHARED.TTL_DAYS.judge;
 const sharedParts = (model, url, subs) => [model, SHARED.promptVersion('v1', SYSTEM), url, subs.map(s => `${s.key}|${s.label}|${s.moment}`).sort()];
 
@@ -147,7 +147,7 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
   const primary = modelFor();
   const covers = j => j && typeof j === 'object' && j.relevance && typeof j.relevance === 'object' && subs.every(s => s.key in j.relevance && (!s.moment || s.key in (j.moment || {})));
   if (todo.length) {
-    const shared = await SHARED.getMany(SHARED_FEATURE, todo.map(c => sharedParts(primary, c.url, subs)));
+    const shared = await SHARED.getMany(SHARED_CACHE_NS, todo.map(c => sharedParts(primary, c.url, subs)));
     const still = [];
     todo.forEach((c, i) => {
       const j = shared[i];
@@ -186,7 +186,7 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
         CACHE.set(clip.url, { at: now(), j });
         fresh.push({ keyParts: sharedParts(primary, clip.url, subs), value: j });
       });
-      if (fresh.length) await SHARED.setMany(SHARED_FEATURE, fresh, SHARED_TTL_DAYS);
+      if (fresh.length) await SHARED.setMany(SHARED_CACHE_NS, fresh, SHARED_TTL_DAYS);
       if (CACHE.size > 600) [...CACHE.keys()].slice(0, 200).forEach(k => CACHE.delete(k));
       break;
     } catch (error) {
@@ -200,4 +200,4 @@ async function judgeClips({ clips = [], subjects = [], budgetUsd = C.JUDGE.maxUs
   return { ok: true, judgements, cost: Number(cost.toFixed(6)), model: used, cached: list.length - todo.length, skipped: 0 };
 }
 
-module.exports = { judgeClips, callModel, SYSTEM, FEATURE, CACHE, REEL_JUDGE_MODEL, REEL_JUDGE_BEST, REEL_JUDGE_FALLBACK, JUDGE_TIMEOUT_MS, _test: { userContent, costOf, estimateFor, isClaude, priceOf, sharedParts, SHARED_FEATURE, SHARED_TTL_DAYS } };
+module.exports = { judgeClips, callModel, SYSTEM, FEATURE, CACHE, REEL_JUDGE_MODEL, REEL_JUDGE_BEST, REEL_JUDGE_FALLBACK, JUDGE_TIMEOUT_MS, _test: { userContent, costOf, estimateFor, isClaude, priceOf, sharedParts, SHARED_CACHE_NS, SHARED_TTL_DAYS } };
