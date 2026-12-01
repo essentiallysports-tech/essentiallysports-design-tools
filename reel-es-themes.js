@@ -434,7 +434,8 @@
   const V4_BLOCKS = ['hook', 'statement', 'photoCard', 'clipLabel', 'statTiles', 'dotGrid', 'compare', 'streak', 'rankTile', 'tagPill', 'quote', 'number', 'dots', 'endcard'];
   const STYLE_IDS = ['breakdown', 'casefile', 'outlier', 'hotseat'];
   const DEFAULT_STYLE = 'breakdown';
-  const SKINS = ['clean', 'scrapbook'];
+  // 'clay' (2026-12-01): soft 3D clay (reel-clay.js draws it); the director picks it, never a user.
+  const SKINS = ['clean', 'scrapbook', 'clay'];
   const SRC = 'Pro Football Reference';
   // A small v4 plan for the style cards' live previews (structure only, no media).
   const pv = (esStyle, skin, chapters, close, extra = {}) => ({ v: 4, style: 'es', esStyle, skin, sport: 'nfl', sourceLine: `Source: ${SRC}`, ...extra, chapters, close });

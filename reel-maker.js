@@ -154,6 +154,8 @@
     voiceOn: true, voiceId: 'brian', voiceError: '', voiceMaking: false,
     useClips: true, aiClips: true, aiClipsUsed: 0, clipAudio: false, // AI b-roll on by default (owner 2026-12-01)
     videos: {}, cutouts: {}, visualSrc: {}, clipPool: [], clipPoolKey: '', selected: '',
+    // REELS-DESIGN: each clip's last full-size frame (drawn while its video seeks), burnt-in captions on / off.
+    stills: {}, captionsOn: true,
     flow: FLOW.initial(),
   };
   state.spent.clips = 0;
@@ -365,6 +367,7 @@
     measure,
     images: state.images,
     videos: state.videos,
+    stills: state.stills,
     cutouts: state.cutouts,
     grain,
     layoutCache: g => { const key = `${g.id}|${g.inMs}`; let v = layoutCache.get(key); if (!v) { v = R.layoutGraphic(measure, g, state.timeline); layoutCache.set(key, v); } return v; },
@@ -622,7 +625,7 @@
     radios(els.voiceChoice, 'voicechoice', state.voiceChoice);
     if (state.voiceChoice === 'own') { const vi = mods().voiceInput; if (vi && typeof vi.open === 'function') vi.open(); else toast('Recording opens in Review, under Voice and music.'); }
     else state.voiceOn = true;
-    els.voiceChoiceHint.textContent = state.voiceChoice === 'own' ? 'Record or upload your read. Captions follow your timing.' : 'An ES voice reads it. Captions are always on.';
+    els.voiceChoiceHint.textContent = state.voiceChoice === 'own' ? 'Record or upload your read. Captions follow your timing.' : 'An ES voice reads it. You can turn captions off on Review.';
   });
   // With a reel open, Create offers the way back to it.
   function renderResume() {
@@ -916,7 +919,7 @@
     radios(els.aspect, 'aspect', state.aspect);
     els.sources.hidden = !state.plan;
     els.capstyleField.hidden = S.get(styleId()).caption.mode !== 'user';
-    els.captionsMeta.textContent = 'Always on';
+    els.captionsMeta.textContent = state.plan && state.plan.captions === false ? 'Off' : 'On';
     els.detailsMeta.textContent = [state.aspect === '4:5' ? 'Feed 4:5' : 'Reel 9:16', state.sources.length ? `${state.sources.length} source${state.sources.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     syncAdmin();
   }
@@ -1250,7 +1253,7 @@
     logEvent('plan', { source: made.source, format: made.plan.format, style: made.plan.style, esStyle: made.plan.esStyle || '', treatment: Boolean(made.plan.treatment), variant: state.variant, beats: made.plan.beats.length, chapters: v4(made.plan) ? made.plan.chapters.length : 0, cost: made.cost || 0 });
     const groups = SBC ? SBC.chaptersOf(made.plan) : [];
     showChapters(groups);
-    flowEvent({ type: 'stage-done', stage: 'script', note: `${v4(made.plan) ? `${made.plan.chapters.length} chapters · ` : ''}${made.plan.beats.length} scenes` });
+    flowEvent({ type: 'stage-done', stage: 'script', note: `${v4(made.plan) ? `${made.plan.chapters.length} parts · ` : ''}${made.plan.beats.length} scenes` });
     await finishMake(started);
   }
   // What the plan's own sources say (title, claim, text): numbers on screen may come from them.
@@ -1493,6 +1496,8 @@
     const plan = ensureV4(data.plan);
     plan.beats.forEach((beat, i) => { beat.id = beat.id || `b${i + 1}-${Math.random().toString(36).slice(2, 6)}`; });
     plan.team = teamFor(plan);
+    state.captionsOn = plan.captions !== false;
+    syncCaptionButtons();
     plan.style = S.STYLES[plan.style] ? plan.style : (state.style === 'auto' ? state.styleSuggested.id : state.style);
     state.selected = plan.beats[0]?.id || '';
     state.visualSrc = {};
@@ -1534,6 +1539,98 @@
     (String(words || '').match(/https?:\/\/[^\s]+/g) || []).forEach(u => { const n = host(u); if (n && !names.includes(n)) names.push(n); });
     const pretty = n => (n.length <= 4 ? n.toUpperCase() : n[0].toUpperCase() + n.slice(1));
     return names.length ? `Source: ${names.slice(0, 3).map(pretty).join(', ')}` : '';
+  }
+  // ── REELS-DESIGN (2026-12-01): team colours, team logos, captions on / off ──
+  // Team colours the way FrameUp's Social templates pick them: the brand kit
+  // (brand-kit.js, ES_BRAND_KIT: background + its readable foreground), else
+  // the logo library's team colours, else the plan's; the engine falls back to
+  // ES blue when none reads (reel-es4.js accentFor).
+  const kitTeams = () => (Array.isArray(window.ES_BRAND_KIT) ? window.ES_BRAND_KIT.filter(k => k && k.team && k.primary) : []);
+  function teamStyle(team, sport) {
+    if (!team || !team.name) return null;
+    const name = String(team.name).toLowerCase();
+    const kit = kitTeams().find(k => k.team.toLowerCase() === name) || kitTeams().find(k => name.length > 3 && k.team.toLowerCase().endsWith(` ${name}`));
+    const entry = LOGOLIB?.findTeam ? LOGOLIB.findTeam(team.name, sport || '') : null;
+    const colors = kit ? [kit.primary.background, ...(entry?.colors || [])] : (entry?.colors?.length ? entry.colors : (team.colors || []));
+    return { ...team, colors: colors.filter(Boolean).slice(0, 3), ...(kit && kit.primary.foreground ? { ink: kit.primary.foreground } : {}) };
+  }
+  // Every team named in the plan's modules (scoreboard, rank list, versus
+  // cards, name cards, the dot-grid avatar, the close's options) -> its saved
+  // FrameUp logo (logo library), loaded once; the engine draws it in place of
+  // initials. Keys are the engine's own (ReelES4 logoKey: upper case, letters
+  // and digits).
+  const logoKeyOf = name => (window.ReelES4?.logoKey ? window.ReelES4.logoKey(name) : String(name || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim());
+  const logoLookups = new Map();
+  function teamNamesOf(plan) {
+    const out = new Set();
+    const add = n => { const t = String(n || '').trim(); if (t && t.length <= 40) out.add(t); };
+    if (plan?.team?.name) add(plan.team.name);
+    [...(plan?.chapters || []).flatMap(ch => ch.beats || []), ...(plan?.beats || [])].forEach(b => {
+      const m = b.module || {};
+      if (m.type === 'scoreboard') (m.rows || []).forEach(r => add(r.team));
+      if (m.type === 'rankList') (m.rows || []).forEach(r => add(r.label));
+      if (m.type === 'compare') { add(m.from?.label); add(m.to?.label); }
+      if (m.type === 'dotGrid' && m.avatar && !m.avatar.asset) add(m.avatar.label || m.avatar.name);
+      (b.media?.cards || []).forEach(c => add(c.name));
+    });
+    (plan?.close?.options || []).forEach(o => add(String(o?.text || '').replace(/\s+(?:FANS?|SIDE|WIN|WINS)$/i, '')));
+    return [...out];
+  }
+  function teamLogos() {
+    const plan = state.plan;
+    const out = {};
+    if (!plan || !LOGOLIB?.findTeam) return out;
+    const sport = plan.sport || '';
+    teamNamesOf(plan).forEach(name => {
+      const k = `${sport}|${name.toLowerCase()}`;
+      if (!logoLookups.has(k)) logoLookups.set(k, LOGOLIB.findTeam(name, sport) || null);
+      const entry = logoLookups.get(k);
+      if (!entry) return;
+      const id = `logo:lib:${entry.id}`;
+      const src = LOGOLIB.srcFor(entry);
+      if (!src) return;
+      if (!state.assets[id]) state.assets[id] = { kind: 'logo', label: `${entry.name} logo`, src, rights: { source: 'FrameUp logo library', licence: 'Editorial use of a team mark', organic: true, paid: true } };
+      if (!state.images[id] && !logoLoading.has(id)) {
+        logoLoading.add(id);
+        loadImage(src, /^https?:/.test(src)).then(img => { logoLoading.delete(id); if (img) { state.images[id] = img; draw(); } });
+      }
+      out[logoKeyOf(name)] = id;
+    });
+    return out;
+  }
+  const logoLoading = new Set();
+  // Burnt-in captions on / off (stored on the plan and the project; default on).
+  function setCaptions(on) {
+    const v = on !== false;
+    const changed = state.captionsOn !== v;
+    state.captionsOn = v;
+    if (state.plan) { if (v) delete state.plan.captions; else state.plan.captions = false; }
+    syncCaptionButtons();
+    if (changed && state.plan) rebuild();
+    if (changed) emit('captions', { on: v });
+    return v;
+  }
+  function syncCaptionButtons() {
+    document.querySelectorAll('[data-captions-toggle]').forEach(b => {
+      b.setAttribute('aria-pressed', String(state.captionsOn));
+      const label = state.captionsOn ? 'Captions on. Turn captions off' : 'Captions off. Turn captions on';
+      b.setAttribute('aria-label', label);
+      b.title = state.captionsOn ? 'Captions on' : 'Captions off';
+    });
+  }
+  // Any [data-captions-toggle] button (the Studio UI places it) flips them.
+  // Until one exists, a minimal one sits in the preview controls.
+  document.addEventListener('click', event => { if (event.target.closest?.('[data-captions-toggle]')) setCaptions(!state.captionsOn); });
+  function mountCaptionToggle() {
+    if (document.querySelector('[data-captions-toggle], #rm-captions-toggle') || !els.size) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rm-icon-btn';
+    b.dataset.captionsToggle = '';
+    b.dataset.captionsTemp = '';
+    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h4"/><path d="M15 15h2"/><path d="M7 11h2"/><path d="M13 11h4"/></svg>';
+    els.size.before(b);
+    syncCaptionButtons();
   }
   async function loadTeamLogo() {
     delete state.images['logo:team'];
@@ -1638,13 +1735,20 @@
       return state.clipPool;
     } catch { return []; }
   }
-  // The variant to download: up to 720p on the short side, else the smallest.
-  const pickVariant = variants => {
+  // The variant to download (REELS-DESIGN 2026-12-01: one picker,
+  // ReelSourcing.pickVariant): up to 1080p for a clip drawn large (a beat with
+  // no module plays edge to edge), up to 720p for a card window.
+  const pickVariant = (variants, opts = {}) => {
+    const src = SRC();
+    if (src && typeof src.pickVariant === 'function') return src.pickVariant(variants, opts);
     const ok = variants.filter(v => v.url && /\.mp4(\?|$)/.test(v.url));
     const list = ok.length ? ok : variants;
     const side = v => Math.min(v.width || 0, v.height || 0) || 0;
     return [...list].sort((a, b) => (side(a) <= 720 ? 0 : 1) - (side(b) <= 720 ? 0 : 1) || side(b) - side(a))[0];
   };
+  // A beat whose clip is drawn large: no module (the 'full' edge-to-edge window).
+  const drawnLarge = beatId => { const b = (state.plan?.beats || []).find(x => x.id === beatId); return !b || !b.module || b.layout === 'full'; };
+  const shortSide = a => Math.min(Number(a?.width) || 0, Number(a?.height) || 0);
   function videoFrom(src) {
     return new Promise(resolve => {
       const v = document.createElement('video');
@@ -1678,6 +1782,7 @@
     if (!video) return false;
     const durationMs = Math.round((video.duration || 6) * 1000);
     state.videos[id] = video;
+    delete state.stills[id];
     // A poster for the strip and thumbnails.
     // The poster frame: 'seeked' may never fire (a clip that cannot seek), so 3 s at most.
     try { await new Promise(r => { const t = setTimeout(r, 3000); video.addEventListener('seeked', () => { clearTimeout(t); r(); }, { once: true }); video.currentTime = Math.min(0.5, (video.duration || 1) / 3); }); } catch { /* keep going */ }
@@ -1686,11 +1791,12 @@
     try { poster.getContext('2d').drawImage(video, 0, 0, poster.width, poster.height); state.images[id] = poster; } catch { /* no poster */ }
     // Trim: skip the first moment (team intros, black frames); the beat plays from there.
     const clipIn = durationMs > 4000 ? 0.4 : 0;
-    state.assets[id] = { kind: 'clip', label, src, remote, post, durationMs, clipIn, rights };
+    // The source size (REELS-DESIGN): the engine keeps a clip within MAG_MAX of it.
+    state.assets[id] = { kind: 'clip', label, src, remote, post, durationMs, clipIn, rights, ...(video.videoWidth > 0 && video.videoHeight > 0 ? { width: video.videoWidth, height: video.videoHeight } : {}) };
     return true;
   }
   async function useXClip(beatId, clip, segment = null) {
-    const id = await loadClip(clip);
+    const id = await loadClip(clip, { large: drawnLarge(beatId) });
     if (!id) return false;
     let use = id;
     // The picker's best segment for this beat (the same clip on two beats plays two different parts).
@@ -1704,30 +1810,52 @@
     return true;
   }
   // Downloads an X clip once (browser side, no referrer) -> its asset id.
-  async function loadClip(clip) {
-    const variant = pickVariant(clip.variants || []);
+  async function clipBlob(url) {
+    let blob = clipBlobs.get(url);
+    if (blob) return blob;
+    // Direct first, then the same-origin proxy (ReelSourcing.fetchClip) when the CDN refuses CORS.
+    const viaSrc = SRC() && typeof SRC().fetchClip === 'function' ? await timeLimit(SRC().fetchClip(url), 60000, 'Loading a clip').catch(() => null) : null;
+    if (viaSrc && viaSrc.blob) blob = viaSrc.blob;
+    else if (!viaSrc) {
+      try {
+        const response = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(45000) } : {}) });
+        if (!response.ok) return null;
+        blob = await response.blob();
+      } catch { return null; }
+    } else return null;
+    clipBlobs.set(url, blob);
+    return blob;
+  }
+  // large (REELS-DESIGN 2026-12-01): the clip is drawn edge to edge, so the
+  // 1080p file is fetched (720p if that one fails); a clip loaded small for a
+  // card is upgraded once when a beat wants it large (its segments follow).
+  async function loadClip(clip, { large = false } = {}) {
+    const seconds = Number(clip.duration || clip.durationSec || (clip.durationMs ? clip.durationMs / 1000 : 0)) || 0;
+    const variant = pickVariant(clip.variants || [], { large, seconds });
     if (!variant) return '';
     const id = `clip:${slugOf(clip.url || variant.url).slice(-24)}`;
-    if (!state.assets[id]) {
-      let blob = clipBlobs.get(variant.url);
-      if (!blob) {
-        // Direct first, then the same-origin proxy (ReelSourcing.fetchClip) when the CDN refuses CORS.
-        const viaSrc = SRC() && typeof SRC().fetchClip === 'function' ? await timeLimit(SRC().fetchClip(variant.url), 60000, 'Loading a clip').catch(() => null) : null;
-        if (viaSrc && viaSrc.blob) blob = viaSrc.blob;
-        else if (!viaSrc) {
-          try {
-            const response = await fetch(variant.url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(45000) } : {}) });
-            if (!response.ok) return '';
-            blob = await response.blob();
-          } catch { return ''; }
-        } else return '';
-        clipBlobs.set(variant.url, blob);
-      }
-      const ok = await addClipAsset(id, {
-        blob, remote: variant.url, post: clip.url, label: `Clip from @${clip.handle || 'x'}`,
-        rights: { source: `Official X post (${clip.url})`, licence: 'Official team, league or network post on X. ES clears these for organic posts and Meta paid ads; keep the source link.', organic: true, paid: true, x: true, credit: clip.handle ? `@${clip.handle}` : '' },
+    const have = state.assets[id];
+    const upgrade = Boolean(have && large && have.remote && have.remote !== variant.url && Math.min(Number(variant.width) || 0, Number(variant.height) || 0) > shortSide(have) + 1);
+    if (have && !upgrade) return id;
+    const small = large ? pickVariant(clip.variants || [], { large: false, seconds }) : null;
+    let use = variant;
+    let blob = await clipBlob(variant.url);
+    if (!blob && small && small.url !== variant.url && !upgrade) { use = small; blob = await clipBlob(small.url); }
+    if (!blob) return have ? id : '';
+    const ok = await addClipAsset(id, {
+      blob, remote: use.url, post: clip.url, label: `Clip from @${clip.handle || 'x'}`,
+      rights: { source: `Official X post (${clip.url})`, licence: 'Official team, league or network post on X. ES clears these for organic posts and Meta paid ads; keep the source link.', organic: true, paid: true, x: true, credit: clip.handle ? `@${clip.handle}` : '' },
+    });
+    if (!ok) return have ? id : '';
+    if (upgrade) {
+      // The clip's segments (id@n) share its video: point them at the sharper one.
+      Object.keys(state.assets).filter(k => k.startsWith(`${id}@`)).forEach(k => {
+        const a = state.assets[id];
+        state.assets[k] = { ...state.assets[k], src: a.src, remote: a.remote, width: a.width, height: a.height, durationMs: a.durationMs };
+        state.videos[k] = state.videos[id];
+        delete state.stills[k];
       });
-      if (!ok) return '';
+      rebuildSoon();
     }
     return id;
   }
@@ -2333,7 +2461,8 @@
     // ── Reels 2.0: C (inputs) ── a person's own recording counts as a voiced reel (the renderer knows 'gateway' / 'elevenlabs' / 'off').
     const voiceMode = Object.keys(voice).length ? (ownVoice() && !['elevenlabs', 'gateway'].includes(state.config.voice.mode) ? 'gateway' : state.config.voice.mode) : 'off';
     return {
-      style: styleId(), look: lookId(), esStyle: curStyle(), voice, photos: state.photos, assets: { ...state.assets }, team: state.plan.team, captionStyle: state.captionStyle,
+      style: styleId(), look: lookId(), esStyle: curStyle(), voice, photos: state.photos, team: teamStyle(state.plan.team, state.plan.sport), teamLogos: teamLogos(), assets: { ...state.assets }, captionStyle: state.captionStyle,
+      captions: state.captionsOn,
       voiceMode, music: state.music ? { asset: 'music' } : null, sources: state.sources, corpus: state.corpus,
       // Clip sound is muted unless "Original clip audio" is on (then only clips that have a sound track).
       clipAudio: state.clipAudio ? Object.keys(state.buffers).filter(k => k.startsWith('clipaudio:') && state.buffers[k]).map(k => k.slice(10)) : false,
@@ -2356,7 +2485,7 @@
     // A script reel keeps the person's words: say so if an edit changed them.
     if (scriptLocked() && ES && !ES.voMatchesScript(state.plan)) state.lint.issues.push({ id: 'script', severity: 'info', message: 'The voiceover lines no longer match your original script word for word.', fix: 'That is fine if you edited them yourself.', beat: '' });
     // ── Reels 2.0: D (interface) ── captions are always on: a voiced scene with no caption words is an error.
-    if (A11Y) A11Y.captionGaps(state.timeline).forEach(id => {
+    if (A11Y && state.captionsOn) A11Y.captionGaps(state.timeline).forEach(id => {
       const n = state.plan.beats.findIndex(b => b.id === id) + 1;
       state.lint.issues.push({ id: 'captions', severity: 'critical', message: `Scene ${n} has a voiceover but no captions.`, fix: 'Every spoken word shows on screen. Edit the line, or make the voiceover again.', beat: id });
       state.lint.critical = (state.lint.critical || 0) + 1;
@@ -2404,7 +2533,8 @@
     if (!tl) return;
     const sec = tl.durationMs / 1000;
     els.beatsMeta.textContent = `${(state.plan && state.plan.beats ? state.plan.beats.length : tl.beats.length)} scenes · ${sec.toFixed(0)} s`;
-    els.stageMeta.textContent = `${tl.format && tl.format !== 'explainer' ? `${F.FORMATS[tl.format].label} · ` : ''}${sec.toFixed(1)} s · ${(tl.size || [1080, 1920]).join('×')}${tl.timing && tl.timing.estimate ? ' · timing estimated' : ''}`;
+    // SIMPLE (2026-12-01): the transport shows the time; size and timing notes are not the editor's concern.
+    els.stageMeta.textContent = tl.format && tl.format !== 'explainer' && F.FORMATS[tl.format] ? F.FORMATS[tl.format].label : '';
     els.time.textContent = `${fmtTime(state.t)} / ${fmtTime(tl.durationMs)}`;
     // Review v4: a tick on the scrubber at every chapter (v4) or scene (v3) start.
     if (els.ticks) {
@@ -2601,6 +2731,25 @@
   // ── Reels Studio v3 (UI) ── the checks are one "Ready to post" badge that
   // expands to the checklist: the ES checks, the AI review and every issue.
   const REVIEW_KIND = { media: 'Picture', fact: 'Fact', text: 'Words', brand: 'Brand' };
+  // SIMPLE (2026-12-01): the badge in plain words. Red (tone bad) only for real
+  // blockers; the checklist under it keeps the full reasons.
+  const things = n => `${n} thing${n === 1 ? '' : 's'}`;
+  // The checks say "beat"; the page says "scene".
+  const plainIssue = text => String(text || '').replace(/\bBeat (\d+)/g, 'Scene $1').replace(/\bbeats\b/g, 'scenes').replace(/\bbeat\b/g, 'scene');
+  function plainReady(rd, critical, warnings) {
+    if (!rd) return critical ? `${things(critical)} to fix` : (warnings ? `Ready to post · ${warnings} to check` : 'Ready to post');
+    const n = Number(String(rd.label).match(/^\d+/)?.[0]) || 0;
+    switch (rd.state) {
+      case 'ready': return warnings ? `Ready to post · ${warnings} to check` : 'Ready to post';
+      case 'fix': return `${things(n || critical || 1)} to fix`;
+      case 'motion': return `${rd.still || n || 1} still scene${(rd.still || n) === 1 ? '' : 's'} to fix`;
+      case 'critic': return 'Story needs work';
+      case 'unchecked': return 'Not checked by AI yet';
+      case 'free': return 'Built without AI · rebuild';
+      case 'voice': return 'Voice did not record';
+      default: return rd.label;
+    }
+  }
   function renderLint() {
     const lint = state.lint;
     if (!lint) return;
@@ -2620,7 +2769,7 @@
     const tone = rd ? rd.tone : (critical ? 'bad' : (warnings ? 'warn' : 'good'));
     els.ready.dataset.tone = tone;
     els.ready.dataset.state = rd ? rd.state : '';
-    els.readyText.textContent = rd ? rd.label : (critical ? `${critical} to fix before posting` : (warnings ? `Ready to post · ${warnings} to review` : 'Ready to post'));
+    els.readyText.textContent = plainReady(rd, critical, warnings);
     if (els.findClips) { els.findClips.hidden = !(rd && (rd.needsClips || rd.still)) && !(state.clipsRun && state.clipsRun.state === 'running'); els.findClips.classList.toggle('is-go', Boolean(rd && rd.needsClips)); }
     // ES: the kit's "Check" result, "Safe frame ✓" when every word is inside it.
     const safeOk = esOn() && !lint.issues.some(i => i.id === 'safe-frame' || i.id === 'safe-zone');
@@ -2636,7 +2785,7 @@
     const beatN = id => (state.plan ? state.plan.beats.findIndex(b => b.id === id) : -1);
     const go = (id, n) => (n >= 0 ? `<button class="es-btn es-btn--tertiary es-btn--sm" type="button" data-goto="${esc(id)}">Scene ${n + 1}</button>` : '');
     const items = [
-      ...list.map(issue => `<li class="rm-issue is-${issue.severity}">${sevIcon[issue.severity]}<div><p>${esc(issue.message)}</p>${issue.fix ? `<span>${esc(issue.fix)}</span>` : ''}</div>${go(issue.beat, beatN(issue.beat))}</li>`),
+      ...list.map(issue => `<li class="rm-issue is-${issue.severity}">${sevIcon[issue.severity]}<div><p>${esc(plainIssue(issue.message))}</p>${issue.fix ? `<span>${esc(plainIssue(issue.fix))}</span>` : ''}</div>${go(issue.beat, beatN(issue.beat))}</li>`),
       ...rvOpen.map(i => `<li class="rm-issue is-${i.severity === 'critical' ? 'critical' : 'warning'}">${i.severity === 'critical' ? ICON.alert : ICON.warn}<div><p>${esc(REVIEW_KIND[i.kind] || 'Review')}: ${esc(i.message || 'needs a look')}</p></div>${go(i.beatId, beatN(i.beatId))}</li>`),
     ];
     els.issues.innerHTML = items.length ? items.join('') : `<li class="rm-issue is-good">${ICON.check}<div><p>Hook, safe frame, captions, sources and rights all check out.</p></div></li>`;
@@ -3436,10 +3585,19 @@
   // they drift; paused or scrubbing, they seek and the frame redraws.
   let redrawQueued = false;
   const redrawSoon = () => { if (redrawQueued) return; redrawQueued = true; requestAnimationFrame(() => { redrawQueued = false; draw(); }); };
+  // REELS-DESIGN 2026-12-01 ("still not showing videos, the image is
+  // pixelated"): a clip used on two beats shares one <video>; around the beat
+  // change both wanted it at different times, so it seeked back and forth,
+  // never became ready, and the 160 px poster was drawn blown up. Now one
+  // video follows one time (the newest shot), and a seeking clip draws its last
+  // full-size frame (state.stills).
   function syncClips(t, playing) {
-    const want = state.timeline ? R.clipTimes(state.timeline, t) : [];
-    const active = new Set(want.map(w => w.asset));
-    Object.entries(state.videos).forEach(([id, v]) => { if (!active.has(id) && !v.paused) v.pause(); });
+    const all = state.timeline ? R.clipTimes(state.timeline, t) : [];
+    const byVideo = new Map();
+    all.forEach(w => { const v = state.videos[w.asset]; if (v) byVideo.set(v, w); });
+    const want = [...byVideo.values()];
+    Object.values(state.videos).forEach(v => { if (v && !byVideo.has(v) && !v.paused) v.pause(); });
+    keepStills(all);
     want.forEach(({ asset, time, rate }) => {
       const v = state.videos[asset];
       if (!v) return;
@@ -3455,9 +3613,32 @@
       }
     });
   }
+  // The last full-size frame of each clip on screen, refreshed while it is
+  // ready (about 4 times a second, or when its time moved): what the engine
+  // draws while the video seeks, instead of the small poster.
+  // One canvas per <video> (a clip's segments share it).
+  const stillOf = new WeakMap();
+  function keepStills(wants) {
+    const now = performance.now();
+    wants.forEach(({ asset }) => {
+      const v = state.videos[asset];
+      if (!v) return;
+      const rec = stillOf.get(v);
+      if (rec) state.stills[asset] = rec.c;
+      if ((v.readyState || 0) < 2 || v.seeking || !v.videoWidth) return;
+      if (rec && now - rec.at < 250 && Math.abs(rec.time - v.currentTime) < 0.25) return;
+      const w = Math.min(1920, v.videoWidth); const h = Math.round(w * v.videoHeight / v.videoWidth);
+      const c = rec && rec.c.width === w && rec.c.height === h ? rec.c : document.createElement('canvas');
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      try { c.getContext('2d').drawImage(v, 0, 0, w, h); state.stills[asset] = c; stillOf.set(v, { c, at: now, time: v.currentTime }); } catch { /* not drawable yet */ }
+    });
+  }
   // Export: every clip on screen shows exactly its frame before drawing.
   async function seekClipsExact(t) {
-    const want = state.timeline ? R.clipTimes(state.timeline, t) : [];
+    // One time per <video> (a clip on two beats shares one): the newest shot's.
+    const byVideo = new Map();
+    (state.timeline ? R.clipTimes(state.timeline, t) : []).forEach(w => { const v = state.videos[w.asset]; if (v) byVideo.set(v, w); });
+    const want = [...byVideo.values()];
     await Promise.all(want.map(({ asset, time }) => {
       const v = state.videos[asset];
       if (!v || Math.abs(v.currentTime - time) < 0.5 / 30) return null;
@@ -3488,6 +3669,8 @@
     if (scene !== state.scene) { state.scene = scene; emit('scene', { index: scene, id: state.plan && state.plan.beats[scene] ? state.plan.beats[scene].id : '' }); }
     emit('time', { t: state.t });
   }
+  // A clay reel's first frames draw the 2D clay look while three.js loads (reel-clay.js); redraw a paused frame once WebGL is ready.
+  window.addEventListener('reelclay:ready', () => { if (!state.playing && !state.exporting) draw(); });
   // The scene on screen at t (the beat whose time holds t).
   function sceneAt(t) {
     const beats = state.timeline ? state.timeline.beats : [];
@@ -3912,7 +4095,7 @@
       status: state.status, cost_usd: totalSpent(), updatedAt: Date.now(),
       timeline: {
         v: 1, plan: state.plan, corpus: state.corpus.slice(0, 12000), sources: state.sources, extraSource: els.extraSource.value,
-        photos: state.photos, assets, captionStyle: state.captionStyle, target: state.target, spent: state.spent,
+        photos: state.photos, assets, captionStyle: state.captionStyle, captions: state.captionsOn, target: state.target, spent: state.spent,
         style: state.plan?.style || '', voiceId: state.voiceId, voiceOn: state.voiceOn, visualSrc: state.visualSrc, useClips: state.useClips,
         trend: state.trendRef || null, brief: state.brief || '', planSource: state.planSource,
         music: state.music ? { title: state.music.title, source: state.music.source } : null,
@@ -3977,6 +4160,8 @@
     // Drop picks whose media is gone (uploads, AI media): those beats refill.
     Object.keys(state.photos).forEach(k => { state.photos[k] = (state.photos[k] || []).filter(id => state.assets[id]); if (!state.photos[k].length) { delete state.photos[k]; delete state.visualSrc[k]; } });
     state.captionStyle = t.captionStyle === 'box' ? 'box' : 'highlight';
+    state.captionsOn = t.captions !== false && state.plan.captions !== false;
+    syncCaptionButtons();
     radios(els.capstyle, 'cap', state.captionStyle);
     state.target = t.target === 'paid' ? 'paid' : 'organic';
     radios(els.target, 'target', state.target);
@@ -5463,6 +5648,8 @@
     selectBeat, addBeat, renderBeats, renderStrip, renderEdit, renderExport, renderLint, renderAutoline, renderStyles, renderTrends, renderRecent,
     setEsField, setField, esFields, beatFields, visualCard, visualAction, setVisual,
     addClipAsset, loadClip, useXClip, usePhoto, searchPhotos, fillVisuals, setMusic,
+    // REELS-DESIGN: burnt-in captions on / off (the Studio UI's button calls these).
+    setCaptions, captionsOn: () => state.captionsOn,
     makeReel, makeFromScript, makeVoice, ensureVoice, restoreVoiceFromCache, renderMix, exportReel, exportCarousel, costHtml, readHandoff,
     modules: {},
     register(name, moduleApi) { pageCtx.modules[name] = moduleApi; pageCtx.emit('module', { name }); return moduleApi; },
@@ -5508,5 +5695,6 @@
   // ── Reels 2.0: C (inputs) ── the voice badge and pickers follow the person's own voiceover.
   pageCtx.on('voice-own', () => { renderVoicePickers(); renderVoice(); renderCost(); });
   window.ReelMakerCtx = pageCtx;
+  mountCaptionToggle();
   document.dispatchEvent(new CustomEvent('reelmaker:ready', { detail: { ctx: pageCtx } }));
 })();

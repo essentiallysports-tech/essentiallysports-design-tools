@@ -25,7 +25,7 @@
   <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
-  <link rel="stylesheet" href="reel-maker.css?v=20261201-ux4">
+  <link rel="stylesheet" href="reel-maker.css?v=20261201-simple1">
   <link rel="stylesheet" href="reel-inputs.css?v=20261201-ux4">
   <link rel="stylesheet" href="reel-b-panels.css?v=20261201-ux4">
   <script src="theme.js?v=20261120-rel2"></script>
@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
   <script src="frameup-tour.js?v=20261117-tour1"></script>
   <script src="tours/updates.js?v=20261121-notes"></script>
-  <script src="tours/tours.js?v=20261201-ux4"></script>
+  <script src="tours/tours.js?v=20261201-simple1"></script>
   <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
   <!-- "Posted it?" after an export: the posted link feeds the Reels learning loop (DIRECTOR lane) -->
   <link rel="stylesheet" href="frameup-posted.css?v=20261130-polish2">
@@ -103,7 +103,7 @@
               <div class="rm-prompt__tools" id="rm-prompt-tools">
                 <input type="checkbox" role="switch" id="rm-script-mode" checked hidden aria-hidden="true" tabindex="-1">
               </div>
-              <span class="rm-meta rm-prompt__hint" id="rm-prompt-hint">*Asterisks* make a word pop in the captions.</span>
+              <span class="rm-meta rm-prompt__hint" id="rm-prompt-hint">Put a word between *stars* to make it pop in the captions.</span>
               <button class="es-btn es-btn--sm es-btn--tertiary rm-idea-btn" type="button" id="rm-inspire-link" aria-haspopup="dialog" aria-controls="rm-ideas">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
                 <span>Need an idea?</span>
@@ -123,7 +123,7 @@
                 <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-voicechoice="ai">AI voice</button>
                 <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-voicechoice="own">Record your own</button>
               </div>
-              <p class="es-field__hint" id="rm-voicechoice-hint">An ES voice reads it. Captions are always on.</p>
+              <p class="es-field__hint" id="rm-voicechoice-hint">An ES voice reads it. You can turn captions off on Review.</p>
             </div>
           </div>
 
@@ -242,62 +242,58 @@
 
         <!-- Review -->
         <div class="rm-pane" id="rm-pane-edit" data-pane="edit" hidden>
+          <!-- SIMPLE (2026-12-01): one status, one row of reel settings, then the picked scene. -->
           <div class="rm-insp-top" id="rm-insp-top">
-            <div class="rm-summary" id="rm-summary"></div>
-            <!-- One honest status: Ready to post, or what is missing with the one-click fix -->
+            <div class="rm-tools" id="rm-insp-tabs">
             <div class="rm-status-card" id="rm-status-card">
               <div class="rm-revhead">
                 <button class="rm-ready" type="button" id="rm-ready" aria-expanded="false" aria-controls="rm-lint" data-tone="good">
                   <span class="rm-ready__dot" aria-hidden="true"></span>
                   <span class="rm-ready__text" id="rm-ready-text">Checking…</span>
-                  <span class="rm-ready__more">Details</span>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
+                <button class="rm-tool rm-tool--link" type="button" id="rm-itab-plan-tab" data-tab="plan" aria-expanded="false" aria-controls="rm-itab-plan">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/></svg>
+                  <span>How the AI built this</span>
+                </button>
               </div>
-              <div class="rm-actions" id="rm-actions" hidden></div>
               <div class="rm-lintbox" id="rm-lint" hidden>
                 <p class="rm-lintbox__sum" id="rm-statusline-text"></p>
-                <ul class="rm-checklist" id="rm-checklist" aria-label="Ready to post checklist"></ul>
                 <ul class="rm-issues" id="rm-issues"></ul>
+                <ul class="rm-checklist" id="rm-checklist" aria-label="Ready to post checklist"></ul>
                 <button class="rm-link rm-guide-link" type="button" data-open-guide aria-haspopup="dialog">ES video guidelines</button>
               </div>
             </div>
+            <div class="rm-tools__row" role="toolbar" aria-label="Reel settings">
+              <button class="rm-tool rm-tool--switch" type="button" role="switch" id="rm-captions-toggle" aria-checked="true">
+                <span class="rm-tool__track" aria-hidden="true"><span></span></span>
+                <span>Captions</span>
+              </button>
+              <button class="rm-tool" type="button" id="rm-itab-audio-tab" data-tab="audio" aria-expanded="false" aria-controls="rm-itab-audio">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                <span>Voice</span>
+              </button>
+              <button class="rm-tool" type="button" id="rm-itab-music-tab" data-tab="music" aria-expanded="false" aria-controls="rm-itab-music">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                <span>Music</span>
+              </button>
+              <button class="rm-tool rm-tool--icon" type="button" id="rm-itab-more-tab" data-tab="more" aria-expanded="false" aria-controls="rm-itab-more" aria-label="More settings" title="More settings">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+              </button>
+            </div>
+            </div>
+            <div class="rm-actions" id="rm-actions" hidden></div>
             <div class="rm-notice" id="rm-notice" hidden></div>
           </div>
-          <div class="rm-tabs" id="rm-insp-tabs" role="tablist" aria-label="Edit this reel">
-            <button class="rm-tab" type="button" role="tab" id="rm-itab-scene-tab" data-tab="scene" aria-selected="true" aria-controls="rm-itab-scene">Scene</button>
-            <button class="rm-tab" type="button" role="tab" id="rm-itab-plan-tab" data-tab="plan" aria-selected="false" tabindex="-1" aria-controls="rm-itab-plan">AI plan</button>
-            <button class="rm-tab" type="button" role="tab" id="rm-itab-audio-tab" data-tab="audio" aria-selected="false" tabindex="-1" aria-controls="rm-itab-audio">Audio</button>
-            <button class="rm-tab" type="button" role="tab" id="rm-itab-more-tab" data-tab="more" aria-selected="false" tabindex="-1" aria-controls="rm-itab-more">More</button>
-          </div>
           <div class="rm-itabs" id="rm-itabs">
-            <div class="rm-itab" id="rm-itab-scene" role="tabpanel" aria-labelledby="rm-itab-scene-tab" tabindex="-1">
-            <!-- The picked scene: words, block and media (Swap) -->
+            <div class="rm-itab" id="rm-itab-scene" tabindex="-1">
+            <!-- The picked scene: its picture, headline, Ask AI, and Advanced -->
             <section class="rm-scene" id="rm-scene-edit" aria-label="Scene" hidden></section>
             </div>
-            <div class="rm-itab" id="rm-itab-plan" role="tabpanel" aria-labelledby="rm-itab-plan-tab" tabindex="-1" hidden>
-            <!-- What the AI planned and why (plan.treatment), with Try a different treatment -->
-            <section class="rm-treatment" id="rm-treatment" aria-labelledby="rm-treatment-title" hidden></section>
-            <div class="rm-sec rm-datarev" id="rm-data-review" hidden></div>
-            <!-- Ask AI -->
-            <section class="rm-ask-card" id="rm-revise" aria-labelledby="rm-ask-title">
-              <div class="rm-ask-card__head"><span class="ais-badge" aria-hidden="true">AI</span><h3 class="rm-sec__title" id="rm-ask-title">Ask AI about the whole reel</h3></div>
-              <form class="rm-ask" id="rm-ask">
-                <label class="es-sr-only" for="rm-ask-input">Ask for a change</label>
-                <input class="es-input" id="rm-ask-input" type="text" maxlength="300" placeholder="Lead with the 45 TD number">
-                <button class="es-btn" type="submit">Revise</button>
-              </form>
-              <div class="rm-chips" role="group" aria-label="Quick changes">
-                <button class="es-chip" type="button" data-revise="shorter">Shorter</button>
-                <button class="es-chip" type="button" data-revise="punchier">Punchier</button>
-                <button class="es-chip" type="button" data-revise="hook">Stronger hook</button>
-                <button class="es-chip" type="button" data-revise="calmer">Calmer</button>
-              </div>
-            </section>
-            </div>
-            <div class="rm-itab" id="rm-itab-audio" role="tabpanel" aria-labelledby="rm-itab-audio-tab" tabindex="-1" hidden>
+            <div class="rm-itab rm-pop" id="rm-itab-audio" role="dialog" aria-labelledby="rm-pop-audio-title" tabindex="-1" hidden>
+              <div class="rm-pop__head"><h3 class="rm-pop__title" id="rm-pop-audio-title">Voice</h3><button class="rm-icon-btn rm-icon-btn--sm" type="button" data-pop-close aria-label="Close voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
             <details class="rm-fold" id="rm-voice" open>
-              <summary><span class="rm-fold__title">Voice &amp; music</span><span class="es-badge" id="rm-voice-badge">Captions only</span></summary>
+              <summary><span class="rm-fold__title">Voice</span><span class="es-badge" id="rm-voice-badge">Captions only</span></summary>
               <div class="rm-fold__body">
                 <div id="rm-voice-edit"></div>
                 <p class="rm-hint" id="rm-voice-note"></p>
@@ -305,6 +301,11 @@
                 <button class="es-btn rm-block" type="button" id="rm-voice-btn" hidden>Make the voiceover</button>
                 <div class="rm-progress" id="rm-voice-progress" hidden><span></span></div>
                 <div id="ri-voice-panel"></div>
+              </div>
+            </details>
+            </div>
+            <div class="rm-itab rm-pop" id="rm-itab-music" role="dialog" aria-labelledby="rm-pop-music-title" tabindex="-1" hidden>
+              <div class="rm-pop__head"><h3 class="rm-pop__title" id="rm-pop-music-title">Music</h3><button class="rm-icon-btn rm-icon-btn--sm" type="button" data-pop-close aria-label="Close music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
                 <div class="rm-subsec" id="rm-music">
                   <div class="rm-sec__head"><span class="es-field__label">Music</span><span class="rm-fold__meta" id="rm-music-meta">None</span></div>
                   <div class="es-field">
@@ -341,13 +342,35 @@
                   </div>
                   <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-clip-audio"><span><b>Original clip audio</b><small>Off: clips play muted under the voice and music.</small></span></label>
                 </div>
+            </div>
+            <div class="rm-itab rm-pop" id="rm-itab-plan" role="dialog" aria-labelledby="rm-pop-plan-title" tabindex="-1" hidden>
+              <div class="rm-pop__head"><h3 class="rm-pop__title" id="rm-pop-plan-title">How the AI built this</h3><button class="rm-icon-btn rm-icon-btn--sm" type="button" data-pop-close aria-label="Close How the AI built this"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+            <div class="rm-summary" id="rm-summary"></div>
+            <!-- What the AI planned and why (plan.treatment), with Try a different treatment -->
+            <section class="rm-treatment" id="rm-treatment" aria-labelledby="rm-treatment-title" hidden></section>
+            <div class="rm-sec rm-datarev" id="rm-data-review" hidden></div>
+            <!-- Ask AI -->
+            <section class="rm-ask-card" id="rm-revise" aria-labelledby="rm-ask-title">
+              <div class="rm-ask-card__head"><span class="ais-badge" aria-hidden="true">AI</span><h3 class="rm-sec__title" id="rm-ask-title">Ask AI to change the whole reel</h3></div>
+              <form class="rm-ask" id="rm-ask">
+                <label class="es-sr-only" for="rm-ask-input">Ask for a change</label>
+                <input class="es-input" id="rm-ask-input" type="text" maxlength="300" placeholder="Lead with the 45 TD number">
+                <button class="es-btn" type="submit">Revise</button>
+              </form>
+              <div class="rm-chips" role="group" aria-label="Quick changes">
+                <button class="es-chip" type="button" data-revise="shorter">Shorter</button>
+                <button class="es-chip" type="button" data-revise="punchier">Punchier</button>
+                <button class="es-chip" type="button" data-revise="hook">Stronger hook</button>
+                <button class="es-chip" type="button" data-revise="calmer">Calmer</button>
               </div>
-            </details>
-
+            </section>
+            </div>
+            <div class="rm-itab rm-pop" id="rm-itab-more" role="dialog" aria-labelledby="rm-pop-more-title" tabindex="-1" hidden>
+              <div class="rm-pop__head"><h3 class="rm-pop__title" id="rm-pop-more-title">More settings</h3><button class="rm-icon-btn rm-icon-btn--sm" type="button" data-pop-close aria-label="Close more settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
             <details class="rm-fold" id="rm-captions" open>
-              <summary><span class="rm-fold__title">Captions</span><span class="rm-fold__meta" id="rm-captions-meta">Always on</span></summary>
+              <summary><span class="rm-fold__title">Captions</span><span class="rm-fold__meta" id="rm-captions-meta">On</span></summary>
               <div class="rm-fold__body">
-                <p class="rm-hint" id="rm-captions-note">Every spoken word is captioned. Caption files are on Export.</p>
+                <p class="rm-hint" id="rm-captions-note">Turn captions on or off with the Captions switch. Caption files are on Export.</p>
                 <div class="es-field" id="rm-capstyle-field">
                   <span class="es-field__label" id="rm-capstyle-label">Caption style</span>
                   <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-capstyle-label" id="rm-capstyle">
@@ -357,8 +380,6 @@
                 </div>
               </div>
             </details>
-            </div>
-            <div class="rm-itab" id="rm-itab-more" role="tabpanel" aria-labelledby="rm-itab-more-tab" tabindex="-1" hidden>
             <details class="rm-fold" id="rm-details">
               <summary><span class="rm-fold__title">Details</span><span class="rm-fold__meta" id="rm-details-meta"></span></summary>
               <div class="rm-fold__body">
@@ -550,12 +571,14 @@
   <script src="video-ads-render.js?v=20261122-rel"></script>
   <script src="logo-library-data.js?v=20261118-rel2"></script>
   <script src="logo-library.js?v=20261118-rel2"></script>
+  <script src="brand-kit.js?v=20261201-design1"></script>
   <script src="frameup-cutout.js?v=20261118-rel1"></script>
   <script src="reel-formats.js?v=20261201-clips3"></script>
-  <script src="reel-es-themes.js?v=20261130-reels4"></script>
+  <script src="reel-es-themes.js?v=20261201-design1"></script>
   <script src="reel-styles.js?v=20261130-reels4"></script>
   <script src="reel-es.js?v=20261130-reels4"></script>
-  <script src="reel-es4.js?v=20261201-clips2"></script>
+  <script src="reel-es4.js?v=20261201-design1"></script>
+  <script src="reel-clay.js?v=20261201-design1"></script>
   <script src="reel-recipes.js?v=20261130-reels4"></script>
   <script src="reel-timeline.js?v=20261120-rel2"></script>
   <script src="reel-replay.js?v=20261119-rel4"></script>
@@ -563,20 +586,20 @@
   <script src="reel-render.js?v=20261130-reels4"></script>
   <script src="reel-lint.js?v=20261130-reels4"></script>
   <script src="reel-clips.js?v=20261201-clips7"></script>
-  <script src="reel-sourcing.js?v=20261201-clips5"></script>
+  <script src="reel-sourcing.js?v=20261201-design1"></script>
   <script src="reel-feedback.js?v=20261130-reels4"></script>
   <script src="frameup-zip.js?v=20261118-rel1"></script>
-  <script src="reel-export.js?v=20261119-rel4"></script>
+  <script src="reel-export.js?v=20261201-design1"></script>
   <script src="reel-flow.js?v=20261201-ux4"></script>
   <script src="reel-gallery.js?v=20261128-reels3"></script>
   <script src="es-motion.js?v=20261115-ds1"></script>
   <script src="reel-captions-export.js?v=20261128-reels3"></script>
   <script src="reel-media-tray.js?v=20261125-reels2"></script>
   <script src="reel-voice-input.js?v=20261201-busy1"></script>
-  <script src="reel-storyboard.js?v=20261201-ux4"></script>
+  <script src="reel-storyboard.js?v=20261201-simple1"></script>
   <script src="reel-a11y.js?v=20261125-reels2"></script>
-  <script src="reel-maker.js?v=20261201-clips5"></script>
-  <script src="reel-shell.js?v=20261201-ux4"></script>
+  <script src="reel-maker.js?v=20261201-simple2"></script>
+  <script src="reel-shell.js?v=20261201-simple1"></script>
   <script src="reel-ideas.js?v=20261130-polish2a"></script>
   <script src="reel-radar.js?v=20261201-busy1"></script>
 </body>
