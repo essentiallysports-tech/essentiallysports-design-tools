@@ -885,7 +885,7 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
     autoShape(plan, { pick, text, set, reelSubject, teamName });
   } else styleShape(plan, { styleId, text, set, reelSubject, teamName });
   // DIRECTOR lane: the same edit rules as the director's plan ($0, by code).
-  const direct = directEdits(plan, { set, sig: pick ? pick.signals : treatmentSignals(text) });
+  const direct = directEdits(plan, { set, sig: pick ? pick.signals : treatmentSignals(text), corpus: r.corpus || '' });
   ensureMotion(plan, []);
   plan.pacing.format = direct.format;
   plan.pacing.target = REEL_FORMATS[direct.format].range;
@@ -1501,40 +1501,49 @@ function videoShare(plan) {
 }
 // ─── US English and US league terms (on-screen words only) ──────────────
 // [British, US]; whole words, any case (the case of the original is kept).
+// Never a word that is also a name or part of one: centre (Rogers Centre,
+// Bell Centre), grey (Grey Cup), tyre (Tyre Phillips), armour (Under Armour)
+// are left alone; so is "play off" ("play off the bench").
 const US_SPELLING = [
   ['rumour', 'rumor'], ['rumours', 'rumors'], ['colour', 'color'], ['colours', 'colors'], ['favourite', 'favorite'], ['favourites', 'favorites'],
-  ['honour', 'honor'], ['honours', 'honors'], ['behaviour', 'behavior'], ['labour', 'labor'], ['neighbour', 'neighbor'], ['armour', 'armor'],
-  ['defence', 'defense'], ['offence', 'offense'], ['centre', 'center'], ['centres', 'centers'], ['metre', 'meter'], ['metres', 'meters'],
+  ['honour', 'honor'], ['honours', 'honors'], ['behaviour', 'behavior'], ['neighbour', 'neighbor'],
+  ['defence', 'defense'], ['offence', 'offense'], ['metre', 'meter'], ['metres', 'meters'],
   ['programme', 'program'], ['analyse', 'analyze'], ['analysed', 'analyzed'], ['organise', 'organize'], ['organised', 'organized'],
   ['realise', 'realize'], ['realised', 'realized'], ['recognise', 'recognize'], ['recognised', 'recognized'], ['criticise', 'criticize'],
-  ['criticised', 'criticized'], ['apologise', 'apologize'], ['apologised', 'apologized'], ['emphasise', 'emphasize'], ['capitalise', 'capitalize'],
+  ['criticised', 'criticized'], ['apologise', 'apologize'], ['apologised', 'apologized'], ['emphasise', 'emphasize'],
   ['travelled', 'traveled'], ['travelling', 'traveling'], ['cancelled', 'canceled'], ['fuelled', 'fueled'], ['modelled', 'modeled'],
-  ['licence', 'license'], ['tyre', 'tire'], ['tyres', 'tires'], ['grey', 'gray'], ['whilst', 'while'], ['amongst', 'among'],
+  ['licence', 'license'], ['whilst', 'while'], ['amongst', 'among'],
   ['learnt', 'learned'], ['judgement', 'judgment'], ['sceptic', 'skeptic'], ['sceptical', 'skeptical'], ['manoeuvre', 'maneuver'],
-  ['practise', 'practice'], ['practised', 'practiced'], ['towards', 'toward'], ['catalogue', 'catalog'], ['jewellery', 'jewelry'],
+  ['practise', 'practice'], ['practised', 'practiced'], ['catalogue', 'catalog'], ['jewellery', 'jewelry'],
 ];
 // League terms: [British / soccer word, US word, sports it applies to ('' = every US league)].
 const US_LEAGUES = ['nfl', 'cfb', 'mlb', 'nba', 'wnba', 'nhl', 'cbb'];
-// Only words with one meaning in a headline: "match" (also a verb), "manager"
-// ("general manager"; MLB managers) and "kit" (a name) are left to the prompt.
+// Only words with one meaning: "match" (also a verb), "manager" ("general
+// manager"; MLB managers), "kit" (a name), "play off" (a verb) are left to the prompt.
 const US_TERMS = [
-  ['fixture', 'game', ''], ['fixtures', 'games', ''], ['play-off', 'playoff', ''], ['play-offs', 'playoffs', ''],
+  ['fixture', 'game', ''], ['fixtures', 'games', ''], ['play-offs', 'playoffs', ''],
   ['american football', 'football', ''], ['goalkeeper', 'goalie', 'nhl'], ['goalkeepers', 'goalies', 'nhl'],
 ];
+// Words that make the one before them part of a name (venues, trophies, events).
+const NAME_SUFFIX = new Set(['cup', 'trophy', 'centre', 'center', 'arena', 'stadium', 'field', 'park', 'garden', 'gardens', 'dome', 'bowl', 'classic', 'series', 'award', 'memorial', 'open', 'games', 'invitational', 'championship']);
 function keepCase(from, to) {
   if (from === from.toUpperCase()) return to.toUpperCase();
   if (from[0] === from[0].toUpperCase()) return to[0].toUpperCase() + to.slice(1);
   return to;
 }
-// usLint(text, sport) -> { text (fixed), hits: [{ from, to, kind }] }.
-function usLint(text, sport = '') {
+// usLint(text, sport, { keep }) -> { text (fixed), hits: [{ from, to, kind }] }.
+// keep({ word, prev, next }) -> true leaves that occurrence as it is.
+function usLint(text, sport = '', { keep = null } = {}) {
   let out = String(text == null ? '' : text);
   const hits = [];
   const sp = String(sport || '').toLowerCase();
   const swap = (from, to, kind) => {
-    const re = new RegExp(`(^|[^A-Za-z])(${from.replace(/[-]/g, '[- ]?').replace(/ /g, '\\s+')})(?=$|[^A-Za-z])`, 'gi');
-    out = out.replace(re, (m, pre, word) => {
-      if (word.toLowerCase().replace(/\s+/g, ' ') === to.toLowerCase()) return m; // already US ("playoffs")
+    const re = new RegExp(`(^|[^A-Za-z])(${from.replace(/[-]/g, '-').replace(/ /g, '\\s+')})(?=$|[^A-Za-z])`, 'gi');
+    out = out.replace(re, (m, pre, word, at, all) => {
+      if (word.toLowerCase().replace(/\s+/g, ' ') === to.toLowerCase()) return m; // already US
+      const before = all.slice(0, at + pre.length).match(/([A-Za-z][A-Za-z'’.-]*)[^A-Za-z]*$/);
+      const after = all.slice(at + m.length).match(/^[^A-Za-z]*([A-Za-z][A-Za-z'’.-]*)/);
+      if (keep && keep({ word, prev: before ? before[1] : '', next: after ? after[1] : '' })) return m;
       hits.push({ from: word, to: keepCase(word, to), kind });
       return pre + keepCase(word, to);
     });
@@ -1543,13 +1552,32 @@ function usLint(text, sport = '') {
   if (!sp || US_LEAGUES.includes(sp)) US_TERMS.forEach(([b, a, only]) => { if (!only || (sp && only.split(' ').includes(sp))) swap(b, a, 'league'); });
   return { text: out, hits };
 }
-// Every on-screen word the director wrote (headlines, stamps, tags, labels,
-// the close, the title) in US English; never the voiceover, never a quote.
-function usFixPlan(plan) {
+// Words written with a capital in the middle of a sentence in the script or
+// sources (names, venues, trophies): "Tyre", "Grey", "Centre", "Rogers".
+function properWords(corpus) {
+  const set = new Set();
+  String(corpus || '').split(/(?<=[.!?:;\n])\s+/).forEach(sent => {
+    sent.split(/\s+/).forEach((w, i) => { const c = w.replace(/^[^A-Za-z]+|[^A-Za-z'’]+$/g, ''); if (i > 0 && /^[A-Z][a-z]/.test(c)) set.add(c.toLowerCase()); });
+  });
+  return set;
+}
+// The on-screen guard: an occurrence is kept as it is when the word is in the
+// script or sources at all (the voiceover / the editor's words stay verbatim),
+// or it sits in a name (a capitalised name word or a venue/trophy word next to it).
+function screenKeep(corpus) {
+  const sq = squash(corpus);
+  const names = properWords(corpus);
+  const isName = w => Boolean(w) && (names.has(w.toLowerCase()) || NAME_SUFFIX.has(w.toLowerCase()));
+  return ({ word, prev, next }) => sq.includes(` ${squash(word).trim()} `) || isName(prev) || isName(next) || names.has(word.toLowerCase());
+}
+// AI-written on-screen words (headline, stamps, tags, the media label, the
+// close's options and comment) in US English. Never the voiceover, never a
+// quote, never the title; never a word the script or sources use, never a name.
+function usFixPlan(plan, { corpus = '' } = {}) {
   const sport = plan.sport || '';
+  const keep = screenKeep(`${(plan.script && plan.script.text) || ''}\n${corpus}`);
   const hits = [];
-  const fix = v => { if (typeof v !== 'string' || !v) return v; const r = usLint(v, sport); hits.push(...r.hits); return r.text; };
-  plan.title = fix(plan.title);
+  const fix = v => { if (typeof v !== 'string' || !v) return v; const r = usLint(v, sport, { keep }); hits.push(...r.hits); return r.text; };
   (plan.chapters || []).forEach(c => {
     c.headline = fix(c.headline);
     (c.beats || []).forEach(b => {
@@ -1559,16 +1587,18 @@ function usFixPlan(plan) {
     });
   });
   if (plan.close) {
-    plan.close.prompt = fix(plan.close.prompt);
     plan.close.comment = fix(plan.close.comment);
     (plan.close.options || []).forEach(o => { o.text = fix(o.text); });
   }
   return hits;
 }
-// The script's own British spellings: a note for the editor (never applied).
+// The script's own British spellings: a note for the editor (never applied;
+// names in the script are not flagged).
 function usScriptNotes(text, sport = '') {
+  const names = properWords(text);
   const seen = new Set();
-  return usLint(text, sport).hits.filter(h => { const k = h.from.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3)
+  return usLint(text, sport, { keep: ({ word, prev, next }) => names.has(word.toLowerCase()) || [prev, next].some(w => w && (names.has(w.toLowerCase()) || NAME_SUFFIX.has(w.toLowerCase()))) }).hits
+    .filter(h => { const k = h.from.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3)
     .map(h => `US ${h.kind === 'league' ? 'term' : 'spelling'}: "${h.from}" reads as "${h.to}" for US fans (your script is never changed).`);
 }
 // ─── Length by format ────────────────────────────────────────────────────
@@ -1669,7 +1699,7 @@ function rehookIndex(plan) {
 // rawText: the model's re-hook line (any beat). It moves to the beat near
 // 40% if the model put it elsewhere; it is shaped like a tag (no unsourced
 // numbers, no banned hype words, US English).
-function applyRehook(plan, { rawText = '', set = null } = {}) {
+function applyRehook(plan, { rawText = '', set = null, corpus = '' } = {}) {
   const all = plan.chapters.flatMap(c => c.beats);
   all.forEach(b => { delete b.rehook; });
   const i = rehookIndex(plan);
@@ -1678,7 +1708,7 @@ function applyRehook(plan, { rawText = '', set = null } = {}) {
   b.rehook = true;
   const text = up(rawText, 28);
   const okText = text && !(set && unsourced([text], set).length) && !RULES.BANNED.some(r => r.re.test(text));
-  if (okText && (!b.tag || b.tag.text === text)) b.tag = { text: usLint(text, plan.sport).text, tone: 'ink' };
+  if (okText && (!b.tag || b.tag.text === text)) b.tag = { text: usLint(text, plan.sport, { keep: screenKeep(`${(plan.script && plan.script.text) || ''}\n${corpus}`) }).text, tone: 'ink' };
   // No line from the model: the beat still gets the accent below (no repair turn for it, $0).
   // The accent: a zoom punch on the morph (a chapter's first beat keeps its chapter move) and a punch-in.
   const ch = plan.chapters.find(c => c.beats.includes(b));
@@ -1703,7 +1733,7 @@ function fansClose(plan) {
 }
 // The whole pass, for the director's plan (raw: the model's flat beats, to
 // read each beat's edit / rehook) and for the code plan (raw: none).
-function directEdits(plan, { rawBeats = null, rawChapters = null, set = null, issues = [], problems = null, sig = null, rawFormat = '' } = {}) {
+function directEdits(plan, { rawBeats = null, rawChapters = null, set = null, issues = [], problems = null, sig = null, rawFormat = '', corpus = '' } = {}) {
   const all = plan.chapters.flatMap(c => c.beats);
   let rehookText = '';
   plan.chapters.forEach((ch, ci) => {
@@ -1718,11 +1748,11 @@ function directEdits(plan, { rawBeats = null, rawChapters = null, set = null, is
   videoFirst(plan, { issues, problems });
   shapeHook(plan, { problems: null }); // code fixes the hook; no repair turn for it
   defaultEdits(plan);
-  applyRehook(plan, { rawText: rehookText, set });
+  applyRehook(plan, { rawText: rehookText, set, corpus });
   // An edit the model chose that no longer fits the media (after video first): fitted again.
   plan.chapters.forEach((ch, ci) => ch.beats.forEach((b, bi) => setEdit(b, shapeEdit({ transition: b.transition, camera: b.camera, layout: b.layout }, b, { first: bi === 0, hook: ci === 0 && bi === 0 }))));
   fansClose(plan);
-  const hits = usFixPlan(plan);
+  const hits = usFixPlan(plan, { corpus });
   if (hits.length) issues.push(`US English on screen: ${[...new Set(hits.map(h => `${h.from} -> ${h.to}`))].slice(0, 4).join(', ')}.`);
   const format = formatOf(rawFormat, sig);
   return { format, videoShare: videoShare(plan), beats: all.length };
@@ -1815,7 +1845,9 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
       const parts = segmentScript(b.vo);
       if (words(b.vo).length <= 45 || parts.length < 2) { out.push(b); return; }
       const half = Math.ceil(parts.length / 2);
-      out.push({ ...b, vo: parts.slice(0, half).join(' ') });
+      const head = { ...b, vo: parts.slice(0, half).join(' ') };
+      if (rawBeats.has(b)) rawBeats.set(head, rawBeats.get(b)); // the model's edit / rehook ride on the first part
+      out.push(head);
       out.push({ id: `${b.id}x`, vo: parts.slice(half).join(' '), media: { ...b.media } });
     });
     ch.beats = out;
@@ -1882,7 +1914,7 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   } else styleShape(plan, { styleId, text, set, onlyMissing: true });
   // DIRECTOR lane: the edit (transitions, camera, layout, pace), video first, the US-fan flow.
   const sigAll = auto ? auto.pick.signals : treatmentSignals(text);
-  const direct = directEdits(plan, { rawBeats, rawChapters: chaptersOut.map(c => c.raw || {}), set, issues, problems, sig: sigAll, rawFormat: tRaw ? tRaw.format : '' });
+  const direct = directEdits(plan, { rawBeats, rawChapters: chaptersOut.map(c => c.raw || {}), set, issues, problems, sig: sigAll, rawFormat: tRaw ? tRaw.format : '', corpus: read.corpus || '' });
   ensureMotion(plan, issues);
   plan.pacing.format = direct.format;
   plan.pacing.target = REEL_FORMATS[direct.format].range;
@@ -2050,6 +2082,10 @@ async function reviseV4({ plan, instruction = '', corpus = '', lessons = [], tra
 // ─── Critic ──────────────────────────────────────────────────────────────
 // DIRECTOR lane (2026-12-01): + rehook, videoShare, motionVariety (the US-fan flow and the edit).
 const CRITIC_KEYS = ['hook', 'rehook', 'oneIdea', 'mediaWords', 'moduleClaim', 'pacing', 'videoShare', 'motionVariety', 'close'];
+// The six the critic always scores (required in its reply); the three new ones are scored when
+// the plan has something for them (codeCritique na) and videoShare never fails the pass alone.
+const CRITIC_BASE_KEYS = ['hook', 'oneIdea', 'mediaWords', 'moduleClaim', 'pacing', 'close'];
+const CRITIC_ADVISORY = ['videoShare'];
 // The critic sees the same Reels Studio context as the director, so it
 // judges against the real rules (frame model, modules, motion, brand,
 // sourcing), not a generic idea of a good video.
@@ -2068,7 +2104,7 @@ function criticSystem() {
       '- mediaWords: each beat\'s media kind and subject are what its words are about (a play -> a clip of that player/team; a quote -> presser; data -> a module over a clip of that player or team; a photo only for a person when no play or game is described).',
       '- moduleClaim: each module proves its beat\'s claim with the beat\'s own figures, is the right type for that claim, and builds across the chapter.',
       '- pacing: beats change every 3-8 s, chapters are balanced, nothing holds still; each chapter\'s pace fits its idea.',
-      '- videoShare: real footage carries the reel (at least half the beats a clip or presser when the sport has clip search).',
+      '- videoShare: real footage carries the reel (at least half the beats a clip or presser when the plan says clipSearch true; with clipSearch false score it 4).',
       '- motionVariety: the edit varies: different chapter transitions, camera moves that fit each beat (speed ramp on the key play, punch in on the payoff number), never one move everywhere.',
       '- close: the two vote options are the real two sides of the argument, short and punchy.',
       '',
@@ -2085,7 +2121,7 @@ function criticSystem() {
       'Never add a number that is not in the script or sources. Never touch the voiceover. Use chapter ids (c1...) and beat ids (b1...) exactly as given.',
       '',
       'Return ONE JSON object only, no prose:',
-      'KEY FRAMES: when frames are attached, they are the engine\'s real frames (the hook at about 1.5 s, each chapter\'s start, the close). Judge the hook, video share, motion variety and the look from them too (an empty "FIND A CLIP" window counts against video share).',
+      'KEY FRAMES: when frames are attached, they are the engine\'s real frames (the hook at about 1.5 s, each chapter\'s start, the close). Judge the hook, video share, motion variety and the look from them too. An empty "FIND A CLIP" window counts against video share ONLY when the plan says "clipSearch": true; with clipSearch false (e.g. NBA, no clip search yet) it is not the plan\'s fault: do not lower videoShare or the look for it.',
       '{"scores":{"hook":4,"rehook":3,"oneIdea":4,"mediaWords":3,"moduleClaim":4,"pacing":4,"videoShare":4,"motionVariety":3,"close":3},"verdict":"<= 20 words","fixes":[{"op":"headline|stamp|tag|mediaKind|mediaSubject|module|dropModule|closePrompt|closeOptions|transition|camera|layout|rehook","chapter":"c1","beat":"b2","value":"...","why":"<= 12 words"}],"scriptNotes":["optional suggestion for the editor\'s script; never applied"]}',
     ].join('\n'),
   ].join('\n\n');
@@ -2095,7 +2131,7 @@ function criticCheck(parsed, plan) {
   const problems = [];
   const s = parsed && parsed.scores && typeof parsed.scores === 'object' ? parsed.scores : null;
   if (!s) problems.push('"scores" is missing.');
-  else CRITIC_KEYS.forEach(k => { const n = Number(s[k]); if (!(Number.isFinite(n) && n >= 1 && n <= 5)) problems.push(`scores.${k} must be a number 1-5.`); });
+  else CRITIC_KEYS.forEach(k => { if (s[k] == null && !CRITIC_BASE_KEYS.includes(k)) return; const n = Number(s[k]); if (!(Number.isFinite(n) && n >= 1 && n <= 5)) problems.push(`scores.${k} must be a number 1-5.`); });
   if (parsed && parsed.fixes != null && !Array.isArray(parsed.fixes)) problems.push('"fixes" must be an array.');
   const ids = new Set((plan.chapters || []).flatMap(c => [c.id, ...(c.beats || []).map(b => b.id)]));
   list(parsed && parsed.fixes, 8).forEach((f, i) => {
@@ -2124,27 +2160,33 @@ function codeCritique(plan) {
   if (plan.pacing && plan.pacing.fit !== 'ok') issues.push({ key: 'pacing', text: `The script reads in ~${plan.pacing.estSec} s (target ${plan.pacing.range[0]}-${plan.pacing.range[1]} s).` });
   const modules = all.filter(b => b.module).length;
   // DIRECTOR lane: video share, the re-hook and the edit's variety (code reads; the AI scores too).
+  // A score with nothing to score is left out (na): rehook when no beat is a re-hook, motionVariety
+  // and videoShare on a plan without the director's edit (saved reels) or a sport with no clip search.
+  // videoShare is advisory: it can lower the mean, never fail the pass alone (Ready's clip-time rule,
+  // with its honest reason, enforces video share).
   const share = videoShare(plan);
   const clips = hasClipSearch(plan.sport);
-  if (clips && all.length >= 2 && share < VIDEO_SHARE) issues.push({ key: 'videoShare', text: `Only ${Math.round(share * 100)}% of beats are clips or pressers (video first: at least ${Math.round(VIDEO_SHARE * 100)}%).` });
+  const directed = (plan.chapters || []).some(c => c.pace) || all.some(b => b.camera || b.transition);
   const rh = all.findIndex(b => b.rehook);
+  const na = [];
+  if (rh < 0) na.push('rehook');
+  if (!directed) na.push('motionVariety');
+  if (!directed || !clips) na.push('videoShare');
+  if (!na.includes('videoShare') && all.length >= 2 && share < VIDEO_SHARE) issues.push({ key: 'videoShare', text: `Only ${Math.round(share * 100)}% of beats are clips or pressers (video first: at least ${Math.round(VIDEO_SHARE * 100)}%).` });
   const words0 = all.reduce((n, b) => n + words(b.vo).length, 0);
   const rhAt = rh > 0 ? all.slice(0, rh).reduce((n, b) => n + words(b.vo).length, 0) / Math.max(1, words0) : -1;
-  if (all.length >= 3 && !(rhAt >= 0.25 && rhAt <= 0.6)) issues.push({ key: 'rehook', text: 'No re-hook near 40% of the reel.' });
+  const rhOk = rhAt >= 0.25 && rhAt <= 0.6;
+  if (!na.includes('rehook') && !rhOk) issues.push({ key: 'rehook', text: 'The re-hook is not near 40% of the reel.' });
   const mv = motionVariety(plan);
-  const directed = all.some(b => b.camera || b.transition);
-  const varietyScore = !directed ? 3 : Math.max(2, Math.min(5, 2 + (mv.cameras >= 3 ? 2 : mv.cameras >= 2 ? 1 : 0) + (mv.transitions >= 2 || plan.chapters.length <= 2 ? 1 : 0)));
-  if (directed && varietyScore < 4) issues.push({ key: 'motionVariety', text: 'The edit repeats one move: vary the transitions and camera moves.' });
+  const varietyScore = Math.max(2, Math.min(5, 2 + (mv.cameras >= 3 ? 2 : mv.cameras >= 2 ? 1 : 0) + (mv.transitions >= 2 || plan.chapters.length <= 2 ? 1 : 0)));
+  if (!na.includes('motionVariety') && varietyScore < 4) issues.push({ key: 'motionVariety', text: 'The edit repeats one move: vary the transitions and camera moves.' });
   const score = key => Math.max(1, 5 - issues.filter(i => i.key === key).length - (issues.some(i => i.key === key && i.blocker) ? 2 : 0));
-  const scores = {
-    hook: score('hook'), rehook: rh > 0 && rhAt >= 0.25 && rhAt <= 0.6 ? 5 : (all.length < 3 ? 4 : 3), oneIdea: score('oneIdea'), mediaWords: score('motion'), moduleClaim: modules ? 4 : 2, pacing: score('pacing'),
-    videoShare: !clips ? 4 : share >= VIDEO_SHARE ? 5 : share >= READY_CLIP_SHARE ? 4 : share >= 0.25 ? 3 : 2,
-    motionVariety: varietyScore, close: score('close'),
-  };
-  return { issues, scores };
+  const scores = { hook: score('hook'), rehook: rhOk ? 5 : 3, oneIdea: score('oneIdea'), mediaWords: score('motion'), moduleClaim: modules ? 4 : 2, pacing: score('pacing'), videoShare: share >= VIDEO_SHARE ? 5 : share >= READY_CLIP_SHARE ? 4 : share >= 0.25 ? 3 : 2, motionVariety: varietyScore, close: score('close') };
+  na.forEach(k => { delete scores[k]; });
+  return { issues, scores, na, advisory: CRITIC_ADVISORY };
 }
 // Apply one fix when it is safe (never the vo; numbers sourced; names in the script).
-function applyFix(plan, fix, { set, corpusSq }) {
+function applyFix(plan, fix, { set, corpusSq, corpusRaw = '' }) {
   const f = fix && typeof fix === 'object' ? fix : {};
   const ch = plan.chapters.find(c => c.id === f.chapter) || plan.chapters.find(c => c.beats.some(b => b.id === f.beat));
   const beat = ch && ch.beats.find(b => b.id === f.beat);
@@ -2152,7 +2194,7 @@ function applyFix(plan, fix, { set, corpusSq }) {
   switch (f.op) {
     case 'headline': {
       if (!ch) return false;
-      const h = usLint(shapeHeadline(f.value), plan.sport).text;
+      const h = usLint(shapeHeadline(f.value), plan.sport, { keep: screenKeep(corpusRaw) }).text;
       if (!h || !ok(h) || RULES.BANNED.some(r => r.re.test(plain(h)))) return false;
       ch.headline = h; return true;
     }
@@ -2161,7 +2203,7 @@ function applyFix(plan, fix, { set, corpusSq }) {
       if (f.value == null || f.value === '') { delete beat[f.op]; return true; }
       const v = f.op === 'stamp' ? shapeStamp(f.value) : shapeTag(f.value);
       if (!v || !ok(v.text)) return false;
-      v.text = usLint(v.text, plan.sport).text;
+      v.text = usLint(v.text, plan.sport, { keep: screenKeep(corpusRaw) }).text;
       if (f.op === 'stamp' && ch.beats.some(b => b !== beat && b.stamp)) return false;
       beat[f.op] = v; return true;
     }
@@ -2207,9 +2249,11 @@ function applyFix(plan, fix, { set, corpusSq }) {
       if (!beat) return false;
       const text = up(f.value, 28);
       if (!text || !ok(text) || RULES.BANNED.some(r => r.re.test(text))) return false;
+      // Never over another tag (an event chip or the editor's own): only an empty slot or the same words.
+      if (beat.tag && beat.tag.text && beat.tag.text !== text) return false;
       plan.chapters.flatMap(c => c.beats).forEach(b => { if (b !== beat) delete b.rehook; });
       beat.rehook = true;
-      beat.tag = { text: usLint(text, plan.sport).text, tone: 'ink' };
+      beat.tag = { text, tone: 'ink' };
       return true;
     }
     case 'dropModule': {
@@ -2217,7 +2261,7 @@ function applyFix(plan, fix, { set, corpusSq }) {
       delete beat.module; return true;
     }
     case 'closePrompt': {
-      const p = usLint(up(f.value, 34), plan.sport).text;
+      const p = up(f.value, 34);
       if (!p || !ok(p) || !/\bFANS: YOUR CALL$/.test(p)) return false;
       plan.close.prompt = p; return true;
     }
@@ -2293,12 +2337,12 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
     if (parsed) {
       out.aiChecked = true;
       const s = parsed.scores || {};
-      CRITIC_KEYS.forEach(k => { const n = Math.round(Number(s[k])); if (n >= 1 && n <= 5) out.scores[k] = Math.min(out.scores[k] ?? 5, n); });
+      CRITIC_KEYS.forEach(k => { if (code.na.includes(k)) return; const n = Math.round(Number(s[k])); if (n >= 1 && n <= 5) out.scores[k] = Math.min(out.scores[k] ?? 5, n); });
       const set = sourceNumbers([scriptBefore, corpus].join('\n'));
       const corpusSq = squash([scriptBefore, corpus].join('\n'));
       list(parsed.fixes, 8).forEach(f => {
         const fix = { op: str(f && f.op, 16), chapter: str(f && f.chapter, 8), beat: str(f && f.beat, 8), value: f && f.value, why: str(f && f.why, 140) };
-        if (applyFix(fixed, fix, { set, corpusSq })) out.applied.push(fix); else out.suggestions.push(fix);
+        if (applyFix(fixed, fix, { set, corpusSq, corpusRaw: [scriptBefore, corpus].join('\n') })) out.applied.push(fix); else out.suggestions.push(fix);
       });
       out.scriptNotes = list(parsed.scriptNotes, 4).map(n => str(n, 200)).filter(Boolean);
     }
@@ -2307,9 +2351,11 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
   if (!voMatchesScript(fixed) || (fixed.script && fixed.script.text) !== scriptBefore) { out.plan = plan; out.applied = []; out.issues.push({ key: 'script', text: 'A fix touched the script and was undone.' }); }
   const after = codeCritique(out.plan);
   out.issues = after.issues;
-  const vals = CRITIC_KEYS.map(k => out.scores[k]);
+  const scored = CRITIC_KEYS.filter(k => !code.na.includes(k) && out.scores[k] != null);
+  const vals = scored.map(k => out.scores[k]);
   out.score = Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2));
-  out.pass = !after.issues.some(i => i.blocker) && Math.min(...vals) >= 3 && out.score >= 3.5;
+  // videoShare (advisory) counts in the mean, never in the floor.
+  out.pass = !after.issues.some(i => i.blocker) && Math.min(...scored.filter(k => !CRITIC_ADVISORY.includes(k)).map(k => out.scores[k])) >= 3 && out.score >= 3.5;
   return out;
 }
 
@@ -2374,6 +2420,6 @@ module.exports = {
   REEL_MODEL_TIER, DIRECTOR_CALL, CRITIC_CALL, DRAFT_CALL, DIRECTOR_BUDGET_MS,
   get CRITIC_SYSTEM() { return criticSystem(); }, get SCRIPT_SYSTEM() { return scriptSystem(); },
   // DIRECTOR lane (2026-12-01): the edit, video first, the US-fan flow, the critic's frames
-  TRANSITION_KINDS, CAMERA_MOVES, LAYOUT_CHOICES, REEL_FORMATS, VIDEO_SHARE, READY_CLIP_SHARE, SPLIT_MODULES, usLint, usFixPlan, usScriptNotes, formatOf, lengthNote,
+  TRANSITION_KINDS, CAMERA_MOVES, LAYOUT_CHOICES, REEL_FORMATS, CRITIC_BASE_KEYS, CRITIC_ADVISORY, VIDEO_SHARE, READY_CLIP_SHARE, SPLIT_MODULES, usLint, usFixPlan, usScriptNotes, formatOf, lengthNote,
   shapeEdit, defaultEdits, videoFirst, videoShare, hasClipSearch, rehookIndex, applyRehook, shapeHook, fansClose, directEdits, motionVariety, cleanFrames, CRITIC_FRAMES,
 };

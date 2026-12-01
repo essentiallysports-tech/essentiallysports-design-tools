@@ -2393,13 +2393,15 @@
   // director: the frame-level shape of a transition at p (0-1, the layers
   // swap at 0.5 under a cover) or of an accent at q (0-1, no swap).
   //   { dx, sc, cover: { color, a }, streak } around the frame centre.
+  // The spring, eased onto exactly 1 at its end (no snap on the last frame).
+  function settledSpring(x) { const q = clamp01(x); const v = springAt(q, DUR.m); return v + (1 - v) * ease.inOut(q); }
   function plateau(p, hold) { return clamp01(1 - (Math.abs(p - 0.5) - hold) / 0.16); }
   function transitionFx(kind, p) {
     const q = clamp01(p);
     switch (kind) {
       case 'whip': return { dx: q < 0.5 ? -W * 1.1 * ease.in(q * 2) : W * 1.1 * (1 - ease.out(q * 2 - 1)), sc: 1, streak: Math.sin(Math.PI * q), cover: null };
       case 'zoomPunch': return { dx: 0, sc: q < 0.5 ? 1 + 0.25 * ease.in(q * 2) : 1.12 - 0.12 * ease.out(q * 2 - 1), cover: { color: WHITE, a: plateau(q, 0.1) } };
-      case 'clayPop': return { dx: 0, sc: q < 0.5 ? 1 - 0.12 * ease.in(q * 2) : 0.88 + 0.12 * springAt(q * 2 - 1, DUR.s), cover: { color: PAPER, a: plateau(q, 0.08) } };
+      case 'clayPop': return { dx: 0, sc: q < 0.5 ? 1 - 0.12 * ease.in(q * 2) : 0.88 + 0.12 * settledSpring(q * 2 - 1), cover: { color: PAPER, a: plateau(q, 0.08) } };
       case 'cut': case 'match': default: return { dx: 0, sc: 1, cover: null };
     }
   }
@@ -2408,7 +2410,7 @@
     switch (kind) {
       case 'whip': return { dx: -40 * k, sc: 1, streak: k * 0.6, cover: null };
       case 'zoomPunch': return { dx: 0, sc: 1 + 0.04 * k, cover: null };
-      case 'clayPop': return { dx: 0, sc: 0.97 + 0.03 * springAt(clamp01(q), ACCENT_MS), cover: null };
+      case 'clayPop': return { dx: 0, sc: 1 - 0.03 * k, cover: null }; // starts at 1, dips 3%, back to 1
       default: return { dx: 0, sc: 1, cover: null };
     }
   }

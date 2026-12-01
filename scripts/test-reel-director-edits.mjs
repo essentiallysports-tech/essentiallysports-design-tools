@@ -188,10 +188,11 @@ await test('the hook headline is on screen by 0.5 s (engine)', () => {
   const head = tl.els.find(e => e.layer === 0 && e.id === 'head');
   assert.ok(E4.stateAt(head, 500).alpha >= 0.99);
 });
-await test('US English: on-screen words fixed (RUMOUR -> RUMOR), league terms by sport, the script never changed', () => {
+await test('US English: AI-written on-screen words fixed (RUMOUR -> RUMOR); script words, names and verbs never touched', () => {
   assert.equal(D4.usLint('RUMOUR MILL', 'nfl').text, 'RUMOR MILL');
   assert.equal(D4.usLint('Defence wins', '').text, 'Defense wins');
   assert.equal(D4.usLint('THE PLAY-OFFS', 'nfl').text, 'THE PLAYOFFS');
+  assert.equal(D4.usLint('PLAY OFF THE BENCH', 'nfl').text, 'PLAY OFF THE BENCH', 'a verb stays');
   assert.deepEqual(D4.usLint('PLAYOFFS', 'nfl').hits, [], 'already US: no hit');
   assert.equal(D4.usLint('FIXTURES', 'nfl').text, 'GAMES');
   assert.equal(D4.usLint('GOALKEEPER', 'nhl').text, 'GOALIE');
@@ -199,16 +200,35 @@ await test('US English: on-screen words fixed (RUMOUR -> RUMOR), league terms by
   assert.equal(D4.usLint("CAN'T MATCH THAT", 'nfl').text, "CAN'T MATCH THAT", 'a verb is never "fixed"');
   assert.equal(D4.usLint('GENERAL MANAGER', 'nfl').text, 'GENERAL MANAGER');
   assert.equal(D4.usLint('COLOURFUL', 'nfl').text, 'COLOURFUL', 'whole words only');
+  // Names: the reviewer's probes.
+  ['ROGERS CENTRE', 'BELL CENTRE', 'GREY CUP', 'TYRE PHILLIPS', 'UNDER ARMOUR'].forEach(t => assert.equal(D4.usLint(t, 'nfl').text, t, t));
   const sys = D4.v4System();
   assert.ok(!/RUMOUR/.test(sys) && /"RUMOR"/.test(sys));
-  const script = `${SCRIPT} The rumour is the defence quit.`;
+  // In a plan: an AI tag with a British word the script does not use is fixed; the script's own words are not.
+  const script = `${SCRIPT} The rumour is the defence quit, and Tyre Phillips saw it from the Rogers Centre.`;
   const r = D4.readV4({ script, topic: TOPIC });
   const reply = photoReply();
   reply.chapters[1].headline = 'THE *RUMOUR* MILL';
+  reply.chapters[1].beats[0].tag = { text: 'FAVOURITE TARGET', tone: 'red' };
+  reply.chapters[2].beats[0].tag = { text: 'TYRE PHILLIPS', tone: 'ink' };
+  reply.chapters[3].beats[0].tag = { text: 'ROGERS CENTRE', tone: 'ink' };
   const out = D4.validateV4(reply, { script, read: r, auto: { pick: D4.pickTreatment(script), variant: 0 } });
-  assert.equal(out.plan.chapters[1].headline, 'THE *RUMOR* MILL');
+  assert.equal(out.plan.chapters[1].headline, 'THE *RUMOUR* MILL', 'a word the script says stays as the voiceover says it');
+  assert.equal(out.plan.chapters[1].beats[0].tag.text, 'FAVORITE TARGET', 'an AI-only word is US English');
+  assert.equal(out.plan.chapters[2].beats[0].tag.text, 'TYRE PHILLIPS');
+  assert.equal(out.plan.chapters[3].beats[0].tag.text, 'ROGERS CENTRE');
   assert.equal(allVo(out.plan), D4.normScript(script), 'the voiceover keeps "rumour"');
   assert.ok(out.scriptNotes.some(n => /"rumour" reads as "rumor"/.test(n)), JSON.stringify(out.scriptNotes));
+  assert.ok(!out.scriptNotes.some(n => /Tyre|Centre/i.test(n)), 'names are never flagged');
+  // A different script without "rumour": the AI's RUMOUR headline becomes RUMOR.
+  const r2 = D4.validateV4(Object.assign(photoReply(), { chapters: photoReply().chapters.map((c, i) => (i === 1 ? { ...c, headline: 'THE *RUMOUR* MILL' } : c)) }), { script: SCRIPT, read, auto: { pick: D4.pickTreatment(SCRIPT), variant: 0 } });
+  assert.equal(r2.plan.chapters[1].headline, 'THE *RUMOR* MILL');
+});
+await test('the code plan never changes headline words the script says (captions and headline agree)', () => {
+  const script = `${SCRIPT.replace('Then the throw.', 'Then the defence folded.')}`;
+  const plan = D4.scriptToV4(script, { read: D4.readV4({ script, topic: TOPIC }), auto: true, sport: 'nfl' });
+  const heads = plan.chapters.map(c => c.headline).join(' ');
+  assert.ok(!/DEFENSE/.test(heads), heads);
 });
 await test('the code plan gets the same edit rules ($0)', () => {
   const plan = D4.scriptToV4(SCRIPT, { read, auto: true, sport: 'nfl' });
@@ -265,12 +285,54 @@ await test('critic scores hook, re-hook, video share and motion variety; frames 
   restore();
   assert.equal(again.length, 1);
 });
-await test('code critique: low video share and a missing re-hook show in the scores', () => {
+await test('code critique: a saved reel (no edit, no re-hook) is not scored on the new keys', () => {
   const plan = { sport: 'nfl', chapters: [{ id: 'c1', headline: 'A *B*', beats: [{ id: 'b1', vo: 'one two three', media: { kind: 'photo' } }, { id: 'b2', vo: 'four five six', media: { kind: 'photo' } }, { id: 'b3', vo: 'seven eight nine', media: { kind: 'clip' } }, { id: 'b4', vo: 'ten', media: { kind: 'photo' } }] }], close: { kind: 'yourCall', options: [{}, {}] }, script: { text: 'one two three four five six seven eight nine ten' } };
   const c = D4.codeCritique(plan);
+  assert.deepEqual(c.na.sort(), ['motionVariety', 'rehook', 'videoShare']);
+  assert.ok(!c.issues.some(i => ['videoShare', 'rehook', 'motionVariety'].includes(i.key)));
+});
+await test('critic: the 12 reference reels pass and score exactly as on main (new scores n/a, video share advisory)', async () => {
+  const fs = await import('node:fs');
+  const FIX = JSON.parse(fs.readFileSync(new URL('./fixtures/reels4/reference-plans.json', import.meta.url), 'utf8')).plans;
+  // Measured on origin/main (de10736) with aiAllowed false.
+  const MAIN = { rams: [true, 4.83], dallas: [true, 4.83], kittle: [true, 4.83], rodgers: [false, 4.33], chiefs: [false, 4.33], ravens: [true, 4.83], 'rams-1-in-100': [true, 4.83], 'dallas-21-point-lead': [true, 4.83], 'kittle-outlier': [false, 4.33], 'rodgers-who-should-call': [true, 4.83], 'chiefs-shortest-throw': [true, 4.83], 'ravens-perfect-cover': [true, 4.83] };
+  const plans = [...REEL_ORDER.map(rid => [rid, REELS[rid].plan]), ...FIX.map(p => [p.id, p.plan || p])];
+  for (const [rid, p] of plans) {
+    const out = await D4.critiqueV4({ plan: { ...p, v: 4 }, aiAllowed: false });
+    assert.deepEqual([out.pass, out.score], MAIN[rid], rid);
+    ['rehook', 'videoShare', 'motionVariety'].forEach(k => assert.equal(out.scores[k], undefined, `${rid} ${k} n/a`));
+  }
+});
+await test('critic: low video share lowers the mean but never fails the pass alone; no clip search = n/a', () => {
+  const beats = n => [...Array(n)].map((_, i) => ({ id: `b${i + 1}`, vo: 'one two three four five', media: { kind: i === 0 ? 'clip' : 'photo' }, camera: ['push', 'pull', 'panToFace'][i % 3], ...(i === 2 ? { rehook: true } : {}) }));
+  const plan = sport => ({ sport, chapters: [{ id: 'c1', headline: 'A *B*', beats: beats(5) }, { id: 'c2', headline: 'C *D*', beats: [{ id: 'b9', vo: 'x y z', media: { kind: 'clip' }, transition: 'whip', camera: 'speedRamp' }] }], close: { kind: 'yourCall', options: [{}, {}] }, script: { text: [...Array(5)].map(() => 'one two three four five').join(' ') + ' x y z' } });
+  const c = D4.codeCritique(plan('nfl'));
   assert.ok(c.scores.videoShare <= 3);
-  assert.equal(c.scores.rehook, 3);
-  assert.ok(c.issues.some(i => i.key === 'videoShare'));
+  assert.deepEqual(D4.CRITIC_ADVISORY, ['videoShare']);
+  const nba = D4.codeCritique(plan('nba'));
+  assert.equal(nba.scores.videoShare, undefined, 'no clip search: not scored');
+  assert.ok(nba.na.includes('videoShare'));
+});
+await test('critic rehook op never overwrites another tag', () => {
+  const plan = { sport: 'nfl', chapters: [{ id: 'c1', headline: 'A *B*', beats: [{ id: 'b1', vo: 'a', media: { kind: 'clip' }, tag: { text: '4TH & 1', tone: 'red' } }, { id: 'b2', vo: 'b', media: { kind: 'clip' } }] }], close: { kind: 'yourCall', options: [] } };
+  const ctx = { set: new Set(), corpusSq: ' a b ' };
+  assert.equal(D4.applyFix(plan, { op: 'rehook', beat: 'b1', value: 'BUT WAIT' }, ctx), false);
+  assert.equal(plan.chapters[0].beats[0].tag.text, '4TH & 1');
+  assert.equal(D4.applyFix(plan, { op: 'rehook', beat: 'b2', value: 'BUT WAIT' }, ctx), true);
+  assert.equal(plan.chapters[0].beats[1].tag.text, 'BUT WAIT');
+  assert.equal(D4.applyFix(plan, { op: 'rehook', beat: 'b2', value: 'BUT WAIT' }, ctx), true, 'the same words again are fine');
+});
+await test('a long beat split keeps the model\'s edit on its first part', () => {
+  const long = Array.from({ length: 6 }, (_, i) => `Dak Prescott threw the ball deep down the right sideline on play number ${i + 1} of the drive.`).join(' ');
+  const script = `Dallas blew it. ${long} Who do you blame?`;
+  const sg = D4.segmentScript(script);
+  const r = D4.readV4({ script, topic: TOPIC });
+  const reply = { title: 'x', team: 'Dallas Cowboys', chapters: [{ headline: 'DALLAS *BLEW* IT', beats: [{ start: 0, media: { kind: 'clip' } }] }, { headline: 'THE *DRIVE*', beats: [{ start: 1, media: { kind: 'clip', subject: { type: 'player', name: 'Dak Prescott' } }, edit: { transition: 'whip', camera: 'speedRamp' } }, { start: sg.length - 1, media: { kind: 'clip' } }] }], close: {} };
+  const out = D4.validateV4(reply, { script, read: r, auto: { pick: D4.pickTreatment(script), variant: 0 } });
+  const first = out.plan.chapters[1].beats[0];
+  assert.ok(out.plan.chapters[1].beats.length >= 3, 'the long beat was split');
+  assert.equal(first.transition, 'whip');
+  assert.equal(first.camera, 'speedRamp');
 });
 
 console.log('engine: pace, transitions, camera, speed ramp');
@@ -349,6 +411,22 @@ await test('camera moves blend at beat changes (no jump) and stay in range', () 
       prev = c;
     }
   });
+});
+await test('frame-level fx start and end exactly at rest (no jump at q = 0 or 1) and move smoothly', () => {
+  const rest = fx => assert.ok(Math.abs(fx.sc - 1) < 1e-9 && Math.abs(fx.dx) < 1e-9 && !(fx.cover && fx.cover.a > 1e-9) && !(fx.streak > 1e-9), JSON.stringify(fx));
+  E4.TRANSITION_KINDS.forEach(k => { rest(E4.transitionFx(k, 0)); rest(E4.transitionFx(k, 1)); });
+  ['whip', 'zoomPunch', 'clayPop', 'match', 'cut'].forEach(k => { rest(E4.accentFx(k, 0)); rest(E4.accentFx(k, 1)); });
+  // Smooth: per 1/120 step, no scale or shift jump, except where the layers swap under a full cover.
+  E4.TRANSITION_KINDS.forEach(k => {
+    for (let i = 1; i <= 120; i += 1) {
+      const a = E4.transitionFx(k, (i - 1) / 120); const b = E4.transitionFx(k, i / 120);
+      const covered = (a.cover && a.cover.a >= 0.999) || (b.cover && b.cover.a >= 0.999) || (k === 'whip' && Math.abs(i / 120 - 0.5) < 0.01);
+      if (!covered) assert.ok(Math.abs(b.sc - a.sc) < 0.05 && Math.abs(b.dx - a.dx) < 120, `${k} at ${i / 120}: ${a.sc}->${b.sc} ${a.dx}->${b.dx}`);
+    }
+  });
+  ['whip', 'zoomPunch', 'clayPop'].forEach(k => { for (let i = 1; i <= 100; i += 1) { const a = E4.accentFx(k, (i - 1) / 100); const b = E4.accentFx(k, i / 100); assert.ok(Math.abs(b.sc - a.sc) < 0.006 && Math.abs(b.dx - a.dx) < 6, `${k} accent at ${i}`); } });
+  assert.ok(E4.accentFx('clayPop', 0.3).sc < 1, 'the clay pop dips');
+  assert.ok(Math.abs(E4.transitionFx('clayPop', 0.999).sc - 1) < 0.001, 'the clay pop ends on 1, no snap');
 });
 await test('speed ramp: the clip slows to 0.35x through the middle, its time never runs backwards, the preview rate matches', () => {
   assert.equal(E4.rampRate(0.5), 0.35);

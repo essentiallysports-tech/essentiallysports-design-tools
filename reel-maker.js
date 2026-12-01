@@ -228,13 +228,18 @@
     try {
       if (!window.FrameUpPosted || typeof window.FrameUpPosted.exported !== 'function' || !state.projectId) return;
       state.postTaskId = `reel-${state.projectId}`;
+      // The reel's edit as exported, kept by task id (a later post of this export
+      // reports these features even if another project is open by then).
+      state.postedSnap = state.postedSnap || {};
+      state.postedSnap[state.postTaskId] = { reelId: state.projectId, style: curStyle(), features: postedFeatures() };
       window.FrameUpPosted.exported({ source: 'reels', taskId: state.postTaskId, title: name, template: 'Reels Studio', style: curStyle(), brand: 'essentiallysports', filename: name });
     } catch { /* the export never waits on this */ }
   }
   window.addEventListener('frameup:posted', event => {
     const d = (event && event.detail) || {};
-    if (!d.taskId || d.taskId !== state.postTaskId || !state.plan) return;
-    feedback('posted', { after: { platform: String(d.platform || '').slice(0, 20), ...postedFeatures() } });
+    const snap = d.taskId && state.postedSnap ? state.postedSnap[d.taskId] : null;
+    if (!snap) return;
+    try { window.ReelFeedback?.log?.({ event: 'posted', reelId: snap.reelId, style: snap.style, after: { platform: String(d.platform || '').slice(0, 20), ...snap.features } }); } catch { /* fire and forget */ }
   });
 
   // ─── Small helpers ───────────────────────────────────────────────────────
