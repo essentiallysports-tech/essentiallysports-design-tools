@@ -486,15 +486,19 @@ function verifyPrompt(subject, photos) {
     '"kind": action | portrait | celebration | reaction | offfield | group | crowd | venue | object,',
     '"box": [x, y, w, h] the main subject: left, top, width, height (0-1 from the top-left),',
     '"head": [x, y] where the main subject\'s head is in the frame (its centre, 0-1 from the top-left; a position only, like the box, never used to tell who it is),',
+    '"face": [x, y, w, h] the main subject\'s face, hairline to chin (0-1 from the top-left; a position only, never used to tell who it is), null when the face is not visible,',
+    '"overhead": true if the main subject\'s arms, a trophy or an object are raised above the head,',
     '"cutout": true if the main subject is alone with head and upper body in frame,',
     '"quality": 1-5 (5 = sharp, well lit; 1 = blurry, dark, tiny), "graphic": true for logos, collages, edited graphics or screenshots.',
-    'Reply with JSON only: {"photos":[{"n":1,"match":"yes","evidence":"Bills #17, caption","people":1,"main":true,"role":"player","kind":"action","box":[0.3,0.1,0.4,0.8],"head":[0.5,0.18],"cutout":true,"quality":4,"graphic":false}]}');
+    'Reply with JSON only: {"photos":[{"n":1,"match":"yes","evidence":"Bills #17, caption","people":1,"main":true,"role":"player","kind":"action","box":[0.3,0.1,0.4,0.8],"head":[0.5,0.18],"face":[0.46,0.13,0.08,0.1],"overhead":false,"cutout":true,"quality":4,"graphic":false}]}');
   return lines.join(' ');
 }
 const VERDICTS = new Map();
 const VERDICT_TTL_MS = 7 * 24 * 3600e3;
 const VERDICT_MAX = 5000;
-const verdictKey = (subject, stem) => `${norm(subject.name).trim()}|${norm(subject.team || '').trim()}|${stem}`;
+// gen-photo: the prompt version is in the key, so a warm instance never serves a
+// row from before the face box / overhead fields (the shared cache keys on it too).
+const verdictKey = (subject, stem) => `${verifyPromptVersion()}|${norm(subject.name).trim()}|${norm(subject.team || '').trim()}|${stem}`;
 function parseRows(text) {
   const match = String(text || '').match(/\{[\s\S]*\}/);
   if (!match) return [];
@@ -531,8 +535,19 @@ function headOf(raw, box) {
   if (box && (x < box.x - 0.05 || x > box.x + box.w + 0.05 || y < box.y - 0.05 || y > box.y + box.h + 0.05)) return null;
   return { x: r4(x), y: r4(y) };
 }
+// gen-photo: the face box { x, y, w, h } (0-1): a real face size (not the
+// whole subject) that sits in (or just by) the box and holds the head point
+// when there is one; else null.
+function faceOf(raw, box, head) {
+  const face = boxOf(raw);
+  if (!face || face.w > 0.6 || face.h > 0.6) return null;
+  if (box && (face.x < box.x - 0.05 || face.y < box.y - 0.05 || face.x + face.w > box.x + box.w + 0.05 || face.y + face.h > box.y + box.h + 0.05)) return null;
+  if (head && (head.x < face.x - face.w || head.x > face.x + face.w * 2 || head.y < face.y - face.h || head.y > face.y + face.h * 2)) return null;
+  return face;
+}
 function normalizeRow(row) {
   const focus = boxOf(row.box);
+  const head = headOf(row.head, focus);
   return {
     match: ['yes', 'no', 'unsure'].includes(String(row.match).toLowerCase()) ? String(row.match).toLowerCase() : 'unsure',
     evidence: clean(row.evidence).slice(0, 80),
@@ -541,7 +556,9 @@ function normalizeRow(row) {
     role: String(row.role || '').toLowerCase().slice(0, 20),
     kind: String(row.kind || '').toLowerCase().slice(0, 20),
     focus,
-    head: headOf(row.head, focus),
+    head,
+    faceBox: faceOf(row.face, focus, head),
+    overhead: row.overhead === true,
     cutout: row.cutout === true,
     quality: Math.max(1, Math.min(5, Number(row.quality) || 3)),
     graphic: row.graphic === true,
@@ -597,8 +614,10 @@ async function verifyWithVision(subject, photos, { gateway, track = {}, stemOf =
     const caption = clean(photo.caption) || clean(photo.title);
     content.push({ type: 'text', text: `Photo ${i + 1}${caption ? ` (caption: ${caption.slice(0, 220)})` : ''}:` }, { type: 'image', source: { type: 'url', url: visionUrl(photo.sourceUrl) } });
   });
+  // gen-photo: 2000 tokens (was 1600): each row now also carries the face box
+  // and the arms-up flag (~30 tokens a photo, 12 photos).
   try {
-    const { text, cost } = await gateway.aiText({ tier: VISION_TIER(), messages: [{ role: 'user', content }], effort: 'low', maxTokens: 1600, timeoutMs, track: { ...track, feature: 'generate-photo-pick', task: 'gen-photo-verify' } });
+    const { text, cost } = await gateway.aiText({ tier: VISION_TIER(), messages: [{ role: 'user', content }], effort: 'low', maxTokens: 2000, timeoutMs, track: { ...track, feature: 'generate-photo-pick', task: 'gen-photo-verify' } });
     const fresh = [];
     parseRows(text).forEach(row => {
       const photo = shown[Number(row.n) - 1];
@@ -655,6 +674,8 @@ function decide(photo, subject, ev, v, ctx = {}) {
     res.kind = v.kind || '';
     res.focus = v.focus;
     res.head = v.head || null;
+    res.faceBox = v.faceBox || null;
+    res.overhead = v.overhead === true;
     res.main = v.main && v.people <= 3;
     res.verified = v.match === 'yes' || (v.match === 'unsure' && Boolean(ev.named) && ev.lead === 'subject' && !ev.others.length);
     res.verifiedBy = v.match === 'yes' ? 'vision' : res.verified ? ev.named : '';
@@ -676,5 +697,5 @@ module.exports = {
   evidence, teamEvidence, consensusTeam, decide, verifyWithVision, verifyPrompt, visionUrl,
   peopleIn, teamOfIn, teamsIn, headlineLead, isPerson, sameTeam, decap,
   VERDICTS, OFF_FIELD,
-  _test: { clock, norm, nearlySame, normalizeRow, boxOf, headOf, parseRows, fileWordsOf, teamIndex, sharedParts, SHARED_CACHE_NS, SHARED_TTL_DAYS },
+  _test: { clock, norm, nearlySame, normalizeRow, boxOf, headOf, faceOf, parseRows, fileWordsOf, teamIndex, sharedParts, SHARED_CACHE_NS, SHARED_TTL_DAYS },
 };

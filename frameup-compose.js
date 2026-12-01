@@ -2086,19 +2086,26 @@
         const { W, H } = frame(input);
         const pal = input.palette;
         const photoH = Math.round(H * (H <= 1100 ? 0.5 : clean(input.body) ? 0.56 : words(input.headline).length <= 4 ? 0.66 : 0.6));
-        const inset = (input.photos || [])[0];
+        // gen-photo (2026-12-01): the inset goes on the side away from the
+        // hero's face (a centred face: v1 left, else right) and is always a
+        // framed photo; with no face to go by there is no inset. It is optional:
+        // the renderer drops it when no crop keeps the face clear (planFaces).
+        const side = faceSide(input.photo);
+        const inset = v !== 2 && side ? (input.photos || []).find(p => isFramed(p.focus)) : null;
+        const insetLeft = side === 'right' || (side === 'centre' && v === 1);
         const insetW = 300;
         const insetH = 360;
         const textY = photoH + 50;
-        const textW = inset && v !== 2 ? W - SAFE * 2 - insetW - 30 : W - SAFE * 2;
-        const insetX = v === 1 ? SAFE : W - SAFE - insetW;
+        const textW = inset ? W - SAFE * 2 - insetW - 30 : W - SAFE * 2;
+        const insetX = insetLeft ? SAFE : W - SAFE - insetW;
+        const textX = inset && insetLeft ? SAFE + insetW + 30 : SAFE;
         return [
           paperBg(pal),
           { type: 'photo', src: input.photo.src, focus: input.photo.focus, x: 0, y: 0, w: W, h: photoH, mask: 'rect', levels: true, ...(pal.toneName === 'editorial' && v === 2 ? { grayscale: true } : {}) },
           { type: 'shape', shape: 'gradient', x: 0, y: 0, w: W, h: 230, color: '#000000', stops: [[0, 0.4], [1, 0]] },
-          ...(inset && v !== 2 ? [{ type: 'photo', src: inset.src, focus: inset.focus, x: insetX, y: photoH - 200, w: insetW, h: insetH, mask: 'rect', border: { color: pal.bg, width: 12 }, fx: { shadow: { color: '#000000', blur: 30, x: 0, y: 14, alpha: 0.3 } } }] : []),
-          { type: 'text', role: 'kicker', text: upper(input.kicker || ''), x: v === 1 && inset ? SAFE + insetW + 30 : SAFE, y: textY, w: textW, h: 40, font: 'condensed', size: 32, minSize: 24, maxLines: 1, color: pal.accent, align: 'left', valign: 'top', tracking: 3 },
-          { type: 'text', role: 'headline', text: upper(input.headline), x: v === 1 && inset ? SAFE + insetW + 30 : SAFE, y: textY + 56, w: textW, h: H - SAFE - textY - 56 - (clean(input.body) ? 110 : 0), font: 'display', size: 150, minSize: 50, maxLines: 4, lineHeight: 0.9, color: pal.ink, align: 'left', valign: 'top', highlight: { words: (input.highlight || []).map(upper), color: pal.accent } },
+          ...(inset ? [{ type: 'photo', src: inset.src, focus: inset.focus, x: insetX, y: photoH - 200, w: insetW, h: insetH, mask: 'rect', inset: true, optional: true, border: { color: pal.bg, width: 12 }, fx: { shadow: { color: '#000000', blur: 30, x: 0, y: 14, alpha: 0.3 } } }] : []),
+          { type: 'text', role: 'kicker', text: upper(input.kicker || ''), x: textX, y: textY, w: textW, h: 40, font: 'condensed', size: 32, minSize: 24, maxLines: 1, color: pal.accent, align: 'left', valign: 'top', tracking: 3 },
+          { type: 'text', role: 'headline', text: upper(input.headline), x: textX, y: textY + 56, w: textW, h: H - SAFE - textY - 56 - (clean(input.body) ? 110 : 0), font: 'display', size: 150, minSize: 50, maxLines: 4, lineHeight: 0.9, color: pal.ink, align: 'left', valign: 'top', highlight: { words: (input.highlight || []).map(upper), color: pal.accent } },
           ...(clean(input.body) ? [{ type: 'text', role: 'body', text: clean(input.body), x: SAFE, y: H - SAFE - 90, w: W - SAFE * 2, h: 90, font: 'body', size: 30, minSize: 24, maxLines: 2, color: mix(pal.ink, pal.bg, 0.2), align: 'left', valign: 'bottom' }] : []),
         ];
       },
@@ -2341,7 +2348,7 @@
     if (layer.role === 'art') return opacity < 0.5;
     return !fullBleed && opacity < 0.5;
   }
-  const fits = (id, input = {}) => Boolean(BY_ID[id] && BY_ID[id].fits(normalizeInput(input)));
+  const fits = (id, input = {}) => Boolean(BY_ID[id] && BY_ID[id].fits(normalizeInput(input)) && photoFits(id, input));
   const fitting = (input = {}) => { const i = normalizeInput(input); return ARCHETYPES.filter(a => a.fits(i)).map(a => a.id); };
 
   // A scene from an archetype and its inputs (variant 0-2).
@@ -2362,12 +2369,12 @@
   function build(id, input = {}, variant = 0) {
     const archetype = BY_ID[id];
     if (!archetype) throw new Error(`Unknown composition "${id}".`);
-    const norm = normalizeInput(input);
+    let norm = normalizeInput(input);
     const { W, H, p: base } = frame(norm);
     // Looks always draw in a tone; v1/v2 archetypes only when the director asks for one they support.
     const tone = archetype.looks ? toneFor(archetype, norm, variant) : norm.tone && archetype.tones.includes(norm.tone) ? norm.tone : '';
     const p = tone ? tonePalette(base, tone) : base;
-    const layers = dropOrphanRules(archetype.build({ ...norm, palette: p }, variant).filter(Boolean))
+    const make = from => dropOrphanRules(archetype.build({ ...from, palette: p }, variant).filter(Boolean))
       .filter(layer => !layer.hidden)
       // gen4: no empty tag boxes, and no washed-out picture boxes (an image
       // that is not a full-bleed field is either shown properly or not at all).
@@ -2375,6 +2382,15 @@
       .filter(layer => !fadedImage(layer, W, H))
       // Every pill follows the editor's rules (Acumin Black, straight, one colour).
       .map(pillStyle);
+    // gen-photo: each photo's safe rect; an unframed hero in a partial slot
+    // gives way to a framed photo of the input when there is one.
+    let safety = photoSafety(id, make(norm), norm, W, H);
+    const framedAlt = safety.hero ? (norm.photos || []).find(ph => isFramed(ph.focus) && (!norm.photo?.person || ph.person === norm.photo.person)) : null;
+    if (framedAlt) {
+      norm = { ...norm, photo: framedAlt, photos: [...(norm.photos || []).filter(ph => ph !== framedAlt), norm.photo] };
+      safety = photoSafety(id, make(norm), norm, W, H);
+    }
+    const layers = safety.layers;
     // Looks derive every colour in code from the tone palette (team colours,
     // their readable shades, ES colours, neutrals): register them as allowed.
     if (archetype.looks) p.allowed = [...new Set([...p.allowed, ...layers.flatMap(sceneColors)])];
@@ -2574,6 +2590,8 @@
     const ruled = clearOfRules(scene);
     fixes.push(...ruled.fixed);
     ruled.crossing.forEach(c => errors.push({ rule: 'text-over-rule', msg: `${c.tag}: a divider rule runs through the text` }));
+    // gen-photo: a photo with no framing data only in a full-bleed portrait slot (photoSafety marks the rest).
+    scene.layers.forEach((layer, index) => { if (layer.type === 'photo' && layer.unframed) errors.push({ rule: 'image-framing', msg: `photo #${index + 1}: no framing data for a partial slot (its face could be cut)` }); });
     return { ok: !errors.length, errors, fixes, scene };
   }
 
@@ -3556,51 +3574,111 @@
   // A photo's framing, 0..1 of the image. focus is either a point { x, y }
   // (the crop centres on it) or the subject's box { x, y, w, h } (top-left and
   // size, from the vision check) with an optional head point { hx, hy }.
-  // -> { head, box } (null when not known). Without a head point the head is
-  // estimated near the top of the box.
+  // gen-photo (2026-12-01): focus may also carry the vision check's face box
+  // (face: { x, y, w, h }) and over: true when arms or a trophy are raised
+  // above the head.
+  // -> { head, box } (null when not known), plus face when the check gave one.
+  // Without a head point the head is estimated near the top of the box, except
+  // on an arms-up photo (over), where the box top is the trophy: that framing
+  // is unknown ({ head: null, box: null, unknown: true }) and the photo is
+  // treated as unframed.
   const unitOf = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.max(0, Math.min(1, Number(v))));
+  function unitBox(b) {
+    if (!b || typeof b !== 'object') return null;
+    const x = unitOf(b.x);
+    const y = unitOf(b.y);
+    if (x == null || y == null) return null;
+    const w = Math.min(Number(b.w), 1 - x);
+    const h = Math.min(Number(b.h), 1 - y);
+    return w > 0.005 && h > 0.005 ? { x, y, w, h } : null;
+  }
   function framingOf(focus) {
     const none = { head: null, box: null };
     if (!focus || typeof focus !== 'object') return none;
+    const face = unitBox(focus.face);
+    const faceMid = face ? { x: face.x + face.w / 2, y: face.y + face.h / 2 } : null;
+    const withFace = face ? { face } : {};
     const x = unitOf(focus.x);
     const y = unitOf(focus.y);
-    if (x == null || y == null) return none;
+    if (x == null || y == null) return face ? { head: faceMid, box: face, face } : none;
     const w = Math.min(Number(focus.w), 1 - x);
     const h = Math.min(Number(focus.h), 1 - y);
-    if (!(w > 0.005 && h > 0.005)) return { head: { x, y }, box: null };
+    if (!(w > 0.005 && h > 0.005)) return face ? { head: faceMid, box: null, face } : { head: { x, y }, box: null };
     const box = { x, y, w, h };
     const hx = unitOf(focus.hx);
     const hy = unitOf(focus.hy);
-    const head = hx != null && hy != null ? { x: hx, y: hy } : { x: x + w / 2, y: y + Math.min(h, 0.5) * 0.3 };
-    return { head, box };
+    const over = focus.over ? { over: true } : {};
+    if (hx != null && hy != null) return { head: { x: hx, y: hy }, box, ...withFace, ...over };
+    if (face) return { head: faceMid, box, face, ...over };
+    if (focus.over) return { head: null, box: null, unknown: true };
+    return { head: { x: x + w / 2, y: y + Math.min(h, 0.5) * 0.3 }, box };
   }
+  // Does this focus frame the photo (a head, a face or a box we can trust)?
+  const isFramed = focus => Boolean(framingOf(focus).head);
   // The renderer's focus for an image the composer gave: its box with the head
   // point folded in ({ x, y, w, h, hx, hy }), else its point, else nothing.
-  //   accepts { focus, focal, box, head } as the composer / gen-imagery send them.
+  //   accepts { focus, focal, box, head } as the composer / gen-imagery send them,
+  //   and the face box (faceBox, or focus.face) and the arms-up flag (overhead).
   const pointOf = f => (f && Number.isFinite(Number(f.x)) && Number.isFinite(Number(f.y)) ? { x: Number(f.x), y: Number(f.y) } : null);
   const boxOfFocus = f => (pointOf(f) && Number(f.w) > 0 && Number(f.h) > 0 ? { x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h) } : null);
   function focusOf(p) {
     if (!p || typeof p !== 'object') return undefined;
     const box = boxOfFocus(p.box) || boxOfFocus(p.focus);
     const head = pointOf(p.head) || pointOf(p.focal) || (p.focus && Number.isFinite(Number(p.focus.hx)) ? { x: Number(p.focus.hx), y: Number(p.focus.hy) } : null);
-    if (box) return { ...box, ...(head ? { hx: head.x, hy: head.y } : {}) };
-    return head || pointOf(p.focus) || undefined;
+    const face = boxOfFocus(p.faceBox) || boxOfFocus(p.focus?.face) || boxOfFocus(p.face);
+    const over = Boolean(p.overhead || p.over || p.focus?.over);
+    const extra = { ...(face ? { face } : {}), ...(over ? { over: true } : {}) };
+    if (box) return { ...box, ...(head ? { hx: head.x, hy: head.y } : {}), ...extra };
+    if (face) return { ...face, ...(head ? { hx: head.x, hy: head.y } : {}), ...extra };
+    const point = head || pointOf(p.focus);
+    return point ? { ...point, ...extra } : undefined;
   }
+  // The face on the image, in pixels: the vision check's face box, else a
+  // square around the head point, sized from the subject's box (a head is about
+  // a third of a standing figure's width), else from the image (a headshot).
+  function faceRectOf(fr, iw, ih) {
+    if (fr.face) return { x: fr.face.x * iw, y: fr.face.y * ih, w: fr.face.w * iw, h: fr.face.h * ih, est: false };
+    if (!fr.head) return null;
+    const side = fr.box ? Math.max(Math.min(iw, ih) * 0.06, Math.min(fr.box.w * iw * 0.36, fr.box.h * ih * 0.22)) : Math.min(iw, ih) * 0.16;
+    return { x: fr.head.x * iw - side / 2, y: fr.head.y * ih - side / 2, w: side, h: side, est: true };
+  }
+  const rectsMeet = (a, b, pad = 0) => a.x < b.x + b.w - pad && b.x < a.x + a.w - pad && a.y < b.y + b.h - pad && b.y < a.y + a.h - pad;
 
   // Cover-crop source rect for a box (w x h) from an image (iw x ih).
   //   focus = a point: centred on it (as before).
   //   focus = the subject's box: the head about a third down and centred across,
   //     then the crop moves so the whole box is inside when it fits; a box larger
   //     than the crop keeps its top (the head) in.
-  //   no focus: the upper third (0.5, 0.28); a wide slot from a tall photo
-  //     crops near the top, where the head usually is.
+  //   no focus: a centred crop at 0.35 of the height (gen-photo: was the top 8%
+  //     for a wide slot, which showed a trophy and cut the face; unframed photos
+  //     now only go into full-bleed portrait slots, see photoSafety).
+  // gen-photo: the face is never cut. opts = { safe, avoid, headroom } in slot
+  // fractions (0-1): safe = the part of the slot nothing covers (default all of
+  // it), avoid = rects drawn over the photo (an inset, a strong fade, text).
+  // The crop keeps the face, with headroom (8% of the slot) above it, inside
+  // safe and clear of avoid; the nearest crop that does wins. A zoomed slot
+  // zooms out (to 1) before it gives up. The result says how it went:
+  // faceFit 'ok' | 'tight' (no headroom left) | 'covered' | 'cut' (when a face is known).
   // The crop always stays inside the image (the photo covers the slot).
-  function coverRect(iw, ih, w, h, focus = {}, zoom = 1) {
+  const FACE_RANK = { ok: 0, tight: 1, covered: 2, cut: 3 };
+  function coverRect(iw, ih, w, h, focus = {}, zoom = 1, opts = {}) {
+    const fr = framingOf(focus);
+    const face = faceRectOf(fr, iw, ih);
+    const zooms = face && zoom > 1 ? [zoom, (zoom + 1) / 2, 1] : [zoom];
+    let best = null;
+    for (const z of zooms) {
+      const r = cropAt(iw, ih, w, h, fr, z, face, opts || {});
+      if (!best || FACE_RANK[r.faceFit] < FACE_RANK[best.faceFit]) best = r;
+      if (!face || r.faceFit === 'ok') break;
+    }
+    return best;
+  }
+  function cropAt(iw, ih, w, h, fr, zoom, face, opts) {
     const scale = Math.max(w / iw, h / ih) * zoom;
     const sw = w / scale;
     const sh = h / scale;
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    const { head, box } = framingOf(focus);
+    const { head, box } = fr;
     let sx;
     let sy;
     if (box) {
@@ -3617,17 +3695,91 @@
       sy = ih * head.y - sh / 2;
     } else {
       sx = iw * 0.5 - sw / 2;
-      sy = ih * 0.28 - sh / 2;
-      if (sh < ih * 0.6) sy = Math.min(sy, ih * 0.08);
+      sy = ih * 0.35 - sh / 2;
     }
-    sx = Math.max(0, Math.min(iw - sw, sx));
-    sy = Math.max(0, Math.min(ih - sh, sy));
-    return { sx, sy, sw, sh };
+    sx = clamp(sx, 0, iw - sw);
+    sy = clamp(sy, 0, ih - sh);
+    if (!face) return { sx, sy, sw, sh };
+    const safe = opts.safe || { x: 0, y: 0, w: 1, h: 1 };
+    const avoid = (opts.avoid || []).filter(a => a && a.w > 0 && a.h > 0);
+    const room = opts.headroom ?? 0.08;
+    const e = 0.002;
+    const grade = (cx, cy) => {
+      const f = { x: (face.x - cx) / sw, y: (face.y - cy) / sh, w: face.w / sw, h: face.h / sh };
+      if (f.x < -e || f.x + f.w > 1 + e || f.y < -e || f.y + f.h > 1 + e) return 'cut';
+      const inSafe = f.x >= safe.x - e && f.x + f.w <= safe.x + safe.w + e && f.y >= safe.y - e && f.y + f.h <= safe.y + safe.h + e;
+      if (!inSafe || avoid.some(a => rectsMeet(f, a))) return 'covered';
+      return f.y - safe.y >= room - e && !avoid.some(a => rectsMeet({ ...f, y: f.y - room, h: room }, a)) ? 'ok' : 'tight';
+    };
+    // Arms or a trophy raised above the head (over): the crop moves up to take
+    // in the subject box's top too, as long as the face keeps the same fit
+    // (headroom, safe rect, keep-outs). If both cannot fit, the face wins.
+    const lift = (cx, cy, g) => {
+      if (!fr.over || !box) return { sx: cx, sy: cy, sw, sh, faceFit: g };
+      const want = clamp(box.y * ih - sh * 0.03, 0, ih - sh);
+      if (want >= cy) return { sx: cx, sy: cy, sw, sh, faceFit: g };
+      for (let i = 0; i <= 24; i += 1) {
+        const ty = want + ((cy - want) * i) / 24;
+        if (FACE_RANK[grade(cx, ty)] <= FACE_RANK[g]) return { sx: cx, sy: ty, sw, sh, faceFit: grade(cx, ty) };
+      }
+      return { sx: cx, sy: cy, sw, sh, faceFit: g };
+    };
+    const first = grade(sx, sy);
+    if (first === 'ok') return lift(sx, sy, first);
+    // The nearest crop that frames the face: a grid over every crop position,
+    // plus the positions that put the face exactly at an edge of safe or of an
+    // avoid rect (the feasible band can be narrower than a grid step).
+    const xs = new Set([sx]);
+    const ys = new Set([sy]);
+    const N = 32;
+    for (let i = 0; i <= N; i += 1) { xs.add(((iw - sw) * i) / N); ys.add(((ih - sh) * i) / N); }
+    const edgesX = [safe.x, safe.x + safe.w, ...avoid.flatMap(a => [a.x, a.x + a.w])];
+    const edgesY = [safe.y + room, safe.y + safe.h, ...avoid.flatMap(a => [a.y, a.y + a.h, a.y + a.h + room])];
+    edgesX.forEach(t => { xs.add(face.x - t * sw - 1); xs.add(face.x + face.w - t * sw + 1); });
+    edgesY.forEach(t => { ys.add(face.y - t * sh - 1); ys.add(face.y + face.h - t * sh + 1); });
+    // A subject that fits the crop stays whole when it can (a big penalty, not a rule).
+    const whole = box && box.w * iw <= sw + 0.5 && box.h * ih <= sh + 0.5
+      ? (cx, cy) => box.x * iw >= cx - 0.5 && (box.x + box.w) * iw <= cx + sw + 0.5 && box.y * ih >= cy - 0.5 && (box.y + box.h) * ih <= cy + sh + 0.5
+      : () => true;
+    let pick = { sx, sy, g: first, d: whole(sx, sy) ? 0 : 10 };
+    for (const cx0 of xs) {
+      const cx = clamp(cx0, 0, iw - sw);
+      for (const cy0 of ys) {
+        const cy = clamp(cy0, 0, ih - sh);
+        const g = grade(cx, cy);
+        const d = Math.abs(cx - sx) / sw + Math.abs(cy - sy) / sh + (whole(cx, cy) ? 0 : 10);
+        if (FACE_RANK[g] < FACE_RANK[pick.g] || (g === pick.g && d < pick.d)) pick = { sx: cx, sy: cy, g, d };
+      }
+    }
+    return lift(pick.sx, pick.sy, pick.g);
+  }
+  // A photo layer's crop options (coverRect opts) from its declared safe rect
+  // and keep-out rects (canvas px; photoSafety, planFaces), as slot fractions
+  // (mirrored for a flipped layer, so they match the drawn photo).
+  function photoOpts(layer, slot) {
+    const rel = r => {
+      const x = (r.x - slot.x) / slot.w;
+      const w = r.w / slot.w;
+      return { x: layer.flip ? 1 - x - w : x, y: (r.y - slot.y) / slot.h, w, h: r.h / slot.h };
+    };
+    const opts = {};
+    let safe = layer.safe ? rel(layer.safe) : null;
+    const kept = fadeKeep(layer.fade);
+    if (kept) safe = safe ? (() => { const x0 = Math.max(safe.x, kept.x); const y0 = Math.max(safe.y, kept.y); return { x: x0, y: y0, w: Math.min(safe.x + safe.w, kept.x + kept.w) - x0, h: Math.min(safe.y + safe.h, kept.y + kept.h) - y0 }; })() : kept;
+    if (safe) {
+      const x0 = Math.max(0, safe.x); const y0 = Math.max(0, safe.y);
+      opts.safe = { x: x0, y: y0, w: Math.max(0.05, Math.min(1, safe.x + safe.w) - x0), h: Math.max(0.05, Math.min(1, safe.y + safe.h) - y0) };
+    }
+    const avoid = [...(layer.keepOut || []), ...(layer._avoid || [])].filter(r => r && r.w > 0 && r.h > 0).map(rel);
+    if (avoid.length) opts.avoid = avoid;
+    return opts;
   }
   // Where a photo's subject lands on the canvas: the head point and the box,
-  // mapped through the crop into the layer's slot (x, y, w, h; flip mirrors).
+  // mapped through the crop into the layer's slot (x, y, w, h; flip mirrors),
+  // and (gen-photo) the face: the check's face box, else estimated round the head.
   function framedOnCanvas(iw, ih, slot, crop, focus, flip = false) {
-    const { head, box } = framingOf(focus);
+    const fr = framingOf(focus);
+    const { head, box } = fr;
     const mx = px => { const t = (px * iw - crop.sx) / crop.sw; return slot.x + (flip ? 1 - t : t) * slot.w; };
     const my = py => slot.y + ((py * ih - crop.sy) / crop.sh) * slot.h;
     const r = v => Math.round(v * 10) / 10;
@@ -3639,19 +3791,283 @@
       // Fits = the subject is no bigger than the crop (then all of it must show).
       out.fits = box.w * iw <= crop.sw + 0.5 && box.h * ih <= crop.sh + 0.5;
     }
+    const face = faceRectOf(fr, iw, ih);
+    if (face) {
+      const xa = mx(face.x / iw); const xb = mx((face.x + face.w) / iw);
+      out.face = { x: r(Math.min(xa, xb)), y: r(my(face.y / ih)), w: r(Math.abs(xb - xa)), h: r(my((face.y + face.h) / ih) - my(face.y / ih)) };
+      out.faceEst = face.est;
+    }
     return out;
+  }
+  // A field photo (blurred or faint backdrop, concept art) has no face to keep.
+  const isFieldPhoto = layer => layer.role === 'art' || String(layer.src || '').startsWith('proc:') || (layer.blur || 0) >= 4 || (layer.fx?.opacity ?? layer.opacity ?? 1) < 0.6 || layer.fit === 'contain';
+  // The part of a photo its own fade mask (layer.fade, fadeMask) leaves mostly
+  // opaque (>= ~0.7), as slot fractions: a face in the faded part is lost.
+  function fadeKeep(fade) {
+    if (!fade) return null;
+    const from = Math.min(0.95, Math.max(0, fade.from ?? 0.55));
+    const keep = Math.min(1, from + (1 - from) * 0.25);
+    const to = fade.to || 'bottom';
+    if (to === 'top') return { x: 0, y: 1 - keep, w: 1, h: keep };
+    if (to === 'left') return { x: 1 - keep, y: 0, w: keep, h: 1 };
+    if (to === 'right') return { x: 0, y: 0, w: keep, h: 1 };
+    return { x: 0, y: 0, w: 1, h: keep };
   }
   function reportPhoto(report, img, layer, slot, focus, zoom, how) {
     if (!report || !img?.width) return;
-    const crop = coverRect(img.width, img.height, slot.w, slot.h, focus, zoom || 1);
+    const crop = coverRect(img.width, img.height, slot.w, slot.h, focus, zoom || 1, how === 'photo' ? photoOpts(layer, slot) : {});
     const at = framedOnCanvas(img.width, img.height, slot, crop, focus, Boolean(layer.flip));
     const r = v => Math.round(v * 10) / 10;
+    const fr = framingOf(focus);
     report.photos = (report.photos || []).concat([{
       src: layer.src || '', layer: report.layerIndex, how, slot: { x: slot.x, y: slot.y, w: slot.w, h: slot.h },
       crop: { sx: r(crop.sx), sy: r(crop.sy), sw: r(crop.sw), sh: r(crop.sh), iw: img.width, ih: img.height },
-      framing: framingOf(focus).box ? 'box' : framingOf(focus).head ? 'point' : 'default',
+      framing: fr.box ? 'box' : fr.head ? 'point' : 'default',
       head: at.head, box: at.box, fits: Boolean(at.fits),
+      // gen-photo: the face on the canvas, how the crop placed it, what is drawn after it.
+      ...(at.face ? { face: at.face, faceEst: Boolean(at.faceEst), faceFit: crop.faceFit || '' } : {}),
+      ...(fr.unknown ? { unknown: true } : {}),
+      at: (report.items || []).length,
+      field: how !== 'photo' || isFieldPhoto(layer),
+      ...(layer.flip ? { flip: true } : {}),
     }]);
+  }
+
+  // ─── gen-photo: faces on photo layers (2026-12-01) ──────────────────────
+  // The same rule as cut-outs: no inset photo, text, pill, number or strong
+  // fade drawn over a photo's face, and no slot edge through it.
+  // What is drawn over a canvas rect after layer index `from`: later photo
+  // slots (insets), measured text / pill / number boxes, strong fades (alpha
+  // >= 0.5) and solid shapes. Cut-outs are the same person in register.
+  const FADE_STRONG = 0.5;
+  function fadeBand(l) {
+    const stops = (l.stops || [[0, 0], [1, 0.9]]).map(([at, a]) => [Number(at) || 0, (Number(a) || 0) * (l.opacity ?? l.fx?.opacity ?? 1)]).sort((p, q) => p[0] - q[0]);
+    // The part of the gradient (0-1 along its direction) where it is strong.
+    let lo = null; let hi = null;
+    for (let i = 0; i <= 40; i += 1) {
+      const t = i / 40;
+      let a = stops[0][1];
+      for (let k = 1; k < stops.length; k += 1) if (t >= stops[k - 1][0]) a = t >= stops[k][0] ? stops[k][1] : stops[k - 1][1] + ((stops[k][1] - stops[k - 1][1]) * (t - stops[k - 1][0])) / Math.max(1e-6, stops[k][0] - stops[k - 1][0]);
+      if (a >= FADE_STRONG) { if (lo == null) lo = t; hi = t; }
+    }
+    if (lo == null) return null;
+    const { x = 0, y = 0, w = 0, h = 0 } = l;
+    const dir = l.dir || 'down';
+    if (dir === 'right') return { x: x + lo * w, y, w: (hi - lo) * w, h };
+    if (dir === 'left') return { x: x + (1 - hi) * w, y, w: (hi - lo) * w, h };
+    if (dir === 'up') return { x, y: y + (1 - hi) * h, w, h: (hi - lo) * h };
+    return { x, y: y + lo * h, w, h: (hi - lo) * h };
+  }
+  // Shapes that never hide a face: textures, light effects, outlines and thin lines.
+  const SOFT_SHAPES = new Set(['grain', 'texture', 'vignette', 'leak', 'ring', 'arc', 'line', 'rule', 'gradient', 'frame', 'outline', 'border', 'corners', 'bracket']);
+  function coversAfter(scene, report, p) {
+    const W = scene.size?.w || 1080;
+    const H = scene.size?.h || 1350;
+    const out = [];
+    (report.items || []).slice(p.at || 0).forEach(i => {
+      if (i.box && i.box.w > 1 && i.box.h > 1 && ['text', 'pill', 'number', 'chart'].includes(i.type)) out.push({ box: i.box, what: i.role || i.type, kind: 'item' });
+    });
+    (report.photos || []).forEach(q => {
+      if (q === p || q.layer == null || p.layer == null || q.layer <= p.layer || q.how !== 'photo') return;
+      if (q.slot.w >= W * 0.95 && q.slot.h >= H * 0.95) return;
+      out.push({ box: q.slot, what: 'inset photo', kind: 'photo', layer: q.layer });
+    });
+    out.push({ box: esMarkBox(W, scene.swipe), what: 'ES logo', kind: 'logo' });
+    (scene.layers || []).forEach((l, index) => {
+      if (p.layer == null || index <= p.layer || l.type !== 'shape' || l.mist || l.blend || l.fx?.blend) return;
+      if (l.shape === 'gradient') { const band = fadeBand(l); if (band && band.w > 1 && band.h > 1) out.push({ box: band, what: 'fade', kind: 'shape', layer: index }); return; }
+      if (SOFT_SHAPES.has(l.shape) || Math.min(l.w || 0, l.h || 0) < 12) return;
+      if ((l.w || 0) >= W * 0.95 && (l.h || 0) >= H * 0.95) return;
+      if ((l.opacity ?? l.fx?.opacity ?? 1) < 0.6) return;
+      out.push({ box: { x: l.x || 0, y: l.y || 0, w: l.w, h: l.h }, what: `${l.shape || 'shape'}`, kind: 'shape', layer: index });
+    });
+    return out;
+  }
+  const faceCore = (f, est) => (est ? { x: f.x + f.w * 0.15, y: f.y + f.h * 0.25, w: f.w * 0.7, h: f.h * 0.65 } : { x: f.x + f.w * 0.1, y: f.y + f.h * 0.1, w: f.w * 0.8, h: f.h * 0.8 });
+  // Marks each reported photo: faceCut (a slot or canvas edge through the face)
+  // and faceCovered (what is drawn over it), so the QA check, the judge's
+  // inputs and planFaces read the same facts.
+  function faceCheck(scene, report) {
+    const W = scene.size?.w || 1080;
+    const H = scene.size?.h || 1350;
+    (report.photos || []).forEach(p => {
+      if (!p.face || p.field) return;
+      const f = p.face;
+      const vis = { x: Math.max(0, p.slot.x), y: Math.max(0, p.slot.y), x1: Math.min(W, p.slot.x + p.slot.w), y1: Math.min(H, p.slot.y + p.slot.h) };
+      p.faceCut = f.x < vis.x - 1 || f.y < vis.y - 1 || f.x + f.w > vis.x1 + 1 || f.y + f.h > vis.y1 + 1;
+      // The face's core against everything drawn after: a 10% margin round the
+      // check's face box (hairline to chin); an estimated face is a square round
+      // the head point with the hair in it, so its core is the lower part.
+      const core = faceCore(f, p.faceEst);
+      const over = coversAfter(scene, report, p).filter(c => rectsMeet(core, c.box, 1));
+      // The photo's own fade mask: a face in its faded part is lost.
+      const kept = fadeKeep(scene.layers?.[p.layer]?.fade);
+      if (kept) {
+        const k = { x: p.slot.x + kept.x * p.slot.w, y: p.slot.y + kept.y * p.slot.h, w: kept.w * p.slot.w, h: kept.h * p.slot.h };
+        const inKept = core.x >= k.x - 1 && core.y >= k.y - 1 && core.x + core.w <= k.x + k.w + 1 && core.y + core.h <= k.y + k.h + 1;
+        if (!inKept) over.push({ box: core, what: 'photo fade', kind: 'fade' });
+      }
+      p.faceCovered = over.map(c => c.what);
+      p._covers = over;
+    });
+  }
+  // The free check's verdict with the faces in it: a cut or covered face is
+  // image score 1 (the judge's rule), the design scores 1 and its fix is
+  // swap-photo, so the page ranks another candidate first and, without a
+  // vision judge, swaps the photo (repair).
+  function faceIssues(report, heuristic) {
+    const bad = (report.photos || []).filter(p => p.face && !p.field && (p.faceCut || (p.faceCovered || []).length));
+    if (!bad.length) return heuristic;
+    const issues = bad.map(p => ({ fix: 'swap-photo', what: p.faceCut ? 'the photo crop cuts through the face' : `the face is covered by ${p.faceCovered.join(', ')}` }));
+    return { ...heuristic, score: 1, issues: [...issues, ...(heuristic.issues || [])], fix: 'swap-photo', face: true };
+  }
+  // After a first pass: a photo whose face is cut or covered is re-cropped
+  // round what covers it (_avoid); a partial slot anchored to the foot of the
+  // canvas may slide down (the photo rising into the colour); the photo's own
+  // fade (layer.fade) is pulled back above the face; when nothing clears it,
+  // an optional layer over it (the editorial inset) is dropped.
+  // null = nothing to change.
+  const OK_FIT = new Set(['ok', 'tight']);
+  // A fade whose opaque part reaches the face (with 6% headroom), for a face
+  // at `face` (canvas) in `slot`; never fades more than the look asked.
+  function fadeClear(fade, face, slot) {
+    if (!fade) return fade;
+    const to = fade.to || 'bottom';
+    const room = 0.06;
+    const need = to === 'top' ? 1 - ((face.y - slot.y) / slot.h - room)
+      : to === 'bottom' ? (face.y + face.h - slot.y) / slot.h + room
+        : to === 'left' ? 1 - ((face.x - slot.x) / slot.w - room)
+          : (face.x + face.w - slot.x) / slot.w + room;
+    const from = Math.min(0.95, Math.max(fade.from ?? 0.55, (need - 0.25) / 0.75));
+    return from > (fade.from ?? 0.55) + 0.005 ? { ...fade, from: Number(from.toFixed(3)) } : fade;
+  }
+  function planFaces(scene, report) {
+    const H = scene.size?.h || 1350;
+    const changed = {};
+    const drop = new Set();
+    (report.photos || []).forEach(p => {
+      if (!p.face || p.field || p.layer == null || (!p.faceCut && !(p.faceCovered || []).length)) return;
+      const layer = scene.layers[p.layer];
+      if (!layer || layer.type !== 'photo') return;
+      const covers = p._covers || [];
+      const real = covers.filter(c => c.what !== 'photo fade');
+      const boxes = list => list.map(c => ({ x: Math.round(c.box.x), y: Math.round(c.box.y), w: Math.round(c.box.w), h: Math.round(c.box.h) }));
+      // The fade is pulled back afterwards, so the crop is found without it.
+      const attempt = (list, dy = 0) => {
+        const lay = { ...layer, fade: undefined, y: layer.y + dy, h: layer.h - dy, _avoid: [...(layer._avoid || []), ...boxes(list)] };
+        const slot = { x: lay.x, y: lay.y, w: lay.w, h: lay.h };
+        const crop = coverRect(p.crop.iw, p.crop.ih, slot.w, slot.h, layer.focus, layer.zoom || 1, photoOpts(lay, slot));
+        if (!OK_FIT.has(crop.faceFit)) return null;
+        const at = framedOnCanvas(p.crop.iw, p.crop.ih, slot, crop, layer.focus, Boolean(layer.flip));
+        return { _avoid: lay._avoid, ...(dy ? { y: lay.y, h: lay.h, _slid: dy } : {}), ...(layer.fade && at.face ? { fade: fadeClear(layer.fade, at.face, slot) } : {}) };
+      };
+      let next = attempt(real);
+      // The smallest slide (up to 45% of the slot) that clears the face.
+      if (!next && layer.y > 0 && layer.y + layer.h >= H - 1 && !layer.safe) {
+        for (let k = 1; k <= 9 && !next; k += 1) next = attempt(real, Math.round(layer.h * 0.05 * k));
+      }
+      if (!next) {
+        const optional = real.filter(c => c.layer != null && scene.layers[c.layer]?.optional);
+        if (optional.length) {
+          next = attempt(real.filter(c => !optional.includes(c)));
+          if (next) optional.forEach(c => drop.add(c.layer));
+        }
+      }
+      if (next) changed[p.layer] = next;
+    });
+    if (!Object.keys(changed).length && !drop.size) return null;
+    return {
+      ...scene,
+      layers: scene.layers.map((layer, i) => (changed[i] ? { ...layer, ...changed[i] } : layer)).filter((layer, i) => !drop.has(i)),
+    };
+  }
+
+  // ─── gen-photo: per-look photo safe rects (2026-12-01) ──────────────────
+  // Every photo layer gets, at build time, the part of its slot that must stay
+  // uncovered: `safe` (PHOTO_SAFE, when a look declares one) and `keepOut`
+  // (from the look's own layers drawn after the photo: inset photos, strong
+  // fades, solid panels, and the ES mark). coverRect keeps the face, with 8%
+  // headroom, inside safe and clear of keepOut (photoOpts). Text is measured
+  // at render time and handled by planFaces.
+  // Unframed photos (no head, face or trusted box) go only into full-bleed
+  // portrait slots: anywhere else a framed photo from the input takes their
+  // place (build), an optional layer (an inset) is dropped, or the layer is
+  // marked unframed and checkScene drops the design.
+  const PHOTO_SAFE = {
+    // Lifestyle editorial: the hero's face stays below the darkest part of the
+    // top fade (the ES mark's band) and above the paper seam; the inset is
+    // placed away from the face in the look's build and kept out here.
+    'editorial-feature': (layer, W) => (layer.inset ? null : { x: 0, y: SAFE, w: W, h: Math.max(80, layer.h - SAFE) }),
+  };
+  // Which side of the frame a photo's face is on: 'left' | 'right' | 'centre',
+  // '' when the photo has no framing.
+  function faceSide(photo) {
+    const fr = framingOf(photo?.focus);
+    const x = fr.face ? fr.face.x + fr.face.w / 2 : fr.head?.x;
+    if (x == null) return '';
+    return x < 0.42 ? 'left' : x > 0.58 ? 'right' : 'centre';
+  }
+  const isFullBleedPortrait = (layer, W, H) => (layer.x || 0) <= W * 0.03 && (layer.y || 0) <= H * 0.03
+    && (layer.w || 0) >= W * 0.95 && (layer.h || 0) >= H * 0.9 && (layer.h || 0) >= (layer.w || 0) * 1.1; // portrait: 4:5 or 9:16, not 1:1
+  const esMarkBox = (W, swipe) => (swipe ? { x: SAFE, y: SAFE, w: LOGO.w, h: LOGO.h } : { x: W - SAFE - LOGO.w, y: SAFE, w: LOGO.w, h: LOGO.h });
+  function staticCovers(layers, from, W, H, swipe) {
+    const slot = layers[from];
+    const out = [];
+    layers.forEach((l, index) => {
+      if (index <= from) return;
+      let box = null;
+      if (l.type === 'photo' && !isFieldPhoto(l) && !((l.w || 0) >= W * 0.95 && (l.h || 0) >= H * 0.95)) box = { x: l.x || 0, y: l.y || 0, w: l.w || 0, h: l.h || 0 };
+      else if (l.type === 'shape' && !l.mist && !l.blend && !l.fx?.blend) {
+        if (l.shape === 'gradient') box = fadeBand(l);
+        else if (!SOFT_SHAPES.has(l.shape) && Math.min(l.w || 0, l.h || 0) >= 12 && !((l.w || 0) >= W * 0.95 && (l.h || 0) >= H * 0.95) && (l.opacity ?? l.fx?.opacity ?? 1) >= 0.6) box = { x: l.x || 0, y: l.y || 0, w: l.w, h: l.h };
+      }
+      if (box && box.w > 1 && box.h > 1 && rectsMeet(box, slot)) out.push({ x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.w), h: Math.round(box.h) });
+    });
+    const mark = esMarkBox(W, swipe);
+    if (rectsMeet(mark, slot)) out.push(mark);
+    return out;
+  }
+  // fits() side: a look that would put an unframed photo into a partial slot
+  // (with no framed photo of the person to stand in) does not fit, so the
+  // planners pick another look instead of losing the design at the gate.
+  // Only built when the input has an unframed photo; memoised per input.
+  const photoFitMemo = new WeakMap();
+  function photoFits(id, input) {
+    if (!input || typeof input !== 'object') return true;
+    const norm = normalizeInput(input);
+    if (![norm.photo, ...(norm.photos || [])].some(ph => ph && ph.src && !isFramed(ph.focus))) return true;
+    let memo = photoFitMemo.get(input);
+    if (!memo) { memo = new Map(); photoFitMemo.set(input, memo); }
+    if (!memo.has(id)) {
+      let ok = true;
+      try { ok = !build(id, input, 0).layers.some(l => l.type === 'photo' && l.unframed); } catch (error) { ok = true; }
+      memo.set(id, ok);
+    }
+    return memo.get(id);
+  }
+  // -> { layers, unframed: [index], hero: true when the unframed one is the input's hero photo }
+  function photoSafety(id, layers, input = {}, W = 1080, H = 1350) {
+    const declared = PHOTO_SAFE[id];
+    const unframed = [];
+    let hero = false;
+    const out = [];
+    layers.forEach((layer, i) => {
+      if (layer.type !== 'photo' || isFieldPhoto(layer)) { out.push(layer); return; }
+      if (!isFramed(layer.focus) && !isFullBleedPortrait(layer, W, H)) {
+        if (layer.optional) return;
+        unframed.push(out.length);
+        if (input.photo && layer.src === input.photo.src) hero = true;
+        out.push({ ...layer, unframed: true });
+        return;
+      }
+      const next = { ...layer };
+      const safe = declared ? declared(layer, W, H) : null;
+      if (safe) next.safe = safe;
+      const keep = staticCovers(layers, i, W, H, Boolean(input.swipe));
+      if (keep.length) next.keepOut = keep;
+      out.push(next);
+    });
+    return { layers: out, unframed, hero };
   }
 
   function maskPath(g, layer, s) {
@@ -3922,14 +4338,14 @@
   const bufferCache = new Map();
   function photoBuffer(img, layer, s) {
     const { x, y, w, h } = layer;
-    const key = JSON.stringify([img.src || img.width, w, h, s, layer.focus, layer.zoom, layer.blur, layer.levels, layer.duotone, layer.tritone, layer.curve, layer.grayscale, layer.halftone, layer.fade, layer.mask, layer.points, layer.radius, layer.vignette, x, y, layer.flip]);
+    const key = JSON.stringify([img.src || img.width, w, h, s, layer.focus, layer.zoom, layer.blur, layer.levels, layer.duotone, layer.tritone, layer.curve, layer.grayscale, layer.halftone, layer.fade, layer.mask, layer.points, layer.radius, layer.vignette, x, y, layer.flip, layer.safe, layer.keepOut, layer._avoid]);
     if (img.src && bufferCache.has(key)) return bufferCache.get(key);
     const bw = Math.max(1, Math.round(w * s));
     const bh = Math.max(1, Math.round(h * s));
     let buf = makeCanvas(bw, bh);
     const bg = buf.getContext('2d');
     bg.imageSmoothingQuality = 'high';
-    const { sx, sy, sw, sh } = coverRect(img.width, img.height, w, h, layer.focus, layer.zoom || 1);
+    const { sx, sy, sw, sh } = coverRect(img.width, img.height, w, h, layer.focus, layer.zoom || 1, photoOpts(layer, { x, y, w, h }));
     if (layer.flip) { bg.translate(bw, 0); bg.scale(-1, 1); }
     bg.drawImage(img, sx, sy, sw, sh, 0, 0, bw, bh);
     bg.setTransform(1, 0, 0, 1, 0, 0);
@@ -4739,13 +5155,17 @@
       }
     }
     delete report.layerIndex;
+    // gen-photo: every photo's face, cut or covered (the same rule as cut-outs).
+    faceCheck(scene, report);
     // Heads and faces stay clear of numbers and text: one more pass when needed.
     const roomy = pass === 1 && report.cutouts?.length ? planHeadroom(scene, report) : null;
-    if (roomy) return render(roomy, canvas, { scale, pass: 2, logo });
+    const framed = pass === 1 && report.photos?.length ? planFaces(roomy || scene, report) : null;
+    if (roomy || framed) return render(framed || roomy, canvas, { scale, pass: 2, logo });
+    (report.photos || []).forEach(p => { delete p._covers; });
     if (logo !== false) await drawEsLogo(g, scene, scale);
     delete report.palette;
     delete report.size;
-    report.heuristic = scoreReport(report, scene);
+    report.heuristic = faceIssues(report, scoreReport(report, scene));
     return report;
   }
 
@@ -4910,6 +5330,6 @@
     BOARD, CASCADES, boardColors, pickPhoto, dropOrphanRules,
     _test: { contrast, mix, lum, normHex, digitsIn, logoZone, coverRect, readable, phraseWrap, keepPairsOf, isRule, clearOfRules },
     // Photo framing (tests): the crop, the subject on the canvas, cut-out headroom.
-    _framing: { coverRect, framingOf, focusOf, framedOnCanvas, planHeadroom },
+    _framing: { coverRect, framingOf, focusOf, framedOnCanvas, planHeadroom, planFaces, faceCheck, faceCore, faceIssues, photoOpts, photoSafety, isFramed, fadeBand, PHOTO_SAFE },
   };
 }));

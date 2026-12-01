@@ -759,13 +759,19 @@ async function rankFor(subject, pool, deps, ctx, { allowVision = true } = {}) {
     const main = isPerson ? d.main : true;
     const focus = d.focus || null;
     // focal = the head: the vision check's head point when it gave one (cached
-    // verdicts from before it did have none), else estimated from the box top.
-    const head = d.head || v?.head || null;
+    // verdicts from before it did have none), else the face box's centre, else
+    // estimated from the box top. gen-photo: never from the box top of an
+    // arms-up photo (overhead: the top is the trophy, not the head).
+    const faceBox = d.faceBox || v?.faceBox || null;
+    const overhead = Boolean(d.overhead || v?.overhead);
+    const head = d.head || v?.head || (faceBox ? { x: Number((faceBox.x + faceBox.w / 2).toFixed(4)), y: Number((faceBox.y + faceBox.h / 2).toFixed(4)) } : null);
     const record = {
       ...photo,
       kind,
-      focal: head ? { x: head.x, y: head.y } : focus ? { x: focus.fx ?? Number((focus.x + focus.w / 2).toFixed(3)), y: focus.fy ?? Number((focus.y + Math.min(focus.h, 0.5) / 3).toFixed(3)) } : null,
+      focal: head ? { x: head.x, y: head.y } : focus && !overhead ? { x: focus.fx ?? Number((focus.x + focus.w / 2).toFixed(3)), y: focus.fy ?? Number((focus.y + Math.min(focus.h, 0.5) / 3).toFixed(3)) } : null,
       focus: focus ? { x: focus.x, y: focus.y, w: focus.w, h: focus.h } : null,
+      ...(faceBox ? { faceBox } : {}),
+      ...(overhead ? { overhead: true } : {}),
       face: v ? Boolean(v.legacy ? v.face : v.main) : null,
       alone: main,
       main,
@@ -983,6 +989,7 @@ async function findSubjectPhotos(args = {}, ctx = {}, deps = {}) {
     width: p.width || null, height: p.height || null,
     ...(isPerson ? { person: subject.name } : { team: subject.name }),
     kind: contractKind(p.kind), detail: p.kind, shot: p.kind, ...(p.focal ? { focal: p.focal } : {}), ...(p.focus ? { focus: p.focus } : {}),
+    ...(p.faceBox ? { faceBox: p.faceBox } : {}), ...(p.overhead ? { overhead: true } : {}),
     score: p.score, source: p.source, matched: p.matched, rights: p.rights,
     face: p.face, alone: p.alone, main: Boolean(p.main), checked: p.checked, cutoutOk: Boolean(p.cutoutOk), quality: p.quality,
     verified: Boolean(p.verified), verifiedBy: p.verifiedBy || '', namedBy: p.namedBy || '', ...(p.otherTeam ? { otherTeam: p.otherTeam } : {}),
@@ -1023,6 +1030,7 @@ function contractPhoto(p) {
     score: p.score, source: p.source, rights: p.rights,
     sourceUrl: p.sourceUrl, title: p.title, caption: p.caption, credit: p.credit, date: p.date, cutoutOk: Boolean(p.cutoutOk), face: p.face, checked: p.checked,
     verified: Boolean(p.verified), verifiedBy: p.verifiedBy || '', main: Boolean(p.main), shot: p.kind || '', ...(p.focus ? { focus: p.focus } : {}),
+    ...(p.faceBox ? { faceBox: p.faceBox } : {}), ...(p.overhead ? { overhead: true } : {}),
   };
 }
 

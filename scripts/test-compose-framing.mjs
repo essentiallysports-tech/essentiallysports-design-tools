@@ -64,14 +64,16 @@ for (const zoom of [1.12, 1.25, 1.7]) {
   assert.ok(at > 0.08 && at < 0.5, `the head sits in the upper half (${at.toFixed(2)})`);
 }
 
-// ── 4. No framing: upper third, top area for wide slots from tall photos ────
+// ── 4. No framing: a centred crop at 0.35 of the height (gen-photo 2026-12-01;
+//       was the top 8% for wide slots, which showed the trophy and cut the face).
+//       Unframed photos only go into full-bleed portrait slots (photoSafety). ──
 {
   const square = coverRect(900, 1200, 1080, 1080, undefined);
   assert.equal(square.sy, 0, 'a portrait photo in a square slot starts at the top');
   const wide = coverRect(900, 1200, 1080, 660, {});
-  assert.ok(wide.sy <= 1200 * 0.08 + 0.01, `a wide slot from a tall photo keeps the top (${wide.sy})`);
-  const old = Math.max(0, Math.min(1200 - wide.sh, 1200 * 0.35 - wide.sh / 2));
-  assert.ok(wide.sy < old, 'higher than the old (0.5, 0.35) default');
+  const centred = Math.max(0, Math.min(1200 - wide.sh, 1200 * 0.35 - wide.sh / 2));
+  assert.ok(Math.abs(wide.sy - centred) < 0.01, `a wide slot is centred at 0.35 (${wide.sy})`);
+  assert.equal(wide.sx, 0);
 }
 
 // ── 5. focusOf: the composer's { focus, focal, box } become one focus ───────

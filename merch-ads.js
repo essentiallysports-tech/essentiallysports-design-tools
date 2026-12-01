@@ -20,7 +20,7 @@
    the browser and downloads are made locally. */
 (function (root) {
   'use strict';
-  const COMPOSE = 'frameup-compose.js?v=20261201-gentype1';
+  const COMPOSE = 'frameup-compose.js?v=20261201-genphoto1';
   const ZIP = 'frameup-zip.js?v=20261118-rel1';
   const SAFE = 50;
   const FORMATS = {

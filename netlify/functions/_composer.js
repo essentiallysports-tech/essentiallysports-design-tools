@@ -853,12 +853,19 @@ function beforeNumbers(text, facts = []) {
 // Framing: focus = the subject's box { x, y, w, h } (or a point when that is all
 // there is), focal = the head point, box = the box again (explicit), so the
 // renderer has both the head and the subject's extent.
+// gen-photo (2026-12-01): faceBox = the vision check's face box and overhead =
+// arms or a trophy raised above the head, so the renderer never crops through
+// or covers the face (frameup-compose coverRect / planFaces). A photo with no
+// framing at all (the pick and title-verified rungs, a closed spend gate, a
+// vision timeout) only goes into full-bleed portrait slots there.
 const isPoint = f => Boolean(f) && Number.isFinite(Number(f.x)) && Number.isFinite(Number(f.y));
 const isBox = f => isPoint(f) && Number(f.w) > 0 && Number(f.h) > 0;
 const framing = p => ({
   ...(isPoint(p?.focus) ? { focus: p.focus } : isPoint(p?.focal) ? { focus: p.focal } : {}),
   ...(isPoint(p?.focal) ? { focal: p.focal } : {}),
   ...(isBox(p?.box) ? { box: p.box } : isBox(p?.focus) ? { box: p.focus } : {}),
+  ...(isBox(p?.faceBox) ? { faceBox: p.faceBox } : {}),
+  ...(p?.overhead === true ? { overhead: true } : {}),
 });
 const photoMeta = p => ({ ...Object.fromEntries(['width', 'height', 'person', 'kind', 'score', 'source', 'rights', 'verified', 'verifiedBy', 'main', 'cutoutOk'].filter(k => p?.[k] != null && p[k] !== '').map(k => [k, k === 'person' && typeof p[k] !== 'string' ? '' : p[k]])), ...framing(p) });
 // input.cutouts: the hero cut-out first, then this design's other people (named in the brief).
@@ -3170,12 +3177,12 @@ function judgePrompt(sets, brief, lessons = [], { recheck = false } = {}) {
     'You are the senior art director at EssentiallySports (ES), judging Instagram designs before they post.',
     'The first images (ref-...) are REAL ES posts from the team\'s Figma board: the bar. Do not score them. Judge every design against the references of its kind: big team-colour photos or cut-outs that overlap the type, condensed headlines in tight highlight boxes with one idea per box line, a huge number under the ES mark on stats posts, a label box ("RECORD ALERT!"), texture and depth. Turn every visible gap from the references into a repair.',
     'For each direction, score every candidate 1-5 on: hierarchy (one clear reading order), focal (one strong focal point), readability (every word readable on a phone, good contrast), brand (feels like ES: bold condensed type, team colours, clean, the ES logo top-right untouched), originality (looks new, not a template),',
-    'image (photo and cut-out quality and use: a named star shown big and bright, a clean cut-out in front; a tiny, murky or irrelevant photo scores 1-2; no photo when a star is named scores 2), labels (every stat label is a short noun phrase that reads, e.g. PASSING YARDS; words cut from another sentence like "SEASON WHY FANS" score 1), stats (every number is a real stat about the story: score, record, money, ranking; our own coverage counts like "4 STORIES", or a year shown as a stat, score 1).',
+    'image (photo and cut-out quality and use: a named star shown big and bright, a clean cut-out in front; a tiny, murky or irrelevant photo scores 1-2; no photo when a star is named scores 2; a face cut by the frame edge, or covered by an inset photo, text, a pill, the logo or a dark fade, scores 1 and needs the repair swap-photo), labels (every stat label is a short noun phrase that reads, e.g. PASSING YARDS; words cut from another sentence like "SEASON WHY FANS" score 1), stats (every number is a real stat about the story: score, record, money, ranking; our own coverage counts like "4 STORIES", or a year shown as a stat, score 1).',
     'Also score the SET once: toneVariety 1-5 (5 = light and dark designs mixed, each its own tone; 1 = every design the same dark tone), and name the design to change if it is under 4.',
     `Then pick the best candidate and write a director's note of max 22 words that is SPECIFIC to what is on that design (what the eye hits first, what is cut out, what the colour does).`,
     'The person never sees a design that needs a small fix: every visible problem on the picked design is a REPAIR we apply before they see it. List them all:',
     `- repairs: 0-4 items {"issue": what is wrong (max 14 words), "op": one of ${REPAIR_OPS_TEXT()}, "text": the replacement when op is headline or label}.`,
-    '  Use drop-image for a murky, washed-out, faded, tiny or irrelevant photo or art (e.g. a trophy or gavel that is not the story); swap-photo when another photo of the right person would work; use-cutout / use-photo when a named person is missing from the design; remove-tag for any sport or league tag (MLB, NFL, GOLF); headline with the corrected text for a dropped colon, a garbled or chopped headline, a repeated number or a typo (2-8 words, only numbers that are already on the design); label with a short noun phrase for a garbled stat label; drop-stat (with "nth", 0-based) for a number that is not a real stat; bigger-headline / bigger-number / more-contrast / darker-mist / brighten-photo / darken-photo / move-headline-up / less-clutter for layout and reading problems, including an empty half of the canvas.',
+    '  Use drop-image for a murky, washed-out, faded, tiny or irrelevant photo or art (e.g. a trophy or gavel that is not the story); swap-photo when another photo of the right person would work, and always when a face is cut or covered; use-cutout / use-photo when a named person is missing from the design; remove-tag for any sport or league tag (MLB, NFL, GOLF); headline with the corrected text for a dropped colon, a garbled or chopped headline, a repeated number or a typo (2-8 words, only numbers that are already on the design); label with a short noun phrase for a garbled stat label; drop-stat (with "nth", 0-based) for a number that is not a real stat; bigger-headline / bigger-number / more-contrast / darker-mist / brighten-photo / darken-photo / move-headline-up / less-clutter for layout and reading problems, including an empty half of the canvas.',
     '- idea: "" almost always. Only when a genuinely different creative direction would be stronger, ONE short idea starting with "Try" (e.g. "Try a versus layout with both quarterbacks"). Never a repair.',
     '- strengths: 1-2 things that work (max 12 words each, specific).',
     '- nextTime: ONE lesson for future designs (max 16 words), e.g. "Pick photos with clear sky above the subject for top headlines."',
@@ -3280,7 +3287,8 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
   const fallback = () => clean.map(s => {
     const ranked = [...s.items].sort((a, b) => (heuristics[b.id]?.score || 0) - (heuristics[a.id]?.score || 0));
     const best = ranked[0];
-    const fix = COMPOSE.FIXES.includes(heuristics[best?.id]?.fix) ? heuristics[best.id].fix : '';
+    // gen-photo: the page's free check flags a cut or covered face as swap-photo.
+    const fix = COMPOSE.FIXES.includes(heuristics[best?.id]?.fix) || heuristics[best?.id]?.fix === 'swap-photo' ? heuristics[best.id].fix : '';
     const critique = { strengths: [], improvements: fix && FIX_TEXT[fix] ? [{ id: 'h1', text: FIX_TEXT[fix], fix: { op: 'fix', name: fix }, source: 'check' }] : [], nextTime: '', source: 'check' };
     // Free mode: the quick check's fix is a repair the page applies, not a chip.
     return { id: s.direction, best: best?.id || '', scores: Object.fromEntries(s.items.map(i => [i.id, { total: heuristics[i.id]?.score || 0 }])), note: '', fix, repairs: fix ? [{ op: fix, issue: FIX_TEXT[fix] || fix }] : [], critique: { ...critique, improvements: [] }, review: { autoFixed: [], suggestions: [] } };
@@ -3312,8 +3320,11 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
     out.directions = clean.map(s => {
       const verdict = (parsed?.directions || []).find(d => String(d?.id) === s.direction) || {};
       const scores = {};
+      // gen-photo: the page measured a cut or covered face (its free check's
+      // fix is swap-photo): image 1, whatever the model saw.
+      const faceBad = id => heuristics[id]?.fix === 'swap-photo';
       s.items.forEach(item => {
-        const raw = verdict.scores?.[item.id] || {};
+        const raw = { ...(verdict.scores?.[item.id] || {}), ...(faceBad(item.id) ? { image: 1 } : {}) };
         scores[item.id] = { ...Object.fromEntries(RUBRIC.map(k => [k, Math.max(1, Math.min(5, Number(raw[k]) || 3))])), total: weighted(raw) || heuristics[item.id]?.score || 3 };
       });
       const best = s.items.some(i => i.id === verdict.best) ? verdict.best : Object.entries(scores).sort((a, b) => b[1].total - a[1].total)[0][0];
@@ -3322,6 +3333,7 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
       const idea = isCreativeIdea(verdict.idea) ? cut(verdict.idea, 140) : '';
       critique.improvements = idea ? [{ id: 'j1', text: idea, fix: { op: 'assist', instruction: idea }, source: 'judge' }] : [];
       const repairs = repairsFrom(verdict);
+      if (faceBad(best) && !repairs.some(r => r.op === 'swap-photo')) repairs.unshift({ op: 'swap-photo', issue: 'the face is cut or covered' });
       // Every problem the judge named (repairs and old-style notes), for the learning model.
       const issues = [...new Set([...repairs.map(r => r.issue), ...(Array.isArray(verdict.improvements) ? verdict.improvements : []).map(i => cut(typeof i === 'string' ? i : i?.text, 160))].filter(t => t && t.length > 5))].slice(0, 6);
       // gen-set: the quality gate's verdict on the pick (the card's label; weak = one more pass, then held back).

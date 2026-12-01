@@ -14,7 +14,8 @@ const rich = {
   palette: pal, sport: 'NFL', kicker: 'Sunday Night', headline: 'Burrow carved them up', highlight: ['carved'], name: 'Joe Burrow', body: 'Cincinnati sits alone atop the AFC North.',
   number: { value: '409', label: 'yards', factId: 'f1' },
   numbers: [{ value: '409', display: '409', label: 'yards', factId: 'f1' }, { value: '4', display: '4', label: 'touchdowns', factId: 'f2' }, { value: '11', display: '11', label: 'passes', factId: 'f3' }],
-  photo: { src: '/a.jpg' }, photos: [{ src: '/b.jpg', label: 'one' }, { src: '/c.jpg', label: 'two' }], cutout: { src: '/a.png' },
+  // gen-photo: framed as the vision check frames them (unframed photos only go into full-bleed portrait slots).
+  photo: { src: '/a.jpg', focus: { x: 0.25, y: 0.05, w: 0.5, h: 0.9 }, focal: { x: 0.5, y: 0.2 } }, photos: [{ src: '/b.jpg', label: 'one', focus: { x: 0.25, y: 0.05, w: 0.5, h: 0.9 }, focal: { x: 0.5, y: 0.2 } }, { src: '/c.jpg', label: 'two', focus: { x: 0.25, y: 0.05, w: 0.5, h: 0.9 }, focal: { x: 0.5, y: 0.2 } }], cutout: { src: '/a.png' },
   logos: [{ src: 'assets/logos/nfl/cin.webp', name: 'Bengals' }],
   compare: { title: 'Not even close', a: { label: 'Cincinnati yards', value: '484' }, b: { label: 'Pittsburgh yards', value: '222' } },
   score: { a: { name: 'Bengals', value: '38', logo: 'assets/logos/nfl/cin.webp' }, b: { name: 'Steelers', value: '18', logo: 'assets/logos/nfl/pit.webp' }, tag: 'Final' },

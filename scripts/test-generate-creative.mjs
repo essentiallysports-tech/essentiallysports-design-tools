@@ -77,13 +77,15 @@ const post = body => gen.handler({ httpMethod: 'POST', headers: { authorization:
 {
   assert.ok(COMPOSE.ARCHETYPES.length >= 24 && COMPOSE.ARCHETYPES.length <= 60, '24-60 archetypes (v2 styles + v3 looks)');
   const pal = COMPOSE.makePalette(['#FB4F14', '#000000']);
+  const FRAMED = { focus: { x: 0.25, y: 0.05, w: 0.5, h: 0.9 }, focal: { x: 0.5, y: 0.2 } };
   assert.equal(pal.bg, '#000000');
   assert.equal(pal.accent, '#FB4F14');
   assert.ok(COMPOSE._test.contrast(pal.ink, pal.bg) >= 4.5);
   const rich = {
     palette: pal, kicker: 'Sunday Night', headline: 'Burrow carved them up', highlight: ['carved'], name: 'Joe Burrow', body: 'Four touchdowns.',
     number: { value: '409', label: 'yards', factId: 'f3' }, numbers: [{ value: '409', display: '409', label: 'yards' }, { value: '4', display: '4', label: 'touchdowns' }, { value: '11', display: '11', label: 'passes' }],
-    photo: { src: '/a.jpg' }, photos: [{ src: '/b.jpg', label: 'one' }, { src: '/c.jpg', label: 'two' }], cutout: { src: '/a.png' }, art: { src: 'proc:trophy' },
+    // gen-photo: photos carry the vision check's framing (an unframed photo only goes into full-bleed portrait slots).
+    photo: { src: '/a.jpg', ...FRAMED }, photos: [{ src: '/b.jpg', label: 'one', ...FRAMED }, { src: '/c.jpg', label: 'two', ...FRAMED }], cutout: { src: '/a.png' }, art: { src: 'proc:trophy' },
     compare: { a: { label: 'Cincinnati', value: '484' }, b: { label: 'Pittsburgh', value: '222' } }, score: { a: { name: 'Bengals', value: '38' }, b: { name: 'Steelers', value: '18' } },
     record: { value: '7-2', label: 'record' }, quote: { text: 'We shot ourselves in the foot', by: 'Aaron Rodgers' },
     sides: [{ title: 'LPGA Tour', number: { value: '2', prefix: '$', suffix: 'M' } }, { title: 'PGA Tour', number: { value: '100' } }],

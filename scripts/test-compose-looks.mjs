@@ -68,9 +68,9 @@ const shared = {
   record: { value: '9-2', label: 'record', factId: 'f4' },
   quote: { text: 'We just kept finding ways', by: 'Patrick Mahomes' },
   photos: [
-    { url: '/p/mahomes-1.jpg', width: 2400, height: 1600, person: 'Patrick Mahomes', team: 'Chiefs', kind: 'action', score: 0.92, source: 'es', rights: 'es-licensed' },
-    { url: '/p/mahomes-2.jpg', width: 2000, height: 1333, person: 'Patrick Mahomes', kind: 'portrait', score: 0.8, source: 'es', rights: 'es-licensed' },
-    { url: '/p/mahomes-3.jpg', width: 1800, height: 1200, person: 'Patrick Mahomes', kind: 'action', score: 0.7, source: 'es', rights: 'es-licensed' },
+    { url: '/p/mahomes-1.jpg', focus: { x: 0.3, y: 0.05, w: 0.4, h: 0.9 }, focal: { x: 0.5, y: 0.2 }, width: 2400, height: 1600, person: 'Patrick Mahomes', team: 'Chiefs', kind: 'action', score: 0.92, source: 'es', rights: 'es-licensed' },
+    { url: '/p/mahomes-2.jpg', focus: { x: 0.3, y: 0.05, w: 0.4, h: 0.9 }, focal: { x: 0.5, y: 0.2 }, width: 2000, height: 1333, person: 'Patrick Mahomes', kind: 'portrait', score: 0.8, source: 'es', rights: 'es-licensed' },
+    { url: '/p/mahomes-3.jpg', focus: { x: 0.3, y: 0.05, w: 0.4, h: 0.9 }, focal: { x: 0.5, y: 0.2 }, width: 1800, height: 1200, person: 'Patrick Mahomes', kind: 'action', score: 0.7, source: 'es', rights: 'es-licensed' },
   ],
   cutouts: [{ url: '/c/mahomes-2.png', width: 2000, height: 1333, person: 'Patrick Mahomes', fromPhoto: '/p/mahomes-2.jpg' }],
   headshots: ['Patrick Mahomes', 'Josh Allen', 'Joe Burrow', 'Lamar Jackson'].map((person, k) => ({ url: `/h/${k}.png`, person })),

@@ -146,8 +146,14 @@ function problems(plan, brief) {
 
 // ── 2. The replay set through the code planner (no AI) ───────────────────
 const plans = {};
+// gen-photo (2026-12-01): the replay's photos come from the asset service with
+// the vision check's framing (production's main rung). The local rung's photos
+// carry no framing, so they only go into full-bleed portrait slots: checked
+// separately below (fewer looks fit, the set still has 3+ designs).
+const framedFor = person => photosFor(person).map((p, i) => ({ ...p, person, width: 1600, height: 2000, kind: i === 1 ? 'portrait' : 'action', score: 0.9 - i * 0.1, source: 'es', verified: true, focus: { x: 0.25, y: 0.05, w: 0.5, h: 0.95 }, focal: { x: 0.5, y: 0.2 }, faceBox: { x: 0.44, y: 0.13, w: 0.12, h: 0.12 } }));
+const framedService = { ...cutService, findPhotos: async args => ({ ok: true, photos: args.person || args.team ? framedFor(args.person || args.team) : [], cutouts: [], headshots: [], logos: [] }) };
 {
-  C.setAssetService(cutService);
+  C.setAssetService(framedService);
   const all = [];
   for (const brief of briefs) {
     C.PLAN_CACHE.clear();
@@ -165,6 +171,17 @@ const plans = {};
   assert.ok(bryson.directions.some(d => d.cutoutLed), 'Bryson: a cut-out-led design');
   assert.ok(bryson.directions.some(d => d.headline === 'Bryson Takes On Europe'), 'Bryson: the brief\'s own headline on a cover');
   assert.ok(new Set(bryson.directions.map(d => d.tone)).size >= 3, 'Bryson: varied tones');
+}
+// The local rung alone (no framing): 3+ designs, and no unframed photo in a partial slot.
+{
+  C.setAssetService(cutService);
+  for (const brief of briefs) {
+    C.PLAN_CACHE.clear();
+    const plan = await C.plan({ brief: brief.brief, director: false, localFind: async person => photosFor(person), want: 4 });
+    assert.ok(plan.directions.length >= 3, `${brief.id} (unframed photos): 3+ designs (${plan.directions.length})`);
+    plan.directions.forEach(d => d.candidates.forEach(sc => assert.ok(!sc.layers.some(l => l.type === 'photo' && l.unframed), `${brief.id}: no unframed photo in a partial slot`)));
+  }
+  C.setAssetService(null);
 }
 
 // ── 3. The AI director: today's failing plan is caught in code ───────────
@@ -200,7 +217,7 @@ const plans = {};
   // Through plan(), in auto mode (GENERATE_ART_DIRECTOR_MODEL=auto; gen4 made Sonnet the
   // default): Haiku first; the plan is thin, so Sonnet once; the set is repaired in code.
   process.env.GENERATE_ART_DIRECTOR_MODEL = 'auto';
-  C.setAssetService(cutService);
+  C.setAssetService(framedService); // gen-photo: framed photos, as the vision rung gives them
   C.PLAN_CACHE.clear();
   aiCalls.length = 0;
   directorReplies = [bad, bad];

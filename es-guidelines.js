@@ -106,7 +106,7 @@
     { id: 'mist-opacity', level: 'must', area: 'colour', rule: 'Mist overlays are always 90% opacity; never altered for style.', source: 'SM-04', enforced: 'template' },
     // Images
     { id: 'image-subject', level: 'must', area: 'image', rule: 'The subject is the main focal point: sharp, well lit, separated from the background, no competing focal points.', source: 'SM-09 §1', enforced: 'review' },
-    { id: 'image-framing', level: 'should', area: 'image', rule: 'Crop keeps the subject dominant without feeling cramped; minimal, intentional negative space; eyes face into the frame.', source: 'SM-09 §2', enforced: 'review' },
+    { id: 'image-framing', level: 'must', area: 'image', rule: 'Crop keeps the subject dominant without feeling cramped; minimal, intentional negative space; eyes face into the frame. The face is never cut by the frame edge and never covered by an inset photo, text, a pill, the logo or a strong fade.', source: 'SM-09 §2; owner 2026-12-01', enforced: 'check' },
     { id: 'image-real-photo', level: 'must', area: 'image', rule: 'Real ES photos of the subject; no generated realistic athletes, no stylised halftone/cut-out treatments outside the templates.', source: 'CODE (Generate photo rules); SM-09, SM-10', enforced: 'template', unclear: true },
     // Swipe
     { id: 'swipe-button', level: 'must', area: 'swipe', rule: 'Swipe button bottom-right, 50px from the right and bottom, fixed 200×56px, unobstructed.', source: 'SM-11', enforced: 'template' },
