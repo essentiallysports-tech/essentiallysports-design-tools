@@ -48,6 +48,8 @@ const CHROME = findChrome();
 if (!CHROME) { console.log('reels ui: skipped (no Chrome found; set CHROME_PATH)'); process.exit(0); }
 if (typeof WebSocket !== 'function') { console.log('reels ui: skipped (needs Node with WebSocket)'); process.exit(0); }
 const SHOTS = process.env.REELS_SHOTS || '';
+const MEASURE = process.env.REELS_MEASURE || ''; // a JSON path: per-state page scrollHeight vs viewport
+const measures = [];
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const WIDTHS = (process.env.REELS_ONLY || '1440,1024').split(',').map(Number);
 const STYLE_IDS = ['breakdown', 'casefile', 'outlier', 'hotseat'];
@@ -224,7 +226,8 @@ await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable'
 // Never write to production Supabase with the fake session (usage tracker, spend meter, feedback table).
 await send('Network.enable'); await send('Network.setBlockedURLs', { urls: ['*://*.supabase.co/rest/v1/*'] });
 await send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
-async function setViewport(w) { await send('Emulation.setDeviceMetricsOverride', { width: w, height: w < 768 ? 812 : 1000, deviceScaleFactor: 1, mobile: w < 768 }); }
+const VH = Number(process.env.REELS_H) || 0;
+async function setViewport(w) { await send('Emulation.setDeviceMetricsOverride', { width: w, height: VH || (w < 768 ? 812 : 1000), deviceScaleFactor: 1, mobile: w < 768 }); }
 await send('Page.navigate', { url: `${base}/__blank` });
 for (let i = 0; i < 40 && (await evaluate('location.href')) !== `${base}/__blank`; i++) await sleep(150);
 await evaluate(FAKE_SESSION);
@@ -288,6 +291,7 @@ async function audit(name, w) {
     if (r.issues.length) { await sleep(700); r = await run(); }
     const head = await evaluate(`(() => { const h = document.querySelector('.rm-head'); if (!h) return ''; const kids = [...h.children].filter(k => k.getBoundingClientRect().height > 1 && getComputedStyle(k).display !== 'none' && getComputedStyle(k).position !== 'absolute'); const rs = kids.map(k => k.getBoundingClientRect()); return rs.some(a => rs.some(b => a.top >= b.bottom - 2)) ? 'the step bar wraps: ' + kids.map(k => k.className || k.tagName).join(' / ') : ''; })()`);
     if (head) r.issues.push(head);
+    if (MEASURE && theme === 'light') measures.push({ state: name, width: w, ...(await evaluate('({ doc: document.documentElement.scrollHeight, vh: innerHeight, over: document.documentElement.scrollHeight - innerHeight, hscroll: document.documentElement.scrollWidth - innerWidth })')) });
     const errs = consoleErrors.splice(0);
     stateCount++;
     results.push({ state: name, width: w, theme, issues: [...r.issues, ...errs], warns: r.warns });
@@ -305,10 +309,13 @@ const must = async (sel, what) => { if (!(await click(sel))) throw new Error(`${
 const waitFor = async (expr, ms = 15000, what = expr) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await evaluate(expr).catch(() => false)) return true; await sleep(150); } throw new Error(`timed out waiting for ${what}`); };
 const typeInto = (sel, text) => evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; e.focus(); if ('value' in e) e.value = ${JSON.stringify(text)}; else e.textContent = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
 const scrollTop = () => evaluate('(window.scrollTo(0, 0), document.querySelector("#rm-panel")?.scrollTo?.(0, 0), 1)');
-const openFold = (sel, open = true) => evaluate(`(() => { const d = document.querySelector(${JSON.stringify(sel)}); if (!d) return false; d.open = ${open}; d.scrollIntoView({ block: 'start' }); return true; })()`);
+const openFold = async (sel, open = true) => { await showTabOf(sel); return openFold0(sel, open); };
+const openFold0 = (sel, open = true) => evaluate(`(() => { const d = document.querySelector(${JSON.stringify(sel)}); if (!d) return false; d.open = ${open}; d.scrollIntoView({ block: 'start' }); return true; })()`);
 // Shown = laid out, not hidden, not inside a closed <details> body.
 const SHOWN = `(e => { if (!e) return false; for (let a = e; a && a.nodeType === 1; a = a.parentElement) { const s = getComputedStyle(a); if (s.display === 'none' || s.visibility === 'hidden') return false; if (a.tagName === 'DETAILS' && !a.open && a !== e && !e.closest('summary')) return false; } const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })`;
-const visible = sel => evaluate(`${SHOWN}(document.querySelector(${JSON.stringify(sel)}))`);
+// Review's inspector has tabs (Scene · AI plan · Audio · More): asking for a control in a hidden tab opens that tab first.
+const showTabOf = sel => evaluate(`(sel => { const e = document.querySelector(sel); const p = e && e.closest && e.closest('.rm-itab'); if (p && p.hidden) document.querySelector('#rm-insp-tabs [data-tab="' + p.id.replace('rm-itab-', '') + '"]')?.click(); return 1; })(${JSON.stringify(sel)})`);
+const visible = async sel => { await showTabOf(sel); return evaluate(`${SHOWN}(document.querySelector(${JSON.stringify(sel)}))`); };
 const key = async (k, { code = k, vk = 0, shift = false, alt = false } = {}) => { const mod = (alt ? 1 : 0) | (shift ? 8 : 0); await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, modifiers: mod }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, modifiers: mod }); await sleep(60); };
 const KEYS = { Tab: 9, Escape: 27, ArrowLeft: 37, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 };
 const press = (k, opts = {}) => key(k, { vk: KEYS[k] || k.toUpperCase().charCodeAt(0), code: KEYS[k] ? k : `Key${k.toUpperCase()}`, ...opts });
@@ -347,6 +354,66 @@ const readyText = () => evaluate(`(document.querySelector('#rm-ready')?.textCont
 const checklistText = () => evaluate(`[...document.querySelectorAll('#rm-checklist li, #rm-issues li, #rm-lint li')].map(l => l.textContent.replace(/\\s+/g, ' ').trim()).join(' / ')`);
 const READY_RE = /^\s*ready to post\b/i;
 const FIND_CLIPS = `[...document.querySelectorAll('#main button, #main a')].filter(b => /find clips/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') || '')) && ${SHOWN}(b))`;
+
+// ─── Fit mode (REELS_FIT=1): does each step fit the window? (2026-12-01, reels-ux4) ─────────
+// Walks Write → Make → Review → Export once per size, measures the page's scrollHeight against the
+// viewport (and what scrolls inside), and saves a PNG per state when REELS_SHOTS is set.
+//   REELS_FIT_SIZES=1440x900,1280x800   REELS_FIT_JSON=<path>   REELS_SHOTS=<dir>   REELS_FIT_DARK=1
+if (process.env.REELS_FIT) {
+  const sizes = (process.env.REELS_FIT_SIZES || '1440x900,1280x800').split(',').map(x => x.split('x').map(Number));
+  const rows = [];
+  let cur = '';
+  const measure = async (name, w, h) => {
+    await sleep(350);
+    const m = await evaluate(`(() => { const de = document.documentElement; const inner = [...document.querySelectorAll('#main *')].filter(e => { const s = getComputedStyle(e); return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 2 && e.clientHeight > 40 && s.display !== 'none'; }).map(e => (e.id ? '#' + e.id : '.' + String(e.className).split(' ')[0])).slice(0, 6); return { doc: de.scrollHeight, vh: innerHeight, over: de.scrollHeight - innerHeight, hscroll: de.scrollWidth - innerWidth, inner }; })()`);
+    rows.push({ size: `${w}x${h}`, state: name, ...m });
+    if (SHOTS) {
+      for (const theme of (process.env.REELS_FIT_DARK ? ['light', 'dark'] : ['light'])) {
+        await evaluate(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)}); window.FrameUpTheme?.apply?.(${JSON.stringify(theme)}); return 1; })()`).catch(() => {});
+        await sleep(120);
+        const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+        fs.writeFileSync(path.join(SHOTS, `${w}x${h}-${theme}-${name}.png`), Buffer.from(shot.result.data, 'base64'));
+      }
+      await evaluate(`document.documentElement.setAttribute('data-theme', 'light')`);
+    }
+  };
+  for (const [w, h] of sizes) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 768 });
+    Object.assign(scenario, { trends: 'ok', config: 'ok', slow: 0, planDelay: 0, planFrom: 'fixture', clips: 'ok', critic: 'pass' });
+    await load();
+    await scrollTop();
+    await measure('1-write-empty', w, h);
+    await typeInto('#rm-prompt', BRIEF);
+    await typeInto('#rm-topic', 'ESPN box score: Dallas led 21-0 early. Win probability 97% at the half.');
+    await measure('2-write-filled', w, h);
+    scenario.planDelay = 6000;
+    await must('#rm-make', 'Make my reel');
+    await waitFor(`${SHOWN}(document.querySelector('#rm-making')) && document.querySelectorAll('#rm-making li').length >= 3`, 6000, 'the making list').catch(e => behaviour.push(e.message));
+    await sleep(2200);
+    await measure('3-make', w, h);
+    await waitFor(`!document.querySelector('#rm-making-plan')?.hidden`, 9000, 'the plan in the Make card').then(() => measure('3b-make-plan', w, h)).catch(() => {});
+    scenario.planDelay = 0;
+    await waitFor(inReview, 40000, 'Review').catch(e => behaviour.push(e.message));
+    await sleep(900);
+    await scrollTop();
+    await measure('4-review', w, h);
+    await click('#rm-ready'); await measure('5-review-ready-open', w, h); await click('#rm-ready');
+    for (const tab of await evaluate(`[...document.querySelectorAll('#rm-insp-tabs [data-tab]')].map(b => b.dataset.tab)`)) {
+      await evaluate(`(document.querySelector('#rm-insp-tabs [data-tab="${tab}"]').click(), 1)`);
+      await measure(`6-review-tab-${tab}`, w, h);
+    }
+    await evaluate(`(document.querySelector('#rm-insp-tabs [data-tab="scene"]')?.click(), 1)`);
+    await must('#rm-next', 'Next: Export');
+    await waitFor(`${SHOWN}(document.querySelector('#rm-pane-export'))`, 5000, 'Export').catch(e => behaviour.push(e.message));
+    await scrollTop();
+    await measure('7-export', w, h);
+  }
+  cleanup();
+  if (process.env.REELS_FIT_JSON) fs.writeFileSync(process.env.REELS_FIT_JSON, JSON.stringify(rows, null, 1));
+  for (const r of rows) console.log(`${r.size.padEnd(9)} ${r.state.padEnd(24)} doc ${String(r.doc).padStart(4)} / vh ${r.vh}  over ${String(r.over).padStart(4)}  h-scroll ${r.hscroll}  inner: ${r.inner.join(' ')}`);
+  for (const b of behaviour) console.log(`FAIL ${b}`);
+  process.exit(behaviour.length ? 1 : 0);
+}
 
 // ─── The sweep ──────────────────────────────────────────────────────────────
 const t0 = Date.now();
@@ -617,8 +684,8 @@ for (const w of WIDTHS) {
     });
     await audit('review-after-edits', w);
   }
-  await step('Review: exactly three folds: Voice & music, Captions, Details', async () => {
-    const folds = await evaluate(`[...document.querySelectorAll('#rm-pane-edit details')].filter(d => ${SHOWN}(d)).map(d => d.id + ':' + d.querySelector('summary').textContent.replace(/\\s+/g, ' ').trim())`);
+  await step('Review: exactly three folds (across the Audio and More tabs): Voice & music, Captions, Details', async () => {
+    const folds = await evaluate(`[...document.querySelectorAll('#rm-pane-edit details.rm-fold')].filter(d => !d.closest('.rm-itab').parentElement.hidden).map(d => d.id + ':' + d.querySelector('summary').textContent.replace(/\\s+/g, ' ').trim())`);
     expect(folds.map(f => f.split(':')[0]).join() === 'rm-voice,rm-captions,rm-details', `folds: ${folds.join(' | ')}`);
   });
   for (const fold of ['#rm-voice', '#rm-captions', '#rm-details']) {
@@ -868,6 +935,7 @@ for (const w of WIDTHS) {
 }
 
 cleanup();
+if (MEASURE) fs.writeFileSync(MEASURE, JSON.stringify(measures, null, 1));
 const bad = results.filter(r => r.issues.length);
 const warnTotal = results.reduce((n, r) => n + r.warns.length, 0);
 for (const r of bad) console.log(`FAIL ${r.width}/${r.theme}/${r.state}: ${[...new Set(r.issues)].join(' | ')}`);

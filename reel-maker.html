@@ -25,9 +25,9 @@
   <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
-  <link rel="stylesheet" href="reel-maker.css?v=20261201-ui3">
-  <link rel="stylesheet" href="reel-inputs.css?v=20261130-polish2a">
-  <link rel="stylesheet" href="reel-b-panels.css?v=20261130-polish2a">
+  <link rel="stylesheet" href="reel-maker.css?v=20261201-ux4">
+  <link rel="stylesheet" href="reel-inputs.css?v=20261201-ux4">
+  <link rel="stylesheet" href="reel-b-panels.css?v=20261201-ux4">
   <script src="theme.js?v=20261120-rel2"></script>
   <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="site-chrome.js?v=20261120-rel2"></script>
@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
   <script src="frameup-tour.js?v=20261117-tour1"></script>
   <script src="tours/updates.js?v=20261121-notes"></script>
-  <script src="tours/tours.js?v=20261130-reelsui2"></script>
+  <script src="tours/tours.js?v=20261201-ux4"></script>
   <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
 </head>
 <body class="rm-body">
@@ -148,10 +148,14 @@
             <span class="rm-makingcard__title"><span class="rm-spin rm-makingcard__spin" aria-hidden="true"></span><span id="rm-making-title">Making your reel</span></span>
             <span class="rm-makingcard__time" id="rm-making-time" aria-hidden="true"></span>
           </div>
-          <ol class="rm-making" id="rm-making" aria-label="Making your reel"></ol>
-          <div class="rm-makingcard__plan" id="rm-making-plan" hidden>
-            <p class="rm-makingcard__about" id="rm-making-about"></p>
-            <ol class="rm-makingch" id="rm-making-chapters" aria-label="Chapters" hidden></ol>
+          <div class="rm-makingcard__bar" id="rm-making-bar" aria-hidden="true"><span></span></div>
+          <p class="rm-makingcard__now" id="rm-making-now" aria-hidden="true"></p>
+          <div class="rm-makingcard__body">
+            <ol class="rm-making" id="rm-making" aria-label="Making your reel"></ol>
+            <div class="rm-makingcard__plan" id="rm-making-plan" hidden>
+              <p class="rm-makingcard__about" id="rm-making-about"></p>
+              <ol class="rm-makingch" id="rm-making-chapters" aria-label="Chapters" hidden></ol>
+            </div>
           </div>
           <p class="rm-hint rm-makingcard__note">Your words stay as written. Every clip and photo is checked against its scene.</p>
         </div>
@@ -204,6 +208,7 @@
           <button class="rm-icon-btn rm-size" type="button" id="rm-size" aria-label="Preview size: Reel 9:16. Switch to Feed 4:5" title="Switch size"><span id="rm-size-text">9:16</span></button>
         </div>
         <p class="rm-meta" id="rm-stage-meta" aria-live="polite"></p>
+        <p class="rm-keys" id="rm-keys"><span><kbd>Space</kbd> play</span><span><kbd>←</kbd><kbd>→</kbd> scenes</span></p>
         <p class="rm-hint rm-calm-note" id="rm-calm-note" hidden>Calm preview is on: scenes cut in place of the wipe. Your export keeps the full motion.</p>
         <p class="es-sr-only" id="rm-scene-desc" aria-live="polite"></p>
       </section>
@@ -233,162 +238,175 @@
 
         <!-- Review -->
         <div class="rm-pane" id="rm-pane-edit" data-pane="edit" hidden>
-          <div class="rm-summary" id="rm-summary"></div>
-          <!-- One honest status: Ready to post, or what is missing with the one-click fix -->
-          <div class="rm-status-card" id="rm-status-card">
-            <div class="rm-revhead">
-              <button class="rm-ready" type="button" id="rm-ready" aria-expanded="false" aria-controls="rm-lint" data-tone="good">
-                <span class="rm-ready__dot" aria-hidden="true"></span>
-                <span class="rm-ready__text" id="rm-ready-text">Checking…</span>
-                <span class="rm-ready__more">Details</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </button>
+          <div class="rm-insp-top" id="rm-insp-top">
+            <div class="rm-summary" id="rm-summary"></div>
+            <!-- One honest status: Ready to post, or what is missing with the one-click fix -->
+            <div class="rm-status-card" id="rm-status-card">
+              <div class="rm-revhead">
+                <button class="rm-ready" type="button" id="rm-ready" aria-expanded="false" aria-controls="rm-lint" data-tone="good">
+                  <span class="rm-ready__dot" aria-hidden="true"></span>
+                  <span class="rm-ready__text" id="rm-ready-text">Checking…</span>
+                  <span class="rm-ready__more">Details</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </div>
+              <div class="rm-actions" id="rm-actions" hidden></div>
+              <div class="rm-lintbox" id="rm-lint" hidden>
+                <p class="rm-lintbox__sum" id="rm-statusline-text"></p>
+                <ul class="rm-checklist" id="rm-checklist" aria-label="Ready to post checklist"></ul>
+                <ul class="rm-issues" id="rm-issues"></ul>
+                <button class="rm-link rm-guide-link" type="button" data-open-guide aria-haspopup="dialog">ES video guidelines</button>
+              </div>
             </div>
-            <div class="rm-actions" id="rm-actions" hidden></div>
-            <div class="rm-lintbox" id="rm-lint" hidden>
-              <p class="rm-lintbox__sum" id="rm-statusline-text"></p>
-              <ul class="rm-checklist" id="rm-checklist" aria-label="Ready to post checklist"></ul>
-              <ul class="rm-issues" id="rm-issues"></ul>
-              <button class="rm-link rm-guide-link" type="button" data-open-guide aria-haspopup="dialog">ES video guidelines</button>
+            <div class="rm-notice" id="rm-notice" hidden></div>
+          </div>
+          <div class="rm-tabs" id="rm-insp-tabs" role="tablist" aria-label="Edit this reel">
+            <button class="rm-tab" type="button" role="tab" id="rm-itab-scene-tab" data-tab="scene" aria-selected="true" aria-controls="rm-itab-scene">Scene</button>
+            <button class="rm-tab" type="button" role="tab" id="rm-itab-plan-tab" data-tab="plan" aria-selected="false" tabindex="-1" aria-controls="rm-itab-plan">AI plan</button>
+            <button class="rm-tab" type="button" role="tab" id="rm-itab-audio-tab" data-tab="audio" aria-selected="false" tabindex="-1" aria-controls="rm-itab-audio">Audio</button>
+            <button class="rm-tab" type="button" role="tab" id="rm-itab-more-tab" data-tab="more" aria-selected="false" tabindex="-1" aria-controls="rm-itab-more">More</button>
+          </div>
+          <div class="rm-itabs" id="rm-itabs">
+            <div class="rm-itab" id="rm-itab-scene" role="tabpanel" aria-labelledby="rm-itab-scene-tab" tabindex="-1">
+            <!-- The picked scene: words, block and media (Swap) -->
+            <section class="rm-scene" id="rm-scene-edit" aria-label="Scene" hidden></section>
+            </div>
+            <div class="rm-itab" id="rm-itab-plan" role="tabpanel" aria-labelledby="rm-itab-plan-tab" tabindex="-1" hidden>
+            <!-- What the AI planned and why (plan.treatment), with Try a different treatment -->
+            <section class="rm-treatment" id="rm-treatment" aria-labelledby="rm-treatment-title" hidden></section>
+            <div class="rm-sec rm-datarev" id="rm-data-review" hidden></div>
+            <!-- Ask AI -->
+            <section class="rm-ask-card" id="rm-revise" aria-labelledby="rm-ask-title">
+              <div class="rm-ask-card__head"><span class="ais-badge" aria-hidden="true">AI</span><h3 class="rm-sec__title" id="rm-ask-title">Ask AI about the whole reel</h3></div>
+              <form class="rm-ask" id="rm-ask">
+                <label class="es-sr-only" for="rm-ask-input">Ask for a change</label>
+                <input class="es-input" id="rm-ask-input" type="text" maxlength="300" placeholder="Lead with the 45 TD number">
+                <button class="es-btn" type="submit">Revise</button>
+              </form>
+              <div class="rm-chips" role="group" aria-label="Quick changes">
+                <button class="es-chip" type="button" data-revise="shorter">Shorter</button>
+                <button class="es-chip" type="button" data-revise="punchier">Punchier</button>
+                <button class="es-chip" type="button" data-revise="hook">Stronger hook</button>
+                <button class="es-chip" type="button" data-revise="calmer">Calmer</button>
+              </div>
+            </section>
+            </div>
+            <div class="rm-itab" id="rm-itab-audio" role="tabpanel" aria-labelledby="rm-itab-audio-tab" tabindex="-1" hidden>
+            <details class="rm-fold" id="rm-voice" open>
+              <summary><span class="rm-fold__title">Voice &amp; music</span><span class="es-badge" id="rm-voice-badge">Captions only</span></summary>
+              <div class="rm-fold__body">
+                <div id="rm-voice-edit"></div>
+                <p class="rm-hint" id="rm-voice-note"></p>
+                <div class="rm-voicestate" id="rm-voice-state" role="status" aria-live="polite"></div>
+                <button class="es-btn rm-block" type="button" id="rm-voice-btn" hidden>Make the voiceover</button>
+                <div class="rm-progress" id="rm-voice-progress" hidden><span></span></div>
+                <div id="ri-voice-panel"></div>
+                <div class="rm-subsec" id="rm-music">
+                  <div class="rm-sec__head"><span class="es-field__label">Music</span><span class="rm-fold__meta" id="rm-music-meta">None</span></div>
+                  <div class="es-field">
+                    <label class="es-sr-only" for="rm-music-pick">Track</label>
+                    <select class="es-select" id="rm-music-pick"><option value="">No music</option></select>
+                    <p class="es-field__hint" id="rm-music-hint">Tracks cleared for brand use only. Music plays 14 dB under the voice.</p>
+                  </div>
+                  <div class="rm-upload">
+                    <input type="file" id="rm-music-file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/aac" class="es-sr-only">
+                    <label class="es-btn es-btn--sm" for="rm-music-file">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+                      Upload a track
+                    </label>
+                    <span class="rm-meta" id="rm-music-name"></span>
+                  </div>
+                  <div class="rm-musicgen" id="rm-music-gen-row" hidden>
+                    <label class="es-sr-only" for="rm-music-mood">Music mood</label>
+                    <select class="es-select es-select--sm" id="rm-music-mood">
+                      <option value="hype">Hype</option>
+                      <option value="tension">Tension</option>
+                      <option value="calm">Calm</option>
+                      <option value="celebration">Celebration</option>
+                    </select>
+                    <button class="es-btn es-btn--sm" type="button" id="rm-music-gen"><span>Generate a music bed</span></button>
+                    <p class="rm-hint">AI instrumental, cleared for organic posts only.</p>
+                  </div>
+                  <div class="rm-licence" id="rm-licence" hidden>
+                    <div class="es-field">
+                      <label class="es-field__label" for="rm-licence-note">Licence</label>
+                      <input class="es-input" id="rm-licence-note" type="text" maxlength="140" placeholder="Epidemic Sound Enterprise #1234" aria-describedby="rm-licence-hint">
+                      <p class="es-field__hint" id="rm-licence-hint">Source and licence. Required to export.</p>
+                    </div>
+                    <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-licence-paid"><span>Cleared for paid ads too</span></label>
+                  </div>
+                  <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-clip-audio"><span><b>Original clip audio</b><small>Off: clips play muted under the voice and music.</small></span></label>
+                </div>
+              </div>
+            </details>
+
+            <details class="rm-fold" id="rm-captions" open>
+              <summary><span class="rm-fold__title">Captions</span><span class="rm-fold__meta" id="rm-captions-meta">Always on</span></summary>
+              <div class="rm-fold__body">
+                <p class="rm-hint" id="rm-captions-note">Every spoken word is captioned. Caption files are on Export.</p>
+                <div class="es-field" id="rm-capstyle-field">
+                  <span class="es-field__label" id="rm-capstyle-label">Caption style</span>
+                  <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-capstyle-label" id="rm-capstyle">
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-cap="highlight">Highlight</button>
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-cap="box">Box</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+            </div>
+            <div class="rm-itab" id="rm-itab-more" role="tabpanel" aria-labelledby="rm-itab-more-tab" tabindex="-1" hidden>
+            <details class="rm-fold" id="rm-details">
+              <summary><span class="rm-fold__title">Details</span><span class="rm-fold__meta" id="rm-details-meta"></span></summary>
+              <div class="rm-fold__body">
+                <div class="rm-railrow" id="rm-aspect-sec">
+                  <span class="es-field__label" id="rm-aspect-label">Size</span>
+                  <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-aspect-label" id="rm-aspect">
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-aspect="9:16">Reel 9:16</button>
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-aspect="4:5">Feed 4:5</button>
+                  </div>
+                </div>
+                <div class="rm-subsec" id="rm-sources">
+                  <div class="rm-sec__head"><span class="es-field__label">Sources</span><span class="rm-fold__meta" id="rm-sources-meta"></span></div>
+                  <ul class="rm-sources" id="rm-sources-list"></ul>
+                  <div class="es-field">
+                    <label class="es-field__label" for="rm-extra-source">Add a source</label>
+                    <textarea class="es-input rm-extra" id="rm-extra-source" rows="2" maxlength="1200" placeholder="ESPN box score: Rodgers 45 TD, 6 INT" aria-describedby="rm-extra-hint"></textarea>
+                    <p class="es-field__hint" id="rm-extra-hint">Numbers you add to a scene must appear in a source.</p>
+                  </div>
+                </div>
+                <!-- Admins only: cost, model tier, fact check, clip switches -->
+                <div class="rm-subsec rm-admin" id="rm-admin" data-admin hidden>
+                  <div class="rm-sec__head"><span class="es-field__label">Admin</span><span class="es-badge">Admins only</span></div>
+                  <div class="rm-cost" id="rm-cost" aria-live="polite"></div>
+                  <div class="rm-spend" id="rm-spend" hidden></div>
+                  <span class="rm-meta" id="rm-cost-meta" hidden></span>
+                  <div class="es-field">
+                    <span class="es-field__label" id="rm-tier-label">Script model</span>
+                    <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-tier-label" id="rm-tier">
+                      <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-tier="standard" title="Haiku writes; Sonnet steps in only if the script comes back weak">Standard</button>
+                      <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-tier="economy" title="Haiku only">Economy</button>
+                    </div>
+                  </div>
+                  <div class="es-field rm-field-sport">
+                    <label class="es-field__label" for="rm-sport">Sport</label>
+                    <select class="es-select" id="rm-sport">
+                      <option value="">Auto</option>
+                      <option value="nfl">NFL</option>
+                      <option value="cfb">College Football</option>
+                      <option value="mlb">MLB</option>
+                      <option value="golf">Golf</option>
+                    </select>
+                  </div>
+                  <label class="rm-check rm-check--sm" id="rm-factcheck-row"><input type="checkbox" id="rm-factcheck"><span><b>Fact check with web search</b><small id="rm-factcheck-note">Two searches, capped at $0.03.</small></span></label>
+                  <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-clips-on" checked><span><b>Use video clips</b><small>Verified official clips where a scene has one.</small></span></label>
+                  <label class="rm-check rm-check--sm" id="rm-aiclips-row" hidden><input type="checkbox" id="rm-aiclips-on"><span><b>AI b-roll when no clip fits</b><small id="rm-aiclips-note">Stadium, crowd or field shots, never people or logos.</small></span></label>
+                </div>
+              </div>
+            </details>
+
+            <input type="file" id="rm-visual-file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" class="es-sr-only" tabindex="-1" aria-hidden="true">
             </div>
           </div>
-          <div class="rm-notice" id="rm-notice" hidden></div>
-
-          <!-- What the AI planned and why (plan.treatment), with Try a different treatment -->
-          <section class="rm-treatment" id="rm-treatment" aria-labelledby="rm-treatment-title" hidden></section>
-          <div class="rm-sec rm-datarev" id="rm-data-review" hidden></div>
-
-          <!-- The picked scene: words, block and media (Swap) -->
-          <section class="rm-scene" id="rm-scene-edit" aria-label="Scene" hidden></section>
-
-          <!-- Ask AI -->
-          <section class="rm-ask-card" id="rm-revise" aria-labelledby="rm-ask-title">
-            <div class="rm-ask-card__head"><span class="ais-badge" aria-hidden="true">AI</span><h3 class="rm-sec__title" id="rm-ask-title">Ask AI about the whole reel</h3></div>
-            <form class="rm-ask" id="rm-ask">
-              <label class="es-sr-only" for="rm-ask-input">Ask for a change</label>
-              <input class="es-input" id="rm-ask-input" type="text" maxlength="300" placeholder="Lead with the 45 TD number">
-              <button class="es-btn" type="submit">Revise</button>
-            </form>
-            <div class="rm-chips" role="group" aria-label="Quick changes">
-              <button class="es-chip" type="button" data-revise="shorter">Shorter</button>
-              <button class="es-chip" type="button" data-revise="punchier">Punchier</button>
-              <button class="es-chip" type="button" data-revise="hook">Stronger hook</button>
-              <button class="es-chip" type="button" data-revise="calmer">Calmer</button>
-            </div>
-          </section>
-
-          <details class="rm-fold" id="rm-voice">
-            <summary><span class="rm-fold__title">Voice &amp; music</span><span class="es-badge" id="rm-voice-badge">Captions only</span></summary>
-            <div class="rm-fold__body">
-              <div id="rm-voice-edit"></div>
-              <p class="rm-hint" id="rm-voice-note"></p>
-              <div class="rm-voicestate" id="rm-voice-state" role="status" aria-live="polite"></div>
-              <button class="es-btn rm-block" type="button" id="rm-voice-btn" hidden>Make the voiceover</button>
-              <div class="rm-progress" id="rm-voice-progress" hidden><span></span></div>
-              <div id="ri-voice-panel"></div>
-              <div class="rm-subsec" id="rm-music">
-                <div class="rm-sec__head"><span class="es-field__label">Music</span><span class="rm-fold__meta" id="rm-music-meta">None</span></div>
-                <div class="es-field">
-                  <label class="es-sr-only" for="rm-music-pick">Track</label>
-                  <select class="es-select" id="rm-music-pick"><option value="">No music</option></select>
-                  <p class="es-field__hint" id="rm-music-hint">Tracks cleared for brand use only. Music plays 14 dB under the voice.</p>
-                </div>
-                <div class="rm-upload">
-                  <input type="file" id="rm-music-file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/aac" class="es-sr-only">
-                  <label class="es-btn es-btn--sm" for="rm-music-file">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
-                    Upload a track
-                  </label>
-                  <span class="rm-meta" id="rm-music-name"></span>
-                </div>
-                <div class="rm-musicgen" id="rm-music-gen-row" hidden>
-                  <label class="es-sr-only" for="rm-music-mood">Music mood</label>
-                  <select class="es-select es-select--sm" id="rm-music-mood">
-                    <option value="hype">Hype</option>
-                    <option value="tension">Tension</option>
-                    <option value="calm">Calm</option>
-                    <option value="celebration">Celebration</option>
-                  </select>
-                  <button class="es-btn es-btn--sm" type="button" id="rm-music-gen"><span>Generate a music bed</span></button>
-                  <p class="rm-hint">AI instrumental, cleared for organic posts only.</p>
-                </div>
-                <div class="rm-licence" id="rm-licence" hidden>
-                  <div class="es-field">
-                    <label class="es-field__label" for="rm-licence-note">Licence</label>
-                    <input class="es-input" id="rm-licence-note" type="text" maxlength="140" placeholder="Epidemic Sound Enterprise #1234" aria-describedby="rm-licence-hint">
-                    <p class="es-field__hint" id="rm-licence-hint">Source and licence. Required to export.</p>
-                  </div>
-                  <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-licence-paid"><span>Cleared for paid ads too</span></label>
-                </div>
-                <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-clip-audio"><span><b>Original clip audio</b><small>Off: clips play muted under the voice and music.</small></span></label>
-              </div>
-            </div>
-          </details>
-
-          <details class="rm-fold" id="rm-captions">
-            <summary><span class="rm-fold__title">Captions</span><span class="rm-fold__meta" id="rm-captions-meta">Always on</span></summary>
-            <div class="rm-fold__body">
-              <p class="rm-hint" id="rm-captions-note">Every spoken word is captioned. Caption files are on Export.</p>
-              <div class="es-field" id="rm-capstyle-field">
-                <span class="es-field__label" id="rm-capstyle-label">Caption style</span>
-                <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-capstyle-label" id="rm-capstyle">
-                  <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-cap="highlight">Highlight</button>
-                  <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-cap="box">Box</button>
-                </div>
-              </div>
-            </div>
-          </details>
-
-          <details class="rm-fold" id="rm-details">
-            <summary><span class="rm-fold__title">Details</span><span class="rm-fold__meta" id="rm-details-meta"></span></summary>
-            <div class="rm-fold__body">
-              <div class="rm-railrow" id="rm-aspect-sec">
-                <span class="es-field__label" id="rm-aspect-label">Size</span>
-                <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-aspect-label" id="rm-aspect">
-                  <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-aspect="9:16">Reel 9:16</button>
-                  <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-aspect="4:5">Feed 4:5</button>
-                </div>
-              </div>
-              <div class="rm-subsec" id="rm-sources">
-                <div class="rm-sec__head"><span class="es-field__label">Sources</span><span class="rm-fold__meta" id="rm-sources-meta"></span></div>
-                <ul class="rm-sources" id="rm-sources-list"></ul>
-                <div class="es-field">
-                  <label class="es-field__label" for="rm-extra-source">Add a source</label>
-                  <textarea class="es-input rm-extra" id="rm-extra-source" rows="2" maxlength="1200" placeholder="ESPN box score: Rodgers 45 TD, 6 INT" aria-describedby="rm-extra-hint"></textarea>
-                  <p class="es-field__hint" id="rm-extra-hint">Numbers you add to a scene must appear in a source.</p>
-                </div>
-              </div>
-              <!-- Admins only: cost, model tier, fact check, clip switches -->
-              <div class="rm-subsec rm-admin" id="rm-admin" data-admin hidden>
-                <div class="rm-sec__head"><span class="es-field__label">Admin</span><span class="es-badge">Admins only</span></div>
-                <div class="rm-cost" id="rm-cost" aria-live="polite"></div>
-                <div class="rm-spend" id="rm-spend" hidden></div>
-                <span class="rm-meta" id="rm-cost-meta" hidden></span>
-                <div class="es-field">
-                  <span class="es-field__label" id="rm-tier-label">Script model</span>
-                  <div class="es-segmented rm-seg" role="radiogroup" aria-labelledby="rm-tier-label" id="rm-tier">
-                    <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-tier="standard" title="Haiku writes; Sonnet steps in only if the script comes back weak">Standard</button>
-                    <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-tier="economy" title="Haiku only">Economy</button>
-                  </div>
-                </div>
-                <div class="es-field rm-field-sport">
-                  <label class="es-field__label" for="rm-sport">Sport</label>
-                  <select class="es-select" id="rm-sport">
-                    <option value="">Auto</option>
-                    <option value="nfl">NFL</option>
-                    <option value="cfb">College Football</option>
-                    <option value="mlb">MLB</option>
-                    <option value="golf">Golf</option>
-                  </select>
-                </div>
-                <label class="rm-check rm-check--sm" id="rm-factcheck-row"><input type="checkbox" id="rm-factcheck"><span><b>Fact check with web search</b><small id="rm-factcheck-note">Two searches, capped at $0.03.</small></span></label>
-                <label class="rm-check rm-check--sm"><input type="checkbox" id="rm-clips-on" checked><span><b>Use video clips</b><small>Verified official clips where a scene has one.</small></span></label>
-                <label class="rm-check rm-check--sm" id="rm-aiclips-row" hidden><input type="checkbox" id="rm-aiclips-on"><span><b>AI b-roll when no clip fits</b><small id="rm-aiclips-note">Stadium, crowd or field shots, never people or logos.</small></span></label>
-              </div>
-            </div>
-          </details>
-
-          <input type="file" id="rm-visual-file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" class="es-sr-only" tabindex="-1" aria-hidden="true">
         </div>
 
         <!-- Export -->
@@ -545,15 +563,16 @@
   <script src="reel-feedback.js?v=20261130-reels4"></script>
   <script src="frameup-zip.js?v=20261118-rel1"></script>
   <script src="reel-export.js?v=20261119-rel4"></script>
-  <script src="reel-flow.js?v=20261130-liveqa"></script>
+  <script src="reel-flow.js?v=20261201-ux4"></script>
   <script src="reel-gallery.js?v=20261128-reels3"></script>
   <script src="es-motion.js?v=20261115-ds1"></script>
   <script src="reel-captions-export.js?v=20261128-reels3"></script>
   <script src="reel-media-tray.js?v=20261125-reels2"></script>
   <script src="reel-voice-input.js?v=20261201-busy1"></script>
-  <script src="reel-storyboard.js?v=20261130-liveqa"></script>
+  <script src="reel-storyboard.js?v=20261201-ux4"></script>
   <script src="reel-a11y.js?v=20261125-reels2"></script>
-  <script src="reel-maker.js?v=20261201-busy1"></script>
+  <script src="reel-maker.js?v=20261201-ux4"></script>
+  <script src="reel-shell.js?v=20261201-ux4"></script>
   <script src="reel-ideas.js?v=20261130-polish2a"></script>
   <script src="reel-radar.js?v=20261201-busy1"></script>
 </body>

@@ -554,6 +554,13 @@
         if (!box) return;
         const r = card.getBoundingClientRect();
         const b = box.getBoundingClientRect();
+        // UX4 (2026-12-01): on wide screens the strip is a vertical rail that scrolls up and down.
+        if (box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== 'visible') {
+          const gap = 8;
+          if (r.top < b.top + gap) box.scrollTop -= (b.top + gap) - r.top;
+          else if (r.bottom > b.bottom - gap) box.scrollTop += r.bottom - (b.bottom - gap);
+          return;
+        }
         const pad = 32;
         if (r.left < b.left + pad) box.scrollLeft -= (b.left + pad) - r.left;
         else if (r.right > b.right - pad) box.scrollLeft += r.right - (b.right - pad);

@@ -181,7 +181,10 @@ async function makeScriptReel() {
   await waitFor(`!document.querySelector('#rm-pane-edit').hidden && Boolean(window.ReelMakerCtx.state.timeline)`, 30000, 'Review step');
   await sleep(400);
 }
+// Review's inspector has tabs: a control in a hidden tab is reached through its tab (UX4).
+const revealTab = sel => evaluate(`(sel => { const e = document.querySelector(sel); const p = e && e.closest && e.closest('.rm-itab'); if (p && p.hidden) document.querySelector('#rm-insp-tabs [data-tab="' + p.id.replace('rm-itab-', '') + '"]')?.click(); return 1; })(${JSON.stringify(sel)})`);
 async function audit(name, roots) {
+  for (const r of roots) await revealTab(r);
   for (const theme of ['light', 'dark']) {
     await evaluate(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)}); window.FrameUpTheme?.apply?.(${JSON.stringify(theme)}); return 1; })()`).catch(() => {});
     await sleep(150);
@@ -359,6 +362,7 @@ try {
     notes.push(`voice upload: 9 s take -> ${r.vo} scenes, ${r.total.toFixed(2)} s of audio used, reel ${r.tl.toFixed(1)} s`);
   });
   await step('nudge start: one scene moves by 0.1 s, focus stays on the button', async () => {
+    await revealTab('#rm-voice');
     await evaluate(`(() => { const d = document.querySelector('#rm-voice'); d.open = true; const n = document.querySelector('#ri-voice-panel .ri-nudge'); n.open = true; return 1; })()`);
     const r = await evaluate(`(async () => {
       const s = qa.ctx().state; const id = qa.beats()[1].id; const before = s.voice[id].durationMs; const w0 = s.voice[id].words[0].s;

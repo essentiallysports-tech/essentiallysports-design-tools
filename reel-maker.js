@@ -644,6 +644,8 @@
   function fitPrompt() {
     const el = els.prompt;
     if (!el || !el.isConnected || el.offsetParent === null) return;
+    // UX4: on wide screens Write is two columns and the script box fills its column (it scrolls inside).
+    if (els.compose && getComputedStyle(els.compose).display === 'grid') { el.style.height = ''; return; }
     const max = Math.max(280, Math.round(window.innerHeight * 0.62));
     el.style.height = 'auto';
     el.style.height = `${Math.min(max, Math.max(el.scrollHeight + 2, 0))}px`;
