@@ -47,6 +47,10 @@
     output.addVideoTrack(video, { frameRate: fps });
     let audio = null;
     if (mix) { audio = new MB.AudioBufferSource({ codec: 'aac', bitrate: 192e3 }); output.addAudioTrack(audio); }
+    // A clay reel (reel-clay.js) loads three.js on its first frame: draw frame 0
+    // once, wait for it, so every exported frame is the WebGL one the preview shows.
+    const clay = typeof self !== 'undefined' ? self.ReelClay : null;
+    if (clay && typeof clay.settle === 'function') { draw(0); await clay.settle(); }
     await output.start();
     const frames = Math.ceil((durationMs / 1000) * fps);
     const mk = makeBuffer || (o => new AudioBuffer(o));
@@ -97,6 +101,8 @@
     const make = opts.makeCanvas || (() => { const c = document.createElement('canvas'); c.width = 1080; c.height = 1350; return c; });
     const canvas = opts.canvas || make();
     const ctx = canvas.getContext('2d');
+    const clay = typeof self !== 'undefined' ? self.ReelClay : null;
+    if (clay && typeof clay.settle === 'function' && list.some(s => s && s.skin === 'clay')) { R.drawFrame(ctx, list.find(s => s && s.skin === 'clay'), 0, opts.env || {}); await clay.settle(); }
     const files = [];
     for (let i = 0; i < list.length; i += 1) {
       const s = list[i];

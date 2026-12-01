@@ -313,7 +313,7 @@ const openFold = async (sel, open = true) => { await showTabOf(sel); return open
 const openFold0 = (sel, open = true) => evaluate(`(() => { const d = document.querySelector(${JSON.stringify(sel)}); if (!d) return false; d.open = ${open}; d.scrollIntoView({ block: 'start' }); return true; })()`);
 // Shown = laid out, not hidden, not inside a closed <details> body.
 const SHOWN = `(e => { if (!e) return false; for (let a = e; a && a.nodeType === 1; a = a.parentElement) { const s = getComputedStyle(a); if (s.display === 'none' || s.visibility === 'hidden') return false; if (a.tagName === 'DETAILS' && !a.open && a !== e && !e.closest('summary')) return false; } const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })`;
-// Review's inspector has tabs (Scene · AI plan · Audio · More): asking for a control in a hidden tab opens that tab first.
+// Review's settings open as popovers (Voice · Music · How the AI built this · More): asking for a control in a closed one opens it first.
 const showTabOf = sel => evaluate(`(sel => { const e = document.querySelector(sel); const p = e && e.closest && e.closest('.rm-itab'); if (p && p.hidden) document.querySelector('#rm-insp-tabs [data-tab="' + p.id.replace('rm-itab-', '') + '"]')?.click(); return 1; })(${JSON.stringify(sel)})`);
 const visible = async sel => { await showTabOf(sel); return evaluate(`${SHOWN}(document.querySelector(${JSON.stringify(sel)}))`); };
 const key = async (k, { code = k, vk = 0, shift = false, alt = false } = {}) => { const mod = (alt ? 1 : 0) | (shift ? 8 : 0); await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, modifiers: mod }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, modifiers: mod }); await sleep(60); };
@@ -358,7 +358,7 @@ const FIND_CLIPS = `[...document.querySelectorAll('#main button, #main a')].filt
 // ─── Fit mode (REELS_FIT=1): does each step fit the window? (2026-12-01, reels-ux4) ─────────
 // Walks Write → Make → Review → Export once per size, measures the page's scrollHeight against the
 // viewport (and what scrolls inside), and saves a PNG per state when REELS_SHOTS is set.
-//   REELS_FIT_SIZES=1440x900,1280x800   REELS_FIT_JSON=<path>   REELS_SHOTS=<dir>   REELS_FIT_DARK=1
+//   REELS_FIT_SIZES=1440x900,1280x800   REELS_FIT_JSON=<path>   REELS_SHOTS=<dir>   REELS_FIT_DARK=1   REELS_FIT_FULL=1
 if (process.env.REELS_FIT) {
   const sizes = (process.env.REELS_FIT_SIZES || '1440x900,1280x800').split(',').map(x => x.split('x').map(Number));
   const rows = [];
@@ -371,7 +371,9 @@ if (process.env.REELS_FIT) {
       for (const theme of (process.env.REELS_FIT_DARK ? ['light', 'dark'] : ['light'])) {
         await evaluate(`(() => { document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)}); window.FrameUpTheme?.apply?.(${JSON.stringify(theme)}); return 1; })()`).catch(() => {});
         await sleep(120);
-        const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+        // REELS_FIT_FULL=1: the whole page on narrow (stacked) widths, not just the first screen.
+        const full = Boolean(process.env.REELS_FIT_FULL) && w < 1200;
+        const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(full ? { clip: { x: 0, y: 0, width: w, height: Math.min(4000, await evaluate('document.documentElement.scrollHeight')), scale: 1 } } : {}) });
         fs.writeFileSync(path.join(SHOTS, `${w}x${h}-${theme}-${name}.png`), Buffer.from(shot.result.data, 'base64'));
       }
       await evaluate(`document.documentElement.setAttribute('data-theme', 'light')`);
@@ -594,7 +596,8 @@ for (const w of WIDTHS) {
       await selectBeat(target);
       const snap = `JSON.stringify([(c.state.photos || {})[${JSON.stringify(target)}], (c.state.media || {})[${JSON.stringify(target)}], (${PAGE_BEATS}(c.state.plan).find(b => b.id === ${JSON.stringify(target)}) || {}).media])`;
       const before = await ctx(snap);
-      await clickAction('/swap/i', target, 'Swap media');
+      // SIMPLE (2026-12-01): the scene panel says Change clip / Change picture / Add a clip (it is Swap underneath).
+      await clickAction('/swap|change (clip|picture)|add a clip/i', target, 'Swap media');
       const CAND = `[...document.querySelectorAll('#rm-scenes [data-candidate], #rm-scene-edit [data-candidate], #rm-beat-edit [data-candidate], dialog[open] [data-candidate], [data-swap-pick], [data-swap-list] button, [role="listbox"] [role="option"]')].filter(e => ${SHOWN}(e))`;
       await waitFor(`${CAND}.length >= 1`, 4000, 'swap candidates ([data-candidate], [data-swap-pick], [data-swap-list] button or listbox options)');
       await audit('review-swap-open', w);
@@ -623,6 +626,8 @@ for (const w of WIDTHS) {
       const before = await ctx(`(${PAGE_BEATS}(c.state.plan).find(b => b.id === ${JSON.stringify(target)}) || {}).module.type`);
       await selectBeat(target);
       await sleep(200);
+      // SIMPLE (2026-12-01): Module lives under Advanced in the scene panel.
+      await evaluate(`(() => { const d = document.querySelector('#rm-scene-edit details[data-sb-adv]'); if (d) d.open = true; return 1; })()`);
       const SELECT = `[...document.querySelectorAll('#rm-scene-edit select[data-sb-module], #rm-beat-edit select[data-sb-module], #rm-scenes select[data-sb-module], #rm-scene-edit select[id^="rm-module"]')].filter(e => ${SHOWN}(e))`;
       if (!(await evaluate(`${SELECT}.length`).catch(() => 0))) await clickAction('/module/i', target, 'Change module');
       const OPTS = `[...document.querySelectorAll('[data-module-pick], [data-module-option], [role="menu"] [role="menuitemradio"], [role="menu"] [role="menuitem"], [role="listbox"] [role="option"], dialog[open] [data-module], #rm-scene-edit select[data-sb-module] option, #rm-scene-edit select[id^="rm-module"] option, #rm-beat-edit select option')].filter(e => e.tagName === 'OPTION' || ${SHOWN}(e))`;
@@ -674,6 +679,7 @@ for (const w of WIDTHS) {
     await step('Review: Delete beat (if offered) logs delete_beat', async () => {
       const target = await ctx(`(${PAGE_BEATS}(c.state.plan)[3] || {}).id`);
       await selectBeat(target);
+      await evaluate(`(() => { const d = document.querySelector('#rm-scene-edit details[data-sb-adv]'); if (d) d.open = true; return 1; })()`);
       if (!(await evaluate(`Boolean(${ACTION('/delete scene|^\\s*delete\\s*$/i', target)})`))) return;
       await clickAction('/delete scene|^\\s*delete\\s*$/i', target, 'Delete');
       await sleep(200);
@@ -684,7 +690,7 @@ for (const w of WIDTHS) {
     });
     await audit('review-after-edits', w);
   }
-  await step('Review: exactly three folds (across the Audio and More tabs): Voice & music, Captions, Details', async () => {
+  await step('Review: exactly three folds (across the Voice and More popovers): Voice, Captions, Details', async () => {
     const folds = await evaluate(`[...document.querySelectorAll('#rm-pane-edit details.rm-fold')].filter(d => !d.closest('.rm-itab').parentElement.hidden).map(d => d.id + ':' + d.querySelector('summary').textContent.replace(/\\s+/g, ' ').trim())`);
     expect(folds.map(f => f.split(':')[0]).join() === 'rm-voice,rm-captions,rm-details', `folds: ${folds.join(' | ')}`);
   });
@@ -798,7 +804,7 @@ for (const w of WIDTHS) {
     await sleep(800);
     const t = await readyText();
     expect(!READY_RE.test(t), `the badge says "${t}" though the critic failed`);
-    expect(/critic flagged|to fix/i.test(t), `the badge does not say "Critic flagged" / "N to fix": "${t}"`);
+    expect(/critic flagged|to fix|story needs work/i.test(t), `the badge does not say "Story needs work" / "N to fix": "${t}"`);
     await click('#rm-ready'); await sleep(200);
     const list = await checklistText();
     expect(/hook|21-point|critic|fix/i.test(list + ' ' + t), `the critic's fix is not shown: "${t}" / ${list}`);
@@ -829,7 +835,7 @@ for (const w of WIDTHS) {
   Object.assign(scenario, { clips: 'ok', critic: 'error', motion: 'ok' });
   await step('Ready gate: a critic that did not run is not Ready to post; "Check again with AI" clears it', async () => {
     await makeReel({ style: 'hotseat' });
-    await waitFor(`/not checked by the ai critic/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Not checked by the AI critic" with the critic down').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
+    await waitFor(`/not checked by (the )?ai/i.test(document.querySelector('#rm-ready')?.textContent || '')`, 8000, '"Not checked by AI yet" with the critic down').catch(async e => { throw new Error(`${e.message} (badge "${await readyText()}"; checklist: ${await checklistText()})`); });
     const header = await evaluate(`(document.querySelector('#rm-statusline-text')?.textContent || '')`);
     expect(!/all checks pass/i.test(header) && !/^\s*Ready\b/.test(header), `the header line still says ready: "${header}"`);
     scenario.critic = 'pass';

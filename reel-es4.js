@@ -15,18 +15,26 @@
 //   checks(tl, { measure })              the motion lint + the v3 brand checks, v4 edition
 //
 // THE ZONES (1080 x 1920, the ES grid: column x 60-1020, words y 300-1640):
-//   marker   chapter marker at the kicker slot (y 330), level with the ES mark
+//   marker   chapter marker at the kicker slot (y 330)
 //   headline held for the whole chapter, 1-2 lines, one *word* coloured
 //   media    a 16:9 clip / presser window in a white card with an ink label
-//            tag, two photo name cards, or a cut-out player
+//            tag, two photo name cards, a cut-out player, or a clip edge to
+//            edge ('full' / 'wide') with the captions in their own band below
 //   module   the data module that builds (bars grow, dots slide, "?" flips)
-//   caption  1-3 word kinetic captions between the zones (one blue word)
-//   The ES mark sits top-right ALWAYS (above the wipe; black on the blue slab).
+//   caption  1-3 word kinetic captions between the zones (one highlighted
+//            word, in the team colour when the reel has one); never on a clip
+//   The ES mark sits top-right ALWAYS, 50 px in from the top and right edges
+//   (above the wipe; black on the blue slab); nothing enters the top band
+//   around it (EXCLUSION, y 0-180).
 //
 // THE MOTION SYSTEM (one; lint and the motion test enforce it):
 //   curves    out = cubic-bezier(.2,.8,.2,1) for entries, inOut = (.65,0,.35,1)
 //             for matched moves and morphs, in = (.4,0,1,1) for exits only,
-//             spring (k 300, d 26) for pops and stamps. Never linear.
+//             spring (k 300, d 26) kept on the scale for reference only: since
+//             2026-12-01 (REELS-DESIGN, owner: "mature motion, not cartoony")
+//             no key uses it; pops and stamps settle on out, nothing
+//             overshoots its target, nothing squashes, bobs or breathes.
+//             Never linear.
 //   durations 160 / 240 / 400 / 640 ms only; staggers 48 ms (40-60).
 //   Every element is an id with keyframes. A beat change diffs the scenes:
 //   the same id MORPHS (inOut 400: position, size, value, colour; a text
@@ -86,7 +94,9 @@
   // at 1x, the paper ground behind (it moves against them), so the frame has
   // depth and no beat ever reads as a still. The paper ground holds still
   // (ground 0): a drifting texture costs ~10% more MP4 bytes for little gain.
-  const CAMERA = Object.freeze({ ax: 5, px: 6700, ay: 7, py: 5300, phase: 1.3 });
+  // 2026-12-01 (REELS-DESIGN, owner: "no floating graphics"): the drift is
+  // 3 px / 4 px, a camera breathing, never a float (was 5 / 7).
+  const CAMERA = Object.freeze({ ax: 3, px: 6700, ay: 4, py: 5300, phase: 1.3 });
   const PARALLAX = Object.freeze({ media: 1.5, module: 1, ground: 0 });
   const cameraAt = t => ({ x: CAMERA.ax * Math.sin((2 * Math.PI * t) / CAMERA.px), y: CAMERA.ay * Math.sin((2 * Math.PI * t) / CAMERA.py + CAMERA.phase) });
   // The ambient clock: real time with every chapter wipe taken out. Ambient
@@ -170,7 +180,8 @@
   const ACCENT_MS = DUR.m;
   const BLEND_MS = DUR.m;
   // Camera ranges: photos 1-1.08 (the house Ken Burns), clips 1-1.04; a punch-in adds 0.1.
-  const CAM_RANGE = Object.freeze({ photo: [1, 1.08], clip: [1, 1.04], punch: 0.1 });
+  // 2026-12-01: a punch-in adds 0.05 (was 0.1); MAG_MAX caps the total.
+  const CAM_RANGE = Object.freeze({ photo: [1, 1.08], clip: [1, 1.04], punch: 0.05 });
   // The speed ramp's rate over its beat (u 0-1), linear between the points.
   const RAMP = Object.freeze([[0, 1], [0.2, 1], [0.35, 0.35], [0.65, 0.35], [0.8, 1], [1, 1]]);
   function rampRate(u) {
@@ -216,6 +227,66 @@
     if (Array.isArray(b) && Array.isArray(a) && a.length === b.length) return b.map((v, i) => mixVal(a[i], v, e));
     return e >= 0.5 ? b : (a === undefined ? b : a);
   }
+  // Team colours (2026-12-01, owner: "use pill colors based on team like how
+  // we do"): the reel's team colour replaces ES blue on pills, chips, caption
+  // highlights, markers and highlights (never the ES mark, the slab or red
+  // "bad" signals). Text on a team colour is the brand kit's own foreground
+  // when it reads (>= 4.5:1), else white or ink, whichever reads better (the
+  // newsletter swatches' rule). A colour too close to ink (it would not read as
+  // a highlight next to the ink pills) or to paper is skipped; no usable colour
+  // -> ES blue. Highlighted words on paper use the team colour only at >= 3:1.
+  function luminance(h) { const c = rgb(h).map(v => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+  function contrast(a, b) { const x = luminance(a); const y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  const readableOn = fill => (HEX.test(String(fill)) && contrast(fill, WHITE) >= Math.min(4.5, contrast(fill, INK)) ? WHITE : INK);
+  // Too close to the ink pills to read as a highlight beside them (black,
+  // near-black navy): RGB distance under 55 (navy #002A5C is 80, purple 96).
+  const inkLike = c => { const a = rgb(c); const b = rgb(INK); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 55; };
+  function accentFor(team) {
+    if (!team || typeof team !== 'object') return null;
+    const colors = (Array.isArray(team.colors) ? team.colors : []).map(c => String(c).toUpperCase()).filter(c => HEX.test(c));
+    const fill = colors.find(c => !inkLike(c) && contrast(c, PAPER) >= 1.25);
+    if (!fill || fill === BLUE.toUpperCase()) return null;
+    const own = HEX.test(String(team.ink || '')) ? String(team.ink).toUpperCase() : '';
+    // The kit's foreground pairs with its own background (the first colour) only.
+    const ink = own && fill === colors[0] && contrast(fill, own) >= 4.5 ? own : readableOn(fill);
+    const em = [fill, ...colors].find(c => contrast(c, PAPER) >= 3 && !inkLike(c)) || BLUE;
+    // A red team colour (Chiefs, 49ers) would read as the ES red "bad"
+    // signal: then that signal turns ink, so the two never blur together.
+    const r1 = rgb(fill); const r2 = rgb(RED);
+    const redLike = Math.hypot(r1[0] - r2[0], r1[1] - r2[1], r1[2] - r2[2]) < 120;
+    return { fill, ink, em, name: clean(team.name, 80), ...(redLike ? { redLike: true } : {}) };
+  }
+  // The accent of the frame being drawn (set by drawFrame, like a pen colour).
+  let ACC = null;
+  const accFill = () => (ACC ? ACC.fill : BLUE);
+  const accInk = () => (ACC ? ACC.ink : WHITE);
+  const accEm = () => (ACC ? ACC.em : BLUE);
+  const isBlue = v => typeof v === 'string' && v.toUpperCase() === BLUE.toUpperCase();
+  // An element's drawn colours under the accent: fills take the team colour
+  // (their white text its readable ink), strokes and words on paper take the
+  // on-paper version. Mutates the frame's own state copy (stateAt makes one).
+  const isRed = v => typeof v === 'string' && v.toUpperCase() === RED.toUpperCase();
+  function accentState(s) {
+    if (!ACC || !s) return s;
+    if (ACC.redLike) ['fill', 'lead', 'bar', 'color', 'stroke', 'mark'].forEach(k => { if (isRed(s[k])) s[k] = INK; });
+    let filled = false;
+    ['fill', 'lead', 'bar', 'ring'].forEach(k => { if (isBlue(s[k])) { s[k] = ACC.fill; if (k === 'fill') filled = true; } });
+    ['color', 'stroke', 'mark', 'em'].forEach(k => { if (isBlue(s[k])) s[k] = ACC.em; });
+    if (filled && (s.ink === WHITE || s.ink == null)) s.ink = ACC.ink;
+    return s;
+  }
+  // The close's two options: the team colour, and ink for the other side (two
+  // reds side by side would read as one when the team colour is a red).
+  function accentClose(x) {
+    if (!ACC || !/^close\.opt\./.test(x.el.id)) return;
+    // The team's own option (ACC.ownOption, from its name) takes the team
+    // colour and the other ink; with no such option, the red side turns ink.
+    const i = Number(x.el.id.split('.').pop());
+    if (ACC.ownOption != null) { if (i === ACC.ownOption) { x.s.fill = ACC.fill; x.s.ink = ACC.ink; } else { x.s.fill = INK; x.s.ink = WHITE; } return; }
+    if (isRed(x.s.fill)) x.s.fill = INK;
+  }
+  // Is a close option the reel's own team ("CHIEFS" / "CHIEFS FANS" for the Kansas City Chiefs)?
+  const ownTeam = (text, name) => { const k = logoKey(String(text || '').replace(/\s+(?:FANS?|SIDE|WINS?)$/i, '')); const n = logoKey(name).split(' '); return k.length > 2 && (logoKey(name) === k || n[n.length - 1] === k.split(' ').pop()); };
   const same = (a, b) => (Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((v, i) => same(v, b[i])) : (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-6 : (a && b && typeof a === 'object' && typeof b === 'object' ? JSON.stringify(a) === JSON.stringify(b) : a === b)));
 
   // ─── Copy helpers ───────────────────────────────────────────────────────
@@ -502,7 +573,16 @@
   }
 
   // ─── The zones (9:16; a 4:5 export fits this frame, see drawFrame) ─────
-  const ZONE = Object.freeze({ left: 60, right: 1020, width: 960, markerY: 330, headY: 404, headW: 840, mark: { x: 940, y: 330, size: 80 }, safeTop: 300, safeBottom: 1640, sourceY: 1600 });
+  // The ES mark (2026-12-01, owner: "ES logo on top right always with 50px
+  // margin, and graphics or text won't collide on its left side"): 80 px, 50 px
+  // in from the top and right edges, on every frame and every aspect. Its
+  // exclusion zone is the mark plus 50 px clear space, extended left across the
+  // whole top band (y 0-180): no headline, marker, tag, stamp, module, prop or
+  // caption may enter it (layout keeps everything under safeTop 300; lint and
+  // scripts/check-reels-design.mjs check every element's box on every frame).
+  const MARK = Object.freeze({ size: 80, margin: 50, clear: 50, x: W - 50 - 80, y: 50 });
+  const EXCLUSION = Object.freeze({ x: 0, y: 0, w: W, h: MARK.y + MARK.size + MARK.clear, mark: { x: MARK.x - MARK.clear, y: 0, w: MARK.size + 2 * MARK.clear, h: MARK.y + MARK.size + MARK.clear } });
+  const ZONE = Object.freeze({ left: 60, right: 1020, width: 960, markerY: 330, headY: 404, headW: 840, mark: { x: MARK.x, y: MARK.y, size: MARK.size }, safeTop: 300, safeBottom: 1640, sourceY: 1600 });
   const LAYOUTS = Object.freeze({
     both: { media: { x: 60, y: 616, w: 960, h: 540 }, cap: 1222, module: { x: 60, y: 1296, w: 960, h: 328 } },
     // split (director): media and module share the frame more evenly (the module gets 392).
@@ -514,11 +594,16 @@
     caption: { media: { x: 60, y: 616, w: 960, h: 540 }, cap: 1424 },
     module: { module: { x: 60, y: 616, w: 960, h: 800 }, cap: 1496 },
     // full (Reels CLIPS lane 2026-12-01, owner: "put the clip in the video"):
-    // a clip beat with no module plays edge to edge under the headline, down
-    // to the safe bottom (about 1.7x the 960x540 card); the caption pills ride
-    // on the clip's lower third. The default for a clip with no module; the
-    // director may also ask for it (beat.layout 'full').
-    full: { media: { x: 0, y: 600, w: 1080, h: 1040, full: 1 }, cap: 1500 },
+    // a clip beat with no module plays edge to edge under the headline. The
+    // default for a clip with no module; the director may also ask for it
+    // (beat.layout 'full'). REELS-DESIGN 2026-12-01: the window stops at 1480
+    // and the captions get their own band below it (1515-1605), so a caption
+    // never sits on the clip's lower third or its broadcast score bug; it needs
+    // a source that covers 1080 x 880 at <= MAG_MAX (a 1080p clip).
+    full: { media: { x: 0, y: 600, w: 1080, h: 880, full: 1 }, cap: 1560 },
+    // wide: the same edge-to-edge window at 16:9 (1080 x 608), for a clip too
+    // small to fill 'full' sharply (a 720p clip covers it at 0.84x).
+    wide: { media: { x: 0, y: 616, w: 1080, h: 608, full: 1 }, cap: 1320 },
     none: { cap: 1000 },
   });
   // How tall a module wants to be (more than the 'both' slot -> 'data' layout).
@@ -537,6 +622,28 @@
     }
   }
   const PILL = size => ES.pillMetricsAt(size);
+  // Team logos (2026-12-01, owner: "instead of team initials we use our logos
+  // from saved logos in FrameUp"): the page resolves every team name in a plan
+  // through the FrameUp logo library (FrameUpLogos.findTeam) and passes
+  // opts.teamLogos { logoKey(name): image asset id }; scoreboards, rank lists,
+  // name cards, versus cards, the close's options and the dot-grid avatar draw
+  // the logo, and fall back to initials only when there is none.
+  const logoKey = name => String(name || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const LOGO_PAD = 0.14;
+  // The logo inside a w x h box with LOGO_PAD clear space, at its own aspect.
+  function logoRect(img, x, y, w, h) {
+    const ls = mediaSize(img);
+    if (!ls) return null;
+    const k = Math.min((w * (1 - LOGO_PAD)) / ls[0], (h * (1 - LOGO_PAD)) / ls[1]);
+    return { x: x + (w - ls[0] * k) / 2, y: y + (h - ls[1] * k) / 2, w: ls[0] * k, h: ls[1] * k };
+  }
+  function drawLogo(ctx, img, x, y, w, h) { const r = logoRect(img, x, y, w, h); if (!r) return false; ctx.drawImage(img, r.x, r.y, r.w, r.h); return true; }
+  // Sharpness (2026-12-01, owner: "the image is pixelated"): a picture is never
+  // drawn more than MAG_MAX x its source pixels (cover scale x camera zoom);
+  // the camera gives up zoom first, and 'full' needs a source that covers it.
+  const MAG_MAX = 1.15;
+  const coverScale = (rect, size) => (rect && size && size[0] > 0 && size[1] > 0 ? Math.max(rect.w / size[0], rect.h / size[1]) : 0);
+  const srcSize = a => (a && Number(a.width) > 0 && Number(a.height) > 0 ? [Number(a.width), Number(a.height)] : null);
 
   // ─── Scene specs ────────────────────────────────────────────────────────
   // A spec: { id, kind, z, p (target props), from (build-start overrides),
@@ -590,7 +697,7 @@
     // Flip on the word, but settled at least a second before the beat ends.
     return w ? (c.beatEnd ? Math.min(w.s - DUR.xs, c.beatEnd - 1000) : w.s - DUR.xs) : null;
   }
-  MOD.scoreboard = (m, r) => {
+  MOD.scoreboard = (m, r, c = {}) => {
     const n = m.rows.length;
     const tagH = m.tag ? 72 : 0;
     const rowH = Math.min(120, Math.floor((r.h - tagH - (n - 1) * 12) / n));
@@ -604,7 +711,7 @@
       const c0 = countable(row.value);
       const lead = Number.isFinite(vals[i]) && vals[i] === best && n > 1;
       out.push(sp(`${key}.row`, 'card', { x: r.x, y, w: r.w, h: rowH, lead: lead ? BLUE : WHITE }, { z: 12, order: i }));
-      out.push(sp(`${key}.chip`, 'teamchip', { x: r.x + 28, y: y + 16, w: rowH - 32, h: rowH - 32, text: row.team.slice(0, 3), logo: row.logo }, { z: 14, order: i }));
+      out.push(sp(`${key}.chip`, 'teamchip', { x: r.x + 28, y: y + 16, w: rowH - 32, h: rowH - 32, text: row.team.slice(0, 3), logo: row.logo || (c.logoFor ? c.logoFor(row.team) : '') }, { z: 14, order: i }));
       out.push(sp(`${key}.name`, 'text', { x: r.x + rowH + 28, y: y + rowH / 2 + (CAP * TS.caption) / 2, size: TS.caption, color: INK, text: row.team, maxW: r.w - rowH - 300 }, { z: 14, order: i }));
       out.push(sp(`${key}.val`, 'text', { x: r.x + r.w - 32, y: y + rowH / 2 + (CAP * TS.h2) / 2, size: TS.h2, color: lead ? BLUE : INK, align: 'right', text: row.value, ...(c0 ? { value: c0.value, fmt: c0 } : {}) }, { z: 14, order: i, from: c0 ? { value: 0 } : null }));
     });
@@ -681,14 +788,14 @@
       const fill = fills[i] || GREY;
       const isAv = m.avatar && i === m.avatar.index;
       if (isAv) continue;
-      out.push(sp(`mod.dot.${i}`, 'dot', { x: ox + (i % cols) * cell, y: oy + row * cell, r: cell * 0.36, fill, breathe: fill !== GREY ? i : -1 }, { z: 14, order: Math.min(row, 24), enter: 'pop', from: fill !== GREY ? { fill: GREY } : null }));
+      out.push(sp(`mod.dot.${i}`, 'dot', { x: ox + (i % cols) * cell, y: oy + row * cell, r: cell * 0.36, fill }, { z: 14, order: Math.min(row, 24), enter: 'pop', from: fill !== GREY ? { fill: GREY } : null }));
     }
     if (m.avatar) {
       const i = m.avatar.index;
       const x = ox + (i % cols) * cell;
       const y = oy + Math.floor(i / cols) * cell;
       const R = Math.max(cell * 0.9, 40);
-      out.push(sp('mod.dot.avatar', 'avatar', { x, y, r: R, asset: m.avatar.asset, ring: BLUE, text: m.avatar.label.slice(0, 2) }, { z: 18, order: rows + 1, enter: 'pop' }));
+      out.push(sp('mod.dot.avatar', 'avatar', { x, y, r: R, asset: m.avatar.asset, ring: BLUE, text: m.avatar.label.slice(0, 2), logo: !m.avatar.asset && c.logoFor ? c.logoFor(m.avatar.label) : '' }, { z: 18, order: rows + 1, enter: 'pop' }));
       if (m.avatar.label) out.push(sp('mod.dot.avlabel', 'pill', { x, y: y - R - 12 - PILL(TS.label).h, size: TS.label, fill: BLUE, ink: WHITE, text: m.avatar.label, anchor: 'center', minX: a.x, maxX: a.x + a.w }, { z: 19, order: rows + 2, enter: 'pop' }));
     }
     let lx = a.x;
@@ -766,7 +873,7 @@
     out.push(sp('mod.wl.rec', 'text', { x: a.x + a.w / 2, y: y0 + rows * size + (rows - 1) * 10 + recH, size: TS.h2, color: INK, align: 'center', text: `${wN}-${lN}${tN ? `-${tN}` : ''}` }, { order: n + 1 }));
     return out;
   };
-  MOD.rankList = (m, r) => {
+  MOD.rankList = (m, r, c = {}) => {
     const out = [...titlePill(m.title, r)];
     const top = m.title ? PILL(TS.label).h / 2 + 16 : 0;
     const n = m.rows.length;
@@ -777,7 +884,12 @@
       const key = `mod.rk.${i}.${row.label}`;
       out.push(sp(`${key}.row`, 'card', { x: r.x, y, w: r.w, h: rowH }, { z: 12, order: i }));
       out.push(sp(`${key}.rank`, 'chip', { x: r.x, y, w: rowH, h: rowH, size: TS.caption, fill: toneHex(row.tone, 'ink'), ink: WHITE, text: `#${row.rank}` }, { z: 14, order: i }));
-      out.push(sp(`${key}.label`, 'text', { x: r.x + rowH + 24, y: y + rowH / 2 + (CAP * TS.caption) / 2, size: TS.caption, color: INK, text: row.label, chip: row.chip, maxW: r.w - rowH - 24 - 220 - (row.chip ? 140 : 0) }, { z: 14, order: i }));
+      // A team row shows its logo between the rank and the name.
+      const logo = c.logoFor ? c.logoFor(row.label) : '';
+      const lw = logo ? rowH - 24 : 0;
+      if (logo) out.push(sp(`${key}.logo`, 'teamchip', { x: r.x + rowH + 16, y: y + 12, w: lw, h: lw, text: '', logo }, { z: 14, order: i }));
+      const lx = r.x + rowH + 24 + (logo ? lw + 8 : 0);
+      out.push(sp(`${key}.label`, 'text', { x: lx, y: y + rowH / 2 + (CAP * TS.caption) / 2, size: TS.caption, color: INK, text: row.label, chip: row.chip, maxW: r.w - (lx - r.x) - 220 - (row.chip ? 140 : 0) }, { z: 14, order: i }));
       if (row.value) out.push(sp(`${key}.val`, 'text', { x: r.x + r.w - 28, y: y + rowH / 2 + (CAP * TS.caption) / 2, size: TS.caption, color: toneHex(row.tone, 'ink') === INK ? INK : BLUE, align: 'right', text: row.value }, { z: 14, order: i }));
     });
     return out;
@@ -829,7 +941,10 @@
     const ty = y + (h - (CAP * size + 28 + ph)) / 2 + CAP * size;
     const side = (k, x, col, i) => {
       const c0 = countable(k.value);
+      // A team side shows its logo in the card's top-left corner (clear of the value).
+      const logo = c.logoFor ? c.logoFor(k.label) : '';
       return [
+        ...(logo ? [sp(`mod.cmp.${i}.logo`, 'teamchip', { x: x + 20, y: y + 24, w: 72, h: 72, text: '', logo }, { z: 14, order: i * 2 })] : []),
         sp(`mod.cmp.${i}.card`, 'card', { x, y, w, h, bar: i ? toneHex(m.tone, 'blue') : INK }, { z: 12, order: i * 2 }),
         sp(`mod.cmp.${i}.val`, 'text', { x: x + w / 2, y: ty, size, color: col, align: 'center', text: k.value, ...(c0 ? { value: c0.value, fmt: c0 } : {}) }, { z: 14, order: i * 2, from: c0 && i ? { value: countable(m.from.value) ? countable(m.from.value).value : 0 } : null }),
         ...(k.label ? [sp(`mod.cmp.${i}.lab`, 'pill', { x: x + w / 2, y: ty + 28, size: TS.label, fill: i ? toneHex(m.tone, 'blue') : INK, ink: WHITE, text: k.label, anchor: 'center', maxW: w - 32 }, { z: 15, order: i * 2 + 1 })] : []),
@@ -994,7 +1109,7 @@
         const asset = card.asset || memo[card.name] || list[i] || '';
         if (card.name) memo[card.name] = asset;
         const id = `media.cards.${i}`;
-        out.push(sp(id, 'namecard', { x, y: r.y, w, h: r.h, asset, name: card.name, tag: card.tag || '' }, { z: 20, order: i }));
+        out.push(sp(id, 'namecard', { x, y: r.y, w, h: r.h, asset, name: card.name, tag: card.tag || '', logo: !asset && c.logoFor ? c.logoFor(card.name) : '' }, { z: 20, order: i }));
         if (card.sticker) { const pm = PILL(TS.caption); const sw = c.measure(card.sticker, dFont(TS.caption)) + pm.padLeft + pm.padRight; out.push(sp(`${id}.st`, 'sticker', { ox: w - sw / 2 - 8, oy: 64, text: card.sticker, rot: 7, size: TS.caption }, { z: 26, order: i + 3, enter: 'pop', parent: id })); }
       });
       return out;
@@ -1006,12 +1121,16 @@
       out.push(sp('media.card', 'card', { x: r.x, y: r.y, w: r.w, h: r.h, polaroid: !r.full && c.skin === 'scrapbook' && kind === 'photo' ? 1 : 0, media: 1, ...(r.full ? { full: 1 } : {}) }, { z: 18 }));
       out.push(sp(`media.img.${asset || 'empty'}`, 'media', { asset, kind: kind === 'auto' ? '' : kind }, { z: 19, parent: 'media.card', enter: 'media' }));
     }
+    // An edge-to-edge window never drifts with the camera (it would open a
+    // sliver of paper at the frame's edge): it and its tabs hold (depth 0).
+    if (r.full) out.forEach(x => { x.depth = 0; });
     // No label, no tag (never a default or a phrase from the voiceover).
     const label = media.label || '';
     // On a full-bleed window the tabs keep to the ES frame (x >= 60), not the screen edge.
     const ox = r.full ? ZONE.left - r.x : 24;
-    if (label) out.push(sp('media.label', 'pill', { ox, oy: -ph / 2, size: TS.label, fill: INK, ink: WHITE, text: label, maxW: r.full ? ZONE.width - 48 : r.w - 48 }, { z: 24, order: 1, parent: kind === 'cutout' ? 'media.cutout' : 'media.card' }));
-    if (kind === 'presser' && media.subject.name && up(media.subject.name, 24) !== label) out.push(sp('media.who', 'pill', { ox, oy: r.h - ph - 24, size: TS.label, fill: BLUE, ink: WHITE, text: up(media.subject.name, 24) }, { z: 24, order: 2, parent: 'media.card' }));
+    const still = r.full ? { depth: 0 } : {};
+    if (label) out.push(sp('media.label', 'pill', { ox, oy: -ph / 2, size: TS.label, fill: INK, ink: WHITE, text: label, maxW: r.full ? ZONE.width - 48 : r.w - 48 }, { z: 24, order: 1, parent: kind === 'cutout' ? 'media.cutout' : 'media.card', ...still }));
+    if (kind === 'presser' && media.subject.name && up(media.subject.name, 24) !== label) out.push(sp('media.who', 'pill', { ox, oy: r.h - ph - 24, size: TS.label, fill: BLUE, ink: WHITE, text: up(media.subject.name, 24) }, { z: 24, order: 2, parent: 'media.card', ...still }));
     return out;
   }
 
@@ -1019,14 +1138,19 @@
   // helpers (from reel-render): { F, estimateWordTimes, captionCards, duckPoints, MUSIC, sourceLineFrom, parseVoEmphasis }
   // isClip: the beat's main picture really is a video (a planned clip that
   // fell back to a photo keeps the card).
-  function chooseLayout(b, hasMedia, isClip = false) {
-    if (b.layout === 'full' && !(hasMedia && !b.module)) return chooseLayout({ ...b, layout: '' }, hasMedia, isClip);
+  // src: the clip's source size when known ([w, h]); 'full' needs it to cover
+  // the window at <= MAG_MAX, else 'wide' (16:9 edge to edge), else the card.
+  function sharpEnough(layout, src) { return !src || coverScale(LAYOUTS[layout].media, src) <= MAG_MAX + 1e-6; }
+  function chooseLayout(b, hasMedia, isClip = false, src = null) {
+    if (b.layout === 'full' && hasMedia && !b.module && !sharpEnough('full', src)) return chooseLayout({ ...b, layout: sharpEnough('wide', src) ? 'wide' : '' }, hasMedia, isClip, src);
+    if (b.layout === 'full' && !(hasMedia && !b.module)) return chooseLayout({ ...b, layout: '' }, hasMedia, isClip, src);
+    if (b.layout === 'wide' && !(hasMedia && !b.module && sharpEnough('wide', src))) return chooseLayout({ ...b, layout: '' }, hasMedia, isClip, src);
     // director: a split needs media and a module that fits its data zone (else the usual choice).
     if (b.layout === 'split' && !(hasMedia && b.module && moduleNeed(b.module) <= LAYOUTS.split.module.h)) b = { ...b, layout: '' };
     if (b.layout && LAYOUTS[b.layout]) return b.layout;
     const mod = b.module;
     if (hasMedia && mod) return ['cards', 'cutout'].includes(b.media.kind) || moduleNeed(mod) <= LAYOUTS.both.module.h ? 'both' : 'data';
-    if (hasMedia && isClip && ['clip', 'presser', 'auto', 'photo'].includes(b.media.kind)) return 'full';
+    if (hasMedia && isClip && ['clip', 'presser', 'auto', 'photo'].includes(b.media.kind)) return sharpEnough('full', src) ? 'full' : sharpEnough('wide', src) ? 'wide' : b.captionLed ? 'caption' : 'media';
     if (hasMedia) return b.captionLed ? 'caption' : 'media';
     if (mod) return 'module';
     return 'none';
@@ -1043,8 +1167,10 @@
   // The props an entry starts from.
   function enterFrom(s) {
     switch (s.enter) {
-      case 'pop': return { alpha: 0, sc: 0.6 };
-      case 'slam': return { alpha: 0, sc: 1.5 };
+      // Mature motion (2026-12-01): a pop settles in from 96%, a stamp lands
+      // from 106%; a fade on out and the scale on inOut, no spring, no overshoot.
+      case 'pop': return { alpha: 0, sc: 0.96 };
+      case 'slam': return { alpha: 0, sc: 1.06 };
       case 'fade': case 'media': case 'draw': return { alpha: 0 };
       case 'rise': default: return { alpha: 0, dy: 28 };
     }
@@ -1113,8 +1239,9 @@
           el.born.push(at);
           const pre = enterFrom(s);
           if (s.enter === 'pop' || s.enter === 'slam') {
+            // The fade leads (out 160); the 4-6% scale settles on inOut 240 (no overshoot).
             addKey(el, at, DUR.xs, 'out', { alpha: start.alpha });
-            addKey(el, at, DUR.m, 'spring', { sc: start.sc });
+            addKey(el, at, DUR.s, 'inOut', { sc: start.sc });
           } else if (s.enter === 'media') {
             addKey(el, at, DUR.s, 'inOut', { alpha: start.alpha });
           } else {
@@ -1131,11 +1258,7 @@
       } else {
         morph(el, target, t + (mode === 'beat' ? delay : 0), 'morph');
       }
-      // Purposeful ambient: a highlight keeps pulsing until the beat ends (inOut 640 up, 640 down).
-      if (s.pulse && ctx && ctx.beatEnd) {
-        let at = Math.max(t + DUR.l + DUR.m + delay, el.busy.sc || 0);
-        while (at + 2 * DUR.l <= ctx.beatEnd - DUR.s) { addKey(el, at, DUR.l, 'inOut', { sc: 1.16 }); addKey(el, at + DUR.l, DUR.l, 'inOut', { sc: 1 }); at += 2 * DUR.l + DUR.s; }
-      }
+      // (2026-12-01) No more pulsing highlights: a highlight lands once and holds.
     });
     // Exits (media pictures leave under the new one: a crossfade, not a dip).
     L.els.forEach(el => {
@@ -1182,6 +1305,7 @@
     if (which === 'media' && layout === 'both') { const h = z.h - extra; const w = Math.round((h * 16) / 9 / 8) * 8; return { x: Math.round((W - w) / 2), y: z.y + extra, w, h }; }
     if (which === 'media' && (layout === 'media' || layout === 'caption')) return { ...z, y: z.y + extra };
     if (which === 'media' && layout === 'full') return { ...z, y: z.y + extra, h: z.h - extra };
+    if (which === 'media' && layout === 'wide') return { ...z, y: z.y + extra };
     if (which === 'media' && layout === 'split') return { ...z, y: z.y + extra, h: z.h - extra };
     if (which === 'module' && (layout === 'data' || layout === 'module')) return { ...z, y: z.y + extra, h: z.h - extra };
     return z;
@@ -1209,7 +1333,9 @@
     const photos = opts.photos || {};
     const assets = { ...(opts.assets || {}) };
     const measure = typeof opts.measure === 'function' ? opts.measure : approxMeasure;
-    const ctxBase = { measure, skin: plan.skin };
+    const teamLogos = opts.teamLogos && typeof opts.teamLogos === 'object' ? opts.teamLogos : {};
+    const logoFor = name => { const id = teamLogos[logoKey(name)]; return id && assets[id] ? id : ''; };
+    const ctxBase = { measure, skin: plan.skin, logoFor };
     const estVo = text => (F && F.estimateVoMs ? F.estimateVoMs(text) : Math.round((String(text).split(/\s+/).filter(Boolean).length / 2.6) * 1000));
     const pace = style.pacing;
     const voScale = Number(plan.voLengthMs) > 0 && !Object.keys(voice).length
@@ -1293,12 +1419,12 @@
         let media = b.media || null;
         if (media && media.kind === 'auto') media = main ? { ...media, kind: assets[main].kind === 'clip' ? 'clip' : 'photo' } : null;
         const hasMedia = Boolean(media && media.kind !== 'none');
-        const layout = chooseLayout({ ...b, media }, hasMedia, Boolean(main && assets[main] && assets[main].kind === 'clip'));
+        const layout = chooseLayout({ ...b, media }, hasMedia, Boolean(main && assets[main] && assets[main].kind === 'clip'), main ? srcSize(assets[main]) : null);
         beatLayout[b.id] = layout;
         const ctx = { ...ctxBase, beat: b, beatStart: beat.inMs, beatEnd: beat.outMs, words, cardMemo };
         const mr = zoneOf(layout, 'media', fit.extra);
         let dr = zoneOf(layout, 'module', fit.extra);
-        let capY = LAYOUTS[layout].cap + (layout === 'media' ? fit.extra : 0);
+        let capY = LAYOUTS[layout].cap + (layout === 'media' || layout === 'wide' ? fit.extra : 0);
         // Module alone: as tall as it needs (480-800), the caption under it.
         // It sits under the headline (not floating mid-frame); the caption follows it.
         if (layout === 'module' && b.module) { const full = dr.h; const need = moduleNeed(b.module); const h = need >= 600 ? full : Math.max(360, Math.min(full, need)); dr = { ...dr, y: dr.y + Math.min(48, full - h), h }; capY = Math.min(capY, dr.y + h + 104); }
@@ -1350,13 +1476,7 @@
       const specs = closeSpecs(close, plan, { ...ctxBase, beat: { id: closeId }, beatStart: closeIn + WIPE.half, beatEnd: durationMs, words });
       applyScene(L, specs, closeIn, 'cover', closeIn + WIPE.half, { ...ctxBase, beatEnd: durationMs });
       addKey(capEl, closeIn, 0, 'set', { y: close.kind === 'yourCall' ? 1500 : 1480 }, { cover: true });
-      // Ambient: the options (or the last check, or the CTA) breathe until the end (every beat moves).
-      const breathe = close.kind === 'yourCall' ? ['close.opt.0', 'close.opt.1'] : close.kind === 'checklist' ? [...L.els.keys()].filter(id => /\.box$/.test(id)).slice(-1) : ['close.cta.1'];
-      breathe.forEach((id, i) => {
-        const el = L.els.get(id);
-        if (!el) return;
-        for (let at = closeIn + WIPE.half + DUR.l + DUR.m + i * DUR.m; at + 2 * DUR.l < durationMs; at += 2 * DUR.l + DUR.m) { addKey(el, at, DUR.l, 'inOut', { sc: 1.04 }); addKey(el, at + DUR.l, DUR.l, 'inOut', { sc: 1 }); }
-      });
+      // (2026-12-01) The close holds still once it has built: no breathing buttons.
     }
     // Shots (the video track): every picture element's visible span.
     const shotFor = (el, L, asset, kindHint) => {
@@ -1426,6 +1546,10 @@
       style: 'es', reelStyle: plan.esStyle, esStyle: plan.esStyle, skin: plan.skin, look: 'paper',
       limits: { maxSeconds: 120, targetSeconds: [80, 100] },
       team: opts.team && opts.team.name ? { name: clean(opts.team.name, 80), colors: (opts.team.colors || []).filter(c => HEX.test(String(c))).slice(0, 2), logo: opts.team.logo || '' } : null,
+      // REELS-DESIGN: the team colour for pills, chips and highlights (null = ES blue).
+      accent: (() => { const a = accentFor(opts.team); if (!a || !close || close.kind !== 'yourCall') return a; const i = (close.options || []).findIndex(o => ownTeam(o.text, a.name)); return i >= 0 ? { ...a, ownOption: i } : a; })(),
+      // REELS-DESIGN: burnt-in captions on / off (plan.captions or opts.captions false = off).
+      captionsOn: !(opts.captions === false || plan0.captions === false),
       captionStyle: 'es4', highlight: BLUE, voice: { mode: ['elevenlabs', 'gateway'].includes(opts.voiceMode) ? opts.voiceMode : 'off' },
       beats: beats.map(b => ({ id: b.id, kind: b.kind, chapter: b.chapter, inMs: b.inMs, outMs: b.outMs, vo: b.vo, ...motionOf(b), text: beatText(b.src, plan.chapters[b.ci]), module: b.src && b.src.module ? b.src.module.type : '', media: b.src && b.src.media ? b.src.media.kind : '', ...(b.cam ? { cam: b.cam, transition: b.transition || '' } : {}) })),
       chapters, wipes, layers: [...layers].map(L => ({ i: L.i, start: L.start, end: L.end })), els,
@@ -1461,9 +1585,9 @@
       out.push(sp('close.prompt', 'para', { x: ZONE.left, y: 560, w: 960, h: 300, text: close.prompt, color: INK, steps: [TS.h1, TS.h2], maxLines: 2, align: 'center', em: BLUE, emLast: 1 }, { z: 30 }));
       // Both options at one size (the biggest step both fit).
       const size = [TS.h2, TS.caption].find(z => close.options.every(o => ctx.measure(o.text, dFont(z)) <= 840 - 96)) || TS.caption;
-      close.options.forEach((o, i) => out.push(sp(`close.opt.${i}`, 'button', { x: 120, y: 900 + i * 220, w: 840, h: 164, fill: toneHex(o.tone, i ? 'blue' : 'red'), text: o.text, size }, { z: 30, order: i, from: { alpha: 0, sc: 0.9 } })));
+      close.options.forEach((o, i) => out.push(sp(`close.opt.${i}`, 'button', { x: 120, y: 900 + i * 220, w: 840, h: 164, fill: toneHex(o.tone, i ? 'blue' : 'red'), text: o.text, size, logo: ctx.logoFor ? ctx.logoFor(o.text.replace(/\s+(?:FANS?|SIDE|WIN|WINS)$/, '')) : '' }, { z: 30, order: i, from: { alpha: 0, sc: 0.96 } })));
       // "OR" where the two options meet (a vote, not a list).
-      out.push(sp('close.or', 'orchip', { x: 540, y: 900 + 164 + 28, r: 44, text: 'OR' }, { z: 31, order: 2, from: { alpha: 0, sc: 0.6 } }));
+      out.push(sp('close.or', 'orchip', { x: 540, y: 900 + 164 + 28, r: 44, text: 'OR' }, { z: 31, order: 2, from: { alpha: 0, sc: 0.96 } }));
       if (close.comment) out.push(sp('close.comment', 'pill', { x: 540, y: 1370, size: TS.caption, fill: INK, ink: WHITE, text: close.comment, anchor: 'center', bubble: 1, maxW: 900 }, { z: 30, order: 3, from: { alpha: 0 } }));
     } else if (close.kind === 'checklist') {
       out.push(sp('close.prompt', 'para', { x: ZONE.left, y: 440, w: 840, h: 200, text: close.prompt, color: INK, steps: [TS.h1, TS.h2], maxLines: 2 }, { z: 30 }));
@@ -1559,7 +1683,7 @@
   function frameAt(tl, tMs) {
     const t = Math.max(0, Math.min(tl.durationMs - 1, tMs));
     const bi = Math.max(0, tl.beats.findIndex(b => t >= b.inMs && t < b.outMs));
-    const card = tl.tracks.captions.cards.find(c => t >= c.s && t < c.e) || null;
+    const card = tl.captionsOn === false ? null : tl.tracks.captions.cards.find(c => t >= c.s && t < c.e) || null;
     const g = tl.tracks.graphics[bi];
     return { t, beatIndex: bi, graphic: g ? { ...g, local: t - g.inMs, exit: 0 } : null, wipe: wipeAt(tl, t), caption: card ? { ...card, local: t - card.s } : null, shot: null, prev: null, transition: null };
   }
@@ -1669,28 +1793,6 @@
     ctx.lineTo(x, y + h);
     ctx.closePath();
   }
-  // A light sweep across a coloured shape (idle motion on bars, chips, the
-  // close buttons, the caption's blue word): phase 0..1, visible on 0..0.34.
-  let AMB = 0;
-  function sheen(ctx, x, y, w, h, phase, strength = 0.26) {
-    if (phase <= 0 || phase >= 0.34 || w <= 0 || h <= 0 || typeof ctx.createLinearGradient !== 'function') return;
-    const q = ease.inOut(phase / 0.34);
-    const band = Math.max(80, Math.min(260, w * 0.45));
-    const cx = x - band + (w + 2 * band) * q;
-    const g = ctx.createLinearGradient(cx - band / 2, y, cx + band / 2, y + h * 0.4);
-    if (!g || typeof g.addColorStop !== 'function') return;
-    g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.5, `rgba(255,255,255,${strength})`);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    // Clipped by the shape itself: the band is only drawn where it overlaps.
-    const l = Math.max(x, cx - band / 2); const r = Math.min(x + w, cx + band / 2);
-    if (r - l < 2) return;
-    ctx.save();
-    ctx.fillStyle = g;
-    ctx.fillRect(l, y, r - l, h);
-    ctx.restore();
-  }
-  const sheenPhase = (id, period = 3600) => { const p = ((AMB + hash(id) * period) % period) / period; return p < 0 ? p + 1 : p; };
   function drawPill(ctx, s, M, tl) {
     const size = fitStep(M, s.text, s.size || TS.label, s.maxW, dFont, true);
     const pm = PILL(size);
@@ -1807,11 +1909,11 @@
         const y = s.y + CAP * lay.size + i * lh;
         line.toks.forEach((tk, j) => {
           const em = tk.em || (s.emLast && i === lay.lines.length - 1 && !lay.lines.some(l => l.toks.some(q => q.em)));
-          ctx.fillStyle = em ? (s.em || BLUE) : (s.color || INK);
+          ctx.fillStyle = em ? (s.em || accEm()) : (s.color || INK);
           ctx.fillText(tk.w, x, y);
           if (em && skin === 'scrapbook' && isHead) {
             ctx.save();
-            ctx.strokeStyle = s.em || BLUE;
+            ctx.strokeStyle = s.em || accEm();
             ctx.lineWidth = Math.max(6, lay.size * 0.07);
             ctx.lineCap = 'round';
             ctx.beginPath();
@@ -1853,10 +1955,10 @@
     const local = at - cur.a;
     const camOf = x => (x.cam === 'panToFace' && !hasFace ? 'push' : x.cam || 'push');
     let v = cameraShape(camOf(b), local / cur.T, isClip);
-    // punchIn: the first 400 ms spring in to the punch (on the scale), then the drift.
+    // punchIn: the first 400 ms ease in to the punch (out, no overshoot), then the drift.
     if (camOf(b) === 'punchIn' && local < DUR.m) {
       const z0 = (isClip ? CAM_RANGE.clip : CAM_RANGE.photo)[0];
-      v = { z: z0 + (v.z - z0) * springAt(clamp01(local / DUR.m), DUR.m), f: 1 };
+      v = { z: z0 + (v.z - z0) * ease.out(clamp01(local / DUR.m)), f: 1 };
     }
     if (k > 0 && local < BLEND_MS) {
       const prev = cameraShape(camOf(parts[k - 1]), 1, isClip);
@@ -1865,15 +1967,48 @@
     }
     return v;
   }
+  // A crop that never draws the source past MAG_MAX x (or past its cover
+  // scale, when even that is more): the zoom gives way first.
+  function sharpCrop(size, rect, face, zoom, share) {
+    const c = ES.focusCrop(size, rect, face, zoom, share);
+    const limit = Math.max(MAG_MAX, coverScale(rect, size));
+    return c.scale > limit + 1e-9 ? ES.focusCrop(size, rect, face, Math.max(1e-3, zoom * (limit / c.scale)), share) : c;
+  }
+  // A team graphic (asset kind 'tile', reel-maker teamTile): the team colour,
+  // its logo centred with clear space; the team name only when there is no logo.
+  function drawTile(ctx, rect, asset, env) {
+    const fill = (asset.colors || []).find(c => HEX.test(String(c))) || BLUE;
+    ctx.fillStyle = fill;
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    const logo = asset.logo && env.images ? env.images[asset.logo] : null;
+    const ls = mediaSize(logo);
+    if (ls) {
+      const box = Math.min(rect.w, rect.h) * 0.56;
+      const k = Math.min(box / ls[0], box / ls[1]);
+      ctx.drawImage(logo, rect.x + (rect.w - ls[0] * k) / 2, rect.y + (rect.h - ls[1] * k) / 2, ls[0] * k, ls[1] * k);
+      return;
+    }
+    const name = String(asset.label || '').replace(/ team graphic$/i, '').toUpperCase();
+    ctx.fillStyle = readableOn(fill);
+    ctx.font = dFont(TS.h2);
+    ctx.textAlign = 'center';
+    ctx.fillText(name, rect.x + rect.w / 2, rect.y + rect.h / 2 + (CAP * TS.h2) / 2, rect.w - 64);
+    ctx.textAlign = 'left';
+  }
   function drawMediaInto(ctx, rect, s, shot, tl, env, t) {
     const asset = s.asset ? tl.assets[s.asset] : null;
     const vid = asset && asset.kind === 'clip' && env.videos ? env.videos[s.asset] : null;
-    const media = vid && (vid.readyState || 0) >= 2 ? vid : (env.images ? env.images[s.asset] : null);
+    // A clip that is seeking (readyState < 2) shows its last full-size frame
+    // (env.stills, kept by the page), never the 160 px poster blown up.
+    const still = asset && asset.kind === 'clip' && env.stills ? env.stills[s.asset] : null;
+    const media = vid && (vid.readyState || 0) >= 2 ? vid : mediaSize(still) ? still : (env.images ? env.images[s.asset] : null);
     const size = mediaSize(media);
     ctx.save();
     ctx.beginPath();
     ctx.rect(rect.x, rect.y, rect.w, rect.h);
     ctx.clip();
+    if ('imageSmoothingEnabled' in ctx) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; }
+    if (asset && asset.kind === 'tile') { drawTile(ctx, rect, asset, env); ctx.restore(); return; }
     if (!size) {
       // An empty slot (lint flags it): a quiet hatch, never a fake picture.
       ctx.fillStyle = '#E6E2D9';
@@ -1897,8 +2032,8 @@
       const face = ES.faceBox(size, null, asset);
       const cam = directedCamera(tl, shot, isClip, t, Boolean(face));
       const share = isClip ? 0.22 : 0.42;
-      const c1 = face ? ES.focusCrop(size, rect, face, cam.z, share) : null;
-      const c0 = !face || cam.f < 1 ? ES.focusCrop(size, rect, null, cam.z, share) : null;
+      const c1 = face ? sharpCrop(size, rect, face, cam.z, share) : null;
+      const c0 = !face || cam.f < 1 ? sharpCrop(size, rect, null, cam.z, share) : null;
       const f = clamp01(cam.f);
       const c = !c1 ? c0 : !c0 ? c1 : { sx: c0.sx + (c1.sx - c0.sx) * f, sy: c0.sy + (c1.sy - c0.sy) * f, sw: c0.sw + (c1.sw - c0.sw) * f, sh: c0.sh + (c1.sh - c0.sh) * f };
       ctx.drawImage(media, c.sx, c.sy, c.sw, c.sh, rect.x, rect.y, rect.w, rect.h);
@@ -1920,7 +2055,7 @@
     const [z0, z1] = isClip ? AMBIENT.clip : AMBIENT.photo;
     const zoom = z0 + (z1 - z0) * ease.inOut(q);
     const face = ES.faceBox(size, null, asset);
-    const c = ES.focusCrop(size, rect, face, zoom, isClip ? 0.22 : 0.42);
+    const c = sharpCrop(size, rect, face, zoom, isClip ? 0.22 : 0.42);
     ctx.drawImage(media, c.sx, c.sy, c.sw, c.sh, rect.x, rect.y, rect.w, rect.h);
     ctx.restore();
   }
@@ -1985,7 +2120,7 @@
           }
           // A tone bar on the top edge (a stat card's colour) and a lead stripe
           // on the left (the leading row of a scoreboard or rank list).
-          if (s.bar && HEX.test(s.bar)) { ctx.fillStyle = s.bar; ctx.fillRect(s.x, s.y, s.w, 10); sheen(ctx, s.x, s.y, s.w, 10, sheenPhase(el.id, 4200), 0.5); }
+          if (s.bar && HEX.test(s.bar)) { ctx.fillStyle = s.bar; ctx.fillRect(s.x, s.y, s.w, 10); }
           if (s.lead && HEX.test(s.lead)) { ctx.fillStyle = s.lead; ctx.fillRect(s.x, s.y, 12, s.h); }
           ctx.restore();
           if (skin === 'scrapbook' && (el.kind === 'quotecard' || el.kind === 'panel')) { tape(ctx, s.x + 70, s.y + 2, 150, -6); tape(ctx, s.x + s.w - 70, s.y + 2, 150, 7); }
@@ -2019,7 +2154,7 @@
             const a0 = ambClock(tl, shot.inMs); const span = Math.max(1, ambClock(tl, shot.outMs) - a0);
             const q = clamp01((ambClock(tl, t) - a0) / span);
             ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(rect.x, rect.y + rect.h - 8, rect.w, 8);
-            ctx.fillStyle = BLUE; ctx.fillRect(rect.x, rect.y + rect.h - 8, rect.w * q, 8);
+            ctx.fillStyle = accFill(); ctx.fillRect(rect.x, rect.y + rect.h - 8, rect.w * q, 8);
           }
         });
         return;
@@ -2029,12 +2164,15 @@
         const pm = PILL(TS.caption);
         const photo = { x: s.x + 14, y: s.y + 14, w: s.w - 28, h: s.h - 28 - pm.h - 20 };
         const shot = tl.tracks.video.find(v => v.layer === el.layer && v.el === el.id);
-        drawMediaInto(ctx, photo, { asset: s.asset, kind: 'photo' }, shot, tl, env, t);
+        const logo = !s.asset && s.logo && env.images ? env.images[s.logo] : null;
+        // A team with no photo: its logo on the card (never an empty slot or initials).
+        if (mediaSize(logo)) { ctx.fillStyle = PAPER; ctx.fillRect(photo.x, photo.y, photo.w, photo.h); drawLogo(ctx, logo, photo.x + photo.w * 0.12, photo.y + photo.h * 0.12, photo.w * 0.76, photo.h * 0.76); }
+        else drawMediaInto(ctx, photo, { asset: s.asset, kind: 'photo' }, shot, tl, env, t);
         const name = s.name || '';
         ctx.font = dFont(TS.caption);
         ctx.fillStyle = INK;
         ctx.fillText(name, s.x + 24, s.y + s.h - 24 - (pm.h - pm.baseline) + 4);
-        if (s.tag) drawPill(ctx, { x: s.x + 24, y: photo.y + photo.h - PILL(TS.body).h - 16, size: TS.body, fill: BLUE, ink: WHITE, text: s.tag, alpha: 1 }, M, tl);
+        if (s.tag) drawPill(ctx, { x: s.x + 24, y: photo.y + photo.h - PILL(TS.body).h - 16, size: TS.body, fill: accFill(), ink: accInk(), text: s.tag, alpha: 1 }, M, tl);
         if (skin === 'scrapbook') tape(ctx, s.x + s.w / 2, s.y + 4, 160, (hash(el.id) - 0.5) * 12);
       }); return;
       case 'sticker': {
@@ -2089,7 +2227,8 @@
       }
       case 'teamchip': withState(ctx, s, s.x + s.w / 2, s.y + s.h / 2, () => {
         const logo = s.logo && env.images ? env.images[s.logo] : null;
-        if (mediaSize(logo)) { const [lw, lh] = mediaSize(logo); const k = Math.min(s.w / lw, s.h / lh); ctx.drawImage(logo, s.x + (s.w - lw * k) / 2, s.y + (s.h - lh * k) / 2, lw * k, lh * k); return; }
+        if (drawLogo(ctx, logo, s.x, s.y, s.w, s.h)) return;
+        if (!s.text) return;
         ctx.fillStyle = INK;
         ctx.fillRect(s.x, s.y, s.w, s.h);
         ctx.fillStyle = WHITE;
@@ -2100,12 +2239,10 @@
       }); return;
       case 'rect': withState(ctx, s, s.x, s.y + s.h / 2, () => {
         ctx.fillStyle = s.fill || INK; ctx.fillRect(s.x, s.y, Math.max(0, s.w), s.h);
-        if (s.sheen && s.w > 24) sheen(ctx, s.x, s.y, s.w, s.h, sheenPhase(el.id, 3600));
       }); return;
       case 'dot': withState(ctx, s, s.x, s.y, () => {
-        // Filled dots of a dot grid breathe in a slow wave (idle motion).
-        const br = s.breathe != null && s.breathe >= 0 ? 1 + 0.07 * Math.sin((2 * Math.PI * AMB) / 2400 - s.breathe * 0.32) : 1;
-        ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(0.5, s.r * br), 0, Math.PI * 2);
+        // (2026-12-01) Dots hold their size once built (no breathing wave).
+        ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(0.5, s.r), 0, Math.PI * 2);
         ctx.fillStyle = s.fill || INK; ctx.fill();
         if (s.stroke && s.lw) { ctx.lineWidth = s.lw; ctx.strokeStyle = s.stroke; ctx.stroke(); }
       }); return;
@@ -2116,7 +2253,8 @@
         ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fillStyle = INK; ctx.fill();
         ctx.clip();
         const img = s.asset && env.images ? env.images[s.asset] : null;
-        if (mediaSize(img)) { const face = ES.faceBox(mediaSize(img), null, tl.assets[s.asset]); const c = ES.focusCrop(mediaSize(img), { x: s.x - s.r, y: s.y - s.r, w: 2 * s.r, h: 2 * s.r }, face, 1, 0.7); ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, s.x - s.r, s.y - s.r, 2 * s.r, 2 * s.r); } else { ctx.fillStyle = WHITE; ctx.font = dFont(TS.label); ctx.textAlign = 'center'; ctx.fillText(s.text || '', s.x, s.y + (CAP * TS.label) / 2); ctx.textAlign = 'left'; }
+        const logo = !mediaSize(img) && s.logo && env.images ? env.images[s.logo] : null;
+        if (mediaSize(img)) { const face = ES.faceBox(mediaSize(img), null, tl.assets[s.asset]); const c = ES.focusCrop(mediaSize(img), { x: s.x - s.r, y: s.y - s.r, w: 2 * s.r, h: 2 * s.r }, face, 1, 0.7); ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, s.x - s.r, s.y - s.r, 2 * s.r, 2 * s.r); } else if (mediaSize(logo)) { ctx.fillStyle = WHITE; ctx.fillRect(s.x - s.r, s.y - s.r, 2 * s.r, 2 * s.r); drawLogo(ctx, logo, s.x - s.r * 0.72, s.y - s.r * 0.72, s.r * 1.44, s.r * 1.44); } else { ctx.fillStyle = WHITE; ctx.font = dFont(TS.label); ctx.textAlign = 'center'; ctx.fillText(s.text || '', s.x, s.y + (CAP * TS.label) / 2); ctx.textAlign = 'left'; }
         ctx.restore();
         ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.lineWidth = 8; ctx.strokeStyle = s.ring || BLUE; ctx.stroke();
       }); return;
@@ -2238,10 +2376,15 @@
       case 'button': withState(ctx, s, s.x + s.w / 2, s.y + s.h / 2, () => {
         // A poll button: solid colour on a hard ink block shadow, a light sweep.
         ctx.save(); ctx.shadowColor = 'rgba(18,18,18,0.92)'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 12; ctx.fillStyle = s.fill; ctx.fillRect(s.x, s.y, s.w, s.h); ctx.restore();
-        sheen(ctx, s.x, s.y, s.w, s.h, sheenPhase(el.id, 3200), 0.3);
-        const size = tSize(M, s.text, [s.size || TS.h2, TS.caption], s.w - 96);
-        ctx.font = dFont(size); ctx.fillStyle = WHITE; ctx.textAlign = 'center';
-        ctx.fillText(s.text, s.x + s.w / 2, s.y + s.h / 2 + (CAP * size) / 2);
+        // A team option carries its logo on a white plate at the left; the words centre in the rest.
+        const logo = s.logo && env.images ? env.images[s.logo] : null;
+        const plate = mediaSize(logo) ? s.h - 40 : 0;
+        if (plate) { ctx.fillStyle = WHITE; ctx.fillRect(s.x + 20, s.y + 20, plate, plate); drawLogo(ctx, logo, s.x + 20, s.y + 20, plate, plate); }
+        const tx = s.x + (plate ? plate + 40 : 0);
+        const tw = s.w - (plate ? plate + 40 : 0);
+        const size = tSize(M, s.text, [s.size || TS.h2, TS.caption], tw - 96);
+        ctx.font = dFont(size); ctx.fillStyle = s.ink || WHITE; ctx.textAlign = 'center';
+        ctx.fillText(s.text, tx + tw / 2, s.y + s.h / 2 + (CAP * size) / 2);
         ctx.textAlign = 'left';
       }); return;
       case 'orchip': withState(ctx, s, s.x, s.y, () => {
@@ -2347,9 +2490,10 @@
     }
     return inside;
   }
-  function drawCaptions(ctx, tl, t, M) {
+  function drawCaptions(ctx, tl, t, M, clay = null) {
     const words = tl.tracks.captions.words;
     const cards = tl.tracks.captions.cards;
+    if (tl.captionsOn === false) return;
     const card = cards.find(c => t >= c.s && t < c.e);
     if (!card) return;
     const y = capAt(tl, t);
@@ -2372,20 +2516,22 @@
       const a = Math.min(1, q * 2) * out;
       const sc = CAPTION_POP.from + (1 - CAPTION_POP.from) * e;
       const hl = w.em || w.hl;
-      // The line keeps a slow 8 px lift while it holds (ambient), so a
-      // caption is never a frozen sticker.
-      const lift = -8 * ease.inOut(clamp01((t - card.s) / Math.max(1, card.e - card.s)));
+      // (2026-12-01) A caption holds its place (no drifting lift).
+      const lift = 0;
       ctx.save();
       ctx.globalAlpha *= a;
       ctx.translate(0, lift);
       ctx.translate(x + ws[i] / 2, y);
       ctx.scale(sc, sc);
       ctx.translate(-(x + ws[i] / 2), -y);
-      ctx.fillStyle = hl ? BLUE : INK;
-      ctx.shadowColor = 'rgba(18,18,18,0.24)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
-      ctx.fillRect(Math.round(x), Math.round(top), Math.ceil(ws[i]) + 1, Math.round(pm.h));
-      noShadow(ctx);
-      ctx.fillStyle = WHITE;
+      if (clay && clay.capPill) clay.capPill(ctx, x, top, ws[i], pm.h, hl ? accFill() : INK);
+      else {
+        ctx.fillStyle = hl ? accFill() : INK;
+        ctx.shadowColor = 'rgba(18,18,18,0.24)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
+        ctx.fillRect(Math.round(x), Math.round(top), Math.ceil(ws[i]) + 1, Math.round(pm.h));
+        noShadow(ctx);
+      }
+      ctx.fillStyle = hl ? accInk() : WHITE;
       ctx.font = dFont(size);
       ctx.fillText(w.text, x + pm.padLeft, top + pm.baseline);
       ctx.restore();
@@ -2407,25 +2553,33 @@
   }
   // director: the frame-level shape of a transition at p (0-1, the layers
   // swap at 0.5 under a cover) or of an accent at q (0-1, no swap).
-  //   { dx, sc, cover: { color, a }, streak } around the frame centre.
-  // The spring, eased onto exactly 1 at its end (no snap on the last frame).
-  function settledSpring(x) { const q = clamp01(x); const v = springAt(q, DUR.m); return v + (1 - v) * ease.inOut(q); }
+  //   { dx, sc, cover: { color, a }, blur } around the frame centre.
+  // Mature motion (2026-12-01, owner: "good easing and mature motion, not
+  // cartoony"): every value runs monotonically from its rest to its peak and
+  // back on the ES curves (no spring, no overshoot, nothing past its target).
+  //   whip       a quick directional slide (96 px out on in, in from the right
+  //              on out) under a paper wash, with a soft horizontal smear
+  //   zoomPunch  a gentle 4% push into a paper wash, the next frame settles from 102%
+  //   clayPop    a soft settle: 2% down into the wash, the next frame eases up to 1
+  const FX = Object.freeze({ slide: 96, punch: 0.04, punchLand: 0.02, settle: 0.02, accentSlide: 16, accentPunch: 0.015, accentSettle: 0.01 });
   function plateau(p, hold) { return clamp01(1 - (Math.abs(p - 0.5) - hold) / 0.16); }
   function transitionFx(kind, p) {
     const q = clamp01(p);
+    const a = q < 0.5 ? ease.in(q * 2) : 0; // first half: 0 -> 1
+    const b = q >= 0.5 ? 1 - ease.out(q * 2 - 1) : 0; // second half: 1 -> 0
     switch (kind) {
-      case 'whip': return { dx: q < 0.5 ? -W * 1.1 * ease.in(q * 2) : W * 1.1 * (1 - ease.out(q * 2 - 1)), sc: 1, streak: Math.sin(Math.PI * q), cover: null };
-      case 'zoomPunch': return { dx: 0, sc: q < 0.5 ? 1 + 0.25 * ease.in(q * 2) : 1.12 - 0.12 * ease.out(q * 2 - 1), cover: { color: WHITE, a: plateau(q, 0.1) } };
-      case 'clayPop': return { dx: 0, sc: q < 0.5 ? 1 - 0.12 * ease.in(q * 2) : 0.88 + 0.12 * settledSpring(q * 2 - 1), cover: { color: PAPER, a: plateau(q, 0.08) } };
+      case 'whip': return { dx: q < 0.5 ? -FX.slide * a : FX.slide * b, sc: 1, blur: q < 0.5 ? a : b, cover: { color: PAPER, a: plateau(q, 0.06) } };
+      case 'zoomPunch': return { dx: 0, sc: q < 0.5 ? 1 + FX.punch * a : 1 + FX.punchLand * b, cover: { color: PAPER, a: plateau(q, 0.08) } };
+      case 'clayPop': return { dx: 0, sc: q < 0.5 ? 1 - FX.settle * a : 1 - FX.settle * b, cover: { color: PAPER, a: plateau(q, 0.08) } };
       case 'cut': case 'match': default: return { dx: 0, sc: 1, cover: null };
     }
   }
   function accentFx(kind, q) {
     const k = accentBump(clamp01(q));
     switch (kind) {
-      case 'whip': return { dx: -40 * k, sc: 1, streak: k * 0.6, cover: null };
-      case 'zoomPunch': return { dx: 0, sc: 1 + 0.04 * k, cover: null };
-      case 'clayPop': return { dx: 0, sc: 1 - 0.03 * k, cover: null }; // starts at 1, dips 3%, back to 1
+      case 'whip': return { dx: -FX.accentSlide * k, sc: 1, cover: null };
+      case 'zoomPunch': return { dx: 0, sc: 1 + FX.accentPunch * k, cover: null };
+      case 'clayPop': return { dx: 0, sc: 1 - FX.accentSettle * k, cover: null }; // starts at 1, dips 1%, back to 1
       default: return { dx: 0, sc: 1, cover: null };
     }
   }
@@ -2437,18 +2591,6 @@
     ctx.translate(-W / 2, -H / 2);
   }
   function drawFxCover(ctx, fx, cw, ch) {
-    if (fx.streak > 0.02) {
-      // Speed lines: ES blue, deterministic rows.
-      ctx.save();
-      ctx.fillStyle = BLUE;
-      for (let i = 0; i < 9; i += 1) {
-        const y = Math.round(160 + i * 196 + hash(`whip${i}`) * 80);
-        const w = Math.round(cw * (0.3 + hash(`whipw${i}`) * 0.5));
-        ctx.globalAlpha = 0.16 * fx.streak;
-        ctx.fillRect(Math.round((cw - w) * hash(`whipx${i}`)), y, w, 10);
-      }
-      ctx.restore();
-    }
     if (fx.cover && fx.cover.a > 0.001) {
       ctx.save();
       ctx.globalAlpha = clamp01(fx.cover.a);
@@ -2457,9 +2599,30 @@
       ctx.restore();
     }
   }
+  // ─── Clay skin hook (CLAY lane, 2026-12-01) ─────────────────────────────
+  // plan.skin 'clay' hands the frame's bodies to reel-clay.js (window.ReelClay,
+  // or helpers.clay in tests): it draws the clay ground, one WebGL pass of the
+  // clay bodies under the 2D layer, and returns a draw function per element it
+  // owns (the words on a body, puffy type); the engine draws everything else as
+  // usual. Without ReelClay (Node, the server) a clay reel draws as Clean.
+  const clayFor = (tl, helpers) => (tl && tl.skin === 'clay' ? (helpers && helpers.clay) || (typeof self !== 'undefined' && self.ReelClay) || null : null);
+  function clayKit(tl, env, t, M, helpers, cam, amb) {
+    const offsetOf = x => (NO_CAMERA.test(x.el.id) ? { x: 0, y: 0 } : (d => ({ x: cam.x * d, y: cam.y * d }))(x.el.depth != null ? x.el.depth : /^media/.test(x.el.id) ? PARALLAX.media : PARALLAX.module));
+    const pillBox = s => { const size = fitStep(M, s.text, s.size || TS.label, s.maxW, dFont, true); const pm = PILL(size); const w = M(s.text, dFont(size)) + pm.padLeft + pm.padRight; let x = s.anchor === 'center' ? s.x - w / 2 : s.anchor === 'right' ? s.x - w : s.x; if (s.minX != null) x = Math.max(s.minX, Math.min((s.maxX || 1e9) - w, x)); return { x, y: s.y, w, h: pm.h }; };
+    return {
+      env, M, amb, offsetOf, pillBox, TS, CAP, PILL, dFont, sFont, headSteps, textOf, mediaSize, withState, drawLogo, accent: { fill: accFill(), ink: accInk() },
+      stateAt: (el, at) => stateAt(el, at), ambClock: at => ambClock(tl, at), visibleAt: at => visibleAt(tl, at), capAt: at => capAt(tl, at),
+      wrap: (text, steps, width, maxLines, oneLineAbove, maxH) => wrapEm(M, text, steps, width, maxLines, oneLineAbove, maxH),
+      fitStep: (text, size, maxW) => fitStep(M, text, size, maxW, dFont), tSize: (text, sizes, width) => tSize(M, text, sizes, width),
+      drawEl: (ctx, x) => drawEl(ctx, x, tl, env, t, M, helpers), drawPill: (ctx, s) => drawPill(ctx, s, M, tl),
+      drawMediaInto: (ctx, rect, s, shot) => drawMediaInto(ctx, rect, s, shot, tl, env, t),
+    };
+  }
+
   // drawFrame(ctx, timeline, tMs, env, helpers): one frame. A 4:5 timeline
-  // draws the 9:16 design fitted into 1080 x 1350 (the words y 280-1660 band
-  // scaled to fit), the ES mark at full size top-right.
+  // draws the 9:16 design fitted into 1080 x 1350 (the y 300-1660 band scaled
+  // to fit under the mark's exclusion zone), the ES mark at full size top-right.
+  const fourScale = ch => (ch - 56 - EXCLUSION.h) / (1660 - ZONE.safeTop);
   function drawFrame(ctx, tl, tMs, env = {}, helpers = {}) {
     const t = Math.max(0, Math.min(tl.durationMs - 1, tMs));
     const [cw, ch] = tl.size;
@@ -2467,23 +2630,27 @@
     ctx.save();
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
-    drawGround(ctx, tl, cw, ch);
+    const clay = clayFor(tl, helpers);
+    if (clay) clay.ground(ctx, tl, cw, ch); else drawGround(ctx, tl, cw, ch);
     const four = ch !== H;
-    const k = four ? (ch - 112) / (1660 - 280) : 1;
-    if (four) { ctx.translate((cw - W * k) / 2, 56 - 280 * k); ctx.scale(k, k); }
+    const k = four ? fourScale(ch) : 1;
+    if (four) { ctx.translate((cw - W * k) / 2, EXCLUSION.h - ZONE.safeTop * k); ctx.scale(k, k); }
+    ACC = tl.accent || null;
     const vis = visibleAt(tl, t);
+    vis.list.forEach(x => { accentClose(x); accentState(x.s); });
     // The camera: a slow drift of the media and data zones (never the headline,
     // the marker, the captions or the mark), so no beat ever holds still.
     const at = ambClock(tl, t);
-    AMB = at;
     const cam = cameraAt(at);
-    drawGroundLayer(ctx, tl, env, cam, at);
+    if (!clay) drawGroundLayer(ctx, tl, env, cam, at);
+    const own = clay ? clay.frame(ctx, tl, t, vis, clayKit(tl, env, t, M, helpers, cam, at)) : null;
     const drawList = list => list.forEach(x => {
       if (x.el.kind === 'anchor') return;
       const fixed = NO_CAMERA.test(x.el.id);
       const depth = x.el.depth != null ? x.el.depth : /^media/.test(x.el.id) ? PARALLAX.media : PARALLAX.module;
       if (!fixed) { ctx.save(); ctx.translate(cam.x * depth, cam.y * depth); }
-      drawEl(ctx, x, tl, env, t, M, helpers);
+      const fn = own && own.get(x);
+      if (fn) fn(); else drawEl(ctx, x, tl, env, t, M, helpers);
       if (!fixed) ctx.restore();
     });
     // director: a non-slab transition or an in-chapter accent shapes the whole
@@ -2494,14 +2661,19 @@
     const fx = dirKind ? transitionFx(dirKind, wipe.p) : accent ? accentFx(accent.kind, (t - accent.at) / accent.ms) : null;
     ctx.save();
     if (fx) applyFx(ctx, fx);
+    // A whip's motion-blur feel: a soft blur that peaks with the slide (browsers only).
+    if (fx && fx.blur > 0.05 && 'filter' in ctx) ctx.filter = `blur(${(fx.blur * 3).toFixed(1)}px)`;
     if (dirKind === 'match') {
-      // Both chapters: the incoming fades in over the first half, the outgoing out over the second.
+      // Both chapters, one after the other (2026-12-01: two headlines never
+      // sit on top of each other): the outgoing fades out over the first 55%,
+      // the incoming fades in over the last 55% (a short overlap, no flash).
       const inc = visibleAt(tl, t, wipe.to);
       const outg = visibleAt(tl, t, wipe.to - 1);
-      ctx.save(); ctx.globalAlpha *= 1 - ease.inOut(clamp01(wipe.p * 2 - 1)); drawList(outg.list); ctx.restore();
-      ctx.save(); ctx.globalAlpha *= ease.inOut(clamp01(wipe.p * 2)); drawList(inc.list); ctx.restore();
+      [inc, outg].forEach(v => v.list.forEach(x => { accentClose(x); accentState(x.s); }));
+      ctx.save(); ctx.globalAlpha *= 1 - ease.inOut(clamp01(wipe.p / 0.55)); drawList(outg.list); ctx.restore();
+      ctx.save(); ctx.globalAlpha *= ease.inOut(clamp01((wipe.p - 0.45) / 0.55)); drawList(inc.list); ctx.restore();
     } else drawList(vis.list);
-    drawCaptions(ctx, tl, t, M);
+    drawCaptions(ctx, tl, t, M, clay);
     ctx.restore();
     ctx.restore();
     if (fx) drawFxCover(ctx, fx, cw, ch);
@@ -2522,7 +2694,7 @@
       band(ax, dx, 56, '#0670E8');
       ctx.restore();
     }
-    drawMark(ctx, tl, helpers, env, slab, cw - 60 - ZONE.mark.size, four ? 60 : ZONE.mark.y);
+    drawMark(ctx, tl, helpers, env, slab, cw - MARK.margin - MARK.size, MARK.margin);
     return { t, layer: vis.layer.i, wipe };
   }
 
@@ -2539,6 +2711,96 @@
       default: return null;
     }
   }
+  // ─── Frame boxes (REELS-DESIGN 2026-12-01) ──────────────────────────────
+  // Every drawn element's box at t, in the frame's own pixels: its props, its
+  // pop / build scale, the camera drift, a director transition's frame move and
+  // the 4:5 fit, as drawFrame applies them; plus the caption pills. The ES
+  // mark's exclusion zone, the caption-over-clip rule and the design checks
+  // (scripts/check-reels-design.mjs) read these on every frame.
+  function rawBox(x, M) {
+    const { el, s } = x;
+    const n = v => Number(v) || 0;
+    switch (el.kind) {
+      case 'anchor': return null;
+      case 'pill': case 'text': case 'headline': case 'para': case 'stamp': case 'sticker': return elBox(x, M);
+      case 'media': { const ps = x.parentState; return ps ? { x: n(ps.x), y: n(ps.y) + n(ps.dy), w: n(ps.w), h: n(ps.h) } : null; }
+      case 'dot': case 'ring': case 'xmark': case 'avatar': case 'orchip': { const r = n(s.r) + n(s.lw) / 2; return { x: n(s.x) - r, y: n(s.y) - r, w: 2 * r, h: 2 * r }; }
+      case 'line': { const p = s.p == null ? 1 : clamp01(s.p); if (p <= 0) return null; const x2 = s.x1 + (s.x2 - s.x1) * p; const y2 = s.y1 + (s.y2 - s.y1) * p; const lw = n(s.lw) / 2 + (s.head ? n(s.lw) * 3.2 : 0); return { x: Math.min(s.x1, x2) - lw, y: Math.min(s.y1, y2) - lw, w: Math.abs(x2 - s.x1) + 2 * lw, h: Math.abs(y2 - s.y1) + 2 * lw }; }
+      case 'poly': { const pts = s.pts || []; if (!pts.length) return null; const xs = pts.map(q => q[0]); const ys = pts.map(q => q[1]); const lw = n(s.lw); return { x: Math.min(...xs) - lw, y: Math.min(...ys) - lw, w: Math.max(...xs) - Math.min(...xs) + 2 * lw, h: Math.max(...ys) - Math.min(...ys) + 2 * lw }; }
+      case 'wordmark': { const h = n(s.w) * (30.6864 / 258); return { x: n(s.x) - n(s.w) / 2, y: n(s.y) - h / 2, w: n(s.w), h }; }
+      case 'calendar': return { x: n(s.x), y: n(s.y) - 18, w: n(s.w), h: n(s.h) + 18 };
+      case 'button': return { x: n(s.x), y: n(s.y), w: n(s.w), h: n(s.h) + 12 };
+      default: return s.w != null && s.h != null ? { x: n(s.x), y: n(s.y), w: Math.max(0, n(s.w)), h: n(s.h) } : null;
+    }
+  }
+  function captionBox(tl, t, M) {
+    if (tl.captionsOn === false) return null;
+    const card = tl.tracks.captions.cards.find(c => t >= c.s && t < c.e);
+    if (!card) return null;
+    const words = tl.tracks.captions.words;
+    const list = card.words.filter(i => words[i] && t >= words[i].s).map(i => words[i].w.toUpperCase().replace(/[.,;:!]+$/, '').replace(/^["“(]|["”)]$/g, ''));
+    if (!list.length) return null;
+    const all = card.words.map(i => words[i].w.toUpperCase().replace(/[.,;:!]+$/, '').replace(/^["“(]|["”)]$/g, ''));
+    const widths = sz => all.map(w => M(w, dFont(sz)) + PILL(sz).padLeft + PILL(sz).padRight);
+    let size = TS.h2;
+    if (widths(size).reduce((a, b) => a + b, 0) > 960) size = TS.caption;
+    const total = widths(size).reduce((a, b) => a + b, 0);
+    const y = capAt(tl, t);
+    const h = PILL(size).h;
+    return { x: 540 - total / 2, y: y - h / 2, w: total, h };
+  }
+  function elementBoxes(tl, tMs, { measure = null } = {}) {
+    const M = measure ? measurer({ measure }) : measurer({});
+    const t = Math.max(0, Math.min(tl.durationMs - 1, tMs));
+    const [cw, ch] = tl.size;
+    const four = ch !== H;
+    const k = four ? fourScale(ch) : 1;
+    const ox = four ? (cw - W * k) / 2 : 0;
+    const oy = four ? EXCLUSION.h - ZONE.safeTop * k : 0;
+    const cam = cameraAt(ambClock(tl, t));
+    const wipe = wipeAt(tl, t);
+    const dirKind = tl.directed && wipe && wipe.kind && wipe.kind !== 'slab' ? wipe.kind : '';
+    const accent = tl.directed && !wipe ? (tl.accents || []).find(a => t >= a.at && t < a.at + a.ms) : null;
+    const fx = dirKind ? transitionFx(dirKind, wipe.p) : accent ? accentFx(accent.kind, (t - accent.at) / accent.ms) : null;
+    const fsc = fx && Number.isFinite(fx.sc) ? fx.sc : 1;
+    const fdx = fx && Number.isFinite(fx.dx) ? fx.dx : 0;
+    const frame = b => {
+      const x0 = W / 2 + fdx + (b.x - W / 2) * fsc; const y0 = H / 2 + (b.y - H / 2) * fsc;
+      return { x: ox + x0 * k, y: oy + y0 * k, w: b.w * fsc * k, h: b.h * fsc * k };
+    };
+    const lists = dirKind === 'match' ? [visibleAt(tl, t, wipe.to).list, visibleAt(tl, t, wipe.to - 1).list] : [visibleAt(tl, t).list];
+    const out = [];
+    lists.forEach(list => list.forEach(x => {
+      let b = rawBox(x, M);
+      if (!b || !(b.w > 0 || b.h > 0)) return;
+      const s = x.el.kind === 'media' && x.parentState ? x.parentState : x.s;
+      const sc = (s.sc == null ? 1 : s.sc);
+      const sx = sc * (s.sx == null ? 1 : s.sx); const sy = sc * (s.sy == null ? 1 : s.sy);
+      if (sx !== 1 || sy !== 1) { const cx = b.x + b.w / 2; const cy = b.y + b.h / 2; b = { x: cx - (b.w * Math.abs(sx)) / 2, y: cy - (b.h * Math.abs(sy)) / 2, w: b.w * Math.abs(sx), h: b.h * Math.abs(sy) }; }
+      if (s.rot) { const a = (Math.abs(s.rot) * Math.PI) / 180; const w2 = b.w * Math.cos(a) + b.h * Math.sin(a); const h2 = b.w * Math.sin(a) + b.h * Math.cos(a); b = { x: b.x + (b.w - w2) / 2, y: b.y + (b.h - h2) / 2, w: w2, h: h2 }; }
+      if (!['pill', 'text', 'headline', 'para', 'stamp', 'sticker', 'media'].includes(x.el.kind) && s.dy) b = { ...b, y: b.y + s.dy };
+      if (!NO_CAMERA.test(x.el.id)) { const d = x.el.depth != null ? x.el.depth : /^media/.test(x.el.id) ? PARALLAX.media : PARALLAX.module; b = { ...b, x: b.x + cam.x * d, y: b.y + cam.y * d }; }
+      const a = clamp01(x.s.alpha == null ? 1 : x.s.alpha) * (x.el.kind === 'media' && x.parentState && x.parentState.alpha != null ? clamp01(x.parentState.alpha) : 1);
+      const asset = x.el.kind === 'media' && s.asset ? tl.assets[s.asset] : null;
+      out.push({ id: x.el.id, kind: x.el.kind, layer: x.el.layer, alpha: a, clip: Boolean(asset && asset.kind === 'clip'), ...frame(b) });
+    }));
+    const cb = captionBox(tl, t, M);
+    if (cb) out.push({ id: 'caption', kind: 'caption', layer: 'g', alpha: 1, clip: false, ...frame(cb) });
+    return out;
+  }
+  const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  // The ES mark's exclusion zone at a frame: boxes that enter it.
+  function exclusionHits(tl, t, opts) { return elementBoxes(tl, t, opts).filter(b => b.alpha > 0.02 && hit(b, EXCLUSION)); }
+  // A caption over a clip's lower part (its bottom 22%: the score bug, the
+  // lower third) at a frame -> the clip's box, or null.
+  const CLIP_FOOT = 0.22;
+  function captionOverClip(tl, t, opts) {
+    const boxes = elementBoxes(tl, t, opts);
+    const cap = boxes.find(b => b.kind === 'caption');
+    if (!cap) return null;
+    return boxes.find(b => b.kind === 'media' && b.clip && b.alpha > 0.02 && hit(cap, { x: b.x, y: b.y + b.h * (1 - CLIP_FOOT), w: b.w, h: b.h * CLIP_FOOT })) || null;
+  }
+
   // Text boxes of every beat, settled (the lint and the sheets read these).
   function textBoxes(tl, measure) {
     const M = measure || approxMeasure;
@@ -2572,7 +2834,7 @@
     });
     // 3. Empty media slots; 4. clips.
     tl.els.forEach(el => {
-      if (['media', 'namecard', 'cutout'].includes(el.kind) && (!el.final.asset || !tl.assets[el.final.asset])) {
+      if (['media', 'namecard', 'cutout'].includes(el.kind) && (!el.final.asset || !tl.assets[el.final.asset]) && !(el.kind === 'namecard' && el.final.logo && tl.assets[el.final.logo])) {
         const b = tl.beats.find(x => x.inMs <= (el.born[0] || 0) + 1 && x.outMs > (el.born[0] || 0)) || {};
         out.push(issue('empty-media', 'critical', `A ${el.kind === 'namecard' ? 'name card' : el.kind === 'cutout' ? 'cut-out' : 'media window'} has no clip or photo.`, 'Find a clip, or set the beat\'s media to none.', b.id || ''));
       }
@@ -2599,9 +2861,17 @@
     boxes.forEach(b => {
       if (seen.has(`${b.beat}:${b.role}`)) return;
       if (b.x < 39.5 || b.x + b.w > 1040.5 || b.y < 299.5 || b.y + b.h > 1640.5) { seen.add(`${b.beat}:${b.role}`); out.push(issue('safe-frame', 'critical', `“${String(b.text).slice(0, 24)}” is outside the ES safe frame.`, 'Shorten it.', b.beat)); }
-      const mk = { x: ZONE.mark.x - 40, y: ZONE.mark.y - 40, w: ZONE.mark.size + 80, h: ZONE.mark.size + 80 };
-      if (b.x < mk.x + mk.w && b.x + b.w > mk.x && b.y < mk.y + mk.h && b.y + b.h > mk.y) { seen.add(`${b.beat}:${b.role}`); out.push(issue('logo', 'critical', `“${String(b.text).slice(0, 24)}” sits in the ES mark's clear space.`, 'Shorten it.', b.beat)); }
+      const mk = EXCLUSION;
+      if (b.x < mk.x + mk.w && b.x + b.w > mk.x && b.y < mk.y + mk.h && b.y + b.h > mk.y) { seen.add(`${b.beat}:${b.role}`); out.push(issue('logo', 'critical', `“${String(b.text).slice(0, 24)}” sits in the ES mark's exclusion zone (the top band).`, 'Shorten it.', b.beat)); }
       if (b.fits === false) { seen.add(`${b.beat}:${b.role}`); out.push(issue('fit', 'warning', `“${String(b.text).slice(0, 24)}” is too long for its zone at the smallest step.`, 'Shorten it.', b.beat)); }
+    });
+    // REELS-DESIGN: at each beat's settled frame, nothing enters the mark's
+    // exclusion zone and no caption sits on a clip's lower 22%.
+    tl.beats.forEach(b => {
+      const t = Math.min(b.outMs - DUR.s - 20, Math.max(b.inMs + 1800, b.inMs + (b.outMs - b.inMs) * 0.7));
+      const ex = exclusionHits(tl, t, { measure: M });
+      if (ex.length) out.push(issue('logo-zone', 'critical', `${ex[0].kind} "${ex[0].id}" enters the ES mark's exclusion zone (the top 180 px).`, 'Keep it below the top band.', b.id));
+      if (captionOverClip(tl, t, { measure: M })) out.push(issue('caption-clip', 'critical', 'A caption sits on the clip\'s lower third (its score bug).', 'Captions keep to their own band below the clip.', b.id));
     });
     (tl.plan ? tl.plan.chapters : []).forEach(c => {
       const n = (c.headline.match(/\*[^*]+\*/g) || []).length;
@@ -2617,11 +2887,13 @@
 
   return {
     MOTION4, CAMERA, PARALLAX, cameraAt, ambClock, headFit, zoneOf, CURVES, SPRING, DURATIONS, DUR, STAGGER, WIPE, ease, springAt, curveAt, bezier,
-    MODULE_TYPES, MEDIA_KINDS, CLOSE_KINDS, LAYOUTS, ZONE, PALETTE, TONE,
+    MODULE_TYPES, MEDIA_KINDS, CLOSE_KINDS, LAYOUTS, ZONE, MARK, EXCLUSION, PALETTE, TONE,
     cleanModule, moduleProblems, moduleStrings, moduleNeed, normalize, toV4, isV4, STRUCTURAL,
     buildTimeline, stateAt, visibleAt, layerAt, wipeAt, frameAt, clipTimes, clipTime, capAt,
     // director (2026-12-01): edit choices and their motion primitives
     TRANSITIONS, TRANSITION_KINDS, CAMERAS, PACES, PACE_TIMING, CAM_RANGE, RAMP, rampRate, rampLoss, accentBump, transitionMs, clipRate, directedOf, cameraShape, directedCamera, transitionFx, accentFx,
     drawFrame, slabPoly, inPoly, textBoxes, checks, approxMeasure, keyWord, countable, fmtCount, mixVal,
+    // REELS-DESIGN (2026-12-01): sharpness, team colours and logos, the mark's zone, captions
+    MAG_MAX, CLIP_FOOT, FX, coverScale, accentFor, contrast, readableOn, logoKey, elementBoxes, captionBox, exclusionHits, captionOverClip, chooseLayout,
   };
 }));

@@ -351,8 +351,11 @@ await test('(i) AI b-roll: on by default, max 4, only beats with no real clip an
 await test('(j) full-bleed: a clip beat with no module fills the frame width; a module beat keeps the card', () => {
   const ES4 = require('../reel-es4.js');
   const src = fs.readFileSync(new URL('../reel-es4.js', import.meta.url), 'utf8');
-  assert.match(src, /full: \{ media: \{ x: 0, y: 600, w: 1080, h: 1040, full: 1 \}, cap: 1500 \}/);
-  assert.match(src, /if \(hasMedia && isClip && \['clip', 'presser', 'auto', 'photo'\]\.includes\(b\.media\.kind\)\) return 'full';/);
+  // REELS-DESIGN 2026-12-01: the full window stops above its own caption band
+  // (1080 x 880), and needs a source that covers it sharply (else 'wide' 16:9).
+  assert.deepEqual(ES4.LAYOUTS.full.media, { x: 0, y: 600, w: 1080, h: 880, full: 1 });
+  assert.equal(ES4.LAYOUTS.full.cap, 1560);
+  assert.match(src, /if \(hasMedia && isClip && \['clip', 'presser', 'auto', 'photo'\]\.includes\(b\.media\.kind\)\) return sharpEnough\('full', src\) \? 'full'/);
   assert.ok(ES4, 'the engine loads');
 });
 

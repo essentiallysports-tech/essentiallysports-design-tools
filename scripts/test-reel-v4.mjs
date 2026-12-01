@@ -271,13 +271,13 @@ test('matched transitions: inside a chapter the same element morphs (inOut 400),
   const card = kt.els.find(e => e.layer === 2 && e.id === 'media.card');
   assert.ok(card.keys.some(x => x.c === 'inOut' && x.d === 400) || card.keys.some(x => x.exit), 'the window moves or leaves, never jumps');
 });
-test('every beat moves (a clip, a photo or a module building); the close keeps breathing', () => {
+test('every beat moves (a clip, a photo or a module building); the close holds once built (2026-12-01: no breathing)', () => {
   REEL_ORDER.forEach(id => {
     const tl = TL[id];
     assert.deepEqual(E4.checks(tl).filter(i => i.id === 'static-beat'), [], id);
     const close = tl.beats[tl.beats.length - 1];
     const L2 = tl.layers[tl.layers.length - 1];
-    assert.ok(tl.els.some(e => e.layer === L2.i && e.keys.some(k => k.d > 0 && k.t > close.inMs + 2000)), `${id}: motion late in the close`);
+    assert.ok(!tl.els.some(e => e.layer === L2.i && e.keys.some(k => k.d > 0 && k.p.sc != null && k.t > close.inMs + 2000)), `${id}: no scale loop late in the close`);
   });
 });
 
