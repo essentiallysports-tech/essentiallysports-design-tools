@@ -485,6 +485,7 @@
     if (!banner) banner = build();
     if (!banner.parentNode) document.body.appendChild(banner);
     banner.hidden = false;
+    watchToast();
     banner.dataset.confirm = confirmUnsaved ? 'unsaved' : '';
     banner.classList.toggle('is-prominent', reason === 'upload');
     const { reloadBtn } = parts();
@@ -492,6 +493,23 @@
     setMessage(confirmUnsaved ? (message ? `${message} Reload anyway?` : COPY.unsaved) : reason === 'upload' ? COPY.upload : bodyCopy());
     if (!running) setWaiting(busyLabel());
     if (focus) reloadBtn?.focus?.();
+  }
+
+  // The What's new card sits bottom right; on mid-width screens the banner
+  // is lifted just above it (es-ui.css). Keep the lift equal to its height.
+  let toastWatch = null;
+  function liftForToast() {
+    if (!banner?.style) return;
+    let box = null;
+    try { box = document.querySelector?.('.fu-tour-toast')?.getBoundingClientRect?.() || null; } catch (error) { box = null; }
+    if (box && box.height && window.innerHeight) banner.style.setProperty('--es-update-lift', `${Math.round(window.innerHeight - box.top + 12)}px`);
+    else banner.style.removeProperty?.('--es-update-lift');
+  }
+  function watchToast() {
+    liftForToast();
+    if (toastWatch || typeof MutationObserver !== 'function' || !document.body?.nodeType) return;
+    toastWatch = new MutationObserver(() => liftForToast());
+    toastWatch.observe(document.body, { childList: true });
   }
 
   function dismiss() {

@@ -739,6 +739,14 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-busy1"`), `${page} ${file}`);
 });
 
+test("the banner is lifted above the What's new card on mid-width screens", () => {
+  const css = read('es-ui.css');
+  assert.match(css, /@media \(min-width: 901px\) and \(max-width: 1180px\) \{\s*body:has\(\.fu-tour-toast\) \.es-update-banner \{\s*bottom: calc\(var\(--es-update-lift/);
+  const js = read('frameup-update-check.js');
+  assert.match(js, /banner\.hidden = false;\s*watchToast\(\);/);
+  assert.match(js, /setProperty\('--es-update-lift'/);
+});
+
 for (const [name, fn] of results) {
   try { await fn(); console.log(`ok   ${name}`); } catch (error) { failed += 1; console.error(`FAIL ${name}\n     ${error.stack || error.message}`); }
 }
