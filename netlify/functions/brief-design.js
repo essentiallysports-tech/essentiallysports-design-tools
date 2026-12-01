@@ -391,7 +391,10 @@ function checkOption(workspace, raw, ctx, index) {
   if (own.needs === 'tweet' && ctx.tweets.length < 1) return { errors: [`option ${index + 1}: ${template} needs a linked X post`] };
   if (own.needs === 'tweets' && ctx.tweets.length < 2) return { errors: [`option ${index + 1}: ${template} needs two or three linked X posts`] };
   const fields = raw.fields && typeof raw.fields === 'object' ? raw.fields : {};
-  const checked = own.generate ? GEN.checkFields(template, fields) : CORE.checkFields(workspace, template, fields);
+  // The brief goes along: a verbatim template (Quote of the Day) takes the
+  // person's words from it, never the AI's rewording. Not for Edit with AI
+  // (_brief-edit.js ctx.edit): there the person asked for the change.
+  const checked = own.generate ? GEN.checkFields(template, fields) : CORE.checkFields(workspace, template, fields, { brief: ctx.edit ? '' : ctx.brief });
   if (checked.error) return { errors: [`option ${index + 1} (${template}): ${checked.error}`] };
   // Links only to ES articles research actually returned.
   const badLink = (checked.links || []).find(url => !ctx.urls?.has(url));
@@ -416,8 +419,12 @@ function checkOption(workspace, raw, ctx, index) {
   const lint = lintSpec(spec, { brief: ctx.brief, corpus: ctx.corpus, leads: ctx.leads.get(template) });
   // Headline lists show ES's own published headlines: only the format rules
   // (no hashtags, links or emojis) apply to them, not the hook-style rules.
-  if (own.needs === 'articles') {
+  // Verbatim templates print the person's own words: the ES style words
+  // (hype, slang, "!!") are theirs to keep, so only hashtags, links and emoji
+  // stop them, and filler words are not flagged.
+  if (own.needs === 'articles' || own.verbatim) {
     lint.errors = lint.errors.filter(e => e.code !== 'banned' || /hashtag|link|emoji/.test(e.msg));
+    if (own.verbatim) lint.warnings = lint.warnings.filter(w => w.code !== 'weak-word');
     lint.ok = !lint.errors.length;
   }
   if (!lint.ok) return { errors: lint.errors.slice(0, 3).map(e => `option ${index + 1} (${template}) ${e.field}: ${e.msg}; ${e.fix || ''}`.trim()) };

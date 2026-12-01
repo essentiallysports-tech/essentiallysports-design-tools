@@ -152,6 +152,9 @@ function checkCtx(design, brief, facts) {
     leads: new Map(), tweets: own.needs || design.tweets?.length ? [{}, {}, {}] : [],
     urls: new Set([...(facts?.urls || []), ...((design.fields?.items || []).map(item => item?.url)), design.fields?.url].filter(Boolean)),
     sport: design.sport, team: design.team, listed: facts?.listed || [],
+    // checkOption: the change was asked for, so a verbatim template (Quote of
+    // the Day) is not put back to the words read from the brief.
+    edit: true,
   };
 }
 

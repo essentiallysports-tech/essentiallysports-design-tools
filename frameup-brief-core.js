@@ -155,6 +155,18 @@
         use: 'A newsletter feature image: the player\'s photo with their own words over two lines. Only for words they actually said.',
         shape: '{"line1": "2-30 chars, the start of the quote", "line2": "0-30 chars, the rest"}',
       },
+      // Text block (infographic-templates.js quote-of-the-day). Every word is
+      // the person's own: the code reads the quote and the attribution straight
+      // out of the brief (readQuoteOfTheDay) and they replace whatever the AI
+      // wrote; the AI's text is only used when it is in the brief word for word.
+      'ig-quote-of-the-day': {
+        label: 'Quote of the Day',
+        photo: false,
+        verbatim: true,
+        layouts: ['default'],
+        use: 'A newsletter text block (no photo): a QUOTE OF THE DAY header pill, then a quote and who said it. Use it when the brief asks for a quote of the day / QOTD / daily quote, or gives a quote with its speaker ("..." - Name). Copy the quote and the attribution exactly as the brief types them (quote marks, dashes and casing included); never shorten, re-case or reword them.',
+        shape: '{"header": "1-40 chars, the brief\'s own header when it gives one (\\"header: ...\\"), else QUOTE OF THE DAY", "quote": "2-220 chars, the quote copied character for character from the brief, with its quote marks", "attribution": "0-80 chars, who said it, exactly as typed after the quote (keep the person\'s dash)", "headerColor": "only when the brief names an ES brand colour for the header (e.g. ES Navy), else leave it out"}',
+      },
       'archive-page-fi': {
         label: 'Archive Page FI',
         photo: true,
@@ -286,7 +298,9 @@
   // ─── Checkers for templates Generate does not know ───────────────────────
   // Return { fields, lines } (lines = every text on the design, for the
   // brand checker) or { error } naming the limit that broke.
-  function checkFields(workspace, template, raw = {}) {
+  // opts.brief (optional): the person's brief. Templates that print the
+  // person's words verbatim (Quote of the Day) read them from it.
+  function checkFields(workspace, template, raw = {}, { brief = '' } = {}) {
     const f = raw && typeof raw === 'object' ? raw : {};
     if (workspace === 'instagram') {
       switch (template) {
@@ -378,6 +392,7 @@
           if (!line1 || line2 === null) return { error: `${template} needs line 1 (2-${max} chars) and line 2 (0-${max} chars)` };
           return { fields: { line1, line2 }, lines: [line1, line2].filter(Boolean) };
         }
+        case 'ig-quote-of-the-day': return checkQuoteOfTheDay(f, brief);
         case 'list':
         case 'list2': {
           const items = (Array.isArray(f.items) ? f.items : []).map(item => ({ text: within(item?.text, 12, 100), url: clean(item?.url || item?.link) }));
@@ -631,6 +646,10 @@
     }
     if (/\b(?:video|watch|youtube|clip|highlights?|podcast|episode)\b/.test(t)) add('youtube-fi', 3, 'It points to a video');
     if (/["“”]|\b(?:said|says|told|admits?|quote)\b/.test(t)) add('ig-player-quote', 3, 'Someone is quoted');
+    // Quote of the Day: asked for by name, or a quote with who said it
+    // ("..." - Name). A quote with no speaker stays a Player Quote FI.
+    if (QOTD_PHRASE.test(t)) add('ig-quote-of-the-day', 5, 'It asks for a quote of the day');
+    else if (readQuoteOfTheDay(text)) add('ig-quote-of-the-day', 3.5, 'A quote with who said it');
     if (/\b(?:trivia|quiz|guess|who am i)\b/.test(t)) add('trivia', 4, 'It asks for a quiz');
     if (/\b(?:valuations?|stocks?|shares|revenue|business|billion|million|deal|contract|sale|sold|money|worth|salary|net worth)\b/.test(t)) add('ticker', 2, 'It is money news');
     if (articles >= 5 && /\b(?:top|roundup|round-up|headlines|stories|news|list|week|today|must read|recap)\b/.test(t)) {
@@ -659,6 +678,11 @@
         return sport ? { tag: sport.toUpperCase() } : null;
       }
       case 'archive-page-fi': return { tag: 'QUICK READ' };
+      // The person's own words, cut from the brief (never through clean()).
+      case 'ig-quote-of-the-day': {
+        const read = readQuoteOfTheDay(brief);
+        return read ? { header: read.header, quote: read.quote, attribution: read.attribution } : null;
+      }
       case 'youtube-fi': return /\b(?:video|watch|youtube|clip|highlights?)\b/i.test(words) ? {} : null;
       case 'ig-headline-photo': {
         const lines = chunkWords(clause, 22, 2).length ? chunkWords(clause, 22, 2) : leadLines(clause, 22, 2);
@@ -718,12 +742,14 @@
       const timeline = rulesFill('instagram', 'asap-template-1', brief);
       if (timeline) add('asap-template-1', timeline, [timeline.title, ...timeline.rows], 'Your dates, in order');
     } else {
-      Object.keys(templatesFor(workspace)).forEach(template => {
+      // A Quote of the Day the brief holds comes first (it is what was asked).
+      const order = Object.keys(templatesFor(workspace)).sort((a, b) => (b === 'ig-quote-of-the-day') - (a === 'ig-quote-of-the-day'));
+      order.forEach(template => {
         const own = templateOf(workspace, template);
         if (own.html || own.quote || own.needs || out.length >= 3) return;
         const fields = rulesFill(workspace, template, brief);
         if (!fields) return;
-        const checked = checkFields(workspace, template, fields);
+        const checked = checkFields(workspace, template, fields, { brief });
         if (!checked.error && (checked.lines.length || template === 'youtube-fi')) add(template, checked.fields, checked.lines.length ? checked.lines : [''].filter(Boolean), 'Your words on the template');
       });
     }
@@ -1333,6 +1359,213 @@
 
   // ─── The prompt's template list ──────────────────────────────────────────
   // generateShapes: es-generate TEMPLATES (server only) for Generate's ten.
+  // ─── Quote of the Day: the person's words, cut straight from the brief ───
+  // No clean(): it turns en / em dashes into "-", and the dash, the quote
+  // marks, the casing and the line breaks are the person's own.
+  const QOTD_PHRASE = /\bquote[\s-]+of[\s-]+the[\s-]+day\b|\bqotd\b|\bdaily[\s-]+quote\b/i;
+  const QOTD_HEADER = 'QUOTE OF THE DAY';
+  const QOTD_LIMITS = Object.freeze({ header: 40, quote: 220, attribution: 80 });
+  const DASH_START = /^[-–—‒―~]/;
+  // Quoted spans, marks included: straight, curly (“…”, „…“), «…».
+  const QUOTE_SPANS = [/"[^"]{2,600}"/g, /[“„][^“”„"]{2,600}[”“]/g, /«[^«»]{2,600}»/g];
+  // A name: 1-6 capitalised words (initials, Jr., O'Neal, St-Pierre, "de").
+  const NAME_WORD = "(?:[A-Z][\\w.'’-]*|[a-z]{1,3}(?=\\s+[A-Z]))";
+  const NAME = `${NAME_WORD}(?:\\s+${NAME_WORD}){0,5}`;
+  const isName = text => new RegExp(`^${NAME}$`).test(String(text || '').trim());
+  const ABBREV_END = /(?:\b(?:Jr|Sr|St|Dr|Mr|Mrs|Ms|Mt|vs)|\b[A-Z])\.$/;
+  // Who said it, as typed: cut at the end of its sentence or an instruction
+  // ("... – Kobe Bryant. Header in ES Navy"), then its own end punctuation.
+  function tidyAttribution(text) {
+    let out = String(text || '').split('\n')[0];
+    const instruction = out.search(/[,;]?\s*\b(?:header|heading|colou?r|use|make|put)\b\s*[:=]|[,;]\s*(?:and\s+)?(?:use|make|put|set|header|heading|colou?r)\b/i);
+    if (instruction > 0) out = out.slice(0, instruction);
+    const breaks = /([.!?;|])\s+(?=[A-Z(])/g;
+    let m;
+    while ((m = breaks.exec(out))) {
+      if (m[1] === '.' && ABBREV_END.test(out.slice(0, m.index + 1))) continue;
+      out = out.slice(0, m.index);
+      break;
+    }
+    out = out.trim();
+    if (/[.,;:]$/.test(out) && !ABBREV_END.test(out)) out = out.slice(0, -1).trim();
+    if (out.length > QOTD_LIMITS.attribution) out = out.split(/,\s/)[0].trim();
+    return out.length <= QOTD_LIMITS.attribution ? out : '';
+  }
+  // A name cut from "quote by X" / "X said": the template adds no dash, so
+  // it gets the reference's en dash.
+  const dashed = name => {
+    const who = String(name || '').replace(/^(?:quote\s+of\s+the\s+day|qotd|daily\s+quote)\s+/i, '').trim();
+    return who ? `– ${who}` : '';
+  };
+  // Text after the quote: a typed dash (kept as typed), "said / says / by /
+  // per X", "X said", or a bare name. '' when it is none of those.
+  function attributionAfter(text) {
+    const t = String(text || '').replace(/^\s*,\s*/, '').trim();
+    if (!t) return '';
+    if (DASH_START.test(t)) {
+      const said = tidyAttribution(t);
+      return /^[-–—‒―~]+\s*[A-Z0-9“"'‘(]/.test(said) ? said : '';
+    }
+    let m = t.match(new RegExp(`^(?:said|says|by|per)\\s+(${NAME})`));
+    if (m) return dashed(tidyAttribution(m[1]));
+    m = t.match(new RegExp(`^(${NAME})\\s+(?:said|says)\\b`));
+    if (m) return dashed(tidyAttribution(m[1]));
+    const bare = tidyAttribution(t);
+    return isName(bare) ? bare : '';
+  }
+  // The line before the quote: "quote by X:" or "X said:".
+  function attributionBefore(text) {
+    const line = String(text || '').split('\n').map(s => s.trim()).filter(Boolean).pop() || '';
+    let m = line.match(new RegExp(`\\bquote\\s+(?:of\\s+the\\s+day\\s+)?(?:by|from)\\s+(${NAME})\\s*[:\\-–—]?\\s*$`, 'i'));
+    if (m) return dashed(m[1].trim());
+    m = line.match(new RegExp(`(?:^|[\\s,;:.])(${NAME})\\s+(?:said|says)\\s*[:,\\-–—]?\\s*$`));
+    if (m) return dashed(m[1].trim());
+    return '';
+  }
+  // "header: MONDAY MOTIVATION" -> { text, from, to } (the instruction's span).
+  function readHeader(source) {
+    const m = /\b(?:header|heading)(?:\s+text)?\s*[:=]\s*([^\n]+)/i.exec(source);
+    if (!m) return null;
+    let text = m[1].split(/\s*[;|]\s*|,\s+|\.\s+(?=[A-Z])/)[0].trim().replace(/[.,]$/, '').trim();
+    const marked = text.match(/^["“'‘«„](.+)["”'’»“]$/);
+    if (marked) text = marked[1].trim();
+    return { text, from: m.index, to: m.index + m[0].length };
+  }
+
+  // -> { header, quote, attribution } (every word as typed) or null. null
+  // unless the brief asks for a quote of the day (QOTD, daily quote) or the
+  // quote comes with who said it, so 'Kelce on retirement: "..."' stays a
+  // Player Quote.
+  function readQuoteOfTheDay(brief) {
+    const source = String(brief ?? '').replace(/\r\n?/g, '\n');
+    if (!source.trim()) return null;
+    const head = readHeader(source);
+    const header = head && head.text && head.text.length <= QOTD_LIMITS.header ? head.text : QOTD_HEADER;
+    const asked = QOTD_PHRASE.test(source);
+    // The longest quoted span outside the header instruction.
+    let best = null;
+    QUOTE_SPANS.forEach(re => {
+      for (const m of source.matchAll(re)) {
+        const from = m.index;
+        const to = from + m[0].length;
+        if (head && from < head.to && to > head.from) continue;
+        if (!best || m[0].length > best.text.length) best = { text: m[0], from, to };
+      }
+    });
+    if (best) {
+      const quote = best.text.trim();
+      // Same line after the quote; else the next line when it is a dash or a "by X".
+      const after = source.slice(best.to);
+      const sameLine = after.split('\n')[0];
+      let attribution = attributionAfter(sameLine);
+      if (!attribution && !sameLine.trim()) {
+        const next = (after.split('\n').slice(1).find(line => line.trim()) || '').trim();
+        if (DASH_START.test(next) || /^(?:said|says|by|per)\s/.test(next)) attribution = attributionAfter(next);
+      }
+      if (!attribution) attribution = attributionBefore(source.slice(0, best.from));
+      if (!asked && !attribution) return null;
+      return { header, quote, attribution };
+    }
+    // No quote marks: "Quote of the day: <quote> – <name>" (the name is needed:
+    // without it the words after the colon may be an instruction).
+    if (!asked) return null;
+    const phrase = QOTD_PHRASE.exec(source);
+    let body = source.slice(phrase.index + phrase[0].length);
+    let attribution = '';
+    let m = body.match(new RegExp(`^\\s*(?:by|from)\\s+(${NAME})\\s*[:\\-–—]\\s*`));
+    if (m) { attribution = dashed(m[1].trim()); body = body.slice(m[0].length); }
+    else {
+      m = body.match(/^[^\S\n]*(?:[:\-–—]+[^\S\n]*|\n)/);
+      if (!m) return null;
+      body = body.slice(m[0].length);
+      const said = body.match(new RegExp(`^\\s*(${NAME})\\s+(?:said|says)\\s*[:,]\\s*`));
+      if (said) { attribution = dashed(said[1].trim()); body = body.slice(said[0].length); }
+    }
+    const lines = body.split('\n').filter(line => line.trim() && !/^\s*(?:header|heading)(?:\s+text)?\s*[:=]/i.test(line) && !/^\s*(?:header\s+)?colou?r\s*[:=]/i.test(line));
+    if (!lines.length) return null;
+    let quote = '';
+    if (attribution) quote = lines.join('\n').trim();
+    else if (lines.length > 1 && DASH_START.test(lines[lines.length - 1].trim())) {
+      attribution = attributionAfter(lines[lines.length - 1]);
+      quote = lines.slice(0, -1).join('\n').trim();
+    } else {
+      const text = lines.join('\n');
+      // The last " – Name" (a dash with a space before it, never a hyphenated word).
+      const dashes = [...text.matchAll(/\s([-–—‒―~]+)\s*(?=[A-Z])/g)];
+      const last = dashes[dashes.length - 1];
+      if (last) {
+        attribution = attributionAfter(text.slice(last.index).trim());
+        if (attribution) quote = text.slice(0, last.index).trim();
+      }
+      if (!attribution) {
+        const by = text.match(new RegExp(`,?\\s+(?:said|says|by|per)\\s+(${NAME})\\s*\\.?\\s*$`));
+        if (by) { attribution = dashed(by[1].trim()); quote = text.slice(0, by.index).trim(); }
+      }
+    }
+    if (!attribution || quote.length < 2) return null;
+    return { header, quote, attribution };
+  }
+
+  // The header colour the brief names: a brand colour name (names = the
+  // editor's swatch names, e.g. ES Blue, ES Navy, Black, Essentially Golf)
+  // written OUTSIDE the quote, the attribution and the header text (a quote
+  // that says "Black" is not a colour pick). The first one named wins; the
+  // longest name at the same place ("Essentially W NCAA" over "Essentially W").
+  function quoteOfTheDayColour(brief, names = [], skip = null) {
+    let rest = String(brief ?? '');
+    const read = readQuoteOfTheDay(rest);
+    const parts = [...(Array.isArray(skip) ? skip : []), ...(read ? [read.quote, read.attribution.replace(/^[-–—‒―~]+\s*/, ''), read.header === QOTD_HEADER ? '' : read.header] : [])];
+    parts.filter(part => part && String(part).trim().length >= 2).forEach(part => { rest = rest.split(String(part)).join(' \u0000 '); });
+    let hit = null;
+    (Array.isArray(names) ? names : []).forEach(name => {
+      const key = String(name || '').trim();
+      if (!key) return;
+      const re = new RegExp(`(?<![\\w])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\w])`, 'i');
+      const m = re.exec(rest);
+      if (m && (!hit || m.index < hit.at || (m.index === hit.at && key.length > hit.name.length))) hit = { name: key, at: m.index };
+    });
+    return hit ? hit.name : '';
+  }
+
+  // checkFields for Quote of the Day. With the brief: the reader's words
+  // replace the AI's; otherwise the AI's quote must be in the brief word for
+  // word. headerColor only when the brief names it.
+  function checkQuoteOfTheDay(f, brief) {
+    const text = value => String(value ?? '').replace(/<[^>]*>/g, '').trim();
+    const flat = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+    const read = brief ? readQuoteOfTheDay(brief) : null;
+    let header;
+    let quote;
+    let attribution;
+    if (read) ({ header, quote, attribution } = read);
+    else {
+      header = text(f.header) || QOTD_HEADER;
+      quote = text(f.quote);
+      attribution = text(f.attribution);
+      if (brief) {
+        const said = flat(brief);
+        const inBrief = value => said.includes(flat(value));
+        if (quote && !inBrief(quote)) return { error: 'the quote must be copied word for word from the brief (quote marks included); never reword it' };
+        if (attribution && !inBrief(attribution)) {
+          const name = attribution.replace(/^[-–—‒―~]+\s*/, '').trim();
+          if (!name || !inBrief(name)) return { error: 'the attribution must be the name as the brief types it' };
+          const typed = said.match(new RegExp(`[-–—‒―~]+\\s*${flat(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+          attribution = typed ? typed[0] : dashed(name);
+        }
+        if (header !== QOTD_HEADER && !inBrief(header)) header = QOTD_HEADER;
+      }
+    }
+    if (!header || header.length > QOTD_LIMITS.header) return { error: `the Quote of the Day header is 1-${QOTD_LIMITS.header} chars` };
+    if (quote.length < 2 || quote.length > QOTD_LIMITS.quote) return { error: `the Quote of the Day quote is 2-${QOTD_LIMITS.quote} chars` };
+    if (attribution.length > QOTD_LIMITS.attribution) return { error: `the Quote of the Day attribution is 0-${QOTD_LIMITS.attribution} chars` };
+    const asked = typeof f.headerColor === 'string' ? f.headerColor.trim() : '';
+    // No brief (Edit with AI asked for it): the editor keeps it only when it
+    // is one of its swatch names (frameup-brief-apply.js).
+    const headerColor = asked && brief ? quoteOfTheDayColour(brief, [asked], [quote, attribution]) : asked.slice(0, 40);
+    const fields = { header, quote, attribution, ...(headerColor ? { headerColor } : {}) };
+    return { fields, lines: [header, quote, attribution].filter(Boolean) };
+  }
+
   function promptTemplates(workspace, values, generateShapes = {}) {
     return values.map(value => {
       const own = templateOf(workspace, value) || {};
@@ -1352,5 +1585,6 @@
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
     readAsk, askTemplates, readStatRows, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readQuoteOfTheDay, quoteOfTheDayColour, QOTD_HEADER,
   };
 }));
