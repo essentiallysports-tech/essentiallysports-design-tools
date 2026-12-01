@@ -26,8 +26,21 @@ const FRAME_MODEL = [
   '- A chapter has 1-4 BEATS. A beat starts at a script segment and lasts until the next beat starts. 3-8 s per beat (about 8-22 spoken words at 160 wpm). A beat over ~45 words is split by code.',
   '- Each beat frame has zones, top to bottom: the headline zone; the MEDIA WINDOW (a white card with an ink label tag, e.g. "COWBOYS BALL", holding a clip, press conference, photo, two name cards or a cut-out); the DATA ZONE (one module that builds); the CAPTION (1-3 words of the voiceover, word-timed, one word in ES blue, made by the engine). Stamps (rotated rubber stamps, 1-3 words) and tags (event chips, "59-YD FG · 0:02 LEFT") sit over the media or the module.',
   '- Layouts follow from what a beat has: media + module (both zones), media alone (big window, caption leads), module alone (media "none": the module fills the frame). Every beat must have media or a module.',
-  '- Within a chapter there are NO cuts: zones morph from beat to beat. Keep the same module type across a chapter\'s beats when the data continues (a bar grows from its old value, a dot slides, "?" flips to the number, a dot grid fills in). Between chapters a blue diagonal slab wipe reveals the next chapter\'s first frame.',
+  '- Within a chapter the zones morph from beat to beat (no hard cuts; an accent may hit the morph). Keep the same module type across a chapter\'s beats when the data continues (a bar grows from its old value, a dot slides, "?" flips to the number, a dot grid fills in). Between chapters a transition (the blue slab wipe by default, or the director\'s whip, cut, match, zoom punch or clay pop) reveals the next chapter\'s first frame.',
+  '- The EDIT is the director\'s: per beat a transition, a camera move (push, pull, pan to the face, punch in, speed ramp on a clip) and a layout (full-bleed clip, card, split); per chapter a pace (fast, steady, calm). The engine draws each one on the motion scale.',
   '- The close: "<TEAM> FANS: YOUR CALL" with two big vote buttons (red first, blue second) that are the real two sides of the script\'s argument, plus a comment prompt.',
+].join('\n');
+
+// ─── The flow US fans watch to the end (2026-12-01, DIRECTOR lane) ──────
+const US_FLOW = [
+  'THE FLOW (US fans on Reels, TikTok, Shorts):',
+  '- HOOK in the first 2-3 s: a cold open on the best clip moment, or the number, or the question. The hook headline is on screen from the first frame.',
+  '- VIDEO FIRST: real game footage carries the reel. When the sport has clip search, at least half the beats are a clip or press conference; data rides over the clip (clip + module) rather than on a bare card.',
+  '- RE-HOOK near 40%: an open loop on screen ("BUT HERE\'S THE CATCH") so viewers stay for the payoff.',
+  '- ONE idea per chapter; each payoff proven on screen by a module.',
+  '- CLOSE: "<TEAM> FANS: YOUR CALL" with the two real sides as vote buttons.',
+  '- LENGTH: hype or news 30-60 s, breakdowns 80-100 s (the script sets it; never cut or padded).',
+  '- US ENGLISH on screen (rumor, defense, center, favorite) and US league terms (game, playoffs, head coach, goalie).',
 ].join('\n');
 
 // ─── Styles ──────────────────────────────────────────────────────────────
@@ -63,7 +76,7 @@ const MODULE_GUIDE = {
 // ─── Motion and brand ────────────────────────────────────────────────────
 const MOTION_BRAND = [
   'MOTION RULE (enforced; a reel that breaks it cannot be posted): every beat moves. A beat\'s picture is a confirmed clip or press conference, OR a verified photo/cut-out/name cards (the engine pans it, Ken Burns), OR, with media "none", a module that animates. A reel must ask for at least one clip or presser. Static frames, title cards and empty lower frames are failures.',
-  'Motion is the engine\'s job (eased curves, 160/240/400/640 ms, springs for stamps); you give it things that can move: modules that build across beats, a stamp on the punchline, a reveal before the payoff.',
+  'Motion is the engine\'s job (eased curves, 160/240/400/640 ms, springs for stamps); you give it things that can move: clips, modules that build across beats, a stamp on the punchline, a reveal before the payoff, and the edit (transitions and camera moves that vary).',
   'BRAND: ES blue (#0A7DFA) = neutral or good, red = bad or a warning; ink, paper and white for everything else. Never yellow, purple or other colours. At most one stamp per chapter. Stamps and tags are 1-4 words in CAPS. Headlines are CAPS, 2-7 words, one *marked* word.',
   'ES VOICE ON SCREEN: punchy, plain American sports English, confident, specific. No emojis, hashtags, links, "BREAKING", "INSANE", "you won\'t believe", clickbait or hype words. Never mock a player\'s injury, family or private life.',
   'FACTS: every number on screen (modules, headlines, stamps, tags, labels, the close) must appear in the SCRIPT or SOURCES. Never invent, round, convert or estimate a number; never add a stat you "know". A quote is word for word from the script or sources. When the script has no number for a claim, use a module without numbers (checklist, flow, quote, playDiagram) or none.',
@@ -120,6 +133,7 @@ function reelsContext({ spec = null, styles = true, modules = true, sourcing = t
     PRODUCT,
     SCRIPT_RULE,
     FRAME_MODEL,
+    US_FLOW,
     styles ? `RECIPES (internal vocabularies, not user choices: nobody picks one; a treatment draws from and blends them as the script needs):\n${styleLines()}` : '',
     modules ? `MODULES (what each one is for${spec ? ', and its exact JSON fields' : ''}):\n${moduleLines(spec || {})}` : '',
     MOTION_BRAND,
@@ -128,7 +142,7 @@ function reelsContext({ spec = null, styles = true, modules = true, sourcing = t
   ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { PRODUCT, SCRIPT_RULE, FRAME_MODEL, STYLE_GUIDE, MODULE_GUIDE, MOTION_BRAND, SOURCING, REFERENCE_REELS, styleLines, moduleLines, lessonsBlock, frameupContext, reelsContext };
+module.exports = { PRODUCT, SCRIPT_RULE, FRAME_MODEL, US_FLOW, STYLE_GUIDE, MODULE_GUIDE, MOTION_BRAND, SOURCING, REFERENCE_REELS, styleLines, moduleLines, lessonsBlock, frameupContext, reelsContext };
 
 // ─── Structured output: ask, validate strictly, repair once ─────────────
 // The Gateway's Claude route returns text; the JSON is read from it and

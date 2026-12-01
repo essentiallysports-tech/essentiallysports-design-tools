@@ -884,8 +884,12 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
     styleShape(plan, { styleId: 'breakdown', text, set, reelSubject, teamName });
     autoShape(plan, { pick, text, set, reelSubject, teamName });
   } else styleShape(plan, { styleId, text, set, reelSubject, teamName });
+  // DIRECTOR lane: the same edit rules as the director's plan ($0, by code).
+  const direct = directEdits(plan, { set, sig: pick ? pick.signals : treatmentSignals(text) });
   ensureMotion(plan, []);
-  if (pick) plan.treatment = buildTreatment(plan, { pick, source: 'code', reelSubject, teamName });
+  plan.pacing.format = direct.format;
+  plan.pacing.target = REEL_FORMATS[direct.format].range;
+  if (pick) { plan.treatment = buildTreatment(plan, { pick, source: 'code', reelSubject, teamName }); plan.treatment.format = direct.format; }
   return plan;
 }
 
@@ -1361,7 +1365,7 @@ const shapeLine = s => `- ${s.esStyle}: ${s.chapters.map((c, i) => `ch${i}[${c.j
 // self-check. Everything per request (style, length, script, sources,
 // lessons, editor note) goes in the user message.
 let cachedSystem = null;
-const DIRECTOR_SCHEMA = '{"title":"short reel title, no numbers unless in the script","team":"the main team, exactly as in the script, or \\"\\"","treatment":{"summary":"one plain sentence on how this reel is told, e.g. A comeback story told as a timeline with one big payoff stat","why":["1-2 short reasons tied to the script\'s own words"],"recipe":"breakdown|casefile|outlier|hotseat (the closest recipe; you may blend)","skin":"clean|scrapbook","marker":"numbered|countdown|progress","pace":"fast|steady|calm"},"chapters":[{"label":"THE RUN (1-2 words; empty for the hook)","headline":"DALLAS BLEW A *21-POINT* LEAD","tone":"blue|red","beats":[{"start":0,"why":"<= 12 words: what this beat shows and why","media":{"kind":"clip|presser|photo|cards|cutout|none","subject":{"type":"player|team|moment|game","name":"Dak Prescott","team":"Dallas Cowboys","date":"","moment":"the 4th-and-1 sack"},"label":"COWBOYS BALL","cards":[{"name":"","tag":"","sticker":"OUT"}]},"module":{"type":"...","...":"exact fields below"},"stamp":{"text":"BAD CALL","tone":"red|blue","at":"media|module"},"tag":{"text":"59-YD FG · 0:02 LEFT","tone":"red|blue|ink"}}]}],"close":{"prompt":"COWBOYS FANS: YOUR CALL","options":[{"text":"RED SIDE"},{"text":"BLUE SIDE"}],"comment":"COMMENT: WHO\'S TO BLAME?"},"scriptNotes":["optional script suggestion for the editor; never applied"]}';
+const DIRECTOR_SCHEMA = '{"title":"short reel title, no numbers unless in the script","team":"the main team, exactly as in the script, or \\"\\"","treatment":{"summary":"one plain sentence on how this reel is told, e.g. A comeback story told as a timeline with one big payoff stat","why":["1-2 short reasons tied to the script\'s own words"],"recipe":"breakdown|casefile|outlier|hotseat (the closest recipe; you may blend)","skin":"clean|scrapbook","marker":"numbered|countdown|progress","pace":"fast|steady|calm","format":"hype|news|breakdown"},"chapters":[{"label":"THE RUN (1-2 words; empty for the hook)","headline":"DALLAS BLEW A *21-POINT* LEAD","tone":"blue|red","pace":"fast|steady|calm","beats":[{"start":0,"why":"<= 12 words: what this beat shows and why","edit":{"transition":"slab|cut|whip|match|zoomPunch|clayPop","camera":"push|pull|panToFace|punchIn|speedRamp","layout":"full|card|split"},"media":{"kind":"clip|presser|photo|cards|cutout|none","subject":{"type":"player|team|moment|game","name":"Dak Prescott","team":"Dallas Cowboys","date":"","moment":"the 4th-and-1 sack"},"label":"COWBOYS BALL","cards":[{"name":"","tag":"","sticker":"OUT"}]},"module":{"type":"...","...":"exact fields below"},"stamp":{"text":"BAD CALL","tone":"red|blue","at":"media|module"},"tag":{"text":"59-YD FG · 0:02 LEFT","tone":"red|blue|ink"},"rehook":"only on the re-hook beat near 40%: 2-5 words, e.g. BUT HERE\'S THE CATCH"}]}],"close":{"prompt":"COWBOYS FANS: YOUR CALL","options":[{"text":"RED SIDE"},{"text":"BLUE SIDE"}],"comment":"COMMENT: WHO\'S TO BLAME?"},"scriptNotes":["optional script suggestion for the editor; never applied"]}';
 function v4System() {
   if (cachedSystem) return cachedSystem;
   cachedSystem = [
@@ -1373,14 +1377,16 @@ function v4System() {
       '0. The TREATMENT. Editors do not pick a style or a length: you read the whole script and the sources and decide how this reel is best told: its structure and chapters, the module each line needs, clip vs photo vs data per beat, the skin (clean = white cards on light paper; scrapbook = graph paper, tape, Polaroids, chalk, for arguments, rankings and history), the chapter marker (numbered "1 · THE RUN" for a story in parts; a 3·2·1 countdown when the script gives reasons or ranks; progress chips for a person under pressure) and the pace. The RECIPES above are vocabularies, not boxes: blend them whenever the words ask for it (a game breakdown can put a quote in a press window, show the one stat nobody else has as a dot alone in a scatter, and fill in the seasons it names on a timeline). The length is the script\'s own (about 160 words a minute). Write treatment.summary as one plain sentence an editor understands, and treatment.why as 1-2 short reasons tied to the script\'s words. Plan exactly what the treatment says.',
       '1. Chapters and beats. Each beat starts at a segment ("start": its index). Starts strictly increase, the first beat starts at 0, and together the beats cover every segment (a beat runs until the next beat\'s start). The hook chapter is ONE beat: the claim or contradiction. Then the requested number of chapters, each one idea, 1-4 beats of 3-8 s (8-22 words).',
       '2. A headline per chapter that states its point (not a topic label): 2-7 words, CAPS, one *marked* word, the hook\'s headline is the reel\'s promise. A marker label (1-2 words) for every chapter after the hook.',
-      '3. Per beat, the media: the kind that fits the words and the subject it must show, named exactly as in the script. Prefer a clip whenever the words describe a play, a game moment or a run of games; presser when they are about what someone said; photo/cutout/cards for a person or two when no play is described; none only when a module carries the beat alone.',
+      '3. Per beat, the media: the kind that fits the words and the subject it must show, named exactly as in the script. VIDEO FIRST: when the sport has clip search, at least half the beats are a clip or presser. Prefer a clip whenever the words describe a play, a game moment or a run of games, and for data beats too: the clip of that player or team plays under the module (clip + module beats a module alone). Presser when they are about what someone said; photo/cutout/cards only for a person or two when no play or game is described; none only when no clip can show the beat (a field-wide dot grid or scatter).',
       '4. Per beat, at most one module that PROVES the beat\'s claim with that beat\'s own figures (see MODULES), chosen by what that line says, from any recipe. Keep one module type across a chapter while the data continues so it morphs. Fill every field the shape needs; leave the module out rather than guess. A scatter or dot grid for an outlier puts the subject AS the outlier: alone, off the trend, in a corner, never on the line.',
-      '5. Stamps on punchlines (at most one per chapter) and tags for event details or framing ("RUMOUR", "4TH & 1").',
-      '6. The close: the two real sides of the script\'s argument as short vote buttons (red first, blue second), the fans prompt, a comment prompt.',
+      '5. Stamps on punchlines (at most one per chapter) and tags for event details or framing ("RUMOR", "4TH & 1"). On-screen words are US English (rumor, defense, center, favorite) and US league terms (game not match, playoffs, head coach).',
+      '6. The close: the two real sides of the script\'s argument as short vote buttons (red first, blue second), the fans prompt "<TEAM> FANS: YOUR CALL", a comment prompt.',
+      '7. THE EDIT (you choose it; there are no styles). Per beat "edit": transition = how this beat arrives (on a chapter\'s first beat it is the move between chapters: slab = the blue slab wipe, cut = a hard cut on the beat, whip = a whip pan, match = the zones hold and the picture dissolves, zoomPunch = a punch to a white flash, clayPop = the frame pops like clay; on any other beat it is an accent on the morph: match = a plain morph, whip / zoomPunch / clayPop = a 400 ms hit; never slab inside a chapter); camera = the move on the picture (push in, pull out, panToFace from the centre to the face, punchIn = a snap in on the stat or the face, speedRamp = a clip slows through the key moment); layout = full (a full-bleed clip, no module), card (the window, with a module when there is one), split (picture and a compact module share the frame: statTiles, compare, wl, timeline, quote, scoreboard, bars). Per chapter "pace": fast (hype, a run of plays), steady, calm (a serious turn). Vary it: at least 3 camera moves and 2 chapter transitions across a reel, a speedRamp on the play that matters, a punchIn on the payoff number; never the same move on every beat.',
+      '8. THE FLOW FOR US FANS: the HOOK lands in the first 2-3 s: open cold on the best clip moment, or lead with the number or the question (the hook headline is on screen from the first frame). A RE-HOOK near 40% of the script: an open loop on screen in that beat\'s "rehook" ("BUT HERE\'S THE CATCH", "IT GETS WORSE") so viewers stay for the payoff. ONE idea per chapter, each payoff proven by a module. The CLOSE is the fans\' call. treatment.format: hype or news (lands at 30-60 s) or breakdown (80-100 s); the script\'s length is its own (never cut or padded): if it reads outside its band, say so in scriptNotes.',
       '',
       `Return ONE JSON object only (no prose, no code fences), compact, exactly this schema:\n${DIRECTOR_SCHEMA}`,
       '',
-      'BEFORE YOU ANSWER, CHECK: the treatment block is filled and the plan does what it says (skin, marker, modules); starts increase from 0 and cover the script; the hook is one beat; the chapter count fits the length; every beat has media that is not "none" or a module; at least one beat is a clip or presser; every number on screen is in the script or sources (spelled-out numbers in the script count); every quote is word for word; every name is spelled as in the script; one *marked* word per headline; at most one stamp per chapter.',
+      'BEFORE YOU ANSWER, CHECK: the treatment block is filled and the plan does what it says (skin, marker, modules); starts increase from 0 and cover the script; the hook is one beat; the chapter count fits the length; every beat has media that is not "none" or a module; at least half the beats are a clip or presser when the sport has clip search (data beats keep the clip under the module); the hook is a clip moment or the number; a re-hook near 40%; edits vary (3+ camera moves, 2+ chapter transitions); on-screen words in US English; every number on screen is in the script or sources (spelled-out numbers in the script count); every quote is word for word; every name is spelled as in the script; one *marked* word per headline; at most one stamp per chapter.',
     ].join('\n'),
     'REFERENCE SHAPES (media+module+stamp/tag per beat, per chapter, from the reels above):',
     ...referenceShapes().map(shapeLine),
@@ -1400,8 +1406,8 @@ function planAsReply(plan, segs) {
   return {
     title: plan.title || '', team: plan.team && plan.team.name ? plan.team.name : '',
     chapters: plan.chapters.map(c => ({
-      label: typeof c.marker === 'string' ? c.marker.replace(/^\d+\s*·\s*/, '') : '', headline: c.headline, tone: c.tone,
-      beats: (c.beats || []).map(b => ({ start: startOf(b.vo || ''), media: b.media || { kind: 'none' }, ...(b.module ? { module: b.module } : {}), ...(b.stamp ? { stamp: b.stamp } : {}), ...(b.tag ? { tag: b.tag } : {}) })),
+      label: typeof c.marker === 'string' ? c.marker.replace(/^\d+\s*·\s*/, '') : '', headline: c.headline, tone: c.tone, ...(c.pace ? { pace: c.pace } : {}),
+      beats: (c.beats || []).map(b => ({ start: startOf(b.vo || ''), media: b.media || { kind: 'none' }, ...(b.module ? { module: b.module } : {}), ...(b.stamp ? { stamp: b.stamp } : {}), ...(b.tag ? { tag: b.tag } : {}), ...(b.transition || b.camera || b.layout ? { edit: { ...(b.transition ? { transition: b.transition } : {}), ...(b.camera ? { camera: b.camera } : {}), ...(b.layout ? { layout: b.layout } : {}) } } : {}), ...(b.rehook && b.tag ? { rehook: b.tag.text } : {}) })),
     })),
     close: plan.close || null,
   };
@@ -1444,7 +1450,7 @@ function directorRequestV4({ segs, read, styleId, length, steer = '', lessons = 
   ];
   return [
     ...head,
-    read.sport ? `SPORT: ${String(read.sport).toUpperCase()}${['nfl', 'cfb', 'mlb'].includes(read.sport) ? ' (clip search available)' : ' (no clip search: lean on photos and modules, still ask for one clip)'}` : 'SPORT: not detected (clip search may not run: lean on photos and modules, still ask for one clip)',
+    read.sport ? `SPORT: ${String(read.sport).toUpperCase()}${hasClipSearch(read.sport) ? ` (clip search available: VIDEO FIRST, at least ${Math.ceil(Math.max(1, segs.length) * VIDEO_SHARE) > 1 ? 'half the beats' : 'one beat'} a clip or presser)` : ' (no clip search: lean on photos and modules, still ask for one clip)'}` : 'SPORT: not detected (clip search may not run: lean on photos and modules, still ask for one clip)',
     read.team ? `TEAM (guessed by code from the words; use the script's main team if this is wrong): ${read.team.name}` : '',
     lessonsLines(lessons),
     steer ? `EDITOR NOTE (do this): ${str(steer, 400)}` : '',
@@ -1454,6 +1460,278 @@ function directorRequestV4({ segs, read, styleId, length, steer = '', lessons = 
     'SOURCES (facts you may put on screen besides the script; may be empty):',
     '<<<', str(read.sources || '', 12000) || '(none)', '>>>',
   ].filter(Boolean).join('\n');
+}
+
+// ─── The edit, video first, the US-fan flow (2026-12-01, DIRECTOR lane) ──
+// Owner: "no styles, the intelligence chooses the whole video edits and
+// motions and video clips"; "serve US audience ... the videos should have
+// correct flows". The director now chooses, per beat, the transition, the
+// camera move and the layout, and per chapter the pace (whitelisted here,
+// drawn by reel-es4.js as motion primitives on the 160/240/400/640 ms scale).
+// Code then holds the house rules, whatever the model said:
+//   video first   when the sport has clip search, at least half the beats
+//                 are a clip or press conference; a data beat keeps its
+//                 module over a clip (clip + module), not a module alone
+//   hook          the first beat is a clip or carries the number (module);
+//                 its headline is on screen from frame one (engine)
+//   re-hook       an open loop on the beat nearest 40% of the words (a short
+//                 on-screen line + a zoom-punch accent and a punch-in)
+//   close         "<TEAM> FANS: YOUR CALL"
+//   US English    on-screen words in US spelling and US league terms (the
+//                 script itself is never changed: a note for the editor)
+//   length        hype / news 30-60 s, breakdowns 80-100 s (the script's own
+//                 length is kept: a note when it reads outside its band)
+// The script is never touched: only where beats start and the edit change.
+const TRANSITION_KINDS = ['slab', 'cut', 'whip', 'match', 'zoomPunch', 'clayPop'];
+const CAMERA_MOVES = ['push', 'pull', 'panToFace', 'punchIn', 'speedRamp'];
+const LAYOUT_CHOICES = ['full', 'card', 'split'];
+const REEL_FORMATS = { hype: { label: 'hype', range: [30, 60] }, news: { label: 'news', range: [30, 60] }, breakdown: { label: 'breakdown', range: [80, 100] } };
+const VIDEO_SHARE = 0.5; // planned share of beats that are a clip or presser (sports with clip search)
+const READY_CLIP_SHARE = 0.4; // clip time share the page needs for Ready (reel-storyboard.js readiness)
+const REHOOK_AT = 0.4;
+// Modules that fit a split's data zone (392 px; the engine checks again).
+const SPLIT_MODULES = ['statTiles', 'compare', 'wl', 'timeline', 'quote', 'scoreboard', 'bars'];
+const VIDEO_KINDS = ['clip', 'presser'];
+const clipSports = () => { try { return SPORT().CLIP_SPORTS || ['nfl', 'cfb', 'mlb']; } catch { return ['nfl', 'cfb', 'mlb']; } };
+const hasClipSearch = sport => clipSports().includes(String(sport || '').toLowerCase());
+const isVideo = b => Boolean(b && b.media && VIDEO_KINDS.includes(b.media.kind));
+function videoShare(plan) {
+  const all = (plan.chapters || []).flatMap(c => c.beats || []);
+  return all.length ? all.filter(isVideo).length / all.length : 0;
+}
+// ─── US English and US league terms (on-screen words only) ──────────────
+// [British, US]; whole words, any case (the case of the original is kept).
+const US_SPELLING = [
+  ['rumour', 'rumor'], ['rumours', 'rumors'], ['colour', 'color'], ['colours', 'colors'], ['favourite', 'favorite'], ['favourites', 'favorites'],
+  ['honour', 'honor'], ['honours', 'honors'], ['behaviour', 'behavior'], ['labour', 'labor'], ['neighbour', 'neighbor'], ['armour', 'armor'],
+  ['defence', 'defense'], ['offence', 'offense'], ['centre', 'center'], ['centres', 'centers'], ['metre', 'meter'], ['metres', 'meters'],
+  ['programme', 'program'], ['analyse', 'analyze'], ['analysed', 'analyzed'], ['organise', 'organize'], ['organised', 'organized'],
+  ['realise', 'realize'], ['realised', 'realized'], ['recognise', 'recognize'], ['recognised', 'recognized'], ['criticise', 'criticize'],
+  ['criticised', 'criticized'], ['apologise', 'apologize'], ['apologised', 'apologized'], ['emphasise', 'emphasize'], ['capitalise', 'capitalize'],
+  ['travelled', 'traveled'], ['travelling', 'traveling'], ['cancelled', 'canceled'], ['fuelled', 'fueled'], ['modelled', 'modeled'],
+  ['licence', 'license'], ['tyre', 'tire'], ['tyres', 'tires'], ['grey', 'gray'], ['whilst', 'while'], ['amongst', 'among'],
+  ['learnt', 'learned'], ['judgement', 'judgment'], ['sceptic', 'skeptic'], ['sceptical', 'skeptical'], ['manoeuvre', 'maneuver'],
+  ['practise', 'practice'], ['practised', 'practiced'], ['towards', 'toward'], ['catalogue', 'catalog'], ['jewellery', 'jewelry'],
+];
+// League terms: [British / soccer word, US word, sports it applies to ('' = every US league)].
+const US_LEAGUES = ['nfl', 'cfb', 'mlb', 'nba', 'wnba', 'nhl', 'cbb'];
+// Only words with one meaning in a headline: "match" (also a verb), "manager"
+// ("general manager"; MLB managers) and "kit" (a name) are left to the prompt.
+const US_TERMS = [
+  ['fixture', 'game', ''], ['fixtures', 'games', ''], ['play-off', 'playoff', ''], ['play-offs', 'playoffs', ''],
+  ['american football', 'football', ''], ['goalkeeper', 'goalie', 'nhl'], ['goalkeepers', 'goalies', 'nhl'],
+];
+function keepCase(from, to) {
+  if (from === from.toUpperCase()) return to.toUpperCase();
+  if (from[0] === from[0].toUpperCase()) return to[0].toUpperCase() + to.slice(1);
+  return to;
+}
+// usLint(text, sport) -> { text (fixed), hits: [{ from, to, kind }] }.
+function usLint(text, sport = '') {
+  let out = String(text == null ? '' : text);
+  const hits = [];
+  const sp = String(sport || '').toLowerCase();
+  const swap = (from, to, kind) => {
+    const re = new RegExp(`(^|[^A-Za-z])(${from.replace(/[-]/g, '[- ]?').replace(/ /g, '\\s+')})(?=$|[^A-Za-z])`, 'gi');
+    out = out.replace(re, (m, pre, word) => {
+      if (word.toLowerCase().replace(/\s+/g, ' ') === to.toLowerCase()) return m; // already US ("playoffs")
+      hits.push({ from: word, to: keepCase(word, to), kind });
+      return pre + keepCase(word, to);
+    });
+  };
+  US_SPELLING.forEach(([b, a]) => swap(b, a, 'spelling'));
+  if (!sp || US_LEAGUES.includes(sp)) US_TERMS.forEach(([b, a, only]) => { if (!only || (sp && only.split(' ').includes(sp))) swap(b, a, 'league'); });
+  return { text: out, hits };
+}
+// Every on-screen word the director wrote (headlines, stamps, tags, labels,
+// the close, the title) in US English; never the voiceover, never a quote.
+function usFixPlan(plan) {
+  const sport = plan.sport || '';
+  const hits = [];
+  const fix = v => { if (typeof v !== 'string' || !v) return v; const r = usLint(v, sport); hits.push(...r.hits); return r.text; };
+  plan.title = fix(plan.title);
+  (plan.chapters || []).forEach(c => {
+    c.headline = fix(c.headline);
+    (c.beats || []).forEach(b => {
+      if (b.stamp) b.stamp.text = fix(b.stamp.text);
+      if (b.tag) b.tag.text = fix(b.tag.text);
+      if (b.media && b.media.label) b.media.label = fix(b.media.label);
+    });
+  });
+  if (plan.close) {
+    plan.close.prompt = fix(plan.close.prompt);
+    plan.close.comment = fix(plan.close.comment);
+    (plan.close.options || []).forEach(o => { o.text = fix(o.text); });
+  }
+  return hits;
+}
+// The script's own British spellings: a note for the editor (never applied).
+function usScriptNotes(text, sport = '') {
+  const seen = new Set();
+  return usLint(text, sport).hits.filter(h => { const k = h.from.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3)
+    .map(h => `US ${h.kind === 'league' ? 'term' : 'spelling'}: "${h.from}" reads as "${h.to}" for US fans (your script is never changed).`);
+}
+// ─── Length by format ────────────────────────────────────────────────────
+function formatOf(raw, sig) {
+  if (REEL_FORMATS[raw]) return raw;
+  const s = sig || {};
+  if ((s.game || 0) >= 2 || (s.cues || 0) >= 2 || (s.rank || 0) >= 1 || (s.estSec || 0) >= 70) return 'breakdown';
+  if ((s.heat || 0) + (s.pressure || 0) >= 1 && (s.estSec || 0) < 70) return 'news';
+  return (s.estSec || 0) < 60 ? 'hype' : 'breakdown';
+}
+function lengthNote(format, estSec) {
+  const f = REEL_FORMATS[format];
+  if (!f || !(estSec > 0)) return '';
+  const [lo, hi] = f.range;
+  if (estSec >= lo && estSec <= hi) return '';
+  return `A ${f.label} reel lands best at ${lo}-${hi} s; this script reads in about ${estSec} s. The reel keeps your words as they are.`;
+}
+// ─── Per-beat edit: whitelisted, then fitted to what the beat shows ──────
+// raw: the model's beat.edit ({ transition, camera, layout }) or nothing.
+function shapeEdit(raw, beat, { first = false, hook = false } = {}) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const kind = beat.media && beat.media.kind ? beat.media.kind : 'none';
+  let transition = TRANSITION_KINDS.includes(r.transition) ? r.transition : '';
+  if (hook) transition = '';
+  else if (!first && transition === 'slab') transition = 'match'; // the slab is a chapter move
+  let camera = CAMERA_MOVES.includes(r.camera) ? r.camera : '';
+  if (camera === 'speedRamp' && kind !== 'clip') camera = kind === 'presser' ? 'panToFace' : 'push';
+  if (camera === 'panToFace' && !['clip', 'presser', 'photo', 'cutout'].includes(kind)) camera = beat.module ? 'punchIn' : 'push';
+  let layout = LAYOUT_CHOICES.includes(r.layout) ? r.layout : '';
+  if (layout === 'full' && !(VIDEO_KINDS.includes(kind) && !beat.module)) layout = '';
+  if (layout === 'split' && !(kind !== 'none' && kind !== 'cards' && beat.module && SPLIT_MODULES.includes(beat.module.type))) layout = '';
+  return { transition, camera, layout: layout === 'card' ? '' : layout };
+}
+function setEdit(beat, e) {
+  ['transition', 'camera'].forEach(k => { if (e[k]) beat[k] = e[k]; else delete beat[k]; });
+  if (e.layout) beat.layout = e.layout; else delete beat.layout;
+}
+const CHAPTER_MOVES = ['slab', 'whip', 'zoomPunch', 'match', 'slab', 'cut'];
+const PLAY_WORDS = /\b(?:threw|throws?|ran|runs?|run|catch(?:es)?|caught|sack(?:ed|s)?|scor(?:ed|es|ing)|touchdowns?|interceptions?|picks?|homers?|home runs?|struck out|strikeouts?|dunk(?:ed|s)?|goal|drive|snap|kick(?:ed)?|returned|fumbled?|blitz(?:ed)?|swing|pitch(?:ed)?)\b/i;
+// The default edit for whatever the model left out (onlyMissing) or for the
+// code plan: chapter moves vary, the camera follows what the beat shows.
+function defaultEdits(plan) {
+  let k = 0;
+  plan.chapters.forEach((ch, ci) => {
+    ch.beats.forEach((b, bi) => {
+      const kind = b.media && b.media.kind ? b.media.kind : 'none';
+      if (ci > 0 && bi === 0 && !b.transition) b.transition = CHAPTER_MOVES[(ci - 1) % CHAPTER_MOVES.length];
+      if (!b.camera) {
+        if (kind === 'clip') b.camera = PLAY_WORDS.test(plain(b.vo)) && k % 2 === 1 ? 'speedRamp' : (b.module ? 'punchIn' : 'push');
+        else if (kind === 'presser' || kind === 'photo' || kind === 'cutout') b.camera = k % 2 ? 'pull' : 'panToFace';
+        else b.camera = b.module ? 'punchIn' : 'push';
+        k += 1;
+      }
+    });
+  });
+}
+// Video first: below VIDEO_SHARE (sports with clip search), beats become
+// clips in this order: a data beat with no picture (its module stays, over
+// the clip), a photo or cut-out whose words describe a play, then any other
+// photo or cut-out. Name cards (two people side by side) are kept.
+function videoFirst(plan, { issues = [], problems = null } = {}) {
+  if (!hasClipSearch(plan.sport)) return 0;
+  const all = plan.chapters.flatMap(c => c.beats);
+  if (!all.length) return 0;
+  const need = Math.ceil(all.length * VIDEO_SHARE);
+  let have = all.filter(isVideo).length;
+  if (have >= need) return 0;
+  // A repair turn only when far off (< 25%): code makes up the rest at $0.
+  if (problems && have < all.length * 0.25) problems.push(`Video first: only ${have} of ${all.length} beats are a clip or presser; ${plan.sport.toUpperCase()} has clip search, so make at least ${need} of them clips (a data beat keeps its module over the clip).`);
+  const order = [
+    ...all.filter(b => (!b.media || b.media.kind === 'none') && b.module),
+    ...all.filter(b => b.media && ['photo', 'cutout'].includes(b.media.kind) && PLAY_WORDS.test(plain(b.vo))),
+    ...all.filter(b => b.media && ['photo', 'cutout'].includes(b.media.kind) && !PLAY_WORDS.test(plain(b.vo))),
+  ];
+  let changed = 0;
+  for (const b of order) {
+    if (have >= need) break;
+    if (isVideo(b)) continue;
+    const subject = (b.media && b.media.subject) || subjectFor(plan, b);
+    b.media = { kind: 'clip', subject, ...(b.media && b.media.label ? { label: b.media.label } : {}) };
+    if (b.camera === 'panToFace' || !b.camera) b.camera = b.module ? 'punchIn' : 'push';
+    if (b.layout === 'full' && b.module) delete b.layout;
+    delete b.captionLed;
+    have += 1; changed += 1;
+  }
+  if (changed) issues.push(`Video first: ${changed} beat${changed > 1 ? 's' : ''} now ask${changed > 1 ? '' : 's'} for a clip.`);
+  return changed;
+}
+// The beat nearest 40% of the words (never the hook).
+function rehookIndex(plan) {
+  const all = plan.chapters.flatMap(c => c.beats);
+  const total = all.reduce((n, b) => n + words(b.vo).length, 0);
+  if (all.length < 3 || !total) return -1;
+  let acc = 0; let best = -1; let gap = Infinity;
+  all.forEach((b, i) => { const at = acc / total; acc += words(b.vo).length; if (i === 0) return; const g = Math.abs(at - REHOOK_AT); if (g < gap) { gap = g; best = i; } });
+  return best;
+}
+// rawText: the model's re-hook line (any beat). It moves to the beat near
+// 40% if the model put it elsewhere; it is shaped like a tag (no unsourced
+// numbers, no banned hype words, US English).
+function applyRehook(plan, { rawText = '', set = null } = {}) {
+  const all = plan.chapters.flatMap(c => c.beats);
+  all.forEach(b => { delete b.rehook; });
+  const i = rehookIndex(plan);
+  if (i < 0) return null;
+  const b = all[i];
+  b.rehook = true;
+  const text = up(rawText, 28);
+  const okText = text && !(set && unsourced([text], set).length) && !RULES.BANNED.some(r => r.re.test(text));
+  if (okText && (!b.tag || b.tag.text === text)) b.tag = { text: usLint(text, plan.sport).text, tone: 'ink' };
+  // No line from the model: the beat still gets the accent below (no repair turn for it, $0).
+  // The accent: a zoom punch on the morph (a chapter's first beat keeps its chapter move) and a punch-in.
+  const ch = plan.chapters.find(c => c.beats.includes(b));
+  if (ch && ch.beats[0] !== b) b.transition = 'zoomPunch';
+  if (!b.camera || b.camera === 'push') b.camera = 'punchIn';
+  return b.id;
+}
+// The hook: a clip (cold open on the best moment) or the number on screen.
+function shapeHook(plan, { problems = null } = {}) {
+  const b = plan.chapters[0] && plan.chapters[0].beats[0];
+  if (!b) return;
+  if (isVideo(b) || b.module) return;
+  if (problems) problems.push('The hook beat shows neither a clip nor the number: open cold on the best clip moment, or lead with the number (a module) in the first 2 seconds.');
+  if (hasClipSearch(plan.sport)) { b.media = { kind: 'clip', subject: (b.media && b.media.subject) || subjectFor(plan, b) }; b.camera = 'punchIn'; }
+}
+// The close: "<TEAM> FANS: YOUR CALL" (the vote options stay the director's).
+function fansClose(plan) {
+  if (!plan.close || plan.close.kind !== 'yourCall') return;
+  const team = plan.team && plan.team.name ? up(String(plan.team.name).split(' ').pop(), 14) : '';
+  const want = team ? `${team} FANS: YOUR CALL` : 'FANS: YOUR CALL';
+  if (!/\bFANS: YOUR CALL$/.test(plan.close.prompt || '')) plan.close.prompt = want;
+}
+// The whole pass, for the director's plan (raw: the model's flat beats, to
+// read each beat's edit / rehook) and for the code plan (raw: none).
+function directEdits(plan, { rawBeats = null, rawChapters = null, set = null, issues = [], problems = null, sig = null, rawFormat = '' } = {}) {
+  const all = plan.chapters.flatMap(c => c.beats);
+  let rehookText = '';
+  plan.chapters.forEach((ch, ci) => {
+    const rc = rawChapters ? rawChapters[ci] : null;
+    if (rc && PACES.includes(rc.pace)) ch.pace = rc.pace;
+    ch.beats.forEach((b, bi) => {
+      const rb = rawBeats ? rawBeats.get(b) : null;
+      setEdit(b, shapeEdit(rb && (rb.edit || rb), b, { first: bi === 0, hook: ci === 0 && bi === 0 }));
+      if (rb && typeof rb.rehook === 'string' && !rehookText) rehookText = rb.rehook;
+    });
+  });
+  videoFirst(plan, { issues, problems });
+  shapeHook(plan, { problems: null }); // code fixes the hook; no repair turn for it
+  defaultEdits(plan);
+  applyRehook(plan, { rawText: rehookText, set });
+  // An edit the model chose that no longer fits the media (after video first): fitted again.
+  plan.chapters.forEach((ch, ci) => ch.beats.forEach((b, bi) => setEdit(b, shapeEdit({ transition: b.transition, camera: b.camera, layout: b.layout }, b, { first: bi === 0, hook: ci === 0 && bi === 0 }))));
+  fansClose(plan);
+  const hits = usFixPlan(plan);
+  if (hits.length) issues.push(`US English on screen: ${[...new Set(hits.map(h => `${h.from} -> ${h.to}`))].slice(0, 4).join(', ')}.`);
+  const format = formatOf(rawFormat, sig);
+  return { format, videoShare: videoShare(plan), beats: all.length };
+}
+function motionVariety(plan) {
+  const all = plan.chapters.flatMap(c => c.beats);
+  const moves = new Set(plan.chapters.slice(1).map(c => c.beats[0] && c.beats[0].transition).filter(Boolean));
+  const cams = new Set(all.map(b => b.camera).filter(Boolean));
+  return { transitions: moves.size, cameras: cams.size, accents: all.filter((b, i) => i > 0 && ['whip', 'zoomPunch', 'clayPop'].includes(b.transition)).length };
 }
 
 // ─── Validation ──────────────────────────────────────────────────────────
@@ -1496,6 +1774,7 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
     if (kept.length) { problems.push(`The first beat must start at s0 (it started at s${kept[0].start}).`); kept[0].start = 0; } else { issues.push('The model\'s beats did not fit the script.'); problems.push('No beat fitted the script: give chapters with beats whose "start" are segment indexes from 0.'); }
   }
   const chaptersOut = [];
+  const rawBeats = new Map(); // DIRECTOR lane: each built beat -> the model's beat (its edit / rehook)
   let bn = 0;
   let modules = 0;
   kept.forEach((x, k) => {
@@ -1504,6 +1783,7 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
     bn += 1;
     const beat = { id: `b${bn}`, vo };
     const b = x.b || {};
+    rawBeats.set(beat, b);
     let mod = shapeModule(b.module);
     if (b.module && b.module.type && !mod) { issues.push(`A ${str(b.module.type, 16)} module without its data was dropped.`); problems.push(MODULE_TYPES.includes(b.module.type) ? `Beat at s${x.start}: the ${b.module.type} module is missing required fields (shape: ${MODULE_SPEC[b.module.type]}).` : `Beat at s${x.start}: "${str(b.module.type, 20)}" is not a module type; use one of ${MODULE_TYPES.join(', ')}.`); dropped += 1; }
     if (mod) {
@@ -1600,8 +1880,13 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
     if (yrs.length >= 2 && !allBeats.some(b => b.module && b.module.type === 'timeline')) problems.push(`Hot Seat: the script names ${yrs.join(', ')}; show them as a timeline module that fills in across the chapter.`);
     styleShape(plan, { styleId, text, set, reelSubject: person, teamName: team ? team.name : '', onlyMissing: true });
   } else styleShape(plan, { styleId, text, set, onlyMissing: true });
+  // DIRECTOR lane: the edit (transitions, camera, layout, pace), video first, the US-fan flow.
+  const sigAll = auto ? auto.pick.signals : treatmentSignals(text);
+  const direct = directEdits(plan, { rawBeats, rawChapters: chaptersOut.map(c => c.raw || {}), set, issues, problems, sig: sigAll, rawFormat: tRaw ? tRaw.format : '' });
   ensureMotion(plan, issues);
-  const scriptNotes = list(p.scriptNotes, 4).map(n => str(n, 200)).filter(Boolean);
+  plan.pacing.format = direct.format;
+  plan.pacing.target = REEL_FORMATS[direct.format].range;
+  const scriptNotes = [...list(p.scriptNotes, 4).map(n => str(n, 200)).filter(Boolean), lengthNote(direct.format, plan.pacing.estSec), ...usScriptNotes(text, read.sport)].filter(Boolean).slice(0, 6);
   // Weak: the model's structure did not hold, so Sonnet is asked (tier allowing).
   const nBeats = plan.chapters.reduce((n, c) => n + c.beats.length, 0);
   let weak = false;
@@ -1614,6 +1899,7 @@ function validateV4(parsed, { script, read, esStyle = 'breakdown', length = 'ful
   if (auto) {
     const t = cleanTreatment(tRaw, { set });
     plan.treatment = buildTreatment(plan, { pick: { ...auto.pick, variant: auto.variant || 0 }, source: 'director', summary: t ? t.summary : '', why: t ? t.why : [], recipe: styleId, marker: markerKind, pace: t && tRaw && PACES.includes(tRaw.pace) ? t.pace : '' });
+    plan.treatment.format = direct.format;
     if (auto.variant > 0 && auto.avoid && treatmentOverlap(plan.treatment, auto.avoid) >= 0.75) problems.push(`VARIANT: this treatment is almost the same as the one before (${treatmentLine(auto.avoid)}). Tell it differently: another structure, other lead modules, another recipe or skin.`);
   }
   return { plan, issues, problems: [...new Set(problems)], dropped, weak, scriptNotes, styleFit: str(p.styleFit, 160) };
@@ -1723,7 +2009,7 @@ const REVISE_PRESETS_V4 = {
   visual: 'More motion: more modules that build across each chapter\'s beats, and clips wherever the words name a play or a game.',
   calmer: 'Calmer on-screen words, fewer stamps, like a studio analyst.',
 };
-const VISUAL_KEYS = ['media', 'module', 'stamp', 'tag', 'captionLed'];
+const VISUAL_KEYS = ['media', 'module', 'stamp', 'tag', 'captionLed', 'transition', 'camera', 'layout']; // + the edit (DIRECTOR lane)
 function mergeBeatScope(current, next, beatId) {
   const merged = JSON.parse(JSON.stringify(current));
   const target = merged.chapters.flatMap(c => c.beats).find(b => b.id === beatId);
@@ -1762,11 +2048,12 @@ async function reviseV4({ plan, instruction = '', corpus = '', lessons = [], tra
 }
 
 // ─── Critic ──────────────────────────────────────────────────────────────
-const CRITIC_KEYS = ['hook', 'oneIdea', 'mediaWords', 'moduleClaim', 'pacing', 'close'];
+// DIRECTOR lane (2026-12-01): + rehook, videoShare, motionVariety (the US-fan flow and the edit).
+const CRITIC_KEYS = ['hook', 'rehook', 'oneIdea', 'mediaWords', 'moduleClaim', 'pacing', 'videoShare', 'motionVariety', 'close'];
 // The critic sees the same Reels Studio context as the director, so it
 // judges against the real rules (frame model, modules, motion, brand,
 // sourcing), not a generic idea of a good video.
-const CRITIC_FIX_OPS = ['headline', 'stamp', 'tag', 'mediaKind', 'mediaSubject', 'module', 'dropModule', 'closePrompt', 'closeOptions'];
+const CRITIC_FIX_OPS = ['headline', 'stamp', 'tag', 'mediaKind', 'mediaSubject', 'module', 'dropModule', 'closePrompt', 'closeOptions', 'transition', 'camera', 'layout', 'rehook'];
 let cachedCritic = null;
 function criticSystem() {
   if (cachedCritic) return cachedCritic;
@@ -1775,17 +2062,22 @@ function criticSystem() {
     CTX.reelsContext({ spec: MODULE_SPEC, references: false }),
     [
       'SCORE 1-5 each (5 = a reel the ES social team would post as is; 3 = acceptable; 1-2 = must change):',
-      '- hook: the first chapter\'s headline + picture land the claim or contradiction in the first 2 seconds.',
+      '- hook: the first chapter\'s headline + picture land the claim or contradiction in the first 2 seconds (a cold open on the best clip moment, or the number, or the question).',
+      '- rehook: near 40% of the reel an open loop on screen keeps US fans watching for the payoff.',
       '- oneIdea: each chapter is one idea and its headline states that idea (not a vague label).',
-      '- mediaWords: each beat\'s media kind and subject are what its words are about (a play -> a clip of that player/team; a quote -> presser; data -> a module, media none or a photo of the subject).',
+      '- mediaWords: each beat\'s media kind and subject are what its words are about (a play -> a clip of that player/team; a quote -> presser; data -> a module over a clip of that player or team; a photo only for a person when no play or game is described).',
       '- moduleClaim: each module proves its beat\'s claim with the beat\'s own figures, is the right type for that claim, and builds across the chapter.',
-      '- pacing: beats change every 3-8 s, chapters are balanced, nothing holds still.',
+      '- pacing: beats change every 3-8 s, chapters are balanced, nothing holds still; each chapter\'s pace fits its idea.',
+      '- videoShare: real footage carries the reel (at least half the beats a clip or presser when the sport has clip search).',
+      '- motionVariety: the edit varies: different chapter transitions, camera moves that fit each beat (speed ramp on the key play, punch in on the payoff number), never one move everywhere.',
       '- close: the two vote options are the real two sides of the argument, short and punchy.',
       '',
       'FIXES: at most 8, each one raising a score. Ops and values:',
       '- headline (chapter): a CAPS line, 2-7 words, one *marked* word.',
       '- stamp / tag (beat): {"text","tone"} (stamp tone red|blue, tag tone red|blue|ink), or null to remove. At most one stamp per chapter.',
-      '- mediaKind (beat): clip|presser|photo|cards|cutout|none ("none" only when the beat has a module).',
+      '- mediaKind (beat): clip|presser|photo|cards|cutout|none ("none" only when the beat has a module). NEVER change a clip or presser to photo, cards, cutout or none (video first); you may turn a photo or none into a clip.',
+      '- transition (beat): slab|cut|whip|match|zoomPunch|clayPop (slab only on a chapter\'s first beat). camera (beat): push|pull|panToFace|punchIn|speedRamp (speedRamp on clips only). layout (beat): full|card|split.',
+      '- rehook (beat): 2-5 CAPS words of an open loop for the beat near 40%.',
       '- mediaSubject (beat): a person or team name exactly as written in the script.',
       '- module (beat): a full module object in its exact shape (set or replace the beat\'s module), numbers only from the script or sources.',
       '- dropModule (beat): remove a module that does not fit (the beat keeps its media).',
@@ -1793,7 +2085,8 @@ function criticSystem() {
       'Never add a number that is not in the script or sources. Never touch the voiceover. Use chapter ids (c1...) and beat ids (b1...) exactly as given.',
       '',
       'Return ONE JSON object only, no prose:',
-      '{"scores":{"hook":4,"oneIdea":4,"mediaWords":3,"moduleClaim":4,"pacing":4,"close":3},"verdict":"<= 20 words","fixes":[{"op":"headline|stamp|tag|mediaKind|mediaSubject|module|dropModule|closePrompt|closeOptions","chapter":"c1","beat":"b2","value":"...","why":"<= 12 words"}],"scriptNotes":["optional suggestion for the editor\'s script; never applied"]}',
+      'KEY FRAMES: when frames are attached, they are the engine\'s real frames (the hook at about 1.5 s, each chapter\'s start, the close). Judge the hook, video share, motion variety and the look from them too (an empty "FIND A CLIP" window counts against video share).',
+      '{"scores":{"hook":4,"rehook":3,"oneIdea":4,"mediaWords":3,"moduleClaim":4,"pacing":4,"videoShare":4,"motionVariety":3,"close":3},"verdict":"<= 20 words","fixes":[{"op":"headline|stamp|tag|mediaKind|mediaSubject|module|dropModule|closePrompt|closeOptions|transition|camera|layout|rehook","chapter":"c1","beat":"b2","value":"...","why":"<= 12 words"}],"scriptNotes":["optional suggestion for the editor\'s script; never applied"]}',
     ].join('\n'),
   ].join('\n\n');
   return cachedCritic;
@@ -1830,8 +2123,24 @@ function codeCritique(plan) {
   if (!plan.close || !Array.isArray(plan.close.options) || plan.close.options.length !== 2) issues.push({ key: 'close', blocker: true, text: 'The close needs two options.' });
   if (plan.pacing && plan.pacing.fit !== 'ok') issues.push({ key: 'pacing', text: `The script reads in ~${plan.pacing.estSec} s (target ${plan.pacing.range[0]}-${plan.pacing.range[1]} s).` });
   const modules = all.filter(b => b.module).length;
+  // DIRECTOR lane: video share, the re-hook and the edit's variety (code reads; the AI scores too).
+  const share = videoShare(plan);
+  const clips = hasClipSearch(plan.sport);
+  if (clips && all.length >= 2 && share < VIDEO_SHARE) issues.push({ key: 'videoShare', text: `Only ${Math.round(share * 100)}% of beats are clips or pressers (video first: at least ${Math.round(VIDEO_SHARE * 100)}%).` });
+  const rh = all.findIndex(b => b.rehook);
+  const words0 = all.reduce((n, b) => n + words(b.vo).length, 0);
+  const rhAt = rh > 0 ? all.slice(0, rh).reduce((n, b) => n + words(b.vo).length, 0) / Math.max(1, words0) : -1;
+  if (all.length >= 3 && !(rhAt >= 0.25 && rhAt <= 0.6)) issues.push({ key: 'rehook', text: 'No re-hook near 40% of the reel.' });
+  const mv = motionVariety(plan);
+  const directed = all.some(b => b.camera || b.transition);
+  const varietyScore = !directed ? 3 : Math.max(2, Math.min(5, 2 + (mv.cameras >= 3 ? 2 : mv.cameras >= 2 ? 1 : 0) + (mv.transitions >= 2 || plan.chapters.length <= 2 ? 1 : 0)));
+  if (directed && varietyScore < 4) issues.push({ key: 'motionVariety', text: 'The edit repeats one move: vary the transitions and camera moves.' });
   const score = key => Math.max(1, 5 - issues.filter(i => i.key === key).length - (issues.some(i => i.key === key && i.blocker) ? 2 : 0));
-  const scores = { hook: score('hook'), oneIdea: score('oneIdea'), mediaWords: score('motion'), moduleClaim: modules ? 4 : 2, pacing: score('pacing'), close: score('close') };
+  const scores = {
+    hook: score('hook'), rehook: rh > 0 && rhAt >= 0.25 && rhAt <= 0.6 ? 5 : (all.length < 3 ? 4 : 3), oneIdea: score('oneIdea'), mediaWords: score('motion'), moduleClaim: modules ? 4 : 2, pacing: score('pacing'),
+    videoShare: !clips ? 4 : share >= VIDEO_SHARE ? 5 : share >= READY_CLIP_SHARE ? 4 : share >= 0.25 ? 3 : 2,
+    motionVariety: varietyScore, close: score('close'),
+  };
   return { issues, scores };
 }
 // Apply one fix when it is safe (never the vo; numbers sourced; names in the script).
@@ -1843,7 +2152,7 @@ function applyFix(plan, fix, { set, corpusSq }) {
   switch (f.op) {
     case 'headline': {
       if (!ch) return false;
-      const h = shapeHeadline(f.value);
+      const h = usLint(shapeHeadline(f.value), plan.sport).text;
       if (!h || !ok(h) || RULES.BANNED.some(r => r.re.test(plain(h)))) return false;
       ch.headline = h; return true;
     }
@@ -1852,12 +2161,15 @@ function applyFix(plan, fix, { set, corpusSq }) {
       if (f.value == null || f.value === '') { delete beat[f.op]; return true; }
       const v = f.op === 'stamp' ? shapeStamp(f.value) : shapeTag(f.value);
       if (!v || !ok(v.text)) return false;
+      v.text = usLint(v.text, plan.sport).text;
       if (f.op === 'stamp' && ch.beats.some(b => b !== beat && b.stamp)) return false;
       beat[f.op] = v; return true;
     }
     case 'mediaKind': {
       if (!beat || !MEDIA_KINDS.includes(f.value)) return false;
       if (f.value === 'none' && !beat.module) return false;
+      // Video first (DIRECTOR lane): a clip or presser is never swapped for a photo, cards, a cut-out or none.
+      if (isVideo(beat) && !VIDEO_KINDS.includes(f.value)) return false;
       beat.media = { ...(beat.media || {}), kind: f.value };
       if (f.value === 'none') { delete beat.media.subject; delete beat.media.label; }
       else if (!beat.media.subject) beat.media.subject = subjectFor(plan, beat);
@@ -1880,13 +2192,33 @@ function applyFix(plan, fix, { set, corpusSq }) {
       delete beat.captionLed;
       return true;
     }
+    // DIRECTOR lane: the edit (whitelisted and fitted to the beat by shapeEdit).
+    case 'transition': case 'camera': case 'layout': {
+      if (!beat) return false;
+      const first = ch.beats[0] === beat;
+      const hook = first && plan.chapters[0] === ch;
+      const want = { transition: beat.transition || '', camera: beat.camera || '', layout: beat.layout || '', [f.op]: str(f.value, 16) };
+      const e = shapeEdit(want, beat, { first, hook });
+      if (!e[f.op] && !(f.op === 'layout' && f.value === 'card')) return false;
+      setEdit(beat, e);
+      return true;
+    }
+    case 'rehook': {
+      if (!beat) return false;
+      const text = up(f.value, 28);
+      if (!text || !ok(text) || RULES.BANNED.some(r => r.re.test(text))) return false;
+      plan.chapters.flatMap(c => c.beats).forEach(b => { if (b !== beat) delete b.rehook; });
+      beat.rehook = true;
+      beat.tag = { text: usLint(text, plan.sport).text, tone: 'ink' };
+      return true;
+    }
     case 'dropModule': {
       if (!beat || !beat.module || !beat.media || beat.media.kind === 'none') return false;
       delete beat.module; return true;
     }
     case 'closePrompt': {
-      const p = up(f.value, 34);
-      if (!p || !ok(p)) return false;
+      const p = usLint(up(f.value, 34), plan.sport).text;
+      if (!p || !ok(p) || !/\bFANS: YOUR CALL$/.test(p)) return false;
       plan.close.prompt = p; return true;
     }
     case 'closeOptions': {
@@ -1900,11 +2232,30 @@ function applyFix(plan, fix, { set, corpusSq }) {
 function critiqueSummary(plan) {
   return {
     style: plan.esStyle, length: plan.length, pacing: plan.pacing, ...(plan.treatment ? { treatment: { summary: plan.treatment.summary, skin: plan.treatment.skin, recipe: plan.treatment.recipe } } : {}),
-    chapters: plan.chapters.map(c => ({ id: c.id, marker: c.marker, headline: c.headline, tone: c.tone, beats: c.beats.map(b => ({ id: b.id, words: words(b.vo).length, vo: b.vo, media: b.media ? [b.media.kind, b.media.subject && b.media.subject.name, b.media.subject && b.media.subject.moment, b.media.label].filter(Boolean).join(' · ') : 'none', module: b.module || null, stamp: b.stamp || null, tag: b.tag || null, captionLed: b.captionLed || undefined })) })),
+    chapters: plan.chapters.map(c => ({ id: c.id, marker: c.marker, headline: c.headline, tone: c.tone, ...(c.pace ? { pace: c.pace } : {}), beats: c.beats.map(b => ({ id: b.id, words: words(b.vo).length, vo: b.vo, media: b.media ? [b.media.kind, b.media.subject && b.media.subject.name, b.media.subject && b.media.subject.moment, b.media.label].filter(Boolean).join(' · ') : 'none', module: b.module || null, stamp: b.stamp || null, tag: b.tag || null, captionLed: b.captionLed || undefined, ...(b.transition || b.camera || b.layout ? { edit: [b.transition, b.camera, b.layout].filter(Boolean).join(' · ') } : {}), ...(b.rehook ? { rehook: true } : {}) })) })),
     close: plan.close,
+    videoShare: Number(videoShare(plan).toFixed(2)), clipSearch: hasClipSearch(plan.sport),
   };
 }
-async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, track = null, timeoutMs = CRITIC_CALL.timeoutMs } = {}) {
+// DIRECTOR lane: the critic sees frames. Up to 6 key frames the page drew
+// with the real engine (the hook, each chapter's start, the close), small
+// JPEGs (<= 60K base64 characters each, <= 1080 px), sent as images with
+// the plan in the one critic call (and its one repair turn). Bounded cost:
+// about 300-600 input tokens a frame, so ~$0.01 a reel on Opus.
+const CRITIC_FRAMES = { max: 6, maxChars: 60000 };
+const FRAME_RE = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
+function cleanFrames(frames) {
+  return list(frames, CRITIC_FRAMES.max).map(f => {
+    const raw = typeof f === 'string' ? f : (f && f.data);
+    const m = typeof raw === 'string' && raw.length <= CRITIC_FRAMES.maxChars + 32 ? raw.match(FRAME_RE) : null;
+    if (!m || m[2].length > CRITIC_FRAMES.maxChars || m[2].length < 200) return null;
+    return { media: `image/${m[1]}`, data: m[2], label: str(f && f.label, 40), t: Math.max(0, Math.round(Number(f && f.t) || 0)) };
+  }).filter(Boolean);
+}
+function frameBlocks(frames) {
+  return frames.flatMap(f => [{ type: 'text', text: `FRAME ${f.label || ''} at ${(f.t / 1000).toFixed(1)} s:` }, { type: 'image', source: { type: 'base64', media_type: f.media, data: f.data } }]);
+}
+async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, track = null, timeoutMs = CRITIC_CALL.timeoutMs, frames = [] } = {}) {
   if (!plan || plan.v !== 4 || !Array.isArray(plan.chapters)) return { ok: false, status: 400, error: 'There is no v4 reel to check.' };
   const fixed = JSON.parse(JSON.stringify(plan));
   const scriptBefore = fixed.script && fixed.script.text;
@@ -1915,21 +2266,24 @@ async function critiqueV4({ plan, corpus = '', lessons = [], aiAllowed = true, t
   if (aiAllowed && api && api.gatewayConfigured()) {
     const summary = critiqueSummary(fixed);
     const lessonText = lessonsLines(lessons);
-    const key = crypto.createHash('sha256').update(JSON.stringify([summary, lessonText])).digest('hex');
+    const shots = cleanFrames(frames);
+    const key = crypto.createHash('sha256').update(JSON.stringify([summary, lessonText, shots.map(f => crypto.createHash('sha256').update(f.data).digest('hex'))])).digest('hex');
     const hit = CRITIQUE_CACHE.get(key);
     let parsed = null;
     if (hit && Date.now() - hit.at < CRITIQUE_TTL_MS) { parsed = hit.parsed; out.cached = true; out.model = hit.model; }
     else {
       try {
+        const userText = [lessonText, fixed.treatment && fixed.treatment.summary ? `TREATMENT (decided by the director from the script; judge the plan against it and the script, not against one style): ${treatmentLine(fixed.treatment)}.` : `STYLE: ${fixed.esStyle} (${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).label}); favoured modules: ${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).prefer.join(', ')}.`, code.issues.length ? `CODE CHECKS ALREADY FOUND:\n${code.issues.map(i => `- ${i.text}`).join('\n')}` : '', `SOURCES:\n<<<\n${str(corpus, 12000) || '(none)'}\n>>>`, `SCRIPT (read word for word, never changed):\n${str(scriptBefore || '', 4000)}`, `REEL PLAN:\n${JSON.stringify(summary)}`].filter(Boolean).join('\n\n');
         const reply = await CTX.askJson({
           api, tier: REEL_MODEL_TIER, system: criticSystem(), cacheSystem: true,
-          user: [lessonText, fixed.treatment && fixed.treatment.summary ? `TREATMENT (decided by the director from the script; judge the plan against it and the script, not against one style): ${treatmentLine(fixed.treatment)}.` : `STYLE: ${fixed.esStyle} (${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).label}); favoured modules: ${(V4_STYLES[fixed.esStyle] || V4_STYLES.breakdown).prefer.join(', ')}.`, code.issues.length ? `CODE CHECKS ALREADY FOUND:\n${code.issues.map(i => `- ${i.text}`).join('\n')}` : '', `SOURCES:\n<<<\n${str(corpus, 12000) || '(none)'}\n>>>`, `SCRIPT (read word for word, never changed):\n${str(scriptBefore || '', 4000)}`, `REEL PLAN:\n${JSON.stringify(summary)}`].filter(Boolean).join('\n\n'),
+          user: shots.length ? [{ type: 'text', text: userText }, ...frameBlocks(shots)] : userText,
           effort: CRITIC_CALL.effort, maxTokens: CRITIC_CALL.maxTokens, timeoutMs,
           track: track ? { ...track, feature: 'reels-critique' } : null,
           check: p => criticCheck(p, fixed),
         });
         out.cost = Number(reply.cost) || 0;
         out.model = reply.model || '';
+        out.frames = shots.length;
         out.repaired = reply.repaired;
         parsed = reply.value;
         if (parsed && parsed.verdict) out.verdict = str(parsed.verdict, 160);
@@ -2019,4 +2373,7 @@ module.exports = {
   readV4, runDirectorV4, reviseV4, codeCritique, applyFix, critiqueV4, CRITIQUE_CACHE, criticSystem, criticCheck, CRITIC_FIX_OPS, draftScript, mergeBeatScope, planAsReply,
   REEL_MODEL_TIER, DIRECTOR_CALL, CRITIC_CALL, DRAFT_CALL, DIRECTOR_BUDGET_MS,
   get CRITIC_SYSTEM() { return criticSystem(); }, get SCRIPT_SYSTEM() { return scriptSystem(); },
+  // DIRECTOR lane (2026-12-01): the edit, video first, the US-fan flow, the critic's frames
+  TRANSITION_KINDS, CAMERA_MOVES, LAYOUT_CHOICES, REEL_FORMATS, VIDEO_SHARE, READY_CLIP_SHARE, SPLIT_MODULES, usLint, usFixPlan, usScriptNotes, formatOf, lengthNote,
+  shapeEdit, defaultEdits, videoFirst, videoShare, hasClipSearch, rehookIndex, applyRehook, shapeHook, fansClose, directEdits, motionVariety, cleanFrames, CRITIC_FRAMES,
 };

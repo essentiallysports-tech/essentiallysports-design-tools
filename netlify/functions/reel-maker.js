@@ -120,6 +120,8 @@ const LAST_TREATMENT = new Map();
 const MAX_BODY = 220 * 1024; // a project's timeline is capped at 200 KB
 // Reels v3: a clip-judge batch is up to 4 clips x 3 small JPEGs (~160-240 KB).
 const MAX_JUDGE_BODY = 320 * 1024;
+// The critic with its key frames (DIRECTOR lane): the plan (<= 150 KB) + up to 6 small JPEGs.
+const MAX_CRITIQUE_BODY = 560 * 1024;
 const PROJECTS = 'frameup_reel_projects';
 const EVENTS = 'frameup_reel_events';
 // ── Reels 2.0: C (inputs) ── a voice-align body carries one take (<= 90 s of 16 kHz mono WAV as base64, ~3.9 MB).
@@ -420,7 +422,9 @@ async function critique(body, ctx, { loadLessons = lessonsApi.loadLessons } = {}
   if (!plan || plan.v !== 4) return { ok: false, status: 400, error: 'There is no v4 reel to check.' };
   if (JSON.stringify(plan).length > 150 * 1024) return { ok: false, status: 413, error: 'That reel is too large to check.' };
   const lessons = ctx.aiAllowed ? await loadLessons({ style: director.v4StyleOf(plan.esStyle), token: ctx.track && ctx.track.token }).catch(() => []) : [];
-  const out = await director.critiqueV4({ plan, corpus: clean(body.corpus, 8000), lessons, aiAllowed: ctx.aiAllowed, track: ctx.track });
+  // DIRECTOR lane: the page's key frames (the hook, chapter starts, the close) ride with the plan.
+  const frames = ctx.aiAllowed && Array.isArray(body.frames) ? director.cleanFrames(body.frames) : [];
+  const out = await director.critiqueV4({ plan, corpus: clean(body.corpus, 8000), lessons, aiAllowed: ctx.aiAllowed, track: ctx.track, frames });
   return out.ok ? { ...out, cost: money(out.cost), lessons: lessons.length } : out;
 }
 // Admins: the house lessons, and the daily distillation on demand.
@@ -666,12 +670,13 @@ exports.handler = withAiMode(async function handler(event) {
   // Only a voice-align take may be larger than the usual cap (checked once the body is read).
   const ends = String(event.body).slice(0, 4000) + String(event.body).slice(-4000);
   const judgeBody = /"mode"\s*:\s*"clip-judge"/.test(ends);
-  if (bodySize > MAX_BODY && !/"mode"\s*:\s*"voice-align"/.test(ends) && !(judgeBody && bodySize <= MAX_JUDGE_BODY)) return json(413, { ok: false, error: 'That request is too large.' });
+  const critiqueBody = /"mode"\s*:\s*"critique"/.test(ends) && bodySize <= MAX_CRITIQUE_BODY;
+  if (bodySize > MAX_BODY && !/"mode"\s*:\s*"voice-align"/.test(ends) && !(judgeBody && bodySize <= MAX_JUDGE_BODY) && !critiqueBody) return json(413, { ok: false, error: 'That request is too large.' });
   const auth = await verifyEsUser(event);
   if (!auth.ok) return json(auth.statusCode, { ok: false, error: auth.error });
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { ok: false, error: 'Invalid request.' }); }
-  if (bodySize > MAX_BODY && body.mode !== 'voice-align' && !(body.mode === 'clip-judge' && bodySize <= MAX_JUDGE_BODY)) return json(413, { ok: false, error: 'That request is too large.' });
+  if (bodySize > MAX_BODY && body.mode !== 'voice-align' && !(body.mode === 'clip-judge' && bodySize <= MAX_JUDGE_BODY) && !(body.mode === 'critique' && bodySize <= MAX_CRITIQUE_BODY)) return json(413, { ok: false, error: 'That request is too large.' });
   const token = bearerToken(event.headers);
   const track = { email: auth.user.email, token };
   try {
@@ -769,4 +774,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { LAST_TREATMENT, planV4, reviseV4, scriptDraft, critique, lessonsMode, linksOf, lessonsApi, sourcing, REEL_SOURCING_MODES, reelSourcingMode, reelSourcingConfirm, MAX_JUDGE_BODY, voiceAlign, MAX_VOICE_BODY, FORMAT_MODES, formatMode, dataPlan, EVENT_TYPES, isAdmin, voiceSample, sceneImage, aiClipStart, aiClipStatus, trends, plan, revise, speak, projects, projectSave, projectLoad, recordEvent, readTrend, PLAN_CACHE, sourcesOf, TREND_SPORTS, trendSport, ideas };
+exports._test = { MAX_CRITIQUE_BODY, LAST_TREATMENT, planV4, reviseV4, scriptDraft, critique, lessonsMode, linksOf, lessonsApi, sourcing, REEL_SOURCING_MODES, reelSourcingMode, reelSourcingConfirm, MAX_JUDGE_BODY, voiceAlign, MAX_VOICE_BODY, FORMAT_MODES, formatMode, dataPlan, EVENT_TYPES, isAdmin, voiceSample, sceneImage, aiClipStart, aiClipStatus, trends, plan, revise, speak, projects, projectSave, projectLoad, recordEvent, readTrend, PLAN_CACHE, sourcesOf, TREND_SPORTS, trendSport, ideas };

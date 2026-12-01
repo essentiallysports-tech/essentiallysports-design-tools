@@ -157,7 +157,7 @@ await test('the director prompt carries the full Reels Studio context (styles, e
   const req = D.directorRequestV4({ segs: D.segmentScript(SCRIPTS[0].script), read: D.readV4({ script: SCRIPTS[0].script }), styleId: 'breakdown', length: 'full', lessons: [{ lesson: 'Open on the clip of the play the hook names.' }] });
   assert.match(req, /HOUSE LESSONS[\s\S]*Open on the clip/);
   assert.match(req, /s0 \(\d+w\): The Detroit Lions/);
-  assert.match(req, /SPORT: NFL \(clip search available\)/);
+  assert.match(req, /SPORT: NFL \(clip search available: VIDEO FIRST/);
   console.log(`   system prompt ~${Math.round(sys.length / 4)} tokens (cached), request ~${Math.round(req.length / 4)} tokens`);
 });
 
@@ -541,7 +541,7 @@ await test('the critic judges a treated reel against its treatment (not one styl
   const plan = D.scriptToV4(c.script, { auto: true });
   assert.ok(!plan.chapters.flatMap(ch => ch.beats).some(b => b.module && b.module.type === 'checklist' && b.module.rows.some(r => /YOUR CALL|FANS/.test(r.text))), 'the fans\' question stays the close');
   D.CRITIQUE_CACHE.clear();
-  const calls = mockModel([{ scores: { hook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, close: 4 }, fixes: [] }]);
+  const calls = mockModel([{ scores: { hook: 4, rehook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, videoShare: 4, motionVariety: 4, close: 4 }, fixes: [] }]);
   const out = await D.critiqueV4({ plan, corpus: c.script });
   restore();
   assert.equal(out.ok, true);
