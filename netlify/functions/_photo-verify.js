@@ -554,7 +554,7 @@ const VISION_TIER = () => process.env.GENERATE_PHOTO_VERIFY_TIER || 'best';
 // verdict, 30 days. Key: model, prompt version, subject (kind, name, team),
 // the photo's stem and caption. The in-memory VERDICTS Map stays in front.
 const SHARED = require('./_ai-shared-cache.js');
-const SHARED_FEATURE = 'photo-verify';
+const SHARED_CACHE_NS = 'photo-verify';
 const SHARED_TTL_DAYS = SHARED.TTL_DAYS.vision;
 let promptV = '';
 function verifyPromptVersion() {
@@ -578,7 +578,7 @@ async function verifyWithVision(subject, photos, { gateway, track = {}, stemOf =
     else unseen.push(photo);
   });
   if (unseen.length && gateway?.aiText) {
-    const shared = await SHARED.getMany(SHARED_FEATURE, unseen.map(photo => sharedParts(subject, photo, stemOf(photo))));
+    const shared = await SHARED.getMany(SHARED_CACHE_NS, unseen.map(photo => sharedParts(subject, photo, stemOf(photo))));
     const still = [];
     unseen.forEach((photo, i) => {
       const value = shared[i];
@@ -609,7 +609,7 @@ async function verifyWithVision(subject, photos, { gateway, track = {}, stemOf =
       VERDICTS.set(verdictKey(subject, stemOf(photo)), { at: clock.now(), value });
       fresh.push({ keyParts: sharedParts(subject, photo, stemOf(photo)), value });
     });
-    if (fresh.length) await SHARED.setMany(SHARED_FEATURE, fresh, SHARED_TTL_DAYS);
+    if (fresh.length) await SHARED.setMany(SHARED_CACHE_NS, fresh, SHARED_TTL_DAYS);
     return { verdicts, cost: Number(cost) || 0, called: true, cached: photos.length - unseen.length };
   } catch {
     return { verdicts, cost: 0, called: false, cached: photos.length - unseen.length };
@@ -676,5 +676,5 @@ module.exports = {
   evidence, teamEvidence, consensusTeam, decide, verifyWithVision, verifyPrompt, visionUrl,
   peopleIn, teamOfIn, teamsIn, headlineLead, isPerson, sameTeam, decap,
   VERDICTS, OFF_FIELD,
-  _test: { clock, norm, nearlySame, normalizeRow, boxOf, headOf, parseRows, fileWordsOf, teamIndex, sharedParts, SHARED_FEATURE, SHARED_TTL_DAYS },
+  _test: { clock, norm, nearlySame, normalizeRow, boxOf, headOf, parseRows, fileWordsOf, teamIndex, sharedParts, SHARED_CACHE_NS, SHARED_TTL_DAYS },
 };
