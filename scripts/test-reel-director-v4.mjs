@@ -782,10 +782,24 @@ await test('Gateway: the new Reels features have readable names (caps: owner pol
   assert.match(gateway.featureOffMessage('reels-script-draft'), /^The Reels script helper/);
   assert.equal(gateway.POLICY.userWeeklyUsd, 50);
   assert.equal(gateway.POLICY.teamWeeklyUsd, 300);
-  // The daily lessons job rides the ai-budget-watch cron (the project keeps to two crons).
+  // The daily lessons job rides the ai-budget-watch cron: it never adds a cron
+  // of its own. The old "at most 2 crons" bound was Vercel's old Hobby limit;
+  // it broke when the Supabase usage watch added /api/supabase-usage on
+  // 2026-11-30 (473148f, on purpose). Vercel's documented limit now
+  // (vercel.com/docs/cron-jobs/usage-and-pricing, checked 2026-12-01): 100
+  // cron jobs a project on every plan; Hobby (the copy) runs each at most
+  // once a day.
+  const VERCEL_CRON_LIMIT = 100;
   const fs = require('node:fs');
   assert.match(fs.readFileSync('netlify/functions/ai-budget-watch.js', 'utf8'), /require\('\.\/_reel-lessons\.js'\)\.runLessonsJob\(\{ service: true \}\)/);
-  assert.ok(JSON.parse(fs.readFileSync('vercel.json', 'utf8')).crons.length <= 2);
+  const crons = JSON.parse(fs.readFileSync('vercel.json', 'utf8')).crons;
+  assert.ok(crons.length <= VERCEL_CRON_LIMIT, `at most ${VERCEL_CRON_LIMIT} crons (Vercel plan limit)`);
+  assert.ok(crons.some(c => c.path === '/api/ai-budget-watch'), 'the lessons job\'s host cron is scheduled');
+  assert.ok(!crons.some(c => /lesson|reel/i.test(c.path)), 'no cron of its own for the lessons job');
+  for (const c of crons) {
+    const [min, hour, dom, mon, dow] = c.schedule.split(' ');
+    assert.ok(/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === '*' && mon === '*' && dow === '*', `${c.path}: once a day (Hobby-safe)`);
+  }
 });
 
 // ─── reel-maker modes ────────────────────────────────────────────────────

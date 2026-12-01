@@ -501,7 +501,23 @@
   const PHOTO_ASSETS = new Set(['tag-fi', 'archive-page-fi', 'youtube-fi']);
   const HTML_ASSETS = new Set(['list', 'list2', 'ticker', 'trivia']);
   // The editor's own layer ids for each infographic field.
-  const INFOGRAPHIC_FIELDS = { 'ig-headline-photo': ['line1', 'line2'], 'ig-player-quote': ['line1', 'line2'] };
+  const INFOGRAPHIC_FIELDS = { 'ig-headline-photo': ['line1', 'line2'], 'ig-player-quote': ['line1', 'line2'], 'ig-quote-of-the-day': ['header', 'quote', 'attribution'] };
+  // Quote of the Day: an empty header is the template's own; the header
+  // colour is the option's when it is a brand swatch name, else a brand
+  // colour the brief names (outside the quote), else the template default.
+  const QOTD = 'ig-quote-of-the-day';
+  const QOTD_HEADER = 'QUOTE OF THE DAY';
+  function qotdHeaderColor(template, f, ctx) {
+    const layer = template.layers.find(item => item.type === 'swatches' && item.id === 'headerColor');
+    if (!layer) return null;
+    const names = (has('getInfographicSwatchOptions') ? window.getInfographicSwatchOptions(layer) : []).map(option => option.key).filter(Boolean);
+    const asked = String(f.headerColor || '').trim().toLowerCase();
+    const named = asked && names.find(name => name.toLowerCase() === asked);
+    if (named) return named;
+    const Core = window.FrameUpBriefCore;
+    const fromBrief = Core?.quoteOfTheDayColour ? Core.quoteOfTheDayColour(ctx.brief || '', names, [f.quote, f.attribution]) : '';
+    return fromBrief || layer.default;
+  }
 
   // Waits for the editor without switching editors (FrameUpSpec.ready opens Social).
   async function editorReady() {
@@ -581,7 +597,8 @@
     if (asset.startsWith(INFOGRAPHIC_PREFIX)) {
       const template = typeof getInfographicTemplate === 'function' ? getInfographicTemplate(asset) : null;
       if (!template) throw new Error('That feature image is not in this editor.');
-      (INFOGRAPHIC_FIELDS[asset] || []).forEach(id => setInfographicText(template, id, f[id] || ''));
+      (INFOGRAPHIC_FIELDS[asset] || []).forEach(id => setInfographicText(template, id, f[id] || (asset === QOTD && id === 'header' ? QOTD_HEADER : '')));
+      if (asset === QOTD) { const color = qotdHeaderColor(template, f, ctx); if (color) setInfographicText(template, 'headerColor', color); }
       const slot = (typeof getInfographicMainPhotoLayer === 'function' ? getInfographicMainPhotoLayer(template) : null) || template.layers.find(layer => layer.type === 'photo');
       if (slot) {
         let img = null;
