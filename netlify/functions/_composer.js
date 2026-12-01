@@ -48,6 +48,8 @@ function setAssetService(service) { ASSETS = service; }
 // ─── Text helpers ─────────────────────────────────────────────────────────
 const clean = value => String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[‐-―−]/g, '-').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 const cut = (value, max) => clean(value).slice(0, max).trim();
+// gen-type: a cut at the last whole word within max characters.
+const cutWords = (value, max) => { const text = clean(value); if (text.length <= max) return text; const head = text.slice(0, max + 1); const at = head.lastIndexOf(' '); return (at > 0 ? head.slice(0, at) : text.slice(0, max)).replace(/[,;:\s]+$/, '').trim(); };
 const squash = text => ` ${String(text || '').toLowerCase().replace(/[^a-z0-9$%]+/g, ' ').trim()} `;
 const STOP = new Set('a an the and or but of in on at to for with from by as is are was were be been it its his her their this that these those into over after before about than then them they he she we you our your up out off all just so very also'.split(' '));
 const keyTerms = text => [...new Set(String(text || '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(' ').filter(w => w.length > 2 && !STOP.has(w)))];
@@ -798,12 +800,47 @@ const stripNumber = (text, fact) => {
   const before = clean(text.slice(0, at)).replace(/(?:\s+(?:with|of|for|to|and|by|at|in|the|a|an|on))+$/i, '');
   return before.split(' ').length >= 2 ? before : clean(`${text.slice(0, at)} ${text.slice(at + fact.text.length)}`);
 };
-const WEAK_TAIL = /^(?:with|of|for|to|and|or|but|by|at|in|on|from|as|after|before|into|than|the|a|an|his|her|their|its|starting|including|while|who|which|that|is|are|was|were|be|been|will|would|can|could|should|says|said|do|does|did|my|your|our|this|these)$/i;
+// gen-type (2026-12-01): question / relative words and "compared (to)" leave a
+// clause open ("... IS 'NOTHING' COMPARED TO WHAT"), so a headline never ends on them.
+const WEAK_TAIL = /^(?:with|of|for|to|and|or|but|by|at|in|on|from|as|after|before|into|than|the|a|an|his|her|their|its|starting|including|while|who|which|that|is|are|was|were|be|been|will|would|can|could|should|says|said|do|does|did|my|your|our|this|these|what|how|why|when|where|whom|whose|compared)$/i;
+// ── gen-type (LANE 1): headlines end at a sentence or clause break ─────────
+// The words that may open the text after a cut (a new clause or an adjunct):
+// "... OUTBURST | at US Open" is a whole thought; "... COMPARED TO WHAT | Aryna
+// Sabalenka" (a name), "... IS | 'nothing'" (a quote) or "... SWATS | 8 shots"
+// are not. Punctuation (. ! ? ; : , dash) after the cut is always a break.
+const CLAUSE_OPENERS = /^(?:and|or|but|yet|so|with|as|after|before|behind|from|by|for|while|who|which|following|despite|since|during|than|on|in|at|into|over|against|vs\.?|says|said|amid|when|where|because|although|though|until|ahead|under|via|without|thanks|between|across|through|throughout|inside|outside|near)$/i;
+// '' when the text after a cut starts a new clause; else what carried on.
+function cutCarriesOn(after) {
+  const rest = String(after || '');
+  if (!rest.trim()) return '';
+  if (/^\s*(?:[.!?;:,)\]—–]|-\s|\.\.\.|…)/.test(rest)) return '';
+  const first = rest.trim().split(/\s+/)[0] || '';
+  const next = first.toLowerCase().replace(/[^a-z.]/g, '').replace(/\.$/, '');
+  return next && CLAUSE_OPENERS.test(next) ? '' : first;
+}
+// The raw text after a headline that was read from src (case, quotes and
+// punctuation as written), or null when the headline is not a slice of src.
+function restAfter(src, h) {
+  const words = clean(h).match(/[A-Za-z0-9$%]+/g) || [];
+  if (!words.length) return null;
+  const esc = w => w.replace(/[$]/g, '\\$&');
+  const re = new RegExp(`(?:^|[^A-Za-z0-9$%])${words.map(esc).join('[^A-Za-z0-9$%]+')}(?![A-Za-z0-9$%])`, 'i');
+  const text = clean(src).replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  const m = re.exec(text);
+  return m ? text.slice(m.index + m[0].length).replace(/^['"]+/, '') : null;
+}
+// A short headline with no fixed word slice: whole when it is 8 words or
+// fewer, else the clause before its colon, else '' (the caller picks another).
 const shortHeadline = text => {
-  const list = clean(text).replace(/[“”"]/g, '').replace(/[.;:,]+$/, '').split(' ').slice(0, 8);
-  while (list.length > 2 && WEAK_TAIL.test(list[list.length - 1].replace(/[.,;:]+$/, ''))) list.pop();
-  return list.join(' ').replace(/[,;:]+$/, '');
+  const flat = clean(text).replace(/[“”"]/g, '').replace(/[.;:,]+$/, '');
+  for (const option of [flat, flat.split(/:\s+/)[0]]) {
+    const list = option.split(' ').filter(Boolean);
+    while (list.length > 2 && WEAK_TAIL.test(list[list.length - 1].replace(/[.,;:]+$/, ''))) list.pop();
+    if (list.length && list.length <= 8) return list.join(' ').replace(/[,;:]+$/, '');
+  }
+  return '';
 };
+// ── end gen-type block ─────────────────────────────────────────────────────
 // A story's words before its first number ("Burrow threw for 409 yards and 4
 // touchdowns" -> "Burrow threw"): the headline beside a grid of those numbers.
 function beforeNumbers(text, facts = []) {
@@ -981,8 +1018,17 @@ function codeHeadline(text, story, read, { fallback = '', all = false, long = fa
   const source = clean(story?.text || read.brief);
   const grounded = new Set(read.facts.flatMap(f => digitsIn(f.text)).concat(digitsIn(read.headline)));
   const chopped = h => {
-    const at = source.toLowerCase().indexOf(h.toLowerCase());
-    const after = at >= 0 ? source.slice(at + h.length, at + h.length + 16) : '';
+    // gen-type: the text after the cut, read from the story as written (the
+    // headline's own words; the unquoted reading first, then the source).
+    // Both: the story as written and the reading it was cut from (a number may
+    // have been taken out of the reading: "goes over | 1000+ yards").
+    const rests = [restAfter(source, h), restAfter(clean(text), h)].filter(r => r != null);
+    // gen-type: a cut must end at a sentence or clause break. A capitalised
+    // name, a quote or a word that carries on the clause is a cut mid-sentence.
+    // A number after the cut is judged by the number rules below ("the Bills beat
+    // the Chiefs | 30-21" is whole; "threw | for 409" is not).
+    if (rests.some(r => !/^\s*[$#]?\d/.test(r) && cutCarriesOn(r))) return true;
+    const after = (rests[0] || '').slice(0, 16);
     // Chopped: the number was the object ("threw | for 409", "agrees | to a 15-year",
     // "signs | a $450M"), not an adjunct ("the DP World Tour | in the 2027 season").
     const last = (h.split(' ').pop() || '').toLowerCase();
@@ -998,13 +1044,16 @@ function codeHeadline(text, story, read, { fallback = '', all = false, long = fa
       // "Josh Allen goes over | 1000+ yards": the number was what the last word pointed at.
       || (/^(?:over|past|beyond|under|nearly|almost|about|around|top|tops|hit|hits|reach|reaches|passes|surpasses|eclipses)$/.test(last) && new RegExp(`^\\s*${num}`, 'i').test(after));
   };
+  // gen-type: no fixed word-count slice. A reading longer than its cap is not
+  // an option ('' is dropped); a cut before a stray number stays only when
+  // chopped() finds it ends at a clause break.
   const tidy = (h, cap = maxWords) => {
     let words = clean(h).replace(/[“”"]/g, '').replace(/[.;:,]+$/, '').split(' ').filter(Boolean);
     // Cut before a number that is not a fact (the ES gate would drop the design).
     const stray = words.findIndex(w => digitsIn(w).some(d => !grounded.has(d)));
     if (stray >= 0) words = words.slice(0, stray);
-    words = words.slice(0, cap);
     while (words.length > 1 && WEAK_TAIL.test(words[words.length - 1].replace(/[.,;:]+$/, ''))) words.pop();
+    if (words.length > cap) return '';
     return words.join(' ').replace(/[,;:]+$/, '');
   };
   const options = [];
@@ -1047,7 +1096,8 @@ function codeHeadline(text, story, read, { fallback = '', all = false, long = fa
     const last = accs[accs.length - 1];
     const tail = clean(flat.slice(last.text.length)).replace(/^[,;:]\s*/, '').replace(/^(?:as|while|but|yet|whereas|and|after|before)\s+/i, '');
     const subject = (story?.people?.[0] || story?.subject || properNames(flat)[0] || '').trim();
-    if (subject && TURN.test(tail) && tail.split(' ').length >= 3 && !/^(?:in|on|at|for|to|with|by|of|from|over|into|after|before)\b/i.test(tail) && !squash(tail).includes(squash(subject).trim())) options.push(tidy(`${subject}: ${tail}`, 12));
+    // gen-type: never a tail that starts on a pronoun ("SERENA WILLIAMS: HER SEMIFINAL LOSS" was Sabalenka's loss).
+    if (subject && TURN.test(tail) && tail.split(' ').length >= 3 && !/^(?:in|on|at|for|to|with|by|of|from|over|into|after|before|her|his|their|its|she|he|they|it|him|them)\b/i.test(tail) && !squash(tail).includes(squash(subject).trim())) options.push(tidy(`${subject}: ${tail}`, 12));
     // The second clause as its own headline when it has its own subject ("No. 3 Texas host No. 1 Georgia on Saturday").
     accs.forEach(a => {
       const rest = clean(flat.slice(a.text.length)).replace(/^[,;:]\s*/, '');
@@ -1065,7 +1115,9 @@ function codeHeadline(text, story, read, { fallback = '', all = false, long = fa
   const good = options.filter(h => h && h.split(' ').length >= 2 && !chopped(h));
   if (all) return [...new Set([...good, fallback, story?.people?.[0], story?.subject].filter(Boolean))];
   if (good.length) return good[0];
-  return fallback || story?.people?.[0] || story?.subject || tidy(text);
+  // gen-type: nothing reads whole: the subject (the director / AI rewrite
+  // replaces it later), never a truncated sentence.
+  return fallback || story?.people?.[0] || story?.subject || '';
 }
 
 // The kicker: team (or subject) and sport, never the headline again (a
@@ -1787,9 +1839,13 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
     if (kept.length >= want) break;
     const story = read.stories.find(s => s.id === raw?.story) || null;
     const archetype = String(raw?.archetype || '').trim();
-    const headline = cut(raw?.headline, 80).replace(/[“”"]/g, '');
+    // gen-type: cut at a word boundary (never mid-word); a headline that had to
+    // be cut is dropped below (a cut line ends mid-clause).
+    const fullHeadline = clean(raw?.headline);
+    const headline = cutWords(fullHeadline, 80).replace(/[“”"]/g, '');
     const why = text => dropped.push({ archetype, headline, why: text, story: String(raw?.story || '') });
     if (!story) { why('no story from the brief'); continue; }
+    if (fullHeadline.length > 80) { why('headline longer than 80 characters'); continue; }
     if (!COMPOSE.BY_ID[archetype]) { why(`"${archetype}" is not a composition archetype`); continue; }
     if (used.archetypes.has(archetype)) { why('same archetype as another design'); continue; }
     const family = familyOf(archetype);
@@ -1976,6 +2032,12 @@ function weakHeadline(h, read = {}, story = null) {
     // "Jokic: 31 points, 14 rebounds | 11 assists" is a list, "the season | 12-2" a noun: not cuts).
     const lastRaw = (words[words.length - 1] || '').replace(/[^A-Za-z']/g, '');
     if (rest && (WEAK_TAIL.test(last) || PARTICLE.test(last) || ((NUM_VERBS.test(last) || (/^[a-z]/.test(lastRaw) && !/\d/.test(text) && !/^(?:the|a|an|his|her|their|its|this|that|of|per)$/i.test(words[words.length - 2] || ''))) && /^\d/.test(rest)))) return 'the brief cut off mid-clause';
+    // gen-type: the cut must land on a sentence or clause break. A name ("...
+    // COMPARED TO WHAT | Aryna Sabalenka"), a quote or a word that carries the
+    // clause on is mid-sentence. A number after it is judged above (a score
+    // after "the Bills beat the Chiefs" is a whole thought).
+    const raw = restAfter(src, text);
+    if (raw && !/^\s*[$#]?\d/.test(raw) && cutCarriesOn(raw)) return 'the brief cut off mid-clause';
   }
   return '';
 }
@@ -2004,7 +2066,9 @@ function spareHeadlines(parsed, read) {
   const grounded = new Set(read.facts.flatMap(f => digitsIn(f.text)));
   const out = [];
   list.forEach(item => {
-    const text = cut(typeof item === 'string' ? item : item?.text, 80).replace(/[“”"]/g, '');
+    // gen-type: a spare line over 80 characters is not cut (it would end mid-word or mid-clause).
+    const rawText = clean(typeof item === 'string' ? item : item?.text);
+    const text = rawText.length > 80 ? '' : rawText.replace(/[“”"]/g, '');
     const story = read.stories.find(st => st.id === String(item?.story || '')) || read.stories[0] || null;
     if (!text || text.split(' ').length > 9) return;
     if (weakHeadline(text, read, story) || echoesBrief(text, read) || echoesInstruction(text, read)) return;
@@ -2447,7 +2511,7 @@ function designTimeFixes(directions, read, assets, review) {
     if (d.source !== 'director' && story && clean(d.headline).split(' ').length > limit) {
       // Board looks keep the turn; older looks keep their short lines (they cannot hold more).
       const keepsTurn = h => tierOf(d.archetype) > 1 || keepsTurnOf(d.headline, h);
-      const shorter = codeHeadline(story.text, story, read, { all: true, long: longFamily }).find(h => h.split(' ').length >= 3 && h.split(' ').length <= limit && keepsTurn(h) && !directions.some(o => o !== d && squash(o.headline) === squash(h)) && !repeatsNumber({ ...d, headline: h }, read, inputsFor({ ...d, headline: h }, read, assets)));
+      const shorter = codeHeadline(story.text, story, read, { all: true, long: longFamily }).find(h => h.split(' ').length >= 3 && h.split(' ').length <= limit && keepsTurn(h) && !weakHeadline(h, read, story) && !directions.some(o => o !== d && squash(o.headline) === squash(h)) && !repeatsNumber({ ...d, headline: h }, read, inputsFor({ ...d, headline: h }, read, assets)));
       if (shorter) {
         const was = d.headline;
         d.headline = shorter;
@@ -3175,7 +3239,7 @@ function repairsFrom(verdict = {}) {
   const add = r => {
     const op = String(r?.op || '').trim();
     if (!COMPOSE.REPAIR_OPS.includes(op) || out.some(x => x.op === op && (x.nth ?? 0) === (Number(r.nth) || 0))) return;
-    out.push({ op, issue: cut(r.issue || r.text || op, 140), ...(r.text && ['headline', 'label'].includes(op) ? { text: cut(r.text, 80) } : {}), ...(Number.isFinite(Number(r.nth)) ? { nth: Number(r.nth) } : {}) });
+    out.push({ op, issue: cut(r.issue || r.text || op, 140), ...(r.text && ['headline', 'label'].includes(op) && clean(r.text).length <= 80 ? { text: clean(r.text) } : {}), ...(Number.isFinite(Number(r.nth)) ? { nth: Number(r.nth) } : {}) });
   };
   (Array.isArray(verdict.repairs) ? verdict.repairs : []).slice(0, 5).forEach(add);
   if (COMPOSE.FIXES.includes(verdict.fix)) add({ op: verdict.fix, issue: FIX_TEXT[verdict.fix] || verdict.fix });

@@ -310,7 +310,7 @@
     view.assistantTried = true;
     return new Promise(resolve => {
       const s = doc.createElement('script');
-      s.src = 'generate-assistant.js?v=20261121-gen4ui';
+      s.src = 'generate-assistant.js?v=20261201-gentype1';
       s.async = true;
       s.onload = () => resolve(Boolean(root.FrameUpAssistant));
       s.onerror = () => { s.remove(); resolve(false); };

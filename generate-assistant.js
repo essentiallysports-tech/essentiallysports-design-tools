@@ -45,7 +45,7 @@
   const OPS = ['set', 'text', 'fx', 'move', 'scale', 'remove', 'order', 'add', 'fix', 'photo', 'palette', 'archetype', 'size', 'replace'];
   const MACROS = ['brighten-photo', 'darken-photo', 'more-drama', 'add-logo', 'bigger-logo'];
   const NUM_PROPS = { x: [-1080, 2160], y: [-1350, 3300], w: [0, 2200], h: [0, 3900], size: [10, 700], minSize: [10, 700], maxLines: [1, 10], lineHeight: [0.7, 2], tracking: [-5, 20], radius: [0, 200], textureOpacity: [0, 1], labelSize: [10, 300], maxW: [40, 1080] };
-  const ENUM_PROPS = { align: ['left', 'center', 'right'], valign: ['top', 'middle', 'bottom'], font: ['display', 'condensed', 'body'], fit: ['cover', 'contain'], anchor: ['bottom', 'top', 'center'], texture: ['grain', 'halftone', 'rays', 'grid', 'lines', 'none'] };
+  const ENUM_PROPS = { align: ['left', 'center', 'right'], valign: ['top', 'middle', 'bottom'], font: ['display', 'pill'], fit: ['cover', 'contain'], anchor: ['bottom', 'top', 'center'], texture: ['grain', 'halftone', 'rays', 'grid', 'lines', 'none'] };
   const COLOR_PROPS = ['color', 'bg', 'textureColor', 'labelColor', 'unitColor', 'track'];
   const BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'soft-light', 'lighten', 'darken'];
   const ADD_TYPES = ['shape', 'pill', 'text', 'logo'];
@@ -277,7 +277,8 @@
           layer.role = ['kicker', 'body', 'label', 'headline'].includes(raw.role) ? raw.role : 'label';
           layer.text = layer.role === 'body' ? clean(raw.text, 160) : clean(raw.text, 80).toUpperCase();
           if (!layer.text) return { scene, error: 'Empty text.' };
-          layer.font = ENUM_PROPS.font.includes(raw.font) ? raw.font : 'condensed';
+          // gen-type (LANE 1): every role is Acumin Pro Condensed Black; display unless a pill.
+          layer.font = ENUM_PROPS.font.includes(raw.font) ? raw.font : 'display';
           layer.maxLines = 2;
         }
         if (raw.type === 'logo') { layer.kind = raw.kind === 'league' ? 'league' : 'team'; layer.src = raw.src; }

@@ -25,10 +25,11 @@
  * gauges, film sprockets, ticket perforations and foil sheen. Type is set on
  * cap-height boxes with size-aware tracking, balanced lines and no widows; a
  * render-time contrast guard recolours (flat field) or scrims (busy photo)
- * any text that measures under 3:1 (4.5:1 small). Fonts are ES only
- * (Acumin Pro Condensed for display, Roboto Condensed for labels, Roboto for
- * body); every pill is the editor's Cover pill (Acumin Black, frameup-rules
- * PILL). The ES logo is never a free layer: the renderer always draws the ES
+ * any text that measures under 3:1 (4.5:1 small). Fonts (owner, 2026-12-01):
+ * every word on a design is Acumin Pro Condensed Black ("Acumin Post" 900,
+ * fonts/acumin-post-legacy.otf); the roles below only change tracking and
+ * leading. If the face does not load, render() throws (no Roboto artwork).
+ * Every pill is the editor's Cover pill (frameup-rules PILL). The ES logo is never a free layer: the renderer always draws the ES
  * mark top-right (top-left with a swipe button), 122x104, 50px in, last.
  * UMD: window.FrameUpCompose in the browser, module.exports under Node.
  */
@@ -56,14 +57,16 @@
     size: 130, height: 122, padLeft: 18.4, padRight: 21.88, edgeGap: 1, rowGap: 1, minSize: 84,
     heightRatio: 122 / 130, padLeftRatio: 18.4 / 130, padRightRatio: 21.88 / 130, bestChars: [10, 16], mistContrast: 2.4,
   });
-  const FONTS = {
-    display: '"Acumin Pro Condensed Local", "Acumin Pro Condensed Web", "Roboto Condensed", "Arial Narrow", sans-serif',
-    condensed: '"Roboto Condensed", "Acumin Pro Condensed Local", "Arial Narrow", sans-serif',
-    body: 'Roboto, "Roboto Condensed", Arial, sans-serif',
-    // Every pill (headline boxes, kickers, labels, name tags, swipe): Acumin Black.
-    pill: `"${PILL.family}", "Acumin Pro Condensed Local", "Roboto Condensed", sans-serif`,
-  };
-  const FONT_WEIGHT = { display: 700, condensed: 800, body: 500, pill: PILL.weight };
+  // ── gen-type (LANE 1, 2026-12-01): Acumin Pro Condensed Black for all artwork text ──
+  // One face for every role (headlines, labels, numbers, names, body lines).
+  // The role keys stay so layouts keep their tracking and leading; each one is
+  // the same Black face at 900. No Roboto in the stack: a face that fails to
+  // load blocks the render (ensureFonts) instead of drawing a fallback.
+  const ARTWORK_FONT = Object.freeze({ family: PILL.family || 'Acumin Post', file: PILL.file || 'fonts/acumin-post-legacy.otf', weight: 900, name: 'Acumin Pro Condensed Black' });
+  const ARTWORK_STACK = `"${ARTWORK_FONT.family}", sans-serif`;
+  const FONTS = { display: ARTWORK_STACK, condensed: ARTWORK_STACK, body: ARTWORK_STACK, pill: ARTWORK_STACK };
+  const FONT_WEIGHT = { display: 900, condensed: 900, body: 900, pill: 900 };
+  // ── end gen-type block ──
   const LAYER_TYPES = ['background', 'photo', 'cutout', 'text', 'number', 'shape', 'logo', 'chart', 'pill'];
   const ROLES = ['kicker', 'headline', 'highlight', 'body', 'number', 'label', 'quote', 'name'];
   const BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'soft-light', 'hard-light', 'lighten', 'darken', 'color-dodge'];
@@ -1308,10 +1311,11 @@
           { type: 'cutout', src: input.cutout.src, x: mirror ? 40 : 200, y: 180, w: 840, h: 860, anchor: 'bottom', sticker: { color: '#FFFFFF', width: 14 }, fx: { rotate: mirror ? 3 : -3, shadow: { color: '#000000', blur: 30, x: 8, y: 16, alpha: 0.45 } } },
           // Pills stay ES pills here too: straight, solid, no shadow (owner 2026-11-25).
           ...(stat ? [{ type: 'pill', role: 'label', text: stat, x: mirror ? W - SAFE - 470 : SAFE, y: 600, h: 70, color: pal.bg, bg: '#FFFFFF', maxW: 470, factId: n.factId || '' }] : []),
-          ...(clean(input.name) ? [{ type: 'pill', role: 'name', text: upper(input.name), x: mirror ? SAFE : W - SAFE - 420, y: 860, h: 64, color: pal.pillInk || pal.onAccent, bg: pal.pillBg || pal.accent, maxW: 420 }] : []),
+          ...(clean(input.name) ? [{ type: 'pill', role: 'name', text: upper(input.name), x: mirror ? SAFE : W - SAFE - 420, y: Math.min(860, H - SAFE - 230 - 84), h: 64, color: pal.pillInk || pal.onAccent, bg: pal.pillBg || pal.accent, maxW: 420 }] : []),
           kickerPill(input, { ...pal, accent: '#FFFFFF', onAccent: pal.bg }),
           {
-            type: 'text', role: 'headline', text: upper(input.headline), x: SAFE, y: 1010, w: W - SAFE * 2, h: H - SAFE - 1010, font: 'pill', size: 110, minSize: 56, maxLines: 2,
+            // gen-type: the headline band keeps 230px on every canvas (1:1 had 20px: always cut off).
+            type: 'text', role: 'headline', text: upper(input.headline), x: SAFE, y: Math.min(1010, H - SAFE - 230), w: W - SAFE * 2, h: H - SAFE - Math.min(1010, H - SAFE - 230), font: 'pill', size: 110, minSize: 56, maxLines: 2,
             color: pal.pillInk || pal.onAccent, align: 'center', valign: 'bottom', box: { color: pal.pillBg || pal.accent },
           },
           grain(0.07),
@@ -1983,7 +1987,7 @@
           ...(avatar ? [{ type: 'photo', src: avatar, focus: allPhotos(input).concat(input.headshots || []).find(p => p.src === avatar)?.focus || { x: 0.5, y: 0.25 }, x: cx + 40, y: cardY + 40, w: 90, h: 90, mask: 'circle', zoom: 1.3 }]
             : logo ? [{ type: 'shape', shape: 'circle', x: cx + 40, y: cardY + 40, w: 90, h: 90, color: '#F2F2F2' }, { type: 'logo', kind: 'team', src: logo, x: cx + 52, y: cardY + 52, w: 66, h: 66 }]
               : [{ type: 'shape', shape: 'circle', x: cx + 40, y: cardY + 40, w: 90, h: 90, color: readable(signature(teamColors(pal)), '#FFFFFF', 3) }]),
-          { type: 'text', role: 'name', text: clean(post.name), x: cx + 150, y: cardY + 50, w: cardW - 190, h: 42, font: 'body', size: 36, minSize: 24, maxLines: 1, color: '#111111', align: 'left', valign: 'top', weight: 700 },
+          { type: 'text', role: 'name', text: clean(post.name), x: cx + 150, y: cardY + 50, w: cardW - 190, h: 42, font: 'body', size: 36, minSize: 24, maxLines: 1, color: '#111111', align: 'left', valign: 'top' },
           ...(clean(post.handle) ? [{ type: 'text', role: 'label', text: clean(post.handle), x: cx + 150, y: cardY + 96, w: cardW - 190, h: 34, font: 'body', size: 28, minSize: 22, maxLines: 1, color: '#536471', align: 'left', valign: 'top' }] : []),
           { type: 'text', role: 'body', text, x: cx + 40, y: cardY + 160, w: cardW - 80, h: cardH - 200, font: 'body', size, minSize: 26, maxLines: 10, lineHeight: 1.22, color: '#111111', align: 'left', valign: 'top' },
           swipePill(input, pal, W, H),
@@ -2401,7 +2405,7 @@
 
   // ─── The ES guideline gate for composed designs ─────────────────────────
   // Hard errors drop the design; fixes are applied and listed.
-  //   fonts:     only display / condensed / body (Acumin, Roboto Condensed, Roboto)
+  //   fonts:     Acumin Pro Condensed Black only (every role); any other font is an error
   //   colours:   every colour from the scene palette (team / league / ES), its shades
   //   logo:      no free ES logo layer (the renderer places the one ES mark)
   //   type:      no stroked / outlined text; no rotated text over 8 degrees
@@ -2467,9 +2471,15 @@
     return { fixed, crossing };
   }
 
-  function checkScene(scene, { facts = null } = {}) {
+  function checkScene(scene, { facts = null, report = null } = {}) {
     const errors = [];
     const fixes = [];
+    // gen-type (LANE 1): with a render report (the browser), text that did not
+    // fit its box is a hard error, like a stray number. (A missing artwork font
+    // never gets this far: render() throws.)
+    if (report) {
+      (report.items || []).filter(i => i.overflow).forEach(i => errors.push({ rule: 'text-fit', msg: `${i.role || i.type}: does not fit its box (no line is dropped; the design is held back)` }));
+    }
     if (!scene || typeof scene !== 'object' || !Array.isArray(scene.layers)) return { ok: false, errors: [{ rule: 'es-template', msg: 'not a scene' }], fixes };
     const size = scene.size || {};
     if (!Object.values(SIZES).some(s => s.w === size.w && s.h === size.h)) errors.push({ rule: 'canvas-size', msg: `canvas ${size.w}x${size.h} is not an ES size` });
@@ -2493,9 +2503,14 @@
     });
     scene.layers.forEach((layer, index) => {
       const tag = `${layer.type}${layer.role ? `:${layer.role}` : ''} #${index + 1}`;
-      if (layer.font && !FONTS[layer.font]) {
-        fixes.push({ rule: 'font-family', what: `${tag}: "${String(layer.font).slice(0, 30)}" is not an ES font; set to Acumin` });
-        layer.font = 'display';
+      // gen-type (LANE 1): every word is Acumin Pro Condensed Black. Any other
+      // font (an unknown role, a family override) is a hard error: the design
+      // is dropped, never quietly reset. A weight is ignored (the face is 900).
+      if (layer.font && !FONTS[layer.font]) errors.push({ rule: 'font-family', msg: `${tag}: "${String(layer.font).slice(0, 30)}" is not ${ARTWORK_FONT.name}` });
+      if ('fontFamily' in layer && String(layer.fontFamily || '').replace(/["']/g, '').trim() !== ARTWORK_FONT.family) errors.push({ rule: 'font-family', msg: `${tag}: font family "${String(layer.fontFamily || '').slice(0, 30)}" is not ${ARTWORK_FONT.name}` });
+      if (layer.weight != null && Number(layer.weight) !== ARTWORK_FONT.weight) {
+        delete layer.weight;
+        fixes.push({ rule: 'font-weight', what: `${tag}: set in ${ARTWORK_FONT.name} (900)` });
       }
       ['fontFamily', 'stroke', 'outline', 'textStroke'].forEach(key => {
         if (key in layer) {
@@ -2758,6 +2773,10 @@
     const issues = [];
     let score = 4.4;
     const items = report.items || [];
+    // gen-type (LANE 1): hard errors. Text that does not fit its box (any role)
+    // blocks the design: score 1, blocked, never shown or exported.
+    const errors = [];
+    items.filter(i => i.overflow).forEach(i => errors.push({ rule: 'text-fit', what: `${i.role || i.type} does not fit its box`, fix: i.role === 'headline' || i.role === 'quote' ? 'shorter-headline' : 'less-clutter' }));
     const W = scene.size?.w || 1080;
     const phone = 390 / W; // what a 1080 design is at phone width
     const headline = items.find(i => i.role === 'headline' || i.role === 'quote');
@@ -2777,7 +2796,8 @@
     // boxes plus the image and shape layers; backgrounds and textures never count.
     const empty = emptyHalf(report, scene);
     if (empty) { score -= 0.9; issues.push({ fix: 'bigger-headline', what: `the ${empty} half is empty` }); }
-    return { score: Math.max(1, Math.min(5, Number(score.toFixed(2)))), issues, fix: issues.find(i => i.fix)?.fix || '' };
+    if (errors.length) return { score: 1, issues: [...errors.map(e => ({ fix: e.fix, what: e.what })), ...issues], fix: errors.find(e => e.fix)?.fix || issues.find(i => i.fix)?.fix || '', blocked: true, errors };
+    return { score: Math.max(1, Math.min(5, Number(score.toFixed(2)))), issues, fix: issues.find(i => i.fix)?.fix || '', blocked: false, errors };
   }
 
   // ─── Renderer (browser) ─────────────────────────────────────────────────
@@ -3177,8 +3197,9 @@
     return c;
   }
 
-  function fontString(font, size, weight) {
-    return `${weight || FONT_WEIGHT[font] || 700} ${Math.round(size * 100) / 100}px ${FONTS[font] || FONTS.display}`;
+  // gen-type: every role is the Black face at 900 (a layer's own weight is ignored).
+  function fontString(font, size) {
+    return `${ARTWORK_FONT.weight} ${Math.round(size * 100) / 100}px ${FONTS[font] || FONTS.display}`;
   }
 
   // ─── Type engine ────────────────────────────────────────────────────────
@@ -3485,11 +3506,13 @@
     const hardMin = Math.max(16, Math.round(ownMin * 0.7));
     const reflowed = search(ownMin, maxLines + 2, ownMin) || search(hardMin, maxLines + 2, Math.max(hardMin, ownMin - 1));
     if (reflowed) return reflowed;
+    // gen-type (LANE 1): never drop lines. Every word is kept; text that still
+    // does not fit is marked overflow, a hard error (scoreReport.blocked) that
+    // keeps the design from being shown or exported.
     const a = attempt(hardMin, maxLines + 2);
     const lines = a.lines || [text];
-    const cap = maxLines + 2;
-    const overflow = !a.lines || lines.length > cap || a.vm.height(Math.min(lines.length, cap), lines.slice(0, cap)) > layer.h + 1;
-    a.lines = lines.slice(0, cap);
+    const overflow = !a.lines || lines.length > maxLines + 2 || a.vm.height(lines.length, lines) > layer.h + 1;
+    a.lines = lines;
     return finish(hardMin, a, overflow);
   }
 
@@ -4632,32 +4655,39 @@
   // Acumin is self-hosted (fonts/): registered here so any page can render.
   const SCRIPT_BASE = typeof document !== 'undefined' && document.currentScript?.src ? document.currentScript.src.replace(/[^/]*$/, '') : '';
   let fontsAdded = false;
+  // ── gen-type (LANE 1): the artwork face must load, or nothing is drawn ──
+  // Every role is Acumin Pro Condensed Black. A failed load is reported
+  // (fontStatus().error, console) and render() throws, so no design is shown
+  // or exported in a fallback face. The next render tries the load again.
+  let fontError = '';
+  const artworkFaceLoaded = () => [...document.fonts].some(face => String(face.family).replace(/["']/g, '') === ARTWORK_FONT.family && face.status === 'loaded');
   async function ensureFonts() {
     if (typeof document === 'undefined' || !document.fonts?.load) return;
     if (!fontsAdded && typeof FontFace !== 'undefined') {
       fontsAdded = true;
-      const faces = [...document.fonts];
-      const has = family => faces.some(face => String(face.family).replace(/["']/g, '') === family);
-      const add = async (family, file, weight) => {
+      const has = family => [...document.fonts].some(face => String(face.family).replace(/["']/g, '') === family);
+      if (!has(ARTWORK_FONT.family)) {
         try {
-          const face = new FontFace(family, `url(${SCRIPT_BASE}${file}) format("opentype")`, { weight, style: 'normal' });
+          const face = new FontFace(ARTWORK_FONT.family, `url(${SCRIPT_BASE}${ARTWORK_FONT.file}) format("opentype")`, { weight: String(ARTWORK_FONT.weight), style: 'normal' });
           document.fonts.add(await face.load());
-        } catch (error) { /* falls back to Roboto Condensed */ }
-      };
-      await Promise.all([
-        has('Acumin Pro Condensed Local') ? null : add('Acumin Pro Condensed Local', 'fonts/acumin-pro-condensed-bold.otf', '700'),
-        // The pill face: the editor's "Acumin Post" (Acumin Pro Condensed Black) at 900.
-        has(PILL.family) ? null : add(PILL.family, PILL.file, String(PILL.weight)),
-      ]);
+        } catch (error) { fontError = `${ARTWORK_FONT.name} (${ARTWORK_FONT.file}) did not load: ${error?.message || error}`; }
+      }
     }
-    await Promise.all([
-      document.fonts.load(fontString('pill', 100)),
-      document.fonts.load(fontString('display', 100)),
-      document.fonts.load(fontString('condensed', 40)),
-      document.fonts.load(fontString('body', 30)),
-    ]).catch(() => {});
+    await document.fonts.load(fontString('pill', 100)).catch(error => { fontError = fontError || `${ARTWORK_FONT.name} did not load: ${error?.message || error}`; });
+    if (!artworkFaceLoaded()) {
+      fontError = fontError || `${ARTWORK_FONT.name} did not load`;
+      fontsAdded = false; // try again on the next render
+      fontsReady = false;
+      try { console.error('[FrameUpCompose] artwork-font-missing:', fontError); } catch (e) { /* no console */ }
+      const error = new Error(`${ARTWORK_FONT.name} did not load, so this design cannot be drawn or exported. Reload the page and try again.`);
+      error.code = 'artwork-font-missing';
+      throw error;
+    }
+    fontError = '';
     fontsReady = true;
   }
+  const fontStatus = () => ({ family: ARTWORK_FONT.family, name: ARTWORK_FONT.name, weight: ARTWORK_FONT.weight, file: ARTWORK_FONT.file, ready: fontsReady, error: fontError });
+  // ── end gen-type block ──
 
   // Rotation / 3D tilt for any layer, around its centre (or fx.pivot).
   function layerTransform(g, layer, s) {
@@ -4871,7 +4901,7 @@
 
   return {
     mainPhoto, repair, REPAIR_OPS, PERSON_LOOKS, cleanKicker,
-    VERSION, SIZES, SAFE, LOGO, FONTS, LAYER_TYPES, ROLES, FIXES, FX_LIMITS, PROC_ART, ARCHETYPES, BY_ID, NEEDS, TONES, FAMILIES,
+    VERSION, SIZES, SAFE, LOGO, FONTS, FONT_WEIGHT, ARTWORK_FONT, fontStatus, LAYER_TYPES, ROLES, FIXES, FX_LIMITS, PROC_ART, ARCHETYPES, BY_ID, NEEDS, TONES, FAMILIES,
     // ES pills (the editor's rules) and their renderer, for tests.
     PILL, pillMetrics, pillTextColor, pillInk, pillStyle, isPillLayer, _pill: { drawText, drawPill, fitText, vMetrics },
     normalizeInput, tonePalette, toneFor,

@@ -34,7 +34,9 @@
 
   const FONTS = {
     headline: { family: 'Acumin Pro Condensed', weight: 'Black', source: 'SM-07 ("Brand font for headlines")' },
-    pillsAllowed: { families: ['Acumin VF', 'Roboto Condensed'], source: 'SM-07 §4 ("Only Acumin VF and Roboto Condensed are permitted inside pills")' },
+    // Owner 2026-12-01 ("we only use acumin black"): Acumin Pro Condensed Black for all artwork text, pills included.
+    pillsAllowed: { families: ['Acumin Pro Condensed Black'], source: 'Owner 2026-12-01 (supersedes SM-07 §4, which also allowed Acumin VF)' },
+    artwork: { family: 'Acumin Pro Condensed', weight: 'Black', only: true, source: 'Owner 2026-12-01: Acumin Pro Condensed Black for all artwork text' },
     subtitles: { family: 'Acumin Pro Condensed', weight: 'Black', source: 'VB-05 §2' },
     casing: { rule: 'Post text is set uppercase by the templates (pills, quotes, stat labels)', source: 'CODE (frameup-rules.js FIT upper:true); SM-06..08 examples' },
   };
@@ -89,7 +91,7 @@
     { id: 'es-template', level: 'must', area: 'layout', rule: 'Use an ES template (Cover, Quote, Long Quote, Two-Person Quote, Player Stats, Head-to-Head, Rankings Table, Ranked List, Player Stat Line, Team Record / Score). No free-form layouts.', source: 'CODE (es-generate.js TEMPLATES); SM-08, SM-10 examples', enforced: 'check' },
     { id: 'headline-bottom', level: 'should', area: 'layout', rule: 'Headline pills sit low on the canvas over the mist, inside the safe area.', source: 'SM-08, SM-10', enforced: 'template' },
     // Type
-    { id: 'font-family', level: 'must', area: 'type', rule: 'Headlines in Acumin Pro Condensed Black; only Acumin VF and Roboto Condensed inside pills. No other fonts (no wide or rounded grotesques, no scripts).', source: 'SM-07', enforced: 'template' },
+    { id: 'font-family', level: 'must', area: 'type', rule: 'Acumin Pro Condensed Black for all artwork text: headlines, pills, labels, numbers, names and body lines. No other fonts or weights (no Roboto, no wide or rounded grotesques, no scripts); owner 2026-12-01.', source: 'SM-07', enforced: 'template' },
     { id: 'no-outlined-type', level: 'must', area: 'type', rule: 'No outlined / stroked or hollow headline type; pill text is solid in the team highlight colour.', source: 'SM-06, SM-07 (solid pill text only); BL-06 (no effects)', enforced: 'template', unclear: true },
     { id: 'type-hierarchy', level: 'should', area: 'type', rule: 'Font weight and styling stay consistent with the headline hierarchy.', source: 'SM-07 §4', enforced: 'template' },
     { id: 'uppercase', level: 'should', area: 'type', rule: 'Post headlines and pills are uppercase.', source: 'CODE (FIT upper:true); SM-06..10 examples', enforced: 'template' },
@@ -124,7 +126,7 @@
     { id: 'composed-tones', level: 'must', area: 'composed', rule: 'v3 looks draw in one tone family (light, paper, vivid team colour, dark, duotone, white editorial, ES blue) built from the team colours. Every role is contrast-checked: text on the field 4.5:1 (ES blue: display sizes 3:1, small text 4.5:1), accents 3:1, highlight-box text 4.5:1, highlighted words in a box 3:1, tag text 4.5:1.', source: 'Owner 2026-11-20 (variety, not the same tones); frameup-compose.js tonePalette', enforced: 'check' },
     { id: 'composed-cutout-craft', level: 'should', area: 'composed', rule: 'Cut-outs carry a ground shadow and, on dark fields, a team-colour rim light; the field behind is the subject\'s own photo blurred; the figure overlaps the number or breaks its frame in register with its photo. Athletes are never mirrored (jersey text).', source: 'Owner 2026-11-20 (better images, cut-outs); ES Figma board STATS POST / COVER IMAGE', enforced: 'check' },
     { id: 'composed-honest-looks', level: 'must', area: 'composed', rule: 'Looks only fit honest content: record alerts need a record story, bar graphs compare one measure (seasons or players), ranked tables need ranked rows (never one player\'s stat line), stat sheets never repeat a value, post cards need a real post, two-voice quotes need two speakers with their own photos; a name or phrase is never printed twice.', source: 'Owner 2026-11-20 (meaningless stats, duplicated phrases); frameup-compose.js fits', enforced: 'check' },
-    { id: 'composed-fonts', level: 'must', area: 'composed', rule: 'Only Acumin Pro Condensed (display), Roboto Condensed (labels) and Roboto (body). Every pill (headline boxes, kickers, labels, name tags, swipe) is the editor\'s Cover pill: Acumin Pro Condensed Black, uppercase, no letter-spacing, a solid straight box in the brand-kit pair (no tilt, shadow, glow or second colour). No stroked or outlined type.', source: 'SM-07; owner 2026-11-25; index.html drawPills; frameup-rules.js PILL; frameup-compose.js pillStyle', enforced: 'check' },
+    { id: 'composed-fonts', level: 'must', area: 'composed', rule: 'Acumin Pro Condensed Black for all artwork text (headlines, labels, numbers, names, body lines); any other font is a hard error and a face that fails to load blocks the render and export. Every pill (headline boxes, kickers, labels, name tags, swipe) is the editor\'s Cover pill: Acumin Pro Condensed Black, uppercase, no letter-spacing, a solid straight box in the brand-kit pair (no tilt, shadow, glow or second colour). No stroked or outlined type.', source: 'SM-07; owner 2026-11-25; owner 2026-12-01; index.html drawPills; frameup-rules.js PILL; frameup-compose.js FONTS / pillStyle', enforced: 'check' },
     { id: 'composed-palette', level: 'must', area: 'composed', rule: 'Every colour comes from the team brand-kit / logo-library colours, a league or ES golf kit, or the ES colours, plus their shades. Off-palette colours snap to the nearest allowed colour.', source: 'SM-04, SM-06; frameup-compose.js checkScene', enforced: 'check' },
     { id: 'composed-logo', level: 'must', area: 'composed', rule: 'The ES mark is never a free layer: it is drawn last, 122x104, 50px in, top-right (top-left with a swipe button), black when the area under it is ES blue.', source: 'SM-02, BL-02, BL-06; frameup-compose.js render', enforced: 'template' },
     { id: 'composed-safe-area', level: 'must', area: 'composed', rule: 'Text, numbers, pills and charts stay inside the 50px safe area and out of the logo clear space.', source: 'SM-03, SM-02; frameup-compose.js checkScene', enforced: 'check' },
@@ -168,7 +170,7 @@
   function composedLines() {
     return [
       'ES rules for composed designs (enforced in code; plan inside them):',
-      '- Fonts: Acumin Pro Condensed for display, Roboto Condensed for labels; no outlined or stroked type.',
+      '- Fonts: Acumin Pro Condensed Black for all artwork text (headlines, labels, numbers, names, body); no other font; no outlined or stroked type.',
       '- Colours: the team\'s official colours (or the league / ES golf kit / ES colours) and their shades only.',
       '- The ES logo is placed for you (top-right, 50px in); never ask for it, never put text in its corner.',
       '- 50px safe area on every side.',

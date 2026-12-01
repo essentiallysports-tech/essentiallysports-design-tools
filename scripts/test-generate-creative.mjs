@@ -115,9 +115,11 @@ const post = body => gen.handler({ httpMethod: 'POST', headers: { authorization:
   assert.equal(checked.ok, false, 'an invented number fails');
   assert.ok(checked.errors.some(e => e.rule === 'real-facts' && /999/.test(e.msg)));
   const rules = checked.fixes.map(f => f.rule);
-  ['font-family', 'no-outlined-type', 'team-palette', 'safe-area', 'logo-placement'].forEach(rule => assert.ok(rules.includes(rule), `fixes ${rule}`));
+  ['no-outlined-type', 'team-palette', 'safe-area', 'logo-placement'].forEach(rule => assert.ok(rules.includes(rule), `fixes ${rule}`));
+  // gen-type (2026-12-01): another font is a hard error (the design is dropped), never quietly reset.
+  assert.ok(checked.errors.some(e => e.rule === 'font-family' && /comic/.test(e.msg)), 'an unknown font is an error');
+  assert.ok(checked.errors.some(e => e.rule === 'font-family' && /Comic Sans/.test(e.msg)), 'a font family override is an error');
   const odd = scene.layers.find(l => l.text === 'He threw 999 yards');
-  assert.equal(odd.font, 'display');
   assert.ok(!('fontFamily' in odd) && !('stroke' in odd));
   assert.ok(pal.allowed.includes(odd.color), 'colour snapped to the palette');
   assert.ok(odd.x >= 50 && odd.y >= 50, 'moved inside the safe area');
