@@ -64,7 +64,8 @@ function deps({ calls = {}, byQuery = {}, byTeam = {}, photosBy = {}, confirmedR
     confirmed: { keysFor: LIB.keysFor, read: async keys => confirmedRows.filter(r => keys.includes(r.key)) },
     findClips: async (body, track) => {
       calls.find.push({ subject: body.subject.name, query: body.query || '', team: body.team || '', kind: body.kind || '', windowHours: body.windowHours || 0, freeOnly: Boolean(track.freeOnly), deadlineAt: track.deadlineAt });
-      const list = !ignoreQuery && body.query ? (byQuery[body.query] || []) : (byTeam[body.team || body.subject.team || body.subject.name] || []);
+      // A quoted query ("Lamar Jackson" touchdown run, 2026-12-01 code plans) finds the same posts.
+      const list = !ignoreQuery && body.query ? (byQuery[body.query] || byQuery[body.query.replace(/"/g, '')] || []) : (byTeam[body.team || body.subject.team || body.subject.name] || []);
       return { ok: true, clips: list, cost: track.freeOnly ? 0 : cost };
     },
     findPhotos: async args => { calls.photos.push(args.person || args.team || args.query); return { ok: true, photos: photosBy[args.person || args.team || args.query] || [], cost: 0 }; },
@@ -246,11 +247,11 @@ await test('scene-media (v4 plan): the ladder stops when a rung names the subjec
   assert.deepEqual(res.beats.map(b => b.beatId), ['h1', 'h2', 'd1', 'd2', 'd3', 'd4']);
   assert.deepEqual(res.beats.map(b => b.wants), ['clip', 'presser', 'none', 'photo', 'photo', 'photo']);
   const lamarCalls = calls.find.filter(c => c.subject === 'Lamar Jackson');
-  assert.deepEqual(lamarCalls.map(c => c.query), ['Lamar Jackson touchdown run'], 'two clips name him on the first rung: stop');
+  assert.deepEqual(lamarCalls.map(c => c.query), ['"Lamar Jackson" touchdown run'], 'two clips name him on the first rung (the quoted code query): stop');
   const pcCalls = calls.find.filter(c => c.subject === 'Eric DeCosta');
   assert.equal(pcCalls[0].kind, 'presser');
   assert.ok(calls.find.every(c => c.deadlineAt > Date.now()), 'every find-clips call knows the deadline');
-  assert.equal(res.beats[0].clips[0].rung, 'player+moment');
+  assert.equal(res.beats[0].clips[0].rung, 'quoted', 'found by the code\'s quoted query (2026-12-01)');
   assert.ok(res.beats[0].clips.every(c => c.subjectHit || c.url === RAVENS_GEN.url));
   // No judgements yet: clips wait for the judge; the judge queue lists them.
   assert.ok(res.judgeQueue.some(q => q.url === LAMAR_TD.url) && res.judgeQueue.some(q => q.url === DECOSTA_PC.url));

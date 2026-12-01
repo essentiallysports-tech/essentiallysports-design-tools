@@ -283,25 +283,34 @@
     const actionTeam = (src && src.actionTeam) || '';
     let player = (src && src.actionPlayer) || (j && (j.players || []).length === 1 ? j.players[0] : '');
     let team = player ? (Object.entries(pt).find(([p]) => norm(p) === norm(player)) || [])[1] || '' : '';
-    const f = clip && clip.featured && clip.featured.name ? clip.featured : null;
+    // The title's own lead name: the server's roster-checked one, else read here
+    // (team unknown) so a missing annotation can never let a clip through.
+    const f = clip && clip.featured && clip.featured.name ? clip.featured : (clip && clip.text && featuredFromText(clip.text) ? { name: featuredFromText(clip.text), team: '', unknown: true } : null);
     if (!player && f) { player = f.name; team = f.team || ''; } else if (player && !team && f && norm(f.name) === norm(player)) team = f.team || '';
     return { actionTeam, player, team };
   }
   // Does the featured play belong to this scene? Every gate asks (judge, a
-  // cached judgement, the confirmed library, the caption): 2026-12-01 live, an
-  // old library row put "Brayden Burries with the and-1 bucket" (a Bucks play)
-  // on a Shai Gilgeous-Alexander beat as THUNDER.
-  //  - the featured player on another team never fits (unless it IS the subject);
-  //  - a judge's actionTeam of another team never fits;
-  //  - the team gate needs positive evidence the play is the team's: actionTeam,
-  //    or a featured player of that team.
+  // cached judgement, the confirmed library, the caption). 2026-12-01 live:
+  // old library rows put "Brayden Burries with the and-1 bucket" (a Bucks
+  // play) on Thunder beats, and SGA's own clip was refused.
+  //  - the subject's own play (his name leads the title / the judge says so) fits;
+  //  - another team's featured player or actionTeam never fits;
+  //  - a featured player whose team is not known (the roster did not answer)
+  //    fails CLOSED, except on a person's beat the judge confirmed (>= 7);
+  //  - the team gate needs positive evidence the play is the team's.
   function playFits(j, how, subject = {}, teamName = '', clip = {}) {
     const own = subject.type === 'team' ? (subject.name || subject.team) : (subject.team || teamName);
     const subjName = norm(subject.name);
+    const isPersonSub = subject.type === 'player' || subject.type === 'person';
     const p = playOf(j, clip);
-    const isSubject = p.player && norm(p.player) === subjName;
-    if (p.player && p.team && own && !sameTeam(p.team, own) && !isSubject) return false;
     if (p.actionTeam && own && !sameTeam(p.actionTeam, own)) return false;
+    if (p.player && isPersonSub && norm(p.player) === subjName) return true; // the subject's own play
+    if (p.player) {
+      if (p.team) { if (own && !sameTeam(p.team, own)) return false; }
+      else if (!(p.actionTeam && own && sameTeam(p.actionTeam, own))) {
+        if (!(how === 'judge' && isPersonSub)) return false;
+      }
+    }
     if (how === 'team') return Boolean((p.actionTeam && sameTeam(p.actionTeam, teamName)) || (p.player && p.team && sameTeam(p.team, teamName)));
     return true;
   }
@@ -683,7 +692,10 @@
             // of 7 s), so no second part ever fitted. Nudge it (never further than one
             // beat) to where a second use fits too.
             // Only with the beat's real length (the page sends it; the server's preview may not know it).
-            seg = Number(s.durMs) > 0 ? leaveRoom(fitWindow(raw, beatSec, clipSec), beatSec, clipSec) : raw;
+            // Without samples or a judge segment the window is one beat long (never the whole clip,
+            // which left no part for a second beat).
+            const blind = !sm.length && !(pick.segment0 && Number.isFinite(pick.segment0.start));
+            seg = Number(s.durMs) > 0 || blind ? leaveRoom(fitWindow(raw, beatSec, clipSec), beatSec, clipSec) : raw;
           }
           const so = segmentOut(seg, beatSec);
           uses.set(pick.clip.url, n + 1);

@@ -210,9 +210,10 @@ await test('scene-media: one search per team (shared by its scenes), photos only
   assert.deepEqual(res.beats.map(b => b.wants), ['clip', 'clip', 'none', 'clip', 'none']);
   // The ladder: Rodgers player+moment -> player+game -> team+game -> team (only one clip names him);
   // Kittle player+game -> team; the Packers scene the team rung.
-  assert.deepEqual(calls.find.filter(c => c.subject === 'Aaron Rodgers').map(c => c.query || `team:${c.team}`), ['Aaron Rodgers 2011 season', 'Aaron Rodgers highlights', 'Green Bay Packers 2011 season', 'team:Green Bay Packers']);
-  assert.deepEqual(calls.find.filter(c => c.subject === 'George Kittle').map(c => c.query || `team:${c.team}`), ['George Kittle highlights', 'team:San Francisco 49ers']);
-  assert.ok(res.beats[0].ladder.length === 4 && res.beats[0].ladder[0].rung === 'player+moment');
+  // 2026-12-01: the code's quoted query (the full name in quotes) leads the ladder.
+  assert.deepEqual(calls.find.filter(c => c.subject === 'Aaron Rodgers').map(c => c.query || `team:${c.team}`), ['"Aaron Rodgers" 2011 season', 'Aaron Rodgers 2011 season', 'Aaron Rodgers highlights', 'Green Bay Packers 2011 season', 'team:Green Bay Packers']);
+  assert.deepEqual(calls.find.filter(c => c.subject === 'George Kittle').map(c => c.query || `team:${c.team}`), ['"George Kittle" 49ers highlights', 'George Kittle highlights', 'team:San Francisco 49ers']);
+  assert.ok(res.beats[0].ladder.length === 5 && res.beats[0].ladder[0].rung === 'quoted' && res.beats[0].ladder[1].rung === 'player+moment');
   const b1 = res.beats[0];
   assert.equal(b1.subject.name, 'Aaron Rodgers');
   assert.ok(!b1.clips.some(c => c.url === AWAY.url), 'widened other-team clips never reach a scene');
@@ -246,7 +247,9 @@ await test('scene-media: judgements in -> the confirmed clip is picked; an irrel
   assert.equal(res.beats[0].pick.ref, RODGERS.url);
   assert.equal(res.beats[0].pick.gate, 'judge');
   assert.equal(res.beats[1].pick.kind, 'none', 'Kittle clip judged 3/10: refused, no photo, infographic');
-  assert.equal(res.beats[3].pick.kind, 'none', 'the crowd shot (4/10 for the team) is refused');
+  // The crowd shot (4/10 for the team) is refused; the team beat may reuse the Rodgers clip
+  // (8/10 for the Packers, a Packers player's play) on another part.
+  assert.ok(!(res.beats[3].pick.kind === 'clip' && res.beats[3].pick.ref === CROWD.url), 'the crowd shot (4/10 for the team) is refused');
   assert.equal(res.beats[1].clips[0].gate, '');
 });
 

@@ -305,4 +305,89 @@ await test('f2. whose play it is is stored with confirmed rows; the planner neve
   assert.equal(timedOut.search.aiPlanError, 'timeout', 'the code is shown');
 });
 
+// ─── Follow-up 3 (live after 59b3fc5): production-shaped, no judge calls ───
+// The same clip sits in several subjects' pools as separate objects; only one
+// copy was annotated, so the Thunder team beat took Burries (no featured field)
+// and SGA's own clip was refused on the SGA beats.
+const SGA_CLIP = espn('50680002', 'Shai Gilgeous-Alexander gets the and-1 to fall', [BUCKS, THUNDER]);
+const BUR3 = espn('50680001', 'Brayden Burries with the and-1 bucket', [BUCKS, THUNDER]);
+const CLI3 = espn('50680003', 'Nique Clifford knocks down the 3', [BUCKS, THUNDER]);
+const PLAN3 = { v: 4, sport: 'nba', team: { name: THUNDER }, esStyle: 'breakdown', chapters: [{ id: 'c1', beats: [
+  { id: 'b1', vo: 'Shai Gilgeous-Alexander is the MVP again.', media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER } } },
+  { id: 'b2', vo: 'He dropped 38 points on the Lakers.', media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER, moment: '38 points on the Lakers' } } },
+  { id: 'b3', vo: 'Oklahoma City is now 18 and 3.', media: { kind: 'clip', subject: { type: 'team', name: THUNDER, team: THUNDER } } },
+] }] };
+async function liveRun({ rosterFails = false } = {}) {
+  SRC.ROSTER_CACHE.clear();
+  const fresh = () => [BUR3, SGA_CLIP, CLI3].map(c => ({ ...c }));
+  const rows = fresh().map(c => ({ key: 'team:oklahoma city thunder', url: c.url, kind: 'clip', clip: c, relevance: 8, moment: null, segment: null, rank: 1 }));
+  const r = rosterFails ? async name => (name === 'Shai Gilgeous-Alexander' ? { team: THUNDER } : (() => { throw new Error('roster down'); })()) : roster2;
+  const d = { ...sceneDeps({}), rosterTeam: r, findClips: async () => ({ ok: true, clips: fresh(), cost: 0 }), confirmed: { keysFor: LIB.keysFor, read: async keys => rows.filter(x => keys.includes(x.key)) } };
+  RS._test.reset();
+  let judgeCalls = 0;
+  const api = async body => {
+    if (body.mode === 'scene-media') return SRC.sceneMedia(body, { deps: d, aiAllowed: false });
+    if (body.mode === 'clip-judge') { judgeCalls += 1; return { ok: true, judgements: {}, cost: 0 }; }
+    return { ok: true };
+  };
+  const out = await RS.mediaFor(PLAN3, 'breakdown', { api, durations: { b1: 3000, b2: 3000, b3: 3000 }, loadVideo: async () => ({ duration: 18 }), sampleClip: async () => ({ frames: [], times: [], samples: [{ t: 1, motion: 0.5 }, { t: 17, motion: 0.5 }] }), ai: false });
+  return { out, judgeCalls };
+}
+await test('f3. live, no judge calls: Burries never on the Thunder or SGA beats; SGA\'s own clip on the SGA beats; every copy annotated', async () => {
+  const { out, judgeCalls } = await liveRun();
+  assert.equal(judgeCalls, 0);
+  const picks = Object.fromEntries(Object.entries(out.beats).map(([id, b]) => [id, b.pick]));
+  Object.values(picks).forEach(p => assert.ok(!(p.kind === 'clip' && p.clip.url === BUR3.url), 'Burries is never placed'));
+  assert.equal(picks.b1.clip && picks.b1.clip.url, SGA_CLIP.url, 'SGA beat b1: his own clip');
+  assert.equal(picks.b2.clip && picks.b2.clip.url, SGA_CLIP.url, 'SGA beat b2: his own clip, another part');
+  assert.ok(!C.overlapsAny(picks.b2.segment, [[picks.b1.segment.inSec, picks.b1.segment.outSec]]));
+  assert.equal(picks.b3.clip && picks.b3.clip.url, CLI3.url, 'the Thunder beat: a Thunder player\'s play');
+  Object.values(out.beats).forEach(b => (b.clips || []).forEach(c => assert.ok(c.featured, `${b.subject.name}: ${c.text} carries featured`)));
+});
+
+await test('f3. roster down (slow or failing): fail closed: a title-led player who is not the subject is refused through every gate', async () => {
+  const { out } = await liveRun({ rosterFails: true });
+  const picks = Object.fromEntries(Object.entries(out.beats).map(([id, b]) => [id, b.pick]));
+  Object.values(picks).forEach(p => assert.ok(!(p.kind === 'clip' && [BUR3.url, CLI3.url].includes(p.clip.url)), 'no unverified title player is placed'));
+  assert.equal(picks.b1.clip && picks.b1.clip.url, SGA_CLIP.url, 'the subject\'s own clip still passes');
+  // The rule itself, with no annotation at all (the field never arrived): the title is read in the browser.
+  const bare = { ...BUR3 };
+  delete bare.featured;
+  assert.equal(C.playFits(null, 'library', { type: 'team', name: THUNDER }, '', bare), false);
+  assert.equal(C.playFits(null, 'team', { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER }, THUNDER, bare), false);
+  assert.equal(C.playFits(null, 'text', { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER }, THUNDER, { ...SGA_CLIP }), true);
+  assert.equal(C.playFits(null, 'team', { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER }, THUNDER, { ...SGA_CLIP }), true, 'his own play passes even through the team gate');
+});
+
+await test('f3. roster lookups: one per name in flight, warmed as candidates arrive, failures retried soon', async () => {
+  SRC.ROSTER_CACHE.clear();
+  let calls = 0;
+  const slowRoster = async name => { calls += 1; await new Promise(r => setTimeout(r, 30)); return ROSTER[name] ? { team: ROSTER[name] } : null; };
+  await Promise.all([SRC.rosterLookup("Day'Ron Sharpe", 'nba', { rosterTeam: slowRoster }), SRC.rosterLookup("Day'Ron Sharpe", 'nba', { rosterTeam: slowRoster })]);
+  assert.equal(calls, 1, 'one lookup for two callers');
+  await SRC.rosterLookup("Day'Ron Sharpe", 'nba', { rosterTeam: slowRoster });
+  assert.equal(calls, 1, 'cached');
+  const failing = async () => { throw new Error('down'); };
+  const e = await SRC.rosterLookup('Brayden Burries', 'nba', { rosterTeam: failing });
+  assert.equal(e.failed, true, 'a failure is not "no team"');
+  const src = fs.readFileSync(new URL('../netlify/functions/_reel-sourcing.js', import.meta.url), 'utf8');
+  assert.match(src, /prefetchFeatured\(c, sport, \{ rosterTeam: deps\.rosterTeam/, 'warmed as soon as a candidate is kept');
+  assert.match(src, /const all = live0\.flatMap\(g => groupClips\[g\.key\] \|\| \[\]\);/, 'every copy is annotated');
+});
+
+await test('f3. planner: the live error was a cut-off reply (8 subjects did not fit the token cap); now room for 8, code queries at once', async () => {
+  assert.ok(SEARCH.LIMITS.searchMaxTokens >= 2000, 'room for 8 subjects (692 tokens measured for 8 on Sonnet, 2026-12-01)');
+  let sizes = [];
+  const cut = async a => { sizes.push(a.maxTokens); if (sizes.length === 1) throw new Error('The AI reply was cut off.'); return { text: '{"subjects":[{"id":"s1","queries":["\\"Chet Holmgren\\" block"],"accounts":["okcthunder"]}]}', cost: 0.004 }; };
+  const r = await SEARCH.planSearches([{ id: 's1', name: 'Chet Holmgren', type: 'player', team: THUNDER, sport: 'nba', wants: 'clip' }], { sport: 'nba', deps: { aiCall: cut, teams: TEAMS } });
+  assert.equal(SEARCH.errorCode(new Error('The AI reply was cut off.')), 'cut-off');
+  assert.ok(sizes[1] > sizes[0], 'the retry gets more room');
+  assert.deepEqual(r.plans.s1.queries, ['"Chet Holmgren" block']);
+  // The code's own quoted queries exist at once (no AI needed).
+  const cp = SEARCH.codePlans([{ id: 's1', name: 'Chet Holmgren', type: 'player', team: THUNDER, sport: 'nba', wants: 'clip' }, { id: 's2', name: 'Shai Gilgeous-Alexander', type: 'player', team: THUNDER, sport: 'nba', wants: 'presser' }], { sport: 'nba', sources: SOURCES, teams: TEAMS });
+  assert.deepEqual(cp.s1.queries, ['"Chet Holmgren" Thunder highlights']);
+  assert.deepEqual(cp.s2.queries, ['"Shai Gilgeous-Alexander" postgame press conference']);
+  assert.equal(cp.s1.accounts[0], 'okcthunder');
+});
+
 console.log(`\n${passed} Reels clips follow-up tests passed.`);

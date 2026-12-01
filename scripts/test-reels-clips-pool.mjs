@@ -381,7 +381,7 @@ await test('(k) AI-led search: one plan of precise queries + trusted accounts pe
   const calls2 = {};
   await SRC.sceneMedia({ plan: PLAN }, { deps: deps({ calls: calls2, bySubject: BY_SUBJECT, aiCall }), aiAllowed: false });
   assert.equal(calls2.ai.length, 0, 'AI off: no AI search plan, no pre-screen');
-  assert.ok(calls2.find.every(c => !c.query.startsWith('"')));
+  assert.ok(!calls2.find.some(c => c.query === '"Jalen Hurts" Cowboys Week 13 touchdown pass'), 'AI off: no AI query (the code\'s own quoted queries are free)');
   // Unit: query fit.
   assert.equal(SEARCH.queryFits('"Jalen Hurts" vs Dallas', { type: 'player', name: 'Jalen Hurts' }), true);
   assert.equal(SEARCH.queryFits('Jalen Coker TD', { type: 'player', name: 'Jalen Hurts' }), false);

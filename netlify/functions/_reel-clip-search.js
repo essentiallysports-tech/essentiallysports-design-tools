@@ -34,7 +34,9 @@ const LIMITS = {
   subjects: 8,
   queriesPerSubject: 2,
   accountsPerSubject: 6,
-  searchMaxTokens: 1000, // the router needs the model's expected time to fit its slice: Sonnet ~6.8 s at 1000 tokens
+  // 2026-12-01: the live cause of aiPlan 'error' was "The AI reply was cut off" (8 subjects
+  // did not fit 1,000-1,600 tokens); reproduced with the real Gateway. Room for 8 subjects.
+  searchMaxTokens: 2000, // the router needs the model's expected time to fit its slice: Sonnet ~6.8 s at 1000 tokens
   searchTimeoutMs: 24000, // inside the 26 s wait (3.2 s locally, over 12 s live on 2026-12-01)
   prescreenPairs: 48,
   prescreenThumbs: 12, // 24 image fetches slowed the call past its wait (2026-12-01)
@@ -67,19 +69,23 @@ function accountMenu(sport, teamNames = [], sources = defaultSources()) {
 const SEARCH_SYSTEM = [
   'You plan clip searches for EssentiallySports Reels Studio. Each subject is one scene of a vertical sports reel that needs real footage of exactly that player, team or play from an official team, league or network account.',
   'For every subject write 1-2 search queries that find THAT footage and nothing else: the full name in double quotes (never a first name alone), the opponent when known, the date or week, and the play type ("touchdown pass", "rushing", "goal", "press conference"). A team subject gets the team name in quotes plus the opponent and the play. Keep each query under 100 characters.',
-  'Pick up to 6 accounts to search for each subject ONLY from the ACCOUNTS list given (the team first, then the opponent, the league, the networks). Never invent an account.',
-  'Reply with ONE JSON object only: {"subjects":[{"id":"<id>","queries":["..."],"accounts":["handle"]}]}',
+  'Pick up to 4 accounts to search for each subject ONLY from its ACCOUNTS and the SPORT ACCOUNTS given (the team first, then the opponent, the league, the networks). Never invent an account.',
+  'Be brief: at most 2 queries and 4 accounts a subject. Reply with ONE compact JSON object only (no spaces, no prose): {"subjects":[{"id":"<id>","queries":["..."],"accounts":["handle"]}]}',
 ].join('\n');
 
-function searchRequest(groups, menus) {
-  return groups.map(g => [
+// Compact (2026-12-01 live: the plan timed out): the sport's league and
+// network accounts are listed once; each subject lists only its own team's.
+function searchRequest(groups, menus, shared = []) {
+  const common = new Set(shared.map(h => h.toLowerCase()));
+  const head = shared.length ? `SPORT ACCOUNTS (any subject): ${shared.map(h => `@${h}`).join(' ')}\n` : '';
+  return head + groups.map(g => [
     `- id ${g.id}: ${g.type || 'player'} "${clean(g.name, 60)}"`,
     g.team ? ` team: ${clean(g.team, 60)}` : '',
     g.moment ? ` moment: ${clean(g.moment, 80)}` : '',
     g.date ? ` date: ${clean(g.date, 20)}` : '',
     g.wants === 'presser' ? ' wants: a press conference or interview' : ' wants: game footage',
     g.sport ? ` sport: ${g.sport}` : '',
-    `\n  ACCOUNTS: ${(menus[g.id] || []).map(h => `@${h}`).join(' ') || '(none)'}`,
+    `\n  ACCOUNTS: ${(menus[g.id] || []).filter(h => !common.has(h.toLowerCase())).map(h => `@${h}`).join(' ') || '(sport accounts only)'}`,
   ].join('')).join('\n');
 }
 
@@ -109,10 +115,33 @@ function errorCode(error) {
   if (status === 401 || status === 403) return 'auth';
   if (e.code === 'timeout' || e.name === 'AbortError' || e.name === 'TimeoutError' || /time(?:d)? ?out|aborted|ran out of time/i.test(msg)) return 'timeout';
   if (/empty reply/i.test(msg)) return 'empty';
+  if (/cut off|max_tokens|truncat/i.test(msg)) return 'cut-off';
   if (status >= 500) return 'http-5xx';
   if (status >= 400) return `http-${status}`;
   if (/model|not found|unknown/i.test(msg)) return 'model';
   return 'other';
+}
+
+// The code's own precise queries, available at once (the AI plan adds to
+// them when it answers in time): the full name in quotes with the team's
+// nickname, the moment when the beat names one, a postgame presser for a
+// press-conference beat; the team's own account first.
+function codePlans(groups = [], { sport = '', sources = defaultSources(), teams = null } = {}) {
+  const out = {};
+  (groups || []).forEach(g => {
+    if (!g || !g.id || !g.name) return;
+    const t = teams && g.team ? teams.findTeam(g.team, g.sport || sport) : null;
+    const nick = t ? t.short : '';
+    const isPerson = g.type === 'player' || g.type === 'person';
+    const quoted = `"${clean(isPerson ? g.name : (t ? t.name : g.name), 60)}"`;
+    const queries = g.wants === 'presser'
+      ? [`${quoted} postgame press conference`]
+      : [g.moment ? `${quoted} ${clean(g.moment, 60)}` : `${quoted} ${nick} highlights`.replace(/\s+/g, ' ').trim()];
+    const own = g.team ? sources.handleFor(g.team) : '';
+    const s = sources.sourcesFor(g.sport || sport);
+    out[g.id] = { queries: queries.slice(0, 1), accounts: [own, ...s.league.slice(0, 2)].filter(Boolean).slice(0, LIMITS.accountsPerSubject), code: true };
+  });
+  return out;
 }
 
 async function planSearches(groups = [], { sport = '', track = null, aiAllowed = true, deps = {} } = {}) {
@@ -136,7 +165,7 @@ async function planSearches(groups = [], { sport = '', track = null, aiAllowed =
     // writing a few quoted queries does not need Opus.
     feature: SEARCH_FEATURE, tier: 'fast', system: SEARCH_SYSTEM, context: false, json: true, effort: 'low',
     maxTokens, timeoutMs: LIMITS.searchTimeoutMs,
-    messages: [{ role: 'user', content: `SUBJECTS:\n${searchRequest(list.map(g => ({ ...g, sport: g.sport || sport })), menus)}` }],
+    messages: [{ role: 'user', content: `SUBJECTS:\n${searchRequest(list.map(g => ({ ...g, sport: g.sport || sport })), menus, (() => { const x = sources.sourcesFor(sport); return [...x.league, ...x.media].slice(0, 10); })())}` }],
     track: track || {},
   });
   try {
@@ -145,8 +174,8 @@ async function planSearches(groups = [], { sport = '', track = null, aiAllowed =
     // One retry for a passing failure (a timeout, a 5xx, a cut-off model chain), smaller.
     const code = errorCode(error);
     // (Never after a timeout: no time is left for a second call inside the wait.)
-    if (!['http-5xx', 'rate-limit', 'other', 'empty'].includes(code)) return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: code };
-    try { reply = await ask(Math.round(LIMITS.searchMaxTokens * 0.6)); } catch (error2) { return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: errorCode(error2), firstError: code }; }
+    if (!['http-5xx', 'rate-limit', 'other', 'empty', 'cut-off'].includes(code)) return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: code };
+    try { reply = await ask(code === 'cut-off' ? 3000 : Math.round(LIMITS.searchMaxTokens * 0.6)); } catch (error2) { return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: errorCode(error2), firstError: code }; }
   }
   if (!reply || !String(reply.text || '').trim()) return { plans: {}, cost: Number(reply && reply.cost) || 0, model: (reply && reply.model) || '', skipped: 'error', errorCode: 'empty' };
   const parsed = parseJson(reply && reply.text);
@@ -238,4 +267,4 @@ async function prescreen(pairs = [], { sport = '', track = null, aiAllowed = tru
   return { drop, why, cost: Number(reply && reply.cost) || 0, model: (reply && reply.model) || '', kept: list.length - drop.size, thumbs };
 }
 
-module.exports = { errorCode, planSearches, prescreen, accountMenu, queryFits, tiedToSubject, SEARCH_FEATURE, PRESCREEN_FEATURE, LIMITS, SEARCH_SYSTEM, PRESCREEN_SYSTEM };
+module.exports = { codePlans, errorCode, planSearches, prescreen, accountMenu, queryFits, tiedToSubject, SEARCH_FEATURE, PRESCREEN_FEATURE, LIMITS, SEARCH_SYSTEM, PRESCREEN_SYSTEM };

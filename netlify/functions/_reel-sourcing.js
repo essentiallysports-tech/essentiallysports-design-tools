@@ -244,6 +244,8 @@ async function clipsForSubject(sub, wants, { deps, sport, track, exclude, claimL
     if (!Array.isArray(c.variants) || !c.variants.length || AWAY_VIA.includes(c.via)) return;
     if (fromOtherSport(c, sport, deps) || (!extra.confirmed && otherTeamOnly(c, sub, names, deps, sport))) { dropped += 1; return; }
     pool.set(c.url, { ...slimClip(c), subjectHit: subjectHitLocal(c, sub), rung, ...extra });
+    // Warm the roster for its title player now (annotateFeatured reads it later).
+    prefetchFeatured(c, sport, { rosterTeam: deps.rosterTeam, token: track && track.token, clipTeams: deps.clipTeams });
   };
   // 1. Confirmed library.
   try {
@@ -263,16 +265,18 @@ async function clipsForSubject(sub, wants, { deps, sport, track, exclude, claimL
   // 2. The ladder: the AI plan's queries lead; its trusted accounts ride on every rung.
   let accounts = plan && Array.isArray(plan.accounts) ? plan.accounts : [];
   const reelWin = reelWindowHours(sport, now());
-  const aiSteps = p => (p && Array.isArray(p.queries) ? p.queries : []).map(q => ({ rung: 'ai', body: { query: q, ...(wants === 'presser' ? { kind: 'presser' } : {}) } }));
+  const seenQ = new Set();
+  const aiSteps = p => (p && Array.isArray(p.queries) ? p.queries : []).filter(q => { const k = C.norm(q); if (seenQ.has(k)) return false; seenQ.add(k); return true; })
+    .map(q => ({ rung: p.code ? 'quoted' : 'ai', body: { query: q, ...(wants === 'presser' ? { kind: 'presser' } : {}) } }));
   const steps = [...aiSteps(plan), ...C.ladderFor(sub, wants, { now: now() })];
-  let aiAdded = Boolean(plan) || !planP;
+  let aiAdded = !planP;
   let planReady = aiAdded;
   let lateP = null;
   if (planP) planP.then(p => { lateP = p; planReady = true; }, () => { planReady = true; });
   let grokUsed = false;
   for (let i = 0; ; i += 1) {
     // The plan arrived: its queries go next, its trusted accounts ride on every later rung.
-    if (!aiAdded && planReady) { aiAdded = true; steps.splice(i, 0, ...aiSteps(lateP)); if (lateP && Array.isArray(lateP.accounts)) accounts = lateP.accounts; }
+    if (!aiAdded && planReady) { aiAdded = true; steps.splice(i, 0, ...aiSteps(lateP)); if (lateP && Array.isArray(lateP.accounts) && lateP.accounts.length) accounts = lateP.accounts; }
     if (i >= steps.length) {
       // The code rungs are done and the plan is still coming: wait for it while there is time.
       if (!aiAdded && planP && deadlineAt - now() > 8000 && !(enough() && !broad)) { await withTimeout(planP, deadlineAt - now() - 8000, null); await Promise.resolve(); i -= 1; if (!planReady) break; continue; }
@@ -359,29 +363,57 @@ async function annotatePlayerTeams(judgements = {}, sport = '', { rosterTeam = r
 // A team named first ("Oklahoma City Thunder win again") is its own team.
 // Every pick then checks it, whatever gate it comes through (2026-12-01 live:
 // old cached / library rows without actionTeam put a Bucks play on an SGA beat).
-async function annotateFeatured(clips = [], sport = '', { rosterTeam = rosterTeamDefault, token = '', clipTeams = null, max = 24, ms = 5000 } = {}) {
+// One roster lookup per (sport, name) at a time, shared by every caller:
+// found teams are kept 6 h, a miss 1 h, a failure or timeout 2 min (it is
+// retried soon, never trusted as "no team").
+const ROSTER_PENDING = new Map();
+function rosterLookup(name, sport, { rosterTeam = rosterTeamDefault, token = '', clipTeams = null, ms = 8000 } = {}) {
+  const key = `${sport}|${C.norm(name)}`;
+  const hit = ROSTER_CACHE.get(key);
+  const now = Date.now();
+  if (hit && now - hit.at < (hit.team ? 6 * 3600e3 : hit.failed ? 120e3 : 3600e3)) return Promise.resolve(hit);
+  if (ROSTER_PENDING.has(key)) return ROSTER_PENDING.get(key);
+  const teams = clipTeams || require('./_clip-teams.js');
+  const job = withTimeout(Promise.resolve().then(() => rosterTeam(name, sport, { token })).then(r => ({ r, ok: true }), () => ({ ok: false })), ms, { ok: false })
+    .then(({ r, ok }) => {
+      const t = r && r.team ? (teams.findTeam(r.team, sport) || { name: clean(r.team, 60) }).name : '';
+      const entry = { at: Date.now(), team: t, ...(ok ? {} : { failed: true }) };
+      ROSTER_CACHE.set(key, entry);
+      if (ROSTER_CACHE.size > 500) ROSTER_CACHE.delete(ROSTER_CACHE.keys().next().value);
+      return entry;
+    })
+    .finally(() => ROSTER_PENDING.delete(key));
+  ROSTER_PENDING.set(key, job);
+  return job;
+}
+// Starts the lookup for a candidate's title player as soon as the candidate
+// is found (clipsForSubject), so annotateFeatured finds it warm.
+function prefetchFeatured(clip, sport, opts = {}) {
+  if (!sport || !clip || !opts.rosterTeam) return;
+  const n = C.featuredFromText(clip.text);
+  const teams = opts.clipTeams || require('./_clip-teams.js');
+  if (n && !teams.findTeam(n, sport)) rosterLookup(n, sport, opts).catch(() => {});
+}
+// The player each clip's title leads with ("Brayden Burries with the and-1
+// bucket"), with that player's roster team: clip.featured { name, team }.
+// A team named first ("Oklahoma City Thunder win again") is its own team.
+// EVERY clip object is annotated (2026-12-01 live: the same clip sits in
+// several subjects' pools as separate objects; only one copy was annotated).
+// A lookup that did not answer leaves team '' and the picker fails closed.
+async function annotateFeatured(clips = [], sport = '', { rosterTeam = rosterTeamDefault, token = '', clipTeams = null, max = 32, ms = 10000 } = {}) {
   if (!sport) return clips;
   const teams = clipTeams || require('./_clip-teams.js');
-  const todo = (clips || []).filter(c => c && !c.featured);
-  const names = new Map();
-  todo.forEach(c => { const n = C.featuredFromText(c.text); if (n) names.set(c.url, n); });
-  const ask = [...new Set(names.values())].filter(n => !teams.findTeam(n, sport)).slice(0, max);
-  const now = Date.now();
-  await withTimeout(Promise.all(ask.map(async n => {
-    const key = `${sport}|${C.norm(n)}`;
-    const hit = ROSTER_CACHE.get(key);
-    if (hit && now - hit.at < 6 * 3600e3) return;
-    const r = await withTimeout(Promise.resolve().then(() => rosterTeam(n, sport, { token })), 4000, null);
-    const t = r && r.team ? (teams.findTeam(r.team, sport) || { name: clean(r.team, 60) }).name : '';
-    ROSTER_CACHE.set(key, { at: now, team: t });
-    if (ROSTER_CACHE.size > 500) ROSTER_CACHE.delete(ROSTER_CACHE.keys().next().value);
-  })), ms, null);
-  todo.forEach(c => {
-    const n = names.get(c.url);
+  const list = (clips || []).filter(Boolean);
+  const nameOf = new Map();
+  list.forEach(c => { if (!nameOf.has(c.url)) nameOf.set(c.url, C.featuredFromText(c.text)); });
+  const ask = [...new Set([...nameOf.values()].filter(Boolean))].filter(n => !teams.findTeam(n, sport)).slice(0, max);
+  await withTimeout(Promise.all(ask.map(n => rosterLookup(n, sport, { rosterTeam, token, clipTeams: teams }))), ms, null);
+  list.forEach(c => {
+    const n = nameOf.get(c.url);
     if (!n) return;
     const asTeam = teams.findTeam(n, sport);
     const e = ROSTER_CACHE.get(`${sport}|${C.norm(n)}`);
-    c.featured = { name: n, team: asTeam ? asTeam.name : (e && e.team) || '', ...(asTeam ? { isTeam: true } : {}) };
+    c.featured = { name: n, team: asTeam ? asTeam.name : (e && e.team) || '', ...(asTeam ? { isTeam: true } : {}), ...(!asTeam && (!e || e.failed) ? { unknown: true } : {}) };
   });
   return clips;
 }
@@ -518,13 +550,16 @@ async function sceneMedia(body = {}, ctx = {}) {
     if (searchPlan.skipped === 'timeout') { costs.ai += (searchMod && searchMod.LIMITS.estPlanUsd) || 0; costs.aiEstimated = true; }
     return searchPlan;
   });
+  const codePlansAll = searchMod && searchMod.codePlans && sport ? searchMod.codePlans(live0.map((g, i) => ({ id: `s${i + 1}`, name: g.sub.name, type: g.sub.type, team: g.sub.team || '', moment: g.sub.moment || '', wants: g.wants, sport })), { sport, sources: deps.sources, teams: deps.clipTeams }) : {};
   const ladderDeadline = deadlineAt - (searchMod && aiAllowed ? LIMITS.prescreenMs + 3000 : 0);
   const clipWork = live0.map(async (g, i) => {
     const mine = scenes.filter(s => groupKey(s) === g.key); // fixed before a presser beat may switch to clip
     const planP = planPromise.then(sp => (sp && sp.plans && sp.plans[`s${i + 1}`]) || null);
+    // The code's own quoted queries start at once; the AI plan's join when it answers.
+    const codePlan = searchMod && searchMod.codePlans ? (codePlansAll[`s${i + 1}`] || null) : null;
     // The ladder stops early enough to leave the pre-screen its time (live 2026-12-01:
     // the searches ran to the deadline, so the pre-screen always timed out).
-    let res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt: ladderDeadline, now, broad, need: 1 + g.beats, planP });
+    let res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt: ladderDeadline, now, broad, need: 1 + g.beats, plan: codePlan, planP });
     // A press-conference beat with no presser anywhere (live NBA 2026-12-01):
     // the person's own game footage instead of a photo (still checked by the judge).
     if (g.wants === 'presser' && !res.clips.length && isPerson(g.sub)) {
@@ -537,7 +572,7 @@ async function sceneMedia(body = {}, ctx = {}) {
     costs.clips += res.cost;
     dropped.otherTeams += res.dropped || 0;
     ladders[g.key] = res.rungs;
-    const rungOrder = r => (r === 'library' || r === 'ai' ? -1 : C.RUNGS.indexOf(r));
+    const rungOrder = r => (['library', 'ai', 'quoted'].includes(r) ? -1 : C.RUNGS.indexOf(r));
     groupClips[g.key] = res.clips.sort((a, b) => (Boolean(b.confirmed) - Boolean(a.confirmed)) || (b.subjectHit - a.subjectHit) || (rungOrder(a.rung) - rungOrder(b.rung))).slice(0, LIMITS.clipsPerScene);
     mine.forEach(s => { s.clips = groupClips[g.key]; s.noClipReason = res.reason; s.ladderKey = g.key; });
     g.scenes = mine;
@@ -551,8 +586,8 @@ async function sceneMedia(body = {}, ctx = {}) {
   const prescreenWork = Promise.all(clipWork).then(async () => {
     // Whose play each candidate's title shows (roster), before any pick or judge.
     try {
-      const all = [...new Map(live0.flatMap(g => groupClips[g.key] || []).map(c => [c.url, c])).values()];
-      if (deps.rosterTeam) await annotateFeatured(all, sport, { rosterTeam: deps.rosterTeam, token: track && track.token, clipTeams: deps.clipTeams });
+      const all = live0.flatMap(g => groupClips[g.key] || []);
+      if (deps.rosterTeam) await annotateFeatured(all, sport, { rosterTeam: deps.rosterTeam, token: track && track.token, clipTeams: deps.clipTeams, ms: Math.max(3000, Math.min(12000, deadlineAt - now() - 2000)) });
     } catch { /* the judge's own actionTeam still applies */ }
     if (!searchMod || !aiAllowed) { prescreenInfo = { skipped: aiAllowed ? 'none' : 'ai-off', cost: 0 }; return; }
     const pairs = [];
@@ -1074,4 +1109,4 @@ async function review(body = {}, ctx = {}) {
   return { ok: true, ready, issues: issues.slice(0, 40), plan, cost: money(cost), model, esStyle: style };
 }
 
-module.exports = { annotateFeatured, annotatePlayerTeams, ROSTER_CACHE, rosterTeamDefault, reelWindowHours, REEL_WINDOW, otherTeamOnly, teamMatch, fromOtherSport, REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };
+module.exports = { rosterLookup, prefetchFeatured, ROSTER_PENDING, annotateFeatured, annotatePlayerTeams, ROSTER_CACHE, rosterTeamDefault, reelWindowHours, REEL_WINDOW, otherTeamOnly, teamMatch, fromOtherSport, REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };
