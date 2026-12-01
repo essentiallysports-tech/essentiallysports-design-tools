@@ -490,4 +490,80 @@ await test('performance: posted reels join their links and imported numbers by r
   assert.equal(PERF.performanceSummary(none), null);
 });
 
+console.log('hotfix 2026-12-01: the live director (messy output, timing, error codes)');
+const NBA = 'Shai Gilgeous-Alexander dropped 40 on the Lakers last night. The Thunder are 18-2 and nobody is talking about it. SGA is shooting 54 percent from the field. Oklahoma City has the best net rating in the league. But here is the thing: they are doing it without Chet Holmgren. Thunder fans, is this the year?';
+function messyReplies(script) {
+  const sg = D4.segmentScript(script);
+  const n = sg.length;
+  return [
+    { chapters: [{ headline: 'SGA *40*', beats: [{ start: 0, media: { kind: 'clip', subject: 'SGA' }, edit: 'whip' }] }, { headline: 'X', pace: 9, beats: [{ start: 1, edit: { transition: 'fade', camera: null, layout: 7, extra: true }, rehook: 12, module: { type: 'statTiles', tiles: 'no' } }, { start: 2, media: null, edit: [], extra: 1 }] }], close: 'x', treatment: 'y', unknownKey: { a: 1 } },
+    { chapters: [{ beats: [{ start: '0', media: { kind: 'video' }, rehook: { text: 'BUT' } }, { start: 3, edit: { transition: 'slab', camera: 'speedRamp', layout: 'split' } }, { start: 99 }, { start: -1 }, { start: 'x' }] }], close: { options: 'a' } },
+    { chapters: 'nope' },
+    { chapters: [{ headline: null, pace: 'fast', beats: null }, null, 7, { beats: [null, 'beat', { start: 4, edit: { transition: 'whip', camera: 'punchIn', layout: 'full' }, module: { type: 'bars' } }] }] },
+    {},
+    { title: 5, team: { name: 'x' }, treatment: { format: 'tiktok', pace: 'warp', recipe: 9 }, chapters: Array.from({ length: 12 }, (_, i) => ({ headline: `H ${i}`, beats: Array.from({ length: 5 }, (_, j) => ({ start: Math.min(n - 1, i * 2 + j), edit: { transition: ['zoomPunch', 'nope', null][j % 3], camera: ['pull', 7, 'panToFace'][j % 3] }, media: { kind: ['clip', 'photo', 'none', 'cards', 'presser'][j], subject: { name: ['Lakers', 'Shai Gilgeous-Alexander', '', null, 'Nobody'][j] }, cards: [{ name: 'Chet Holmgren' }, null] } })) })), close: { prompt: 7, options: [null, { text: 'NO' }, 'YES'] }, scriptNotes: 'x' },
+  ];
+}
+await test('messy model output (missing / unknown / extra fields, wrong beat counts) never throws through validateV4 + directEdits', () => {
+  [[NBA, 'nba'], [SCRIPT, 'nfl']].forEach(([script]) => {
+    const r = D4.readV4({ script, topic: '' });
+    messyReplies(script).forEach((reply, i) => {
+      [null, { pick: D4.pickTreatment(script), variant: 0 }].forEach(auto => {
+        let out;
+        assert.doesNotThrow(() => { out = D4.validateV4(reply, { script, read: r, auto }); }, `reply ${i} auto ${Boolean(auto)}`);
+        out.plan.chapters.flatMap(c => c.beats).forEach(b => {
+          if (b.transition) assert.ok(D4.TRANSITION_KINDS.includes(b.transition), `${i}: ${b.transition}`);
+          if (b.camera) assert.ok(D4.CAMERA_MOVES.includes(b.camera), `${i}: ${b.camera}`);
+          if (b.layout) assert.ok(['full', 'split'].includes(b.layout));
+        });
+        out.plan.chapters.forEach(c => { if (c.pace) assert.ok(D4.PACES.includes(c.pace)); });
+        if (out.plan.chapters.length) assert.equal(allVo(out.plan), D4.normScript(script), `reply ${i}: the script word for word`);
+      });
+    });
+  });
+});
+await test('the director call is sized so the Gateway never skips Opus for lack of time (any script length)', () => {
+  const ch = gateway.modelChain({ feature: 'reels-director', legacyModel: 'anthropic/claude-opus-5.5' }).chain;
+  assert.equal(ch[0].model, 'anthropic/claude-opus-5.5');
+  [2, 6, 12, 24, 48].forEach(n => {
+    const c = D4.directorCall(n);
+    const need = ch.map(s => gateway.expectedMs(s.model, c.maxTokens));
+    const slice = c.timeoutMs - Math.max(need[need.length - 1], 0.25 * c.timeoutMs);
+    assert.ok(slice >= need[0], `${n} segments: Opus needs ${need[0]} ms, gets ${slice}`);
+    assert.ok(c.maxTokens >= 5000 && c.maxTokens <= 9000);
+  });
+  [['reels-critique', D4.CRITIC_CALL], ['reels-script-draft', D4.DRAFT_CALL]].forEach(([feature, c]) => {
+    const chain = gateway.modelChain({ feature, legacyModel: 'anthropic/claude-opus-5.5' }).chain;
+    const need = chain.map(s => gateway.expectedMs(s.model, c.maxTokens));
+    const slice = c.timeoutMs - Math.max(need[need.length - 1], 0.25 * c.timeoutMs);
+    assert.equal(chain[0].model, 'anthropic/claude-opus-5.5', feature);
+    assert.ok(slice >= need[0], `${feature}: Opus needs ${need[0]} ms, gets ${slice}`);
+  });
+  assert.ok(2 * D4.CRITIC_CALL.timeoutMs <= 150000, 'the critic and its repair fit the page\'s 150 s wait');
+  assert.ok(D4.DIRECTOR_BUDGET_MS - D4.DIRECTOR_CALL.timeoutMs >= 60000, 'time left for one repair turn');
+  assert.ok(D4.DIRECTOR_BUDGET_MS < 300000, 'inside the function\'s maxDuration');
+});
+await test('runDirectorV4: messy JSON still makes an AI plan; a failure reports a safe error code in debug', async () => {
+  let calls = mockAi([messyReplies(NBA)[0], messyReplies(NBA)[5]]);
+  const ok = await D4.runDirectorV4({ script: NBA, auto: true });
+  restore();
+  assert.notEqual(ok.source, 'code', JSON.stringify(ok.debug));
+  assert.ok(calls.length <= 2);
+  assert.ok(ok.debug.maxTokens >= 5000);
+  const boom = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  gateway.aiText = async () => { throw boom; };
+  const bad = await D4.runDirectorV4({ script: NBA, auto: true });
+  restore();
+  assert.equal(bad.source, 'code');
+  assert.equal(bad.reason, 'error');
+  assert.equal(bad.debug.error, 'timeout');
+  assert.equal(D4.errorCode(Object.assign(new Error('AI request failed: 529'), { status: 529 })), 'http-529');
+  assert.equal(D4.errorCode(new Error('The AI reply was cut off.')), 'cutoff');
+  calls = mockAi(['not json at all', 'still not json']);
+  const weak = await D4.runDirectorV4({ script: NBA, auto: true });
+  restore();
+  assert.equal(weak.reason, 'weak');
+  assert.equal(weak.debug.weak, 'no-valid-json');
+});
+
 console.log(`\n${passed} DIRECTOR lane tests passed.`);

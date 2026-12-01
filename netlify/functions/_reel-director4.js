@@ -91,9 +91,41 @@ const CTX = require('./_reel-ai-context.js');
 // Opus 5.5 always thinks (adaptive): thinking tokens count against
 // maxTokens, so the caps leave room for it. reel-maker's maxDuration is 300 s.
 const REEL_MODEL_TIER = 'top'; // director, revise, critic, script draft
-const DIRECTOR_CALL = { effort: 'medium', maxTokens: 16000, timeoutMs: 120000 };
-const CRITIC_CALL = { effort: 'medium', maxTokens: 10000, timeoutMs: 75000 };
-const DRAFT_CALL = { effort: 'medium', maxTokens: 8000, timeoutMs: 60000 };
+// Hotfix 2026-12-01 (live: director on Sonnet / timing out): the Gateway
+// skips a model whose expected time (first token + maxTokens x 0.4 / tps)
+// does not fit the window minus the fallback's reserve. At 16000 tokens Opus
+// "needs" ~119 s of a 120 s window, so it was ALWAYS skipped and Sonnet ran
+// the whole plan (or ran out the clock: 'error'). The output budget is now
+// sized to the script (directorCall) and the window is 150 s, so Opus fits
+// (~40-68 s expected of a ~100-120 s slice) with Sonnet still behind it.
+const DIRECTOR_CALL = { effort: 'medium', maxTokens: 9000, minTokens: 5000, perSegment: 300, timeoutMs: 150000 };
+function directorCall(segCount) {
+  const maxTokens = Math.max(DIRECTOR_CALL.minTokens, Math.min(DIRECTOR_CALL.maxTokens, 3000 + Math.max(0, Number(segCount) || 0) * DIRECTOR_CALL.perSegment));
+  return { effort: DIRECTOR_CALL.effort, maxTokens, timeoutMs: DIRECTOR_CALL.timeoutMs };
+}
+// A safe, short code for why the director call failed (shown in the reply's
+// debug; never the raw message, which may echo prompt text).
+function errorCode(error) {
+  if (!error) return '';
+  const m = String((error && error.message) || error);
+  const status = Number(error && error.status) || 0;
+  if (error.code === 'timeout' || error.name === 'TimeoutError' || error.name === 'AbortError' || /aborted|timed? ?out|ran out of time/i.test(m)) return 'timeout';
+  if (/cut off/i.test(m)) return 'cutoff';
+  if (/declined/i.test(m)) return 'refusal';
+  if (/empty reply/i.test(m)) return 'empty';
+  if (error.code === 'feature-off') return 'feature-off';
+  if (error.code === 'free-mode') return 'free-mode';
+  if (status) return `http-${status}`;
+  if (/fetch failed|ECONN|ENOTFOUND|network/i.test(m)) return 'network';
+  if (/validate:/i.test(m)) return 'validate';
+  return 'other';
+}
+// Same skip (hotfix 2026-12-01): at 10000 / 75 s and 8000 / 60 s Opus never fit
+// its window, so the critic and the script helper always ran on Sonnet. Their
+// replies are small (scores + <= 8 fixes; a ~100-word script): sized to fit.
+// The critic's two calls (first + repair) stay under the page's 150 s wait.
+const CRITIC_CALL = { effort: 'medium', maxTokens: 4000, timeoutMs: 70000 };
+const DRAFT_CALL = { effort: 'medium', maxTokens: 3000, timeoutMs: 60000 };
 const DIRECTOR_BUDGET_MS = 250000; // one plan request: the call + one repair, under maxDuration 300 s
 
 // ─── Styles, lengths, pacing ─────────────────────────────────────────────
@@ -1385,6 +1417,7 @@ function v4System() {
       '8. THE FLOW FOR US FANS: the HOOK lands in the first 2-3 s: open cold on the best clip moment, or lead with the number or the question (the hook headline is on screen from the first frame). A RE-HOOK near 40% of the script: an open loop on screen in that beat\'s "rehook" ("BUT HERE\'S THE CATCH", "IT GETS WORSE") so viewers stay for the payoff. ONE idea per chapter, each payoff proven by a module. The CLOSE is the fans\' call. treatment.format: hype or news (lands at 30-60 s) or breakdown (80-100 s); the script\'s length is its own (never cut or padded): if it reads outside its band, say so in scriptNotes.',
       '',
       `Return ONE JSON object only (no prose, no code fences), compact, exactly this schema:\n${DIRECTOR_SCHEMA}`,
+      'Keep it compact (it must fit the output budget): no whitespace, omit any field you leave empty, omit "why", and omit an "edit" field you leave to the default.',
       '',
       'BEFORE YOU ANSWER, CHECK: the treatment block is filled and the plan does what it says (skin, marker, modules); starts increase from 0 and cover the script; the hook is one beat; the chapter count fits the length; every beat has media that is not "none" or a module; at least half the beats are a clip or presser when the sport has clip search (data beats keep the clip under the module); the hook is a clip moment or the number; a re-hook near 40%; edits vary (3+ camera moves, 2+ chapter transitions); on-screen words in US English; every number on screen is in the script or sources (spelled-out numbers in the script count); every quote is word for word; every name is spelled as in the script; one *marked* word per headline; at most one stamp per chapter.',
     ].join('\n'),
@@ -1991,7 +2024,7 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
   const hintId = V4_IDS.includes(hint) ? hint : '';
   const pick = autoMode ? pickTreatment(text, { hint: hintId, variant: v }) : null;
   const autoCtx = pick ? { pick, variant: v, hint: hintId, avoid: avoid ? cleanTreatment(avoid) : null, keep: keep ? cleanTreatment(keep) : null } : null;
-  const result = { plan: null, read, model: '', cost: 0, source: 'code', issues: [], repaired: false, escalated: false, scriptNotes: [] };
+  const result = { plan: null, read, model: '', cost: 0, source: 'code', issues: [], repaired: false, escalated: false, scriptNotes: [], debug: {} };
   const code = () => {
     const plan = scriptToV4(script, { esStyle: styleId, length: L.id, read, team: read.team, title: trend ? trend.title : '', sport: read.sport, speakSources, auto: autoMode, hint: hintId, variant: v });
     // Revise / keep: the code layout keeps the editor's current treatment's skin.
@@ -2006,13 +2039,24 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
   // repair turn with the validator's findings, time allowing. The better
   // plan wins; validateV4 still repairs whatever is left, in code.
   let checked = null;
-  const check = parsed => { const out = validateV4(parsed, { script: text, read, esStyle: styleId, length: L.id, auto: autoCtx }); return { value: out, problems: out.problems }; };
+  // The validator never throws on what a model returns: anything unexpected
+  // it cannot shape is a problem for the repair turn, never a failed plan.
+  const check = parsed => {
+    try { const out = validateV4(parsed, { script: text, read, esStyle: styleId, length: L.id, auto: autoCtx }); return { value: out, problems: out.problems }; } catch (error) {
+      result.debug.validate = String((error && error.name) || 'Error').slice(0, 40);
+      try { console.warn(JSON.stringify({ event: 'reels-director-validate-throw', error: String((error && error.stack) || error).slice(0, 400) })); } catch { /* logging only */ }
+      return { value: null, problems: ['The JSON did not fit the schema; return the complete JSON object exactly in the schema.'] };
+    }
+  };
+  const call = directorCall(segs.length);
+  result.debug = { maxTokens: call.maxTokens, effort: call.effort };
   let out;
+  const t0 = now();
   try {
     out = await CTX.askJson({
       api, tier: REEL_MODEL_TIER, system: v4System(), cacheSystem: true,
       user: directorRequestV4({ segs, read, styleId, length: L.id, steer, lessons, current, auto: autoCtx }),
-      effort: DIRECTOR_CALL.effort, maxTokens: DIRECTOR_CALL.maxTokens, timeoutMs,
+      effort: call.effort, maxTokens: call.maxTokens, timeoutMs,
       track: track ? { ...track, feature: 'reels-director' } : null,
       check, repair: tier !== 'economy', canRepair: () => now() - startedAt < budgetMs - timeoutMs,
     });
@@ -2020,11 +2064,15 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
     result.repaired = out.repaired;
     result.escalated = out.repaired; // older callers read "escalated"
     checked = out.value;
+    Object.assign(result.debug, { ms: now() - t0, calls: out.calls, ...(out.fallbacks && out.fallbacks.length ? { fallbacks: out.fallbacks.map(f => `${f.model}:${/^skipped/.test(f.error) ? 'skipped' : errorCode({ message: f.error })}`) } : {}), ...(out.repairError ? { repairError: errorCode(out.repairError) } : {}) });
     if (out.repairError && api.isBudgetError && api.isBudgetError(out.repairError)) result.reason = 'budget';
   } catch (error) {
+    const codeName = errorCode(error);
+    Object.assign(result.debug, { ms: now() - t0, error: codeName });
+    try { console.warn(JSON.stringify({ event: 'reels-director-error', code: codeName, status: Number(error && error.status) || 0, ms: now() - t0, message: String((error && error.message) || error).slice(0, 200) })); } catch { /* logging only */ }
     return { ...result, plan: code(), reason: api.isBudgetError && api.isBudgetError(error) ? 'budget' : 'error' };
   }
-  if (!checked || !checked.plan.chapters.length || !voMatchesScript(checked.plan)) return { ...result, plan: code(), reason: 'weak', issues: checked ? checked.issues : [] };
+  if (!checked || !checked.plan.chapters.length || !voMatchesScript(checked.plan)) { result.debug.weak = !checked ? 'no-valid-json' : !checked.plan.chapters.length ? 'no-chapters' : 'vo-mismatch'; return { ...result, plan: code(), reason: 'weak', issues: checked ? checked.issues : [] }; }
   return {
     ...result, plan: credit(checked.plan), model: out.model, source: out.repairUsed ? 'director-repaired' : 'director',
     issues: checked.issues, problems: checked.problems, weak: checked.weak, scriptNotes: checked.scriptNotes, styleFit: checked.styleFit || '',
@@ -2417,7 +2465,7 @@ module.exports = {
   segmentScript, normScript, pacingOf, spelledNumbers, sourceNumbers, shapeModule, moduleClaims, shapeMedia, shapeHeadline, shapeClose, markerFor,
   scriptToV4, extraModuleFor, ensureMotion, structureOf, referenceShapes, setReferencePlans, v4System, directorRequestV4, lessonsLines, validateV4, voMatchesScript, flattenV4,
   readV4, runDirectorV4, reviseV4, codeCritique, applyFix, critiqueV4, CRITIQUE_CACHE, criticSystem, criticCheck, CRITIC_FIX_OPS, draftScript, mergeBeatScope, planAsReply,
-  REEL_MODEL_TIER, DIRECTOR_CALL, CRITIC_CALL, DRAFT_CALL, DIRECTOR_BUDGET_MS,
+  REEL_MODEL_TIER, DIRECTOR_CALL, directorCall, errorCode, CRITIC_CALL, DRAFT_CALL, DIRECTOR_BUDGET_MS,
   get CRITIC_SYSTEM() { return criticSystem(); }, get SCRIPT_SYSTEM() { return scriptSystem(); },
   // DIRECTOR lane (2026-12-01): the edit, video first, the US-fan flow, the critic's frames
   TRANSITION_KINDS, CAMERA_MOVES, LAYOUT_CHOICES, REEL_FORMATS, CRITIC_BASE_KEYS, CRITIC_ADVISORY, VIDEO_SHARE, READY_CLIP_SHARE, SPLIT_MODULES, usLint, usFixPlan, usScriptNotes, formatOf, lengthNote,

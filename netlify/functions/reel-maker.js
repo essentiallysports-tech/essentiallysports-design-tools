@@ -388,6 +388,8 @@ async function planV4(body, track, gates, { loadLessons = lessonsApi.loadLessons
     ok: true, v: 4, plan: result.plan, source: result.source, reason: blocked || result.reason || '',
     notice: blocked === 'weekly-limit' ? `${weeklyLimitMessage()} Your script is laid out by code (free).` : blocked === 'limit' ? "You've used a lot of AI this hour. Your script is laid out by code (free)." : blocked === 'off' ? 'AI is off, so your script is laid out by code.' : '',
     escalated: Boolean(result.escalated), repaired: Boolean(result.repaired), styleFit: result.styleFit || '', model: result.model || '',
+    // Safe codes only (timeout / cutoff / http-NNN / validate ...), so a live failure is readable.
+    ...(result.debug && Object.keys(result.debug).length ? { debug: result.debug } : {}),
     issues: (result.issues || []).slice(0, 8), scriptNotes: (result.scriptNotes || []).slice(0, 4),
     corpus: corpus.slice(0, 12000), sources, esStyle: result.plan.esStyle, length: result.plan.length, pacing: result.plan.pacing,
     treatment: result.plan.treatment || null, variant,

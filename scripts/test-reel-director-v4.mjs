@@ -258,7 +258,8 @@ await test('runDirectorV4: one Opus call, lessons in the prompt, vo identical, c
   assert.equal(calls.length, 1);
   assert.equal(calls[0].tier, 'top');
   assert.equal(calls[0].effort, 'medium');
-  assert.ok(calls[0].maxTokens >= 16000 && calls[0].timeoutMs >= 120000, 'room for Opus thinking + the plan');
+  // Hotfix 2026-12-01: sized to the script so the Gateway never skips Opus for lack of time.
+  assert.ok(calls[0].maxTokens >= 5000 && calls[0].maxTokens <= 9000 && calls[0].timeoutMs >= 150000, 'room for the plan, and Opus fits the window');
   assert.equal(calls[0].cacheSystem, true);
   assert.equal(calls[0].track.feature, 'reels-director');
   assert.match(calls[0].messages[0].content, /HOUSE LESSONS[\s\S]*swap photo beats to clips/);
