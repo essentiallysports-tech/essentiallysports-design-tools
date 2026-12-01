@@ -25,6 +25,12 @@
 // Not trusted: every other X account (fans, aggregators), Reddit, Bluesky,
 // Streamable, Vimeo, Drive / Dropbox and unknown hosts.
 const SOURCES = require('../../video-ads-sources.js');
+// All sports (owner, 2026-12-01: NBA, WNBA, NHL, PGA Tour, LPGA, ATP, WTA, the
+// golf and tennis majors, F1 and MLS on the same rights footing as NFL): their
+// official league / team / network X accounts and official sites, each checked
+// on 2026-12-01 (clip-sports-more.js). X handles reach classify() through
+// video-ads-sources.js; the sites through siteFor() below.
+const MORE = require('../../clip-sports-more.js');
 
 // domain -> [name, kind]. kind: 'league' (league / conference sites),
 // 'media' (networks), 'official' (a team's own site). A host matches its
@@ -162,7 +168,9 @@ function siteFor(raw) {
   const host = hostOf(unwrapRedirect(raw));
   if (!host) return null;
   const domain = Object.keys(SITES).find(d => host === d || host.endsWith(`.${d}`));
-  return domain ? { domain, name: SITES[domain][0], kind: SITES[domain][1] } : null;
+  if (domain) return { domain, name: SITES[domain][0], kind: SITES[domain][1] };
+  const more = MORE.siteFor(host);
+  return more ? { domain: more.domain, name: more.name, kind: ['official', 'league', 'media'].includes(more.kind) ? more.kind : 'league' } : null;
 }
 
 const mediaHostTrusted = raw => {
@@ -191,7 +199,8 @@ function classify({ platform = '', handle = '', url = '', mediaUrl = '', purpose
   const isX = platform === 'x' || isXHost(host) || (!platform && !host && handle);
   if (isX) {
     const h = String(handle || xHandleOf(pageUrl) || '').replace(/^@/, '').trim();
-    const kind = h ? SOURCES.classifyHandle(h) : 'other';
+    const kind0 = h ? SOURCES.classifyHandle(h) : 'other';
+    const kind = kind0 === 'other' && h ? MORE.classifyHandle(h) : kind0;
     const press = purpose === 'presser' && h ? PRESSER_HANDLES[h.toLowerCase()] : null;
     if (kind === 'other' && press) return { trusted: true, kind: press[1], site: 'X', label: `@${h} · ${press[0]}`, presser: true };
     if (kind === 'other') return unverified(h ? `@${h}` : 'X');

@@ -24,8 +24,13 @@ const { request, serviceRoleKey } = require('./_supabase-rest.js');
 
 const TABLE = 'frameup_clip_library';
 const RUNS = 'frameup_clip_prefetch_runs';
-const SPORTS = ['nfl', 'cfb', 'mlb'];
-const KEEP_DAYS = 7;
+// Every clip sport (Reels CLIPS lane 2026-12-01: NBA, WNBA, NHL, MLS, golf,
+// tennis and F1 joined NFL / CFB / MLB on the same trusted-source rules).
+const SPORTS = require('./_clip-teams.js').CLIP_SPORTS;
+// Rows are kept 30 days so Reels can use last month's games (career and
+// season scripts); the Video Ads page still reads its 7 days (READ_DAYS).
+const KEEP_DAYS = 30;
+const READ_DAYS = 7;
 const FRESH_HOURS = 120;
 const MEMORY_MAX = 3000;
 const RETRY_MS = 10 * 60e3;
@@ -178,7 +183,7 @@ const inList = list => encodeURIComponent(`in.(${list.map(u => `"${String(u).rep
 // ── Public API ────────────────────────────────────────────────────────────
 // Rows for a sport (optionally only these teams), posted after sinceHours
 // ago, newest first, dead rows left out. -> clips (fromRow shape).
-async function read({ sport, teams = [], sinceHours = KEEP_DAYS * 24, limit = 300, token = '' } = {}) {
+async function read({ sport, teams = [], sinceHours = READ_DAYS * 24, limit = 300, token = '' } = {}) {
   if (!enabled() || (sport && !SPORTS.includes(sport))) return [];
   const sinceIso = new Date(Date.now() - sinceHours * 3600e3).toISOString();
   const rows = new Map(memoryQuery({ sport, teams, sinceIso }).map(r => [r.url, r]));
@@ -417,7 +422,7 @@ function _reset() {
 }
 
 module.exports = {
-  TABLE, RUNS, KEEP_DAYS, FRESH_HOURS, CLIP_MIN_SHORT_SIDE,
+  TABLE, RUNS, KEEP_DAYS, READ_DAYS, FRESH_HOURS, CLIP_MIN_SHORT_SIDE,
   enabled, read, write, setAi, setEngagement, markDead, touch, staleRows, purge, recordRun, recentRuns, spentToday, stats, status,
   toRow, fromRow,
   _test: { memory, memoryRuns, state, reset: _reset },

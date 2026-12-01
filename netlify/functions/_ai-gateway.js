@@ -178,6 +178,8 @@ const FEATURE_NAMES = [
   ['reels-voice-align', 'Voiceover sync'],
   ['reels-photo-verify', 'Reels photo check'],
   ['reels-review', 'The Reels review pass'],
+  ['reels-clip-search', 'The Reels AI clip search'],
+  ['reels-clip-prescreen', 'The Reels clip pre-screen'],
   // Reels v4: the director (prefix covers reels-director-sonnet), AI edits,
   // the critic, the "Need a script?" helper and the daily house lessons.
   ['reels-director', 'The Reels director'],
@@ -376,6 +378,8 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'reels-ai-clip', tier: 'video', direct: true, why: 'AI video clips (Veo)' },
   { feature: 'reels-frame-pick', tier: 'vision', direct: true, why: 'Best frame of a clip (calls Gemini itself; Reels AI lane to wire)' },
   { feature: 'reels-clip-judge', tier: 'vision', direct: true, why: 'Judges clip frames (calls Gemini itself; Reels AI lane to wire)' },
+  { feature: 'reels-clip-search', tier: 'reason', timeoutMs: 25000, why: 'Reels AI-led clip search: one plan of precise queries and trusted accounts per reel' },
+  { feature: 'reels-clip-prescreen', tier: 'fast', timeoutMs: 25000, why: 'Reels clip pre-screen: drops clear wrong-player / wrong-game candidates before the judge' },
   // Clips library (clips-prefetch.js daily, _clip-classify.js)
   { feature: 'clips-classify', tier: 'vision', timeoutMs: 40000, why: 'Classifies clip thumbnails' },
   { feature: 'clips-prefetch', tier: 'vision', timeoutMs: 40000, why: 'Daily clip prefetch (classify step)' },

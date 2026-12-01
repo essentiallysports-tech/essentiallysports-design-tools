@@ -152,7 +152,7 @@
     // reels-styles
     style: 'auto', styleSuggested: { id: (S.DEFAULT_STYLE || 'classic'), why: '' }, aspect: '9:16',
     voiceOn: true, voiceId: 'brian', voiceError: '', voiceMaking: false,
-    useClips: true, aiClips: false, aiClipsUsed: 0, clipAudio: false,
+    useClips: true, aiClips: true, aiClipsUsed: 0, clipAudio: false, // AI b-roll on by default (owner 2026-12-01)
     videos: {}, cutouts: {}, visualSrc: {}, clipPool: [], clipPoolKey: '', selected: '',
     flow: FLOW.initial(),
   };
@@ -1700,6 +1700,24 @@
       if (!t.colors?.length && entry?.colors) t.colors = entry.colors.slice(0, 2);
     }
   }
+  // AI b-roll on its own (owner 2026-12-01: on in code, REELS_AI_CLIPS=off
+  // pauses it on the server): up to the cap (4) on beats with no real clip and
+  // no named person (ReelClips.brollTargets). Each job renders in the
+  // background, labelled "AI b-roll" with its AI rights record; the person can
+  // switch it off with the "AI b-roll when no clip fits" box.
+  function autoBroll(plan, rows = {}) {
+    const cfg = state.config.aiClips;
+    if (!cfg?.ready || !state.aiClips || !state.useClips || !aiOn() || !CLIPS || typeof CLIPS.brollTargets !== 'function') return;
+    const picks = {};
+    Object.entries(rows || {}).forEach(([id, row]) => { picks[id] = row && row.pick ? row.pick : null; });
+    // What is really on each beat now (a clip that failed to load is not a clip).
+    // The person's own uploads are never replaced (they count as kept, like a real clip).
+    plan.beats.forEach(b => { if (['x-clip', 'ai-clip', 'upload-clip', 'upload'].includes(state.visualSrc[b.id])) picks[b.id] = { kind: 'clip', clip: { url: b.id } }; else if (picks[b.id] && ['clip', 'presser'].includes(picks[b.id].kind)) picks[b.id] = { kind: (state.photos[b.id] || []).length ? 'photo' : 'none' }; });
+    CLIPS.brollTargets(plan, picks, { max: cfg.max, used: state.aiClipsUsed }).forEach(t => {
+      const beat = plan.beats.find(b => b.id === t.beatId);
+      if (beat) aiClip({ ...beat, scene: beat.scene || t.scene }).catch(() => {});
+    });
+  }
   // An AI b-roll clip (async job, polled). Shows the AI scene still while it renders.
   async function aiClip(beat, { wait = false } = {}) {
     const cfg = state.config.aiClips;
@@ -1776,13 +1794,19 @@
   // { kind: 'none', fallback? }. A clip that fails to load (or clips switched off) asks
   // ReelSourcing.nextCandidate for the next pick: the next confirmed clip, then a Ken Burns
   // photo, then the team photo, then the fallback module. Never plain paper while one is left.
-  async function applyPick(beat, pick, subject, usedClips = new Set()) {
+  // usedParts: clip url -> [[inSec, outSec]] already on other beats. A clip
+  // may come back on another beat only on a part it has not played (the
+  // picker's reuse rule, 2026-12-01); the same part twice is refused.
+  const partOverlaps = (seg, parts = []) => !seg || !(seg.outSec > seg.inSec) || parts.some(r => seg.inSec < r[1] - 0.01 && seg.outSec > r[0] + 0.01);
+  async function applyPick(beat, pick, subject, usedClips = new Set(), usedParts = new Map()) {
     const src = SRC();
     for (let tries = 0; pick && tries < 8; tries += 1) {
       const isClip = (pick.kind === 'clip' || pick.kind === 'presser') && pick.clip;
-      if (isClip && state.useClips && !usedClips.has(pick.clip.url)) {
+      const fresh = isClip && (!usedClips.has(pick.clip.url) || !partOverlaps(pick.segment, usedParts.get(pick.clip.url) || [[0, Infinity]]));
+      if (isClip && state.useClips && fresh) {
         if (await useXClip(beat.id, pick.clip, pick.segment || null)) {
           usedClips.add(pick.clip.url);
+          if (pick.segment && pick.segment.outSec > pick.segment.inSec) usedParts.set(pick.clip.url, [...(usedParts.get(pick.clip.url) || []), [pick.segment.inSec, pick.segment.outSec]]);
           state.visualSrc[beat.id] = 'x-clip';
           // A team clip on a player's scene says so on its label (honest window
           // tag, owner rule: "Team clip, not <person>"), never the person's name.
@@ -1879,8 +1903,18 @@
     if (!todo.length) return { note: 'Nothing new needed' };
     const durations = {};
     (state.timeline ? state.timeline.beats : []).forEach(b => { durations[b.id] = b.outMs - b.inMs; });
-    const usedList = plan.beats.filter(b => !todo.includes(b)).flatMap(b => state.photos[b.id] || []).map(id => state.assets[id]?.post).filter(Boolean);
-    const out = await timeLimit(SRC().mediaFor(plan, curStyle(), { loadVideo: sourcingVideo, durations, usedClips: usedList, ai: aiOn(), api: sourcingApi, ...(broaden ? { broaden: true, ladder: 'broad' } : {}), onProgress: text => { if (text && els.makingLive) els.makingLive.textContent = text; } }), 200000, 'Finding clips and photos').catch(() => null);
+    const usedIds = plan.beats.filter(b => !todo.includes(b)).flatMap(b => state.photos[b.id] || []);
+    const usedList = usedIds.map(id => state.assets[id]?.post).filter(Boolean);
+    // The parts of those clips already playing (a clip used without a part counts as wholly used).
+    const usedParts = new Map();
+    usedIds.forEach(id => { const a = state.assets[id]; if (!a || !a.post) return; const part = Number.isFinite(a.clipIn) && Number(a.clipOut) > a.clipIn ? [a.clipIn, a.clipOut] : [0, Infinity]; usedParts.set(a.post, [...(usedParts.get(a.post) || []), part]); });
+    const usedSegments = Object.fromEntries([...usedParts].map(([u, list]) => [u, list.map(r => [r[0], Number.isFinite(r[1]) ? r[1] : 1e6])]));
+    // Find clips on some beats: only those beats' candidates are judged.
+    const allBeats = plan.beats.filter(b => b.kind !== 'cta');
+    const beatIds = todo.length < allBeats.length ? todo.map(b => b.id) : null;
+    // Past 200 s the page keeps what was found and judged so far (ReelSourcing.partial)
+    // instead of dropping everything (2026-12-01).
+    const out = await timeLimit(SRC().mediaFor(plan, curStyle(), { loadVideo: sourcingVideo, durations, usedClips: usedList, usedSegments, ...(beatIds ? { beatIds } : {}), ai: aiOn(), api: sourcingApi, ...(broaden ? { broaden: true, ladder: 'broad' } : {}), onProgress: text => { if (text && els.makingLive) els.makingLive.textContent = text; } }), 200000, 'Finding clips and photos').catch(() => (SRC() && typeof SRC().partial === 'function' ? SRC().partial(plan) : null));
     if (!live()) return { note: '' };
     if (out && Number(out.cost)) state.spent.clips += Number(out.cost);
     const rows = (out && out.beats) || {};
@@ -1893,7 +1927,7 @@
       if (!live()) return { note: '' };
       const row = rows[beat.id];
       if (row) state.cands[beat.id] = { subject: row.subject || null };
-      n[(await timeLimit(applyPick(beat, row ? stillPick(beat, row) : null, row && row.subject, usedClips), 90000, 'Loading a clip').catch(() => 'none')) || 'none'] += 1;
+      n[(await timeLimit(applyPick(beat, row ? stillPick(beat, row) : null, row && row.subject, usedClips, usedParts), 90000, 'Loading a clip').catch(() => 'none')) || 'none'] += 1;
       if (i % 2 === 1) { rebuild(); renderBeats(); }
     }
     rebuild();
@@ -1901,6 +1935,7 @@
     if (out && (out.notes || []).length) state.sourcingNotes = out.notes.slice(0, 3);
     const bits = [n.clip ? `${n.clip} clip${n.clip > 1 ? 's' : ''}` : '', n.photo ? `${n.photo} photo${n.photo > 1 ? 's' : ''}` : '', n.none ? `${n.none} infographic${n.none > 1 ? 's' : ''}` : ''].filter(Boolean);
     const confirmedN = clipCount();
+    autoBroll(plan, rows);
     return { note: bits.length ? `${bits.join(' · ')}${n.clip ? ` · ${confirmedN} confirmed by the AI` : ''}` : 'Nothing new needed', share: clipShare().share };
   }
 
@@ -5225,6 +5260,7 @@
       $('rm-music-gen').onclick = generateMusic;
     }
     els.aiclipsRow.hidden = !state.config.aiClips?.ready;
+    if (els.aiclipsOn) els.aiclipsOn.checked = Boolean(state.aiClips);
     if (state.config.aiClips?.ready) els.aiclipsNote.textContent = `Stadium, crowd or field shots, never people or logos. Up to ${state.config.aiClips.max} a reel, about ${F.money(state.config.aiClips.perClip)} each.`;
     if (!state.flow.making) els.writeText.textContent = writeLabel();
     renderCost();

@@ -9,8 +9,14 @@
 //              $0.12 a clip (cheapest good model on /v1/models, 2026-11-18:
 //              Veo 3.1 Lite 720p $0.03/s; Seedance v1 Pro Fast $0.02/s at
 //              720p but lower quality; Kling 2.5 Turbo $0.042/s; Wan 2.6
-//              Flash $0.05/s). Off unless REELS_AI_CLIPS=gateway; at most
-//              REELS_AI_CLIPS_MAX (default 2) per reel.
+//              Flash $0.05/s). Price re-checked 2026-12-01 on the live list
+//              (ai-gateway.vercel.sh/v1/models video_duration_pricing): 720p
+//              WITHOUT audio $0.03/s (what we order: generateAudio false);
+//              $0.05/s is 720p WITH audio, the figure ai-reels-research.md
+//              quoted from a third-party snapshot. So $0.03 stays.
+//              ON by default (owner 2026-12-01: AI b-roll runs on its own);
+//              REELS_AI_CLIPS=off pauses it. At most REELS_AI_CLIPS_MAX
+//              (default 4, never above 6) per reel.
 //
 // Prompts come ONLY from ReelFormats.scenePrompt (a closed list of scenes,
 // the sport and colour words): no names, players, logos, jerseys or text can
@@ -49,10 +55,11 @@ const hash = s => crypto.createHash('sha256').update(String(s)).digest('hex').sl
 const AI_RIGHTS = model => ({ source: `AI-generated (${model} via Vercel AI Gateway)`, licence: 'AI-generated scene with no real people, logos or text; label it as AI-made where the platform asks', organic: true, paid: true, ai: true });
 
 function clipsStatus(env = process.env) {
-  const on = String(env.REELS_AI_CLIPS || '').trim().toLowerCase() === 'gateway' && Boolean(env.AI_GATEWAY_API_KEY);
-  const max = Math.max(0, Math.min(6, Number.parseInt(env.REELS_AI_CLIPS_MAX || '2', 10) || 0));
+  const paused = /^(off|0|false|no|disabled|paused)$/i.test(String(env.REELS_AI_CLIPS || '').trim());
+  const on = !paused && Boolean(env.AI_GATEWAY_API_KEY);
+  const max = Math.max(0, Math.min(6, Number.parseInt(env.REELS_AI_CLIPS_MAX || '4', 10) || 0));
   const model = String(env.REELS_AI_CLIP_MODEL || VIDEO_MODEL).trim();
-  return { ready: on && max > 0, model, max, seconds: CLIP_SECONDS, perClip: Number(((VIDEO_PRICE_PER_SECOND[model] || 0.05) * CLIP_SECONDS).toFixed(4)), reason: on ? '' : 'AI b-roll clips are off (REELS_AI_CLIPS=gateway turns them on).' };
+  return { ready: on && max > 0, model, max, seconds: CLIP_SECONDS, perClip: Number(((VIDEO_PRICE_PER_SECOND[model] || 0.05) * CLIP_SECONDS).toFixed(4)), reason: on ? '' : (paused ? 'AI b-roll clips are paused (REELS_AI_CLIPS=off).' : 'AI b-roll clips need the AI Gateway.') };
 }
 
 // ─── Scene still ──────────────────────────────────────────────────────────

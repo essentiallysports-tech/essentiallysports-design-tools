@@ -95,10 +95,12 @@ const SPORTS = Object.keys(SOURCES.SPORT_SOURCES);
 
 // Most useful first: the team(s) asked for, the sport's league accounts, its
 // networks, then (for a sport-wide or colour search) the other team accounts.
-function handlePlan({ sport, team, teams = [] } = {}) {
-  const sports = SPORTS.includes(sport) ? [sport] : SPORTS;
+// accounts (Reels AI-led search, 2026-12-01): trusted handles the planner
+// named for this subject; they lead the list (video-ads.js checked each one).
+function handlePlan({ sport, team, teams = [], accounts = [] } = {}) {
+  const sports = SPORTS.includes(sport) || SOURCES.sourcesFor(sport).league.length ? [sport] : SPORTS;
   const asked = [team, ...(Array.isArray(teams) ? teams : [])].filter(Boolean);
-  const own = asked.map(t => SOURCES.handleFor(teamName(t))).filter(Boolean);
+  const own = [...(Array.isArray(accounts) ? accounts : []), ...asked.map(t => SOURCES.handleFor(teamName(t)))].filter(Boolean);
   const league = sports.flatMap(s => SOURCES.sourcesFor(s).league);
   const media = sports.flatMap(s => SOURCES.sourcesFor(s).media);
   // A single-team search stays on that team's world; otherwise every team of the sport.
@@ -309,7 +311,7 @@ function userPrompt({ subject, handles, sinceHours, limit, sinceIso }) {
 }
 
 function subjectFor({ sport, team, teams = [], color, query }) {
-  const sportName = { nfl: 'NFL', mlb: 'MLB', cfb: 'college football' }[sport] || 'NFL, MLB and college football';
+  const sportName = { nfl: 'NFL', mlb: 'MLB', cfb: 'college football', nba: 'NBA', wnba: 'WNBA', nhl: 'NHL', mls: 'MLS', golf: 'golf', tennis: 'tennis', f1: 'F1' }[sport] || 'NFL, MLB and college football';
   if (query) return `${sportName} moment: ${String(query).slice(0, 200)}`;
   if (team) return `${sportName}: ${teamName(team)} video highlights from this week.`;
   if (teams.length) return `${sportName}${color ? ` (${color} teams)` : ''}: video highlights from ${teams.slice(0, 6).map(teamName).join(', ')} and their league.`;
@@ -370,7 +372,7 @@ async function logCall(track, row) {
 }
 
 // ── search() ────────────────────────────────────────────────────────────
-async function search({ sport, team, teams = [], color, query, sinceHours = 120, limit = 25, track, token, env } = {}) {
+async function search({ sport, team, teams = [], color, query, sinceHours = 120, limit = 25, track, token, env, accounts = [] } = {}) {
   const e = envOf(env);
   const diag = { mode: 'off', calls: 0, batches: 0, handles: 0, searched: 0, cited: 0, found: 0, invented: 0, tooOld: 0, throwback: 0, noDate: 0, duplicate: 0, failed: 0, xPostsFetched: 0 };
   const result = (candidates = [], cost = 0) => ({ candidates, cost: Number(cost.toFixed(6)), diag });
@@ -382,12 +384,13 @@ async function search({ sport, team, teams = [], color, query, sinceHours = 120,
     if (blocked) { diag.mode = 'blocked'; diag.blocked = blocked.reason; return result(); }
   }
 
-  const hours = Math.max(1, Math.min(168, Number(sinceHours) || 120));
+  // Reels asks for up to 30 days (career and season scripts); Video Ads stays at its 5-7.
+  const hours = Math.max(1, Math.min(720, Number(sinceHours) || 120));
   const max = Math.max(1, Math.min(50, Number(limit) || 25));
   const budget = numberEnv(e, 'CLIPS_GROK_MAX_USD', 0.03, 0.005, 1);
   const maxTurns = Math.round(numberEnv(e, 'CLIPS_GROK_MAX_TURNS', 1, 1, 5));
   const now = Date.now();
-  const handles = handlePlan({ sport, team, teams });
+  const handles = handlePlan({ sport, team, teams, accounts });
   const groups = batches(handles).slice(0, MAX_CALLS);
   diag.handles = handles.length;
   const prompt = list => userPrompt({ subject: subjectFor({ sport, team, teams, color, query }), handles: list, sinceHours: hours, limit: max, sinceIso: new Date(now - hours * 3600e3).toISOString().slice(0, 16) });

@@ -278,7 +278,7 @@ await test('scene-media: judgements in -> clip + presser picked with the judge s
   assert.equal(res.needsClips, false);
 });
 
-await test('scene-media: the confirmed library answers first (no search, no judge queue entry); live searches stay <= 2', async () => {
+await test('scene-media: the confirmed library answers first (no search, no judge queue entry); live searches stay <= the reel cap (6)', async () => {
   const calls = {};
   const rows = [LAMAR_TD, LAMAR_2].map(c => ({ key: 'player:lamar jackson', url: c.url, kind: 'clip', clip: c, relevance: 9, moment: 8, segment: { start: 1, end: 4 }, rank: 1 }));
   const res = await SRC.sceneMedia({ plan: RAVENS }, { deps: deps({ calls, confirmedRows: rows }), aiAllowed: true });
@@ -286,11 +286,12 @@ await test('scene-media: the confirmed library answers first (no search, no judg
   assert.equal(res.beats[0].pick.kind, 'clip');
   assert.equal(res.beats[0].pick.gate, 'library');
   assert.ok(!res.judgeQueue.some(q => q.url === LAMAR_TD.url));
-  assert.ok(calls.find.filter(c => !c.freeOnly).length <= 2);
+  assert.ok(calls.find.filter(c => !c.freeOnly).length <= SRC.LIMITS.liveSearches);
 });
 
 await test('scene-media: a sport without clip sources -> no-sport reason, photos with Ken Burns still move the beats', async () => {
-  const plan = { ...RAVENS, sport: 'golf' };
+  // Golf has trusted sources since 2026-12-01 (owner: all sports); cricket does not.
+  const plan = { ...RAVENS, sport: 'cricket' };
   const res = await SRC.sceneMedia({ plan }, { deps: deps({ photosBy: { 'Lamar Jackson': [photo('l')] } }), aiAllowed: true });
   assert.deepEqual(res.beats[0].failures, ['no-sport']);
   assert.equal(res.beats[0].motion, 'kenburns');

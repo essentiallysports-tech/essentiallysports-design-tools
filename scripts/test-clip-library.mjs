@@ -241,10 +241,15 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-secret-xyz';
 await LIB.markDead([xurl('Chiefs', 9001)]);
 assert.equal(db.frameup_clip_library.find(r => r.url === xurl('Chiefs', 9001)).dead, true);
 assert.equal((await LIB.read({ sport: 'nfl' })).some(c => c.url === xurl('Chiefs', 9001)), false, 'dead links are never served');
-db.frameup_clip_library.push({ ...db.frameup_clip_library[0], url: 'https://x.com/old/status/1', posted_at: hAgo(24 * 8), dead: false });
+// 2026-12-01: rows are kept 30 days (Reels reads up to 30; Video Ads still reads 7).
+assert.equal(LIB.KEEP_DAYS, 30);
+assert.equal(LIB.READ_DAYS, 7);
+db.frameup_clip_library.push({ ...db.frameup_clip_library[0], url: 'https://x.com/old/status/1', posted_at: hAgo(24 * 31), dead: false });
+db.frameup_clip_library.push({ ...db.frameup_clip_library[0], url: 'https://x.com/old/status/2', posted_at: hAgo(24 * 8), dead: false });
 const purged = await LIB.purge();
 assert.equal(purged.remote, true);
-assert.equal(db.frameup_clip_library.some(r => r.url === 'https://x.com/old/status/1'), false, 'older than 7 days deleted');
+assert.equal(db.frameup_clip_library.some(r => r.url === 'https://x.com/old/status/1'), false, 'older than 30 days deleted');
+assert.equal(db.frameup_clip_library.some(r => r.url === 'https://x.com/old/status/2'), true, 'an 8-day-old row is kept for Reels');
 await LIB.recordRun({ startedAt: new Date().toISOString(), batch: 1, cost: 0.12, ms: 100 });
 assert.equal(db.frameup_clip_prefetch_runs.length, 1);
 assert.ok(Math.abs((await LIB.spentToday()) - 0.12) < 1e-9);
@@ -442,13 +447,15 @@ assert.equal((await call({}, { authorization: 'Bearer wrong' })).status, 401);
 assert.equal(C.cronAuthorized({ Authorization: 'Bearer cron-secret-123' }), true);
 assert.equal(C.cronAuthorized({ 'x-cron-secret': 'cron-secret-123' }), true, 'external schedulers may send x-cron-secret');
 assert.equal(C.cronAuthorized({ authorization: 'Bearer cron-secret-1234' }), false);
-assert.equal((await call({ batch: '13' }, { authorization: 'Bearer cron-secret-123' })).status, 400, 'batch out of range');
+assert.equal((await call({ batch: String(C.settings({}).batches + 1) }, { authorization: 'Bearer cron-secret-123' })).status, 400, 'batch out of range');
 
 // 7b. Daily schedule: one vercel.json cron per batch, all daily, before the US morning.
 const vercel = JSON.parse(fs.readFileSync('vercel.json', 'utf8'));
 const crons = vercel.crons.filter(c => c.path.startsWith('/api/clips-prefetch'));
 const { batches, maxUsd } = C.settings({});
-assert.equal(batches, 12);
+// 2026-12-01: 251 teams (all clip sports) -> 21 batches of <= 12.
+assert.equal(batches, Math.max(12, Math.ceil(C.allTeams().length / 12)));
+assert.equal(C.settings({ CLIPS_PREFETCH_BATCHES: '12' }).batches, 12);
 assert.equal(maxUsd, 0.75, 'default daily AI cap');
 assert.equal(C.settings({ CLIPS_PREFETCH_MAX_USD: '0' }).maxUsd, 0, 'a cap of 0 means no AI');
 // One daily cron starts batch 1 and each batch chains the next (Hobby allows 2 crons).
@@ -465,7 +472,9 @@ assert.ok(fs.existsSync('api/clips-prefetch.js'));
 
 // 7c. Batches cover every team exactly once; trending first in batch 1.
 const all = C.allTeams();
-assert.equal(all.length, TEAMS.TEAMS.length);
+// 2026-12-01: every clip sport's teams (NFL / CFB / MLB + NBA, WNBA, NHL, MLS, F1).
+assert.equal(all.length, require('../netlify/functions/_clip-teams.js').TEAMS.length);
+assert.ok(all.some(t => t.sport === 'nba') && all.some(t => t.sport === 'nhl'), 'the new leagues are prefetched too');
 const covered = [];
 for (let b = 1; b <= batches; b += 1) covered.push(...C.planBatch({ batch: b, batches, teams: all }).map(j => `${j.team.sport}|${j.team.name}`));
 assert.equal(covered.length, all.length);
@@ -530,7 +539,7 @@ await LIB.write([
   { clip: { url: `${ESPNP(802)}/post/2`, platform: 'espn', handle: '', text: 'Gone', postedAt: hAgo(30), durationMs: 10000, variants: [{ url: ESPNM(802), width: 1280, height: 720 }] }, sport: 'nfl', teams: [] },
 ]);
 db.frameup_clip_library.forEach(r => { r.last_checked = hAgo(30); });
-db.frameup_clip_library.push({ ...db.frameup_clip_library[0], url: `${ESPNP(803)}/post/old`, posted_at: hAgo(200) });
+db.frameup_clip_library.push({ ...db.frameup_clip_library[0], url: `${ESPNP(803)}/post/old`, posted_at: hAgo(31 * 24) }); // past the 30-day keep (2026-12-01)
 mediaStatus = href => (href.includes('c802') ? 404 : 200);
 const re = await C.recheckLinks();
 assert.equal(re.dead, 1);
@@ -556,7 +565,7 @@ assert.equal(res.body.config.serviceKey, true);
 assert.equal(res.body.schedule.cron, '0 10 * * *');
 assert.ok(res.body.library.bySport && typeof res.body.library.total === 'number');
 assert.ok(res.body.lastDaily && res.body.lastDaily.batchesRun.includes(3));
-assert.equal(res.body.lastDaily.batchesExpected, 12);
+assert.equal(res.body.lastDaily.batchesExpected, C.settings({}).batches);
 assert.ok(Array.isArray(res.body.runs));
 assert.deepEqual(res.body.config.sources.map(s => s.id), ['public', 'grok']);
 

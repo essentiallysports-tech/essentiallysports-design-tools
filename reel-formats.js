@@ -350,7 +350,7 @@
     musicPerSecond: 0.0025,
     clipSearch: 0.06, // one capped x.com search (Video Ads find-clips); cached 30 min, often free
     sceneImage: 0.011, // bfl/flux-3-image-klein, one AI scene still
-    aiClipPerSecond: 0.03, // google/veo-3.1-lite-generate-001, 720p, no audio
+    aiClipPerSecond: 0.03, // google/veo-3.1-lite-generate-001, 720p, no audio (live Gateway list re-checked 2026-12-01; $0.05/s is with audio)
     aiClipSeconds: 4,
     // Data formats (research §D.3, §G.2): game data and ES coverage cost $0
     // in fees; the AI frame pick is one small vision call, hard-capped.

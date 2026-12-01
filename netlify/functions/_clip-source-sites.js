@@ -18,6 +18,11 @@
 //        played in it, the last games of the season are returned, flagged
 //        `lastGames` so the page labels them.
 //   nfl  nothing: NFL search is unchanged (the owner is happy with it).
+//   nba / wnba / nhl / mls  ESPN (network), the same scoreboard -> summary
+//        `videos` route as college football (checked live 2026-12-01: NBA and
+//        NHL game summaries carry 5-6 HD clips each). Teams are matched by
+//        ESPN's displayName against clip-sports-more.js (Reels CLIPS lane,
+//        owner: all sports on the NFL rights footing).
 //
 // Candidates follow the shared clip-source shape (url = the clip's page on the
 // site, mediaUrl = the MP4). Every one is still verified in video-ads.js
@@ -28,7 +33,7 @@
 //
 // Env: CLIPS_SITES=off switches the source off (CLIPS_EXTRA_SOURCES=off too).
 
-const TEAMS = require('../../video-ads-teams.js');
+const TEAMS = require('./_clip-teams.js');
 
 const UA = 'FrameUp/1.0';
 const TIMEOUT_MS = 6000;
@@ -162,6 +167,55 @@ async function searchCfb(opts, diag) {
   return summaries.flatMap((s, i) => espnCandidates(s, games[i]));
 }
 
+// ── NBA, WNBA, NHL, MLS: ESPN ─────────────────────────────────────────────
+const ESPN_PATHS = { nba: 'basketball/nba', wnba: 'basketball/wnba', nhl: 'hockey/nhl', mls: 'soccer/usa.1' };
+const ESPN_SPORTS = Object.keys(ESPN_PATHS);
+const espnBase = sport => `https://site.api.espn.com/apis/site/v2/sports/${ESPN_PATHS[sport]}`;
+const ymdCompact = ms => new Date(ms).toISOString().slice(0, 10).replace(/-/g, '');
+async function espnProGames(sport, { sinceHours, now }, diag) {
+  // One scoreboard per day, newest first, up to 7 days (cached 15 min each).
+  const days = Math.max(1, Math.min(7, Math.ceil(sinceHours / 24)));
+  const boards = await Promise.all(Array.from({ length: days }, (_, i) => getJson(`${espnBase(sport)}/scoreboard?dates=${ymdCompact(now - i * 864e5)}`, LIST_TTL_MS, diag).catch(() => null)));
+  return boards.flatMap(b => (b && b.events) || []);
+}
+function pickProGames(sport, events, asked, { sinceHours, now }) {
+  const names = new Set(asked.map(t => t.name));
+  const seen = new Set();
+  const games = events
+    .filter(e => e?.status?.type?.completed && inWindow(e.date, sinceHours + 12, now))
+    .filter(e => (seen.has(e.id) ? false : seen.add(e.id)))
+    .map(e => {
+      const teams = (e.competitions?.[0]?.competitors || []).map(c => TEAMS.findTeam(c?.team?.displayName, sport)).filter(Boolean).map(t => t.name);
+      return { id: String(e.id), date: e.date, teams };
+    })
+    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+  if (names.size) return games.filter(g => g.teams.some(n => names.has(n))).slice(0, Math.max(LIMITS.perTeamGames, names.size * 2));
+  return games.slice(0, LIMITS.games);
+}
+function espnProCandidates(summary, game) {
+  return (summary?.videos || []).slice(0, LIMITS.perGame).map(v => {
+    const src = v?.links?.source || {};
+    const mediaUrl = src.HD?.href || src.mezzanine?.href || src.href || '';
+    const page = v?.links?.web?.href || '';
+    if (!mediaUrl || !/\.mp4(?:$|\?)/.test(mediaUrl) || !page) return null;
+    return {
+      url: page, platform: 'espn', handle: '', siteName: 'ESPN', sourceKind: 'media',
+      postedAt: v.originalPublishDate || v.lastModified || null,
+      text: String(v.headline || v.title || '').slice(0, 280),
+      mediaUrl, thumb: v.thumbnail || v.posterImages?.default?.href || null,
+      durationMs: durMs(v.duration), width: null, height: null,
+      teams: [...game.teams],
+    };
+  }).filter(Boolean);
+}
+async function searchEspnPro(sport, opts, diag) {
+  const asked = askedTeams(sport, opts);
+  const games = pickProGames(sport, await espnProGames(sport, opts, diag), asked, opts);
+  diag.games = games.length;
+  const summaries = await Promise.all(games.map(g => getJson(`${espnBase(sport)}/summary?event=${g.id}`, GAME_TTL_MS, diag, v => Array.isArray(v?.videos) && v.videos.length > 0).catch(() => null)));
+  return summaries.flatMap((s, i) => espnProCandidates(s, games[i]));
+}
+
 // ── MLB: MLB.com (statsapi) ───────────────────────────────────────────────
 const ymd = ms => new Date(ms).toISOString().slice(0, 10);
 async function mlbGames(sinceHours, now, diag) {
@@ -225,11 +279,11 @@ async function searchMlb(opts, diag) {
 // ── search() ──────────────────────────────────────────────────────────────
 async function search({ sport, team, teams = [], query = '', sinceHours = 120, limit = 25, env, now = Date.now(), allowLastGames } = {}) {
   const diag = { requests: 0, games: 0, found: 0 };
-  if (!configured(env) || !['cfb', 'mlb'].includes(sport)) return { candidates: [], cost: 0, diag: { ...diag, skipped: sport || 'none' } };
+  if (!configured(env) || !['cfb', 'mlb', ...ESPN_SPORTS].includes(sport)) return { candidates: [], cost: 0, diag: { ...diag, skipped: sport || 'none' } };
   const opts = { team, teams, query, sinceHours: Math.max(1, Number(sinceHours) || 120), now, allowLastGames };
   let list = [];
   try {
-    list = sport === 'cfb' ? await searchCfb(opts, diag) : await searchMlb(opts, diag);
+    list = sport === 'cfb' ? await searchCfb(opts, diag) : sport === 'mlb' ? await searchMlb(opts, diag) : await searchEspnPro(sport, opts, diag);
   } catch (error) {
     diag.error = String(error?.message || error).slice(0, 120);
   }
@@ -252,5 +306,5 @@ module.exports = {
   paid: false,
   configured,
   search,
-  _test: { CACHE, LIMITS, espnIdMap, askedTeams, pickEspnGames, espnCandidates, pickMlbGames, mlbCandidates, durMs, reset() { CACHE.clear(); } },
+  _test: { CACHE, LIMITS, ESPN_SPORTS, pickProGames, espnProCandidates, espnIdMap, askedTeams, pickEspnGames, espnCandidates, pickMlbGames, mlbCandidates, durMs, reset() { CACHE.clear(); } },
 };

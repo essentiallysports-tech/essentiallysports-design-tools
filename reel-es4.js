@@ -442,6 +442,12 @@
     // the caption leads from the middle of the lower frame instead of hugging the window.
     caption: { media: { x: 60, y: 616, w: 960, h: 540 }, cap: 1424 },
     module: { module: { x: 60, y: 616, w: 960, h: 800 }, cap: 1496 },
+    // full (Reels CLIPS lane 2026-12-01, owner: "put the clip in the video"):
+    // a clip beat with no module plays edge to edge under the headline, down
+    // to the safe bottom (about 1.7x the 960x540 card); the caption pills ride
+    // on the clip's lower third. The default for a clip with no module; the
+    // director may also ask for it (beat.layout 'full').
+    full: { media: { x: 0, y: 600, w: 1080, h: 1040, full: 1 }, cap: 1500 },
     none: { cap: 1000 },
   });
   // How tall a module wants to be (more than the 'both' slot -> 'data' layout).
@@ -926,22 +932,28 @@
     if (kind === 'cutout') {
       out.push(sp('media.cutout', 'cutout', { x: r.x, y: r.y, w: r.w, h: r.h, asset }, { z: 20 }));
     } else {
-      out.push(sp('media.card', 'card', { x: r.x, y: r.y, w: r.w, h: r.h, polaroid: c.skin === 'scrapbook' && kind === 'photo' ? 1 : 0, media: 1 }, { z: 18 }));
+      out.push(sp('media.card', 'card', { x: r.x, y: r.y, w: r.w, h: r.h, polaroid: !r.full && c.skin === 'scrapbook' && kind === 'photo' ? 1 : 0, media: 1, ...(r.full ? { full: 1 } : {}) }, { z: 18 }));
       out.push(sp(`media.img.${asset || 'empty'}`, 'media', { asset, kind: kind === 'auto' ? '' : kind }, { z: 19, parent: 'media.card', enter: 'media' }));
     }
     // No label, no tag (never a default or a phrase from the voiceover).
     const label = media.label || '';
-    if (label) out.push(sp('media.label', 'pill', { ox: 24, oy: -ph / 2, size: TS.label, fill: INK, ink: WHITE, text: label, maxW: r.w - 48 }, { z: 24, order: 1, parent: kind === 'cutout' ? 'media.cutout' : 'media.card' }));
-    if (kind === 'presser' && media.subject.name && up(media.subject.name, 24) !== label) out.push(sp('media.who', 'pill', { ox: 24, oy: r.h - ph - 24, size: TS.label, fill: BLUE, ink: WHITE, text: up(media.subject.name, 24) }, { z: 24, order: 2, parent: 'media.card' }));
+    // On a full-bleed window the tabs keep to the ES frame (x >= 60), not the screen edge.
+    const ox = r.full ? ZONE.left - r.x : 24;
+    if (label) out.push(sp('media.label', 'pill', { ox, oy: -ph / 2, size: TS.label, fill: INK, ink: WHITE, text: label, maxW: r.full ? ZONE.width - 48 : r.w - 48 }, { z: 24, order: 1, parent: kind === 'cutout' ? 'media.cutout' : 'media.card' }));
+    if (kind === 'presser' && media.subject.name && up(media.subject.name, 24) !== label) out.push(sp('media.who', 'pill', { ox, oy: r.h - ph - 24, size: TS.label, fill: BLUE, ink: WHITE, text: up(media.subject.name, 24) }, { z: 24, order: 2, parent: 'media.card' }));
     return out;
   }
 
   // ─── Build ──────────────────────────────────────────────────────────────
   // helpers (from reel-render): { F, estimateWordTimes, captionCards, duckPoints, MUSIC, sourceLineFrom, parseVoEmphasis }
-  function chooseLayout(b, hasMedia) {
+  // isClip: the beat's main picture really is a video (a planned clip that
+  // fell back to a photo keeps the card).
+  function chooseLayout(b, hasMedia, isClip = false) {
+    if (b.layout === 'full' && !(hasMedia && !b.module)) return chooseLayout({ ...b, layout: '' }, hasMedia, isClip);
     if (b.layout && LAYOUTS[b.layout]) return b.layout;
     const mod = b.module;
     if (hasMedia && mod) return ['cards', 'cutout'].includes(b.media.kind) || moduleNeed(mod) <= LAYOUTS.both.module.h ? 'both' : 'data';
+    if (hasMedia && isClip && ['clip', 'presser', 'auto', 'photo'].includes(b.media.kind)) return 'full';
     if (hasMedia) return b.captionLed ? 'caption' : 'media';
     if (mod) return 'module';
     return 'none';
@@ -1096,6 +1108,7 @@
     if (!z || !extra) return z;
     if (which === 'media' && layout === 'both') { const h = z.h - extra; const w = Math.round((h * 16) / 9 / 8) * 8; return { x: Math.round((W - w) / 2), y: z.y + extra, w, h }; }
     if (which === 'media' && (layout === 'media' || layout === 'caption')) return { ...z, y: z.y + extra };
+    if (which === 'media' && layout === 'full') return { ...z, y: z.y + extra, h: z.h - extra };
     if (which === 'module' && (layout === 'data' || layout === 'module')) return { ...z, y: z.y + extra, h: z.h - extra };
     return z;
   }
@@ -1185,7 +1198,7 @@
         let media = b.media || null;
         if (media && media.kind === 'auto') media = main ? { ...media, kind: assets[main].kind === 'clip' ? 'clip' : 'photo' } : null;
         const hasMedia = Boolean(media && media.kind !== 'none');
-        const layout = chooseLayout({ ...b, media }, hasMedia);
+        const layout = chooseLayout({ ...b, media }, hasMedia, Boolean(main && assets[main] && assets[main].kind === 'clip'));
         beatLayout[b.id] = layout;
         const ctx = { ...ctxBase, beat: b, beatStart: beat.inMs, beatEnd: beat.outMs, words, cardMemo };
         const mr = zoneOf(layout, 'media', fit.extra);
@@ -1199,7 +1212,9 @@
         const specs = [...chapterHeadSpecs(ch, measure, fit)];
         if (hasMedia) specs.push(...mediaSpecs(media, mr, { main, cards: cardAssets }, ctx));
         if (b.module && MOD[b.module.type] && dr) specs.push(...MOD[b.module.type](b.module, dr, ctx));
-        const tagZone = dr || mr;
+        // Tags and stamps keep to the ES frame (60..1020) on a full-bleed window.
+        const inFrame = z => (z && z.full ? { ...z, x: ZONE.left, w: ZONE.width } : z);
+        const tagZone = inFrame(dr || mr);
         // One tag per element: a beat tag that repeats the media window's own tag
         // (or a framing phrase like "CHAPTER ONE") is not drawn.
         const mediaTags = hasMedia ? [media.label, media.kind === 'presser' ? 'PRESS CONFERENCE' : '', media.subject && media.subject.name ? up(media.subject.name, 24) : ''].filter(Boolean) : [];
@@ -1208,7 +1223,7 @@
         // (the label tag and the module title are tabs on the top-left).
         if (b.tag && tagZone) { const th = PILL(TS.label).h; specs.push(sp('tag', 'pill', { x: tagZone.x + tagZone.w - 24, y: tagZone.y - th / 2, size: TS.label, fill: toneHex(b.tag.tone, 'red'), ink: WHITE, text: b.tag.text, anchor: 'right' }, { z: 34, order: 3, enter: 'pop' })); }
         if (b.stamp) {
-          const zr = (b.stamp.at === 'media' ? mr : b.stamp.at === 'module' ? dr : null) || mr || dr || { x: 60, y: 700, w: 960, h: 500 };
+          const zr = inFrame((b.stamp.at === 'media' ? mr : b.stamp.at === 'module' ? dr : null) || mr || dr || { x: 60, y: 700, w: 960, h: 500 });
           // The stamp's size: the caption step, down the scale until it fits 80% of its zone.
           const ssz = Object.values(TS).filter(v => v <= TS.caption).sort((p, q) => q - p).find(v => measure(b.stamp.text, dFont(v)) + 56 <= zr.w * 0.8) || TS.body;
           const sw = measure(b.stamp.text, dFont(ssz)) + 56;
@@ -1219,8 +1234,8 @@
           // On a media window: over its top-right corner (it covers picture, not data).
           // On a module: astride the card's top edge, right side (clear of the data),
           // left of the beat's tag when there is one.
-          const onMedia = zr === mr;
-          const tagW = b.tag && tagZone === zr ? measure(b.tag.text, dFont(TS.label)) + PILL(TS.label).padLeft + PILL(TS.label).padRight + 32 : 0;
+          const onMedia = Boolean(mr) && zr.y === mr.y && zr.h === mr.h;
+          const tagW = b.tag && tagZone && tagZone.x === zr.x && tagZone.y === zr.y && tagZone.w === zr.w ? measure(b.tag.text, dFont(TS.label)) + PILL(TS.label).padLeft + PILL(TS.label).padRight + 32 : 0;
           const sx = zr.x + zr.w - sw / 2 - 40 - tagW;
           const sy = onMedia ? zr.y + shh / 2 + 40 : zr.y + 4;
           specs.push(sp('stamp', 'stamp', { x: sx, y: sy, text: b.stamp.text, color: toneHex(b.stamp.tone, 'red'), rot: -6, size: ssz }, { z: 40, enter: 'slam', at }));
@@ -1757,7 +1772,7 @@
         ctx.textAlign = 'left';
       }); return;
       case 'panel': case 'card': case 'field': case 'quotecard': {
-        const rot = tilt(`${el.layer}${el.id}`, skin) * (el.kind === 'card' && s.media ? 0.5 : 1);
+        const rot = s.full ? 0 : tilt(`${el.layer}${el.id}`, skin) * (el.kind === 'card' && s.media ? 0.5 : 1);
         withState(ctx, { ...s, rot }, s.x + s.w / 2, s.y + s.h / 2, () => {
           ctx.save();
           if (s.chalk > 0) {
@@ -1811,10 +1826,10 @@
         if (!ps) return;
         // Clean: a slim white frame (a broadcast window). Scrapbook: a print
         // with a wider border (a Polaroid's deep bottom for photos).
-        const inset = skin === 'scrapbook' ? 18 : 10;
+        const inset = ps.full ? 0 : skin === 'scrapbook' ? 18 : 10; // full: edge to edge, no frame
         const rect = { x: ps.x + inset, y: ps.y + inset + (ps.dy || 0), w: ps.w - 2 * inset, h: ps.h - 2 * inset - (ps.polaroid ? 56 : 0) };
         const shot = tl.tracks.video.find(v => v.layer === el.layer && v.el === el.id);
-        const rot = tilt(`${el.layer}${el.parent}`, skin) * 0.5;
+        const rot = ps.full ? 0 : tilt(`${el.layer}${el.parent}`, skin) * 0.5;
         withState(ctx, { alpha: s.alpha * (ps.alpha == null ? 1 : ps.alpha), sc: ps.sc, rot }, ps.x + ps.w / 2, ps.y + ps.h / 2, () => {
           drawMediaInto(ctx, rect, s, shot, tl, env, t);
           const a = s.asset ? tl.assets[s.asset] : null;

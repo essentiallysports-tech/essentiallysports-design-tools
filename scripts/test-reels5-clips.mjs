@@ -33,6 +33,8 @@ async function test(name, fn) {
 const DALLAS = 'Dallas blew a 21-point lead. The Cowboys were up 21 with nine minutes left. Then Dak Prescott was sacked on fourth and one. The Eagles kicked a 59-yard field goal with two seconds left. Was it the play call or the players? Cowboys fans, your call.';
 const KITTLE = "George Kittle shouldn't be this good again. He tore his Achilles last season. Only 1 in 3 tight ends return to 90 percent. Kittle has 6 touchdowns in 8 games. The 49ers are 9-1 with him on the field. Is he the best tight end in football?";
 const LAKERS = 'LeBron James scored 40 points for the Lakers last night. He is 41 years old. Nobody has done that at his age. Is this the best old-man season ever?';
+// A sport with no trusted clip sources yet (cricket): the honest "no clip sport" path.
+const CRICKET = 'Virat Kohli scored a century in the Test match. He is 38 years old. Nobody has done that at his age. Is this the best late-career run ever?';
 
 // The code plan exactly as the server builds it for forceCode / AI off.
 const codePlan = script => { const read = D4.readV4({ script }); return D4.scriptToV4(script, { esStyle: 'breakdown', read, team: read.team, sport: read.sport }); };
@@ -65,7 +67,10 @@ await test('sport + team from a script with a nickname and sport words (Kittle /
   assert.equal(SPORT.inferSport('Aaron Judge homered twice and drove in five RBIs').sport, 'mlb');
   assert.equal(SPORT.inferSport('The Giants lost again').sport, '', 'a nickname two sports share decides nothing alone');
   assert.equal(SPORT.inferSport('The Kansas City Chiefs won').team.name, 'Kansas City Chiefs', 'full names first: never "Kansas"');
-  assert.equal(SPORT.inferSport(LAKERS).sport, '', 'no clip sport: honest needs-clips later');
+  // 2026-12-01 (owner: all sports): the NBA is a clip sport now; cricket is not.
+  assert.equal(SPORT.inferSport(LAKERS).sport, 'nba');
+  assert.equal(SPORT.inferSport(LAKERS).team.name, 'Los Angeles Lakers');
+  assert.equal(SPORT.inferSport(CRICKET).sport, '', 'no clip sport: honest needs-clips later');
   const plan = codePlan(KITTLE);
   assert.equal(plan.sport, 'nfl');
   assert.equal(plan.team && plan.team.name, 'San Francisco 49ers');
@@ -169,16 +174,16 @@ await test('"Find clips" reaches the server: broaden is forwarded; the server ru
   assert.ok(calls.find.every(c => c.windowHours >= 21 * 24), 'the wider window on every rung');
 });
 
-await test('no clip sport (NBA): the reel says it needs clips and why, offers Find clips, and every beat still moves (photos)', async () => {
+await test('no clip sport (cricket): the reel says it needs clips and why, offers Find clips, and every beat still moves (photos)', async () => {
   RS._test.reset();
-  const plan = codePlan(LAKERS);
+  const plan = codePlan(CRICKET);
   const calls = {};
-  const d = deps({ calls, photosBy: { 'LeBron James': [photo('lebron')] } });
+  const d = deps({ calls, photosBy: { 'Virat Kohli': [photo('kohli')] } });
   const out = await RS.mediaFor(plan, 'breakdown', { api: body => (body.mode === 'scene-media' ? SRC.sceneMedia(body, { deps: d, aiAllowed: true }) : { ok: true }), loadVideo: async () => null, ai: true });
   assert.equal(calls.find.length, 0, 'nothing to search');
   assert.equal(out.needsClips, true);
   assert.equal(out.actions[0].action, 'find-clips');
-  assert.ok(out.notes.some(n => /names no NFL, college football or MLB/.test(n)), out.notes.join(' | '));
+  assert.ok(out.notes.some(n => /names no team, league or player we can search clips for/.test(n)), out.notes.join(' | '));
   Object.entries(out.beats).forEach(([id, b]) => assert.notEqual(b.motion, 'none', `beat ${id} is static`));
 });
 

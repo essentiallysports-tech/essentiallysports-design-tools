@@ -45,8 +45,14 @@ const LIMITS = {
   scenes: 32, // v4 reels run 80-100 s in chapters
   subjects: 8, // clip subjects per reel (each walks the ladder)
   photoSubjects: 8, // photo searches per reel (subjects, cards, teams)
-  budgetMs: 80000, // the whole scene-media call (reel-maker runs in 300 s; Opus photo checks need the room)
-  liveSearches: 2, // paid live clip searches per reel (the rest: library + free sources)
+  budgetMs: 100000, // the whole scene-media call (reel-maker runs in 300 s; Opus photo checks and the AI search plan need the room)
+  // 2026-12-01 (live: 0 clips placed): 6 paid live searches a reel (was 2),
+  // Grok on every distinct subject up to grokCalls, the AI search plan and the
+  // AI pre-screen once each (about $0.10-0.20 more a reel in all).
+  liveSearches: 6, // paid live clip searches per reel (the rest: library + free sources)
+  grokCalls: 8, // Grok (X search) runs per reel: one per subject, even on a free rung
+  planMs: 20000, // the AI search plan's wait before the ladder starts without it
+  prescreenMs: 20000,
   broadExtraSearches: 1, // "Find clips" (the person asked): one more live search ($0.06 cap)
   visionSubjects: 3, // photo vision checks per reel (Opus 5.5, ~$0.005 a photo; 3 x 4 photos ~ $0.06; verdicts cached 7 days per photo)
   visionPhotos: 4, // photos per vision check (Generate uses 12; a scene needs one good photo)
@@ -56,7 +62,22 @@ const LIMITS = {
   photoMs: 40000,
   reviewCorpus: 8000,
 };
-const CLIP_SPORTS = ['nfl', 'cfb', 'mlb'];
+// Every clip sport (2026-12-01: NBA, WNBA, NHL, MLS, golf, tennis, F1 joined).
+const CLIP_SPORTS = require('./_reel-sport.js').CLIP_SPORTS;
+// Reels search windows: 21 days in season, 30 out of it (career and season
+// scripts found nothing in the sports' own 5-7 days). A named older moment
+// keeps its own window (ladderFor).
+const REEL_WINDOW = { season: 21 * 24, offseason: 30 * 24 };
+const BASE_SEASONS = { nfl: ['09-01', '02-15'], cfb: ['08-20', '01-25'], mlb: ['02-20', '11-05'] };
+function reelWindowHours(sport, now = Date.now()) {
+  const d = new Date(now);
+  const md = `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  const base = BASE_SEASONS[sport];
+  let inSeason;
+  if (base) inSeason = base[0] <= base[1] ? md >= base[0] && md <= base[1] : md >= base[0] || md <= base[1];
+  else { try { inSeason = require('../../clip-sports-more.js').inSeason(sport, now); } catch { inSeason = true; } }
+  return inSeason ? REEL_WINDOW.season : REEL_WINDOW.offseason;
+}
 const AWAY_VIA = ['sport', 'colorx', 'color']; // find-clips widening: other teams' clips, never about the subject
 
 const clean = (v, n = 200) => String(v == null ? '' : v).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -73,6 +94,9 @@ const withTimeout = (promise, ms, fallback) => {
 function defaultDeps() {
   return {
     findClips: (body, track) => require('./video-ads.js').findClipsFor(body, track),
+    clipSearch: require('./_reel-clip-search.js'),
+    clipTeams: require('./_clip-teams.js'),
+    sources: require('../../video-ads-sources.js'),
     findPhotos: (args, ctx) => require('./_asset-service.js').findPhotos(args, ctx),
     verifyWithVision: (subject, photos, opts) => require('./_photo-verify.js').verifyWithVision(subject, photos, opts),
     judgeCache: require('./_reel-clip-judge.js').CACHE,
@@ -95,7 +119,7 @@ function photoVerifyGateway(gateway) {
   return { ...tracked, aiText: args => tracked.aiText({ ...args, tier: REEL_PHOTO_VERIFY_TIER, maxTokens: Math.max(Number(args && args.maxTokens) || 0, PHOTO_VERIFY_CALL.maxTokens), timeoutMs: Math.max(Number(args && args.timeoutMs) || 0, PHOTO_VERIFY_CALL.timeoutMs) }) };
 }
 
-const CLIP_FIELDS = ['url', 'handle', 'text', 'variants', 'durationMs', 'source', 'sourceKind', 'platform', 'teams', 'players', 'postedAt', 'ageHours', 'shortSide', 'via', 'subjectHit', 'trust', 'quality', 'rung', 'confirmed'];
+const CLIP_FIELDS = ['url', 'handle', 'text', 'variants', 'durationMs', 'source', 'sourceKind', 'platform', 'teams', 'players', 'postedAt', 'ageHours', 'shortSide', 'via', 'subjectHit', 'trust', 'quality', 'rung', 'confirmed', 'thumb'];
 const slimClip = c => Object.fromEntries(CLIP_FIELDS.filter(k => c[k] !== undefined).map(k => [k, c[k]]));
 // Only real photos of the named person / team go on a reel (bug 2026-11-27:
 // an ES stat-card graphic "45 PTS / 9 AST / 4 MVP" passed as a verified photo
@@ -148,20 +172,59 @@ const subjectHitLocal = (clip, subject) => {
 const isPerson = sub => sub && (sub.type === 'player' || sub.type === 'person');
 
 // One subject's clip candidates: the confirmed library first (free, already
-// judged), then the retry ladder (player+moment -> player+game -> team+game
-// -> team), one find-clips call per rung, until a rung gives enough.
-//   -> { clips, cost, rungs: [{ rung, n, cost, ms, error? }], reason }
+// judged), then the retry ladder (the AI search plan's queries first, then
+// player+moment -> player+game -> team+game -> team), one find-clips call per
+// rung, until a rung gives enough.
+//   -> { clips, cost, rungs: [{ rung, n, cost, ms, error? }], reason, dropped }
 // broad (the person pressed "Find clips"): every rung runs (no early stop on
 // "enough") and recent rungs look back BROAD_WINDOW_HOURS instead of the
 // sport's few days.
+// need: how many on-subject candidates count as "enough" (scales with the
+// beats this subject fills). Only a full-name match (a person) or a team
+// match (a team) counts; a first-name hit ("Jalen Coker" for Jalen Hurts)
+// never does, and a candidate tagged only with other teams is dropped before
+// any judge sees it (2026-12-01 live: half the Eagles candidates were Panthers
+// vs Buccaneers).
 const BROAD_WINDOW_HOURS = 21 * 24;
-async function clipsForSubject(sub, wants, { deps, sport, track, exclude, claimLive, refundLive, deadlineAt, now, broad = false }) {
+function subjectTeamNames(sub, { sport, deps }) {
+  const out = [];
+  const add = name => {
+    if (!name) return;
+    out.push(name);
+    const t = deps.clipTeams ? deps.clipTeams.findTeam(name, sport) : (deps.teams && deps.teams.findTeam ? deps.teams.findTeam(name, sport) : null);
+    if (t) out.push(t.name, t.short);
+  };
+  add(sub.type === 'team' ? sub.name : sub.team);
+  (sub.opponents || []).forEach(add);
+  return [...new Set(out.map(n => C.norm(n)).filter(n => n.length >= 3))];
+}
+function teamMatch(c, names, deps) {
+  if (!names.length) return false;
+  const own = deps.sources && deps.sources.teamForHandle ? deps.sources.teamForHandle(c.handle) : '';
+  const tags = [...(c.teams || []), own].filter(Boolean).map(t => C.norm(t));
+  const text = ` ${C.norm(c.text)} `;
+  return tags.some(t => names.includes(t)) || names.some(n => text.includes(` ${n} `));
+}
+// Clearly another team's clip: it carries team tags (or a team account) and
+// none of them, nor its caption, names the subject's team or opponent, nor
+// does it name the subject in full.
+function otherTeamOnly(c, sub, names, deps) {
+  if (!names.length || subjectHitLocal(c, sub)) return false;
+  const own = deps.sources && deps.sources.teamForHandle ? deps.sources.teamForHandle(c.handle) : '';
+  const tags = [...(c.teams || []), own].filter(Boolean);
+  if (!tags.length) return false; // nothing says which team: the pre-screen / judge decide
+  return !teamMatch(c, names, deps);
+}
+async function clipsForSubject(sub, wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok = () => false, deadlineAt, now, broad = false, need = 2, plan = null }) {
   const pool = new Map();
   const tried = [];
   let cost = 0;
+  let dropped = 0;
+  const names = subjectTeamNames(sub, { sport, deps });
   const keep = (c, rung, extra = {}) => {
     if (!c || !c.url || exclude.has(c.url) || pool.has(c.url)) return;
     if (!Array.isArray(c.variants) || !c.variants.length || AWAY_VIA.includes(c.via)) return;
+    if (!extra.confirmed && otherTeamOnly(c, sub, names, deps)) { dropped += 1; return; }
     pool.set(c.url, { ...slimClip(c), subjectHit: subjectHitLocal(c, sub), rung, ...extra });
   };
   // 1. Confirmed library.
@@ -170,32 +233,45 @@ async function clipsForSubject(sub, wants, { deps, sport, track, exclude, claimL
     const rows = keys.length ? await withTimeout(deps.confirmed.read(keys, { kind: wants === 'presser' ? 'presser' : 'clip', token: track && track.token }), 2500, []) : [];
     (rows || []).forEach(r => keep({ ...r.clip, url: r.url }, 'library', { confirmed: { relevance: r.relevance, moment: r.moment, segment: r.segment, rank: r.rank, kind: r.kind, key: r.key } }));
   } catch { /* the library never blocks a search */ }
+  const goal = Math.max(2, Math.min(6, Number(need) || 2));
   const enough = () => {
     const list = [...pool.values()];
-    if (list.filter(c => c.confirmed).length >= 2) return true;
-    return isPerson(sub) ? list.filter(c => c.subjectHit).length >= 2 : list.length >= 4;
+    if (list.filter(c => c.confirmed).length >= goal) return true;
+    const onSubject = isPerson(sub) ? list.filter(c => c.confirmed || c.subjectHit) : list.filter(c => c.confirmed || teamMatch(c, names, deps));
+    return onSubject.length >= (isPerson(sub) ? goal : goal + 2);
   };
-  if (enough() && !broad) return { clips: [...pool.values()], cost, rungs: [{ rung: 'library', n: pool.size }], reason: '' };
-  if (!sport) return { clips: [...pool.values()], cost, rungs: tried, reason: pool.size ? '' : 'no-sport' };
-  // 2. The ladder.
-  for (const step of C.ladderFor(sub, wants, { now: now() })) {
+  if (enough() && !broad) return { clips: [...pool.values()], cost, rungs: [{ rung: 'library', n: pool.size }], reason: '', dropped };
+  if (!sport) return { clips: [...pool.values()], cost, rungs: tried, reason: pool.size ? '' : 'no-sport', dropped };
+  // 2. The ladder: the AI plan's queries lead; its trusted accounts ride on every rung.
+  const accounts = plan && Array.isArray(plan.accounts) ? plan.accounts : [];
+  const reelWin = reelWindowHours(sport, now());
+  const steps = [
+    ...((plan && Array.isArray(plan.queries) ? plan.queries : []).map(q => ({ rung: 'ai', body: { query: q, ...(wants === 'presser' ? { kind: 'presser' } : {}) } }))),
+    ...C.ladderFor(sub, wants, { now: now() }),
+  ];
+  let grokUsed = false;
+  for (const step of steps) {
     const left = deadlineAt - now();
     if (left < 4000) { tried.push({ rung: step.rung, n: 0, error: 'deadline' }); break; }
     const live = claimLive();
+    // Grok once per subject (its own per-reel cap), on the first rung that searches.
+    const grok = !grokUsed && claimGrok();
+    if (grok) grokUsed = true;
     const started = now();
-    const body = broad && !step.body.windowHours ? { ...step.body, windowHours: BROAD_WINDOW_HOURS } : step.body;
+    const win = step.body.windowHours ? step.body.windowHours : (broad ? Math.max(BROAD_WINDOW_HOURS, reelWin) : reelWin);
+    const body = { ...step.body, windowHours: win, ...(accounts.length ? { accounts } : {}) };
     const res = await withTimeout(deps.findClips({ mode: 'find-clips', sport, subject: { type: isPerson(sub) ? 'player' : (sub.type === 'game' || sub.type === 'moment' ? 'moment' : sub.type), name: sub.name, team: sub.team || '', moment: sub.moment || '' }, ...body },
-      { ...(track || {}), freeOnly: !live, deadlineAt: deadlineAt - 1500 }), Math.min(LIMITS.searchMs, left - 1000), null);
+      { ...(track || {}), freeOnly: !live, ...(grok ? { grok: true } : {}), deadlineAt: deadlineAt - 1500 }), Math.min(LIMITS.searchMs, left - 1000), null);
     const spent = res && res.ok ? Number(res.cost) || 0 : 0;
     if (live && !spent) refundLive(); // library / cached answer: the live slot is not used up
     cost += spent;
     const before = pool.size;
     if (res && res.ok) (res.clips || []).forEach(c => keep(c, step.rung));
-    tried.push({ rung: step.rung, n: pool.size - before, cost: money(spent), ms: now() - started, ...(res ? (res.ok ? {} : { error: clean(res.error || 'failed', 60) }) : { error: 'timeout' }), ...(live ? { live: true } : {}) });
+    tried.push({ rung: step.rung, n: pool.size - before, cost: money(spent), ms: now() - started, ...(res ? (res.ok ? {} : { error: clean(res.error || 'failed', 60) }) : { error: 'timeout' }), ...(live ? { live: true } : {}), ...(grok ? { grok: true } : {}) });
     if (enough() && !broad) break;
   }
-  const reason = pool.size ? '' : (tried.some(t => t.error === 'deadline') ? 'deadline' : tried.length && tried.every(t => t.error === 'timeout') ? 'timeout' : 'no-candidates');
-  return { clips: [...pool.values()], cost, rungs: tried, reason };
+  const reason = pool.size ? '' : (tried.some(t => t.error === 'deadline') ? 'deadline' : tried.length && tried.every(t => t.error === 'timeout') ? 'timeout' : dropped ? 'other-teams' : 'no-candidates');
+  return { clips: [...pool.values()], cost, rungs: tried, reason, dropped };
 }
 
 // The clip sport of a plan without one: its team, then its words.
@@ -231,7 +307,7 @@ async function sceneMedia(body = {}, ctx = {}) {
   // "Find clips": one more live search, every rung, a wider window.
   const broad = body.broaden === true || body.ladder === 'broad' || body.findClips === true;
   const capped = { clips: false, photos: false };
-  const costs = { clips: 0, photos: 0 };
+  const costs = { clips: 0, photos: 0, ai: 0 };
 
   const scenes = allBeats.slice(0, LIMITS.scenes).map(b => {
     const subject = C.subjectOfBeat(b, plan);
@@ -243,25 +319,84 @@ async function sceneMedia(body = {}, ctx = {}) {
       durMs: Number(b.durMs) || 0, clips: [], photos: [], teamPhotos: [], cards, noClipReason: '',
     };
   });
+  // Moments (2026-12-01, live: the Eagles beat's moment never reached the
+  // judge): every distinct moment of a subject key gets its own momentKey
+  // (the first one the key itself, later ones "<key>#2" ...), so the judge
+  // scores each moment and the gate reads the right one. Opponents named in a
+  // moment ("against the Cowboys") are kept for the search and the team rules.
+  const momentsByKey = new Map();
+  scenes.forEach(s => {
+    const sub = s.subject;
+    if (sport && sub.moment) {
+      try { const opp = require('./_reel-sport.js').teamsNamed(sub.moment).filter(h => h.team.sport === sport).map(h => h.team.name).filter(n => C.norm(n) !== C.norm(sub.team || sub.name)); if (opp.length) sub.opponents = [...new Set(opp)].slice(0, 2); } catch { /* no opponents */ }
+    }
+    if (!sub.moment) return;
+    const list = momentsByKey.get(sub.key) || [];
+    let i = list.findIndex(m => C.norm(m) === C.norm(sub.moment));
+    if (i < 0) { list.push(sub.moment); i = list.length - 1; }
+    momentsByKey.set(sub.key, list);
+    sub.momentKey = i === 0 ? sub.key : `${String(sub.key).slice(0, 36)}#${i + 1}`;
+  });
   const groupKey = s => `${s.wants === 'presser' ? 'p' : 'c'}|${s.subject.key}`;
   // ── Clips: per subject, confirmed library + the ladder ──
   const clipScenes = scenes.filter(s => s.wants === 'clip' || s.wants === 'presser');
   const groups = [...new Map(clipScenes.map(s => [groupKey(s), { key: groupKey(s), sub: s.subject, wants: s.wants }])).values()];
+  groups.forEach(g => { g.beats = clipScenes.filter(s => groupKey(s) === g.key).length; });
   if (groups.length > LIMITS.subjects) capped.clips = true;
   let live = 0;
   const liveCap = LIMITS.liveSearches + (broad ? LIMITS.broadExtraSearches : 0);
   const claimLive = () => { if (!aiAllowed) return false; if (live >= liveCap) { capped.clips = true; return false; } live += 1; return true; };
   const refundLive = () => { live = Math.max(0, live - 1); };
+  // Grok on every distinct subject (owner 2026-12-01), up to LIMITS.grokCalls a reel.
+  let grokN = 0;
+  const claimGrok = () => { if (!aiAllowed || grokN >= LIMITS.grokCalls) return false; grokN += 1; return true; };
   const ladders = {};
-  const clipWork = groups.slice(0, LIMITS.subjects).map(async g => {
-    const res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, deadlineAt, now, broad });
+  const groupClips = {};
+  const dropped = { otherTeams: 0, prescreen: 0 };
+  // AI-led search (owner 2026-12-01): one Opus call turns every subject into
+  // precise queries and the trusted accounts to search. AI off / free mode /
+  // no answer in time: the code ladder alone, as before.
+  const searchMod = deps.clipSearch || null;
+  const aiCallVia = deps.aiCall || (args => require('./_ai-call.js').aiCall({ ...args, deps: { aiText: deps.gateway && deps.gateway.aiText } }));
+  const aiDeps = { aiCall: aiCallVia, gateway: deps.gateway, teams: deps.clipTeams || deps.teams, sources: deps.sources };
+  const live0 = groups.slice(0, LIMITS.subjects);
+  const searchPlan = searchMod && sport && aiAllowed && live0.length
+    ? await withTimeout(searchMod.planSearches(live0.map((g, i) => ({ id: `s${i + 1}`, name: g.sub.name, type: g.sub.type, team: g.sub.team || '', opponents: g.sub.opponents || [], moment: g.sub.moment || '', date: g.sub.date || '', wants: g.wants, sport })), { sport, track, aiAllowed, deps: aiDeps }), Math.min(LIMITS.planMs, Math.max(1000, deadlineAt - now() - 30000)), { plans: {}, cost: 0, skipped: 'timeout' })
+    : { plans: {}, cost: 0, skipped: aiAllowed ? 'none' : 'ai-off' };
+  costs.ai += Number(searchPlan.cost) || 0;
+  const clipWork = live0.map(async (g, i) => {
+    const res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt, now, broad, need: 1 + g.beats, plan: searchPlan.plans[`s${i + 1}`] || null });
     costs.clips += res.cost;
+    dropped.otherTeams += res.dropped || 0;
     ladders[g.key] = res.rungs;
-    const rungOrder = r => (r === 'library' ? -1 : C.RUNGS.indexOf(r));
-    const ranked = res.clips.sort((a, b) => (Boolean(b.confirmed) - Boolean(a.confirmed)) || (b.subjectHit - a.subjectHit) || (rungOrder(a.rung) - rungOrder(b.rung))).slice(0, LIMITS.clipsPerScene);
-    scenes.filter(s => groupKey(s) === g.key).forEach(s => { s.clips = ranked; s.noClipReason = res.reason; });
+    const rungOrder = r => (r === 'library' || r === 'ai' ? -1 : C.RUNGS.indexOf(r));
+    groupClips[g.key] = res.clips.sort((a, b) => (Boolean(b.confirmed) - Boolean(a.confirmed)) || (b.subjectHit - a.subjectHit) || (rungOrder(a.rung) - rungOrder(b.rung))).slice(0, LIMITS.clipsPerScene);
+    scenes.filter(s => groupKey(s) === g.key).forEach(s => { s.clips = groupClips[g.key]; s.noClipReason = res.reason; });
   });
-  scenes.filter(s => (s.wants === 'clip' || s.wants === 'presser') && !groups.slice(0, LIMITS.subjects).some(g => g.key === groupKey(s))).forEach(s => { s.noClipReason = 'subject-cap'; });
+  scenes.filter(s => (s.wants === 'clip' || s.wants === 'presser') && !live0.some(g => g.key === groupKey(s))).forEach(s => { s.noClipReason = 'subject-cap'; });
+  // The cheap AI pre-screen (Sonnet), before the Opus judge pays for a clip:
+  // drops clear wrong-player / wrong-game candidates. Library-confirmed clips
+  // and candidates whose own caption or tags name the subject, its team or the
+  // opponent are never sent to it (and never dropped).
+  let prescreenInfo = { skipped: 'none', cost: 0 };
+  const prescreenWork = Promise.all(clipWork).then(async () => {
+    if (!searchMod || !aiAllowed) { prescreenInfo = { skipped: aiAllowed ? 'none' : 'ai-off', cost: 0 }; return; }
+    const pairs = [];
+    live0.forEach(g => (groupClips[g.key] || []).forEach(c => { if (!c.confirmed) pairs.push({ clip: c, sub: g.sub, gk: g.key }); }));
+    if (!pairs.length) return;
+    const res = await withTimeout(searchMod.prescreen(pairs, { sport, track, aiAllowed, deps: aiDeps }), Math.min(LIMITS.prescreenMs, Math.max(1000, deadlineAt - now() - 5000)), null);
+    if (!res) { prescreenInfo = { skipped: 'timeout', cost: 0 }; return; }
+    prescreenInfo = { skipped: res.skipped || '', cost: res.cost || 0, dropped: res.drop ? res.drop.size : 0 };
+    costs.ai += Number(res.cost) || 0;
+    if (!res.drop || !res.drop.size) return;
+    const gone = new Map();
+    [...res.drop].forEach(i => { const p = pairs[i]; if (p) gone.set(p.gk, new Set([...(gone.get(p.gk) || []), p.clip.url])); });
+    gone.forEach((urls, gk) => {
+      dropped.prescreen += urls.size;
+      groupClips[gk] = (groupClips[gk] || []).filter(c => !urls.has(c.url));
+      scenes.filter(s => groupKey(s) === gk).forEach(s => { s.clips = groupClips[gk]; if (!s.clips.length && !s.noClipReason) s.noClipReason = 'prescreen'; });
+    });
+  });
 
   // ── Photos: verified only ──
   // Who needs one, most important first: photo / cutout / cards beats, then
@@ -305,7 +440,7 @@ async function sceneMedia(body = {}, ctx = {}) {
     });
     photosByKey.set(`${sub.type === 'team' ? 'team' : 'x'}|${sub.key}`, kept);
   });
-  await Promise.all([...clipWork, ...photoWork]);
+  await Promise.all([prescreenWork, ...photoWork]);
   const photosOf = sub => photosByKey.get(`x|${sub.key}`) || (sub.type === 'team' ? photosByKey.get(`team|${sub.key}`) : null) || [];
   scenes.forEach(s => {
     s.photos = photosOf(s.subject);
@@ -333,22 +468,35 @@ async function sceneMedia(body = {}, ctx = {}) {
   const confirmsSubject = (s, c) => Boolean(c.confirmed) && !(isPerson(s.subject) && c.confirmed.key && !/^(?:player|person):/.test(String(c.confirmed.key)));
   const confirmedUrls = new Set(scenes.flatMap(s => s.clips.filter(c => confirmsSubject(s, c)).map(c => c.url)));
   // A person's clip is judged for their team too (the team gate): a verdict without the team key is judged again.
-  const teamKeyOf = new Map(clipScenes.filter(s => isPerson(s.subject) && s.subject.team).map(s => [s.subject.key, C.subjectKey({ name: s.subject.team })]));
+  const teamKeyOf = new Map(clipScenes.filter(s => s.subject.type !== 'team' && s.subject.team).map(s => [s.subject.key, C.subjectKey({ name: s.subject.team })]));
   const judgeQueue = judgeAvailable ? C.judgeQueue(clipScenes, { judged: (url, key) => confirmedUrls.has(url) || (judgedFor(url, key) && (!teamKeyOf.has(key) || judgedFor(url, teamKeyOf.get(key)))) }) : [];
 
-  const subjects = [...new Map(scenes.map(s => [`${s.wants === 'presser' ? 'p' : 'c'}|${s.subject.key}`, s])).values()]
-    .map(s => ({ key: s.subject.key, label: s.subject.name, type: s.subject.type, ...(s.subject.team ? { team: s.subject.team } : {}), ...(s.subject.date ? { date: s.subject.date } : {}), ...(s.subject.moment ? { moment: s.subject.moment } : {}), wants: s.wants }))
-    .filter((s, i, a) => a.findIndex(x => x.key === s.key) === i);
-  // The team of every person on a clip scene is judged too, so a game clip of
-  // the right team can carry a player's scene when no clip shows the player
-  // (the ladder's team rung; before 2026-11-28 the judge rated team clips only
-  // against the player, 5-6 of 10, and the gate refused every one).
+  // The judge's subject list: one row per key (its first moment, if any),
+  // plus one row per further moment of that key under its momentKey, so every
+  // distinct moment is scored (2026-12-01: rows deduped by key lost moments).
+  const rowOf = (s, key, moment) => ({ key, label: s.subject.name, type: s.subject.type, ...(s.subject.team ? { team: s.subject.team } : {}), ...(s.subject.date ? { date: s.subject.date } : {}), ...(moment ? { moment } : {}), wants: s.wants });
+  // The judge reads at most 12 rows, so the order matters: the clip beats'
+  // subjects, then their teams (the team gate: live, the team carried every
+  // clip), then further moments, then the other beats' subjects.
+  const base = [];
+  const teamRows = [];
+  const extraMoments = [];
+  const others = [];
+  const has = key => [...base, ...teamRows, ...extraMoments, ...others].some(x => x.key === key);
+  clipScenes.forEach(s => { const k = s.subject.key; if (!has(k)) base.push(rowOf(s, k, (momentsByKey.get(k) || [])[0] || '')); });
+  // The team of every person (or game / moment) on a clip scene is judged too,
+  // so a game clip of the right team can carry the scene when no clip shows
+  // the subject (the ladder's team rung; before 2026-11-28 the judge rated
+  // team clips only against the player, 5-6 of 10, and the gate refused every one).
   clipScenes.forEach(s => {
     const team = clean(s.subject.team, 60);
-    if (!isPerson(s.subject) || !team) return;
+    if (s.subject.type === 'team' || !team) return;
     const key = C.subjectKey({ name: team });
-    if (!subjects.some(x => x.key === key)) subjects.push({ key, label: team, type: 'team', team, wants: s.wants === 'presser' ? 'presser' : 'clip' });
+    if (!has(key)) teamRows.push({ key, label: team, type: 'team', team, wants: s.wants === 'presser' ? 'presser' : 'clip' });
   });
+  clipScenes.forEach(s => { const mk = s.subject.momentKey; if (mk && mk !== s.subject.key && !has(mk)) extraMoments.push(rowOf(s, mk, s.subject.moment)); });
+  scenes.filter(s => !clipScenes.includes(s)).forEach(s => { const k = s.subject.key; if (!has(k)) others.push(rowOf(s, k, (momentsByKey.get(k) || [])[0] || '')); });
+  const subjects = [...base, ...teamRows, ...extraMoments, ...others];
   const picksById = {};
   const beats = scenes.map(s => {
     const p = picks[s.beatId] || { kind: 'none', failures: [] };
@@ -360,10 +508,10 @@ async function sceneMedia(body = {}, ctx = {}) {
       clips: s.clips.map(c => {
         const jj = j(c.url);
         const rel = jj && jj.relevance && Number.isFinite(jj.relevance[s.subject.key]) ? jj.relevance[s.subject.key] : (c.confirmed ? c.confirmed.relevance : null);
-        const mom = jj && jj.moment && Number.isFinite(jj.moment[s.subject.key]) ? jj.moment[s.subject.key] : null;
+        const mom = C.momentOf(jj, s.subject);
         const want = s.wants === 'presser' ? 'presser' : 'clip';
         const pass = jj && jj.relevance && s.subject.key in jj.relevance ? C.passesGate(jj, s.subject, C.GATE, want) : (confirmsSubject(s, c) ? true : (!judgeAvailable && C.textGate(c, s.subject, want)));
-        const teamKey = isPerson(s.subject) && s.subject.team ? C.subjectKey({ name: s.subject.team }) : '';
+        const teamKey = s.subject.type !== 'team' && s.subject.team ? C.subjectKey({ name: s.subject.team }) : '';
         const teamPass = !pass && teamKey && jj && jj.relevance && teamKey in jj.relevance && C.passesGate(jj, { type: 'team', name: s.subject.team, key: teamKey }, C.GATE, want);
         const teamLib = !pass && !teamPass && teamKey && c.confirmed && !confirmsSubject(s, c);
         return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: pass ? (jj ? 'judge' : confirmsSubject(s, c) ? 'library' : 'text') : (teamPass || teamLib) ? 'team' : '', aiChecked: Boolean((pass && (jj || confirmsSubject(s, c))) || teamPass || teamLib), score: C.judgedScore(c, C.subjectFor({ subject: s.subject }, plan), jj || null).score };
@@ -386,16 +534,17 @@ async function sceneMedia(body = {}, ctx = {}) {
   });
   const summary = C.motionSummary({ beats: scenes.map(s => s.beat) }, picksById);
   const stats = C.sourcingStats({ beats: scenes.map(s => s.beat) }, picksById);
-  const cost = costs.clips + costs.photos;
+  const cost = costs.clips + costs.photos + costs.ai;
   const ms = now() - started;
   if (deps.log) {
-    try { deps.log(`reels-sourcing ${JSON.stringify({ style, sport: sport || 'none', planSport: plan.sport || '', broad, beats: stats.beats, clip: stats.clip, photo: stats.photo, module: stats.module, none: stats.none, failures: stats.failures, rungs: stats.rungs, cost: money(cost), ms, liveSearches: live })}`); } catch { /* logging never breaks sourcing */ }
+    try { deps.log(`reels-sourcing ${JSON.stringify({ style, sport: sport || 'none', planSport: plan.sport || '', broad, beats: stats.beats, clip: stats.clip, photo: stats.photo, module: stats.module, none: stats.none, failures: stats.failures, rungs: stats.rungs, cost: money(cost), aiCost: money(costs.ai), ms, liveSearches: live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, aiPlanSkipped: searchPlan.skipped || '', prescreen: prescreenInfo, dropped })}`); } catch { /* logging never breaks sourcing */ }
   }
   return {
     ok: true, v: 4, esStyle: style, sport, broad, beats, judgeQueue, subjects, photoDrops,
     clipCount: summary.clipCount, needsClips: summary.needsClips, motionOk: summary.motionOk, actions: summary.actions, stats, ms,
     judge: { ready: judgeAvailable, maxClips: C.JUDGE.maxClips, perCall: C.JUDGE.perCall, maxUsdPerReel: C.JUDGE.maxUsdPerReel, threshold: { relevance: C.GATE.relevance, moment: C.GATE.moment } },
-    cost: money(cost), costs: { clips: money(costs.clips), photos: money(costs.photos) }, capped,
+    cost: money(cost), costs: { clips: money(costs.clips), photos: money(costs.photos), ai: money(costs.ai) }, capped,
+    search: { live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, ...(searchPlan.skipped ? { aiPlanSkipped: searchPlan.skipped } : {}), prescreen: prescreenInfo, dropped },
   };
 }
 
@@ -741,4 +890,4 @@ async function review(body = {}, ctx = {}) {
   return { ok: true, ready, issues: issues.slice(0, 40), plan, cost: money(cost), model, esStyle: style };
 }
 
-module.exports = { REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };
+module.exports = { reelWindowHours, REEL_WINDOW, otherTeamOnly, teamMatch, REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };

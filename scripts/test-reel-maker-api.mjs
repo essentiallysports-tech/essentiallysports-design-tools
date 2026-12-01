@@ -80,8 +80,10 @@ await test('config: the Gateway key alone turns the house voice on; music bed of
   assert.deepEqual(body.voice.voices.map(v => v.name), ['Brian', 'Liam', 'Sarah', 'Bella']);
   ['nPczCjzI2devNBz1zQrb', 'TX3LPaxmHKxFdv7VOQHJ', 'EXAVITQu4vr4xnSDxMaL', 'hpp4J3VqNfWAUOO0d1Us'].forEach(id => assert.equal(JSON.stringify(body).includes(id), false));
   assert.deepEqual(body.styles, ['es'], 'Reels 2.0: ES is the only style offered');
-  assert.equal(body.aiClips.ready, false, 'AI clips are off by default');
-  assert.equal(body.aiClips.max, 2);
+  // 2026-12-01 (owner): AI b-roll is ON by default (REELS_AI_CLIPS=off pauses it), 4 a reel.
+  assert.equal(body.aiClips.ready, true, 'AI clips are on by default with the Gateway key');
+  assert.equal(body.aiClips.max, 4);
+  assert.equal(body.aiClips.perClip, 0.12, 'Veo 3.1 Lite 720p without audio: $0.03/s x 4 s');
   assert.equal(body.music.ready, false);
   assert.equal(body.music.rights.paid, false);
   assert.equal(body.factCheck.maxCostUsd, 0.03);
@@ -239,7 +241,9 @@ await test('voice-sample, scene and AI clip modes: gated, capped, sanitised', as
   assert.equal(scene.status, 200);
   assert.equal(scene.body.rights.ai, true);
   assert.doesNotMatch(prompts[0], /Mahomes|Chiefs/);
-  assert.equal((await call({ mode: 'ai-clip-start', scene: 'stadium', sport: 'nfl' })).body.reason, 'off', 'off unless REELS_AI_CLIPS=gateway');
+  process.env.REELS_AI_CLIPS = 'off';
+  try { assert.equal((await call({ mode: 'ai-clip-start', scene: 'stadium', sport: 'nfl' })).body.reason, 'off', 'REELS_AI_CLIPS=off pauses AI b-roll'); } finally { delete process.env.REELS_AI_CLIPS; }
+  assert.equal((await call({ mode: 'ai-clip-start', scene: 'stadium', sport: 'nfl', used: 4 })).body.reason, 'cap', 'never more than 4 AI clips a reel');
   globalThis.fetch = base;
 });
 

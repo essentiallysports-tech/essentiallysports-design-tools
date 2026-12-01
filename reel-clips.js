@@ -55,7 +55,14 @@
   // moment, the moment (>= 5), and it is real footage (not a graphic or a
   // studio segment). No gate pass, no clip: the scene takes a verified photo
   // or an infographic block instead.
+  // 2026-12-01 (live, Eagles script: 0 clips placed): a moment the judge did
+  // not score is "cannot tell" (5), as its prompt defines, never a refusal.
+  // A subject with several moments asks each one under its own momentKey.
   const GATE = { relevance: 7, moment: 5, badKinds: ['graphic-or-text', 'studio-talk'] };
+  const MOMENT_UNKNOWN = 5;
+  // Reuse (2026-12-01): a clip may carry up to REUSE.max beats, each on a part
+  // that does not overlap the parts already used, at REUSE.penalty a use.
+  const REUSE = { max: 3, penalty: 30 };
   const PRICES = {
     'google/gemini-3.8-flash': { input: 0.75, output: 3.75 },
     'google/gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
@@ -84,7 +91,8 @@
     const players = [...new Set(named.filter(n => !team || norm(n) !== norm(team)))];
     const terms = [...new Set([...named.flatMap(tokens), ...tokens(sub && sub.moment).slice(0, 4), ...tokens(beat.text).slice(0, 6)])];
     const key = sub ? sub.key : (norm(players[0] || team || beat.text || '').slice(0, 40) || 'reel');
-    return { key, terms, team, teamTerms: tokens(team), players, ...(sub ? { type: sub.type, name: sub.name, moment: sub.moment || '', date: sub.date || '' } : {}) };
+    const momentKey = (beat.subject && beat.subject.momentKey) || (beat.media && beat.media.subject && beat.media.subject.momentKey) || '';
+    return { key, terms, team, teamTerms: tokens(team), players, ...(sub ? { type: sub.type, name: sub.name, moment: sub.moment || '', date: sub.date || '' } : {}), ...(momentKey ? { momentKey: String(momentKey).slice(0, 40) } : {}) };
   }
 
   // ─── Reels v3/v4: styles, scene subjects, the relevance gate ────────────
@@ -240,9 +248,11 @@
     else if ([...(gate.badKinds || []), 'press-conference', 'interview'].includes(judgement.kind)) return false;
     const rel = relOf(judgement, subject.key);
     if (rel == null || rel < gate.relevance) return false;
-    if (subject.moment) { const m = momOf(judgement, subject.key); if (m == null || m < gate.moment) return false; }
+    if (subject.moment) { const m = momOf(judgement, subject.momentKey || subject.key); if ((m == null ? MOMENT_UNKNOWN : m) < gate.moment) return false; }
     return true;
   }
+  // The moment score for a subject (its own momentKey), or null.
+  const momentOf = (j, subject = {}) => momOf(j, subject.momentKey || subject.key);
   // Only when no judge can run (AI off, free mode): the post must name the
   // player in full, or be the team's own official post (strict; never a
   // keyword hit on one word).
@@ -439,6 +449,43 @@
     return { motionOk: Object.values(beats).every(b => b.motionOk), clipCount, needsClips, beats, actions };
   }
 
+  // AI b-roll (owner 2026-12-01: on by default, up to 4 a reel): the beats
+  // that may take one. Only a beat with no real clip on it AND no named person
+  // (stadium, crowd, ball: the prompts can show no people, logos or text): a
+  // person's beat keeps its real photo or card. Not on pressers, name cards,
+  // cut-outs, the close, or a module beat that was never meant to show media.
+  // Beats with nothing on screen go first, then beats with only a photo.
+  //   -> [{ beatId, scene }]
+  const BROLL = { max: 4, scenes: ['stadium', 'crowd', 'field', 'ball'] };
+  function namesPerson(beat = {}) {
+    const sub = (beat.media && beat.media.subject) || beat.subject || null;
+    if (sub && (sub.type === 'player' || sub.type === 'person')) return true;
+    if (beat.photo || beat.name || (beat.block && beat.block.photo)) return true;
+    if (Array.isArray(beat.versus) && beat.versus.some(v => v && v.name && v.name !== '?')) return true;
+    if (beat.media && Array.isArray(beat.media.cards) && beat.media.cards.length) return true;
+    return false;
+  }
+  function brollTargets(plan = {}, picks = {}, { max = BROLL.max, used = 0 } = {}) {
+    const left = Math.max(0, Math.min(BROLL.max, Number(max) || 0) - (Number(used) || 0));
+    if (!left) return [];
+    const list = [];
+    beatsOf(plan).forEach((beat, i) => {
+      if (!beat || beat.kind === 'cta' || beat.kind === 'close') return;
+      const pick = picks[beat.id] || null;
+      if (pick && (pick.kind === 'clip' || pick.kind === 'presser') && pick.clip) return;
+      const mk = beat.media && typeof beat.media === 'object' ? beat.media.kind : '';
+      if (['presser', 'cards', 'cutout'].includes(mk)) return;
+      if (moduleOf(beat) && mk !== 'clip') return;
+      if (mk === 'none' && hasAnimatedModule(beat)) return;
+      if (namesPerson(beat)) return;
+      const sub = (beat.media && beat.media.subject) || beat.subject || {};
+      const scene = sub.type === 'game' || sub.type === 'moment' ? 'field' : (beat.kind === 'hook' ? 'crowd' : '');
+      list.push({ beatId: beat.id, i, empty: !pick || pick.kind === 'none', scene });
+    });
+    return list.sort((a, b) => (b.empty - a.empty) || a.i - b.i).slice(0, left)
+      .map((x, k) => ({ beatId: x.beatId, scene: x.scene || BROLL.scenes[k % BROLL.scenes.length] }));
+  }
+
   // What a reel's sourcing achieved (logged per reel, shown to admins):
   // clip / photo / module / none shares, failure reasons, ladder rungs used.
   function sourcingStats(plan = {}, picks = {}) {
@@ -463,29 +510,41 @@
   //   A clip with `confirmed` (the confirmed-clip library: judged before for
   //   this subject) passes as gate 'library' without a new judge call.
   // -> { [beatId]: { kind: 'clip'|'presser'|'photo'|'cutout'|'cards'|'none', clip?, segment?, relevance?, gate?, photo?, kenBurns?, cards?, fallback?, why, failures, candidates } }
-  function gatedPicks(scenes = [], { judgements = {}, samples = {}, judgeTimes = {}, judgeAvailable = true, judgeFailed = false, used = new Set(), usedPhotos = new Set(), gate = GATE } = {}) {
+  function gatedPicks(scenes = [], { judgements = {}, samples = {}, judgeTimes = {}, judgeAvailable = true, judgeFailed = false, used = new Set(), usedSegments = {}, usedPhotos = new Set(), gate = GATE, pool = true } = {}) {
     const out = {};
     const uses = new Map([...used].map(u => [u, 1]));
+    // The parts of each clip already on a beat ([inSec, outSec]); a reuse takes another part.
+    const segs = new Map(Object.entries(usedSegments || {}).map(([u, list]) => [u, (Array.isArray(list) ? list : []).filter(x => Array.isArray(x) && x.length === 2)]));
     const photoUses = new Set(usedPhotos);
     const J = url => { const j = judgements[url]; return j ? (typeof j.actionAt === 'function' ? j : withActionAt(j, judgeTimes[url] || [])) : null; };
     const person = s => s.subject && (s.subject.type === 'player' || s.subject.type === 'person');
+    // The reel-wide judged pool (2026-12-01, live: 4 real Eagles clips sat on
+    // one beat while the other clip beats went to photos): any beat may take a
+    // judged clip found for another beat when it passes the gate for this
+    // beat's own subject, or for its team (honest team label, ranked below).
+    const reelPool = new Map();
+    if (pool) scenes.forEach(s => (s.clips || []).forEach(c => { if (c && c.url && !reelPool.has(c.url) && J(c.url)) reelPool.set(c.url, c); }));
     // Scenes with a named person choose first.
     const order = scenes.map((s, i) => ({ s, i })).sort((a, b) => (person(b.s) - person(a.s)) || a.i - b.i);
     order.forEach(({ s }) => {
-      const subject = { ...subjectFor({ subject: s.subject }, {}), key: s.subject ? s.subject.key : 'reel' };
+      const subject = { ...subjectFor({ subject: s.subject }, {}), key: s.subject ? s.subject.key : 'reel', ...(s.subject && s.subject.momentKey ? { momentKey: s.subject.momentKey } : {}) };
       const wants = s.wants || 'none';
       const failures = [];
       const clipWants = wants === 'presser' ? 'presser' : 'clip';
-      // A person's scene may take a game clip of their team when no clip shows
-      // them (the ladder's team rung): the judge rates the team as its own
-      // subject; gate 'team', ranked under every clip of the person.
-      const teamName = person(s) && s.subject.team ? String(s.subject.team) : '';
+      // A scene that is not about the team itself (a person, a game, a moment)
+      // may take a game clip of its team when no clip shows its subject (the
+      // ladder's team rung): the judge rates the team as its own subject;
+      // gate 'team', ranked under every clip of the subject, labelled as the team.
+      const teamName = s.subject && s.subject.type !== 'team' && s.subject.team ? String(s.subject.team) : '';
       const teamSub = teamName ? { type: 'team', name: teamName, team: teamName, key: subjectKey({ name: teamName }) } : null;
       let judgedNo = 0;
-      const ok = (s.clips || []).filter(c => c && c.url).map(clip => {
+      const own = (s.clips || []).filter(c => c && c.url);
+      const ownUrls = new Set(own.map(c => c.url));
+      const fromPool = wants === 'clip' || wants === 'presser' ? [...reelPool.values()].filter(c => !ownUrls.has(c.url)) : [];
+      const ok = [...own.map(c => [c, false]), ...fromPool.map(c => [c, true])].map(([clip, shared]) => {
         const j = J(clip.url);
         const judged = Boolean(j && relOf(j, subject.key) != null);
-        const conf = clip.confirmed && Number(clip.confirmed.relevance) >= gate.relevance && (!clip.confirmed.kind || clip.confirmed.kind === clipWants) ? clip.confirmed : null;
+        const conf = !shared && clip.confirmed && Number(clip.confirmed.relevance) >= gate.relevance && (!clip.confirmed.kind || clip.confirmed.kind === clipWants) ? clip.confirmed : null;
         // A library row confirms what it was confirmed FOR (its key): on a
         // person's scene, a row kept under the team or a game key is team
         // footage, never a clip of the person (2026-11-30 live: generic
@@ -494,20 +553,20 @@
         let pass;
         let how;
         let aiChecked = false;
-        if (judged) { pass = passesGate(j, subject, gate, clipWants); how = 'judge'; aiChecked = true; if (!pass) judgedNo += 1; } else if (conf && !confTeamOnly) { pass = true; how = 'library'; aiChecked = true; } else { pass = (!judgeAvailable || judgeFailed) && textGate(clip, subject, clipWants); how = 'text'; }
+        if (judged) { pass = passesGate(j, subject, gate, clipWants); how = 'judge'; aiChecked = true; if (!pass && !shared) judgedNo += 1; } else if (conf && !confTeamOnly) { pass = true; how = 'library'; aiChecked = true; } else { pass = !shared && (!judgeAvailable || judgeFailed) && textGate(clip, subject, clipWants); how = 'text'; }
         if (!pass && teamSub) {
           const teamJudged = Boolean(j && relOf(j, teamSub.key) != null);
-          if (teamJudged ? passesGate(j, teamSub, gate, clipWants) : (!judged && confTeamOnly)) { pass = true; how = 'team'; aiChecked = true; } else if (!teamJudged && !judged && (!judgeAvailable || judgeFailed) && textGate(clip, teamSub, clipWants)) { pass = true; how = 'team'; aiChecked = false; }
+          if (teamJudged ? passesGate(j, teamSub, gate, clipWants) : (!judged && confTeamOnly)) { pass = true; how = 'team'; aiChecked = true; } else if (!shared && !teamJudged && !judged && (!judgeAvailable || judgeFailed) && textGate(clip, teamSub, clipWants)) { pass = true; how = 'team'; aiChecked = false; }
         }
         if (!pass) return null;
         const sc = judgedScore(clip, subject, j);
         const reused = uses.get(clip.url) || 0;
         const rel = how === 'team' ? (confTeamOnly && !(j && relOf(j, teamSub.key) != null) ? Number(conf.relevance) : relOf(j, teamSub.key)) : judged ? relOf(j, subject.key) : conf ? Number(conf.relevance) : null;
         const rank = conf ? Number(conf.rank) || 0 : 0;
-        return { clip, score: sc.score - reused * 30 + (how === 'library' ? 8 + rank * 3 : 0) - (how === 'team' ? 40 : 0), reused, relevance: rel, moment: how === 'team' ? null : judged ? momOf(j, subject.key) : conf && Number.isFinite(conf.moment) ? conf.moment : null, gate: how, aiChecked, segment0: conf && conf.segment ? conf.segment : (j && j.segment) || null };
+        return { clip, score: sc.score - reused * REUSE.penalty + (how === 'library' ? 8 + rank * 3 : 0) - (how === 'team' ? 40 : 0) - (shared ? 2 : 0), reused, shared, relevance: rel, moment: how === 'team' ? null : judged ? momentOf(j, subject) : conf && Number.isFinite(conf.moment) ? conf.moment : null, gate: how, aiChecked, segment0: conf && conf.segment ? conf.segment : (j && j.segment) || null };
       }).filter(Boolean).sort((a, b) => b.score - a.score);
       if (['clip', 'presser'].includes(wants)) {
-        if (!(s.clips || []).length) failures.push(s.noClipReason || 'no-candidates');
+        if (!own.length && !ok.length) failures.push(s.noClipReason || 'no-candidates');
         else if (!ok.length) failures.push(judgedNo ? 'judge-rejected' : (judgeAvailable && !judgeFailed ? 'judge-unavailable' : 'text-gate'));
       }
       const verified = list => (list || []).filter(p => p && p.verified === true && p.url);
@@ -516,17 +575,33 @@
       const candidates = [...ok.map(x => ({ kind: wants === 'presser' ? 'presser' : 'clip', clip: x.clip, relevance: x.relevance, gate: x.gate, aiChecked: x.aiChecked, ...(x.gate === 'team' ? { label: teamName.toUpperCase().slice(0, 22), team: teamName } : {}) })), ...photos.map(p => ({ kind: 'photo', photo: p })), ...teamPhotos.map(p => ({ kind: 'photo', photo: p, team: true }))];
       const beatSec = Math.max(0.5, (Number(s.durMs) || 2500) / 1000);
       const tryClip = () => {
-        const pick = ok.find(x => !x.reused) || null; // never the same clip on two scenes by default
-        if (!pick) return null;
-        const clipSec = (Number(pick.clip.durationMs) || 6000) / 1000;
-        const sm = (samples[pick.clip.url] || []).map((x, k) => ({ ...x, action: J(pick.clip.url) ? J(pick.clip.url).actionAt(k, x.t) : undefined }));
-        uses.set(pick.clip.url, (uses.get(pick.clip.url) || 0) + 1);
-        // Sampled motion + judged action decide the window; without samples the
-        // judge's own segment (or the library's) is used.
-        const seg = sm.length ? bestSegment(sm, beatSec, clipSec) : (pick.segment0 && Number.isFinite(pick.segment0.start) ? pick.segment0 : bestSegment([], beatSec, clipSec));
-        const team = pick.gate === 'team';
-        const why = team ? `${teamName} team footage, not ${subject.name || 'the subject'}${pick.aiChecked ? ` (${pick.relevance}/10 for the team)` : ' (not checked by AI: the post names the team)'}` : pick.gate === 'judge' ? `judge confirmed ${subject.name || 'the subject'} (${pick.relevance}/10)` : pick.gate === 'library' ? `confirmed before for ${subject.name || 'the subject'} (${pick.relevance}/10)` : `not checked by AI: the post names ${subject.name}`;
-        return { kind: wants === 'presser' ? 'presser' : 'clip', clip: pick.clip, segment: segmentOut(seg, beatSec), relevance: pick.relevance, moment: pick.moment, gate: pick.gate, aiChecked: Boolean(pick.aiChecked), confirmed: Boolean(pick.aiChecked) && pick.gate !== 'team', ...(team ? { label: teamName.toUpperCase().slice(0, 22), team: teamName } : {}), ...(pick.clip.rung ? { rung: pick.clip.rung } : {}), why };
+        // Best first; a clip already on a beat only on a part it has not played (REUSE).
+        for (const pick of ok) {
+          const prior = segs.get(pick.clip.url) || [];
+          const n = uses.get(pick.clip.url) || 0;
+          if (n >= REUSE.max) continue;
+          const clipSec = (Number(pick.clip.durationMs) || 6000) / 1000;
+          const sm = (samples[pick.clip.url] || []).map((x, k) => ({ ...x, action: J(pick.clip.url) ? J(pick.clip.url).actionAt(k, x.t) : undefined }));
+          let seg;
+          if (n || prior.length) {
+            // Never the same part twice: a window that overlaps no part already used.
+            const flat = sm.length ? sm : [{ t: 0, motion: 0.5 }, { t: clipSec, motion: 0.5 }];
+            const alt = bestSegment(flat, beatSec, clipSec, { avoid: prior.length ? prior : null });
+            if (!(alt.score >= 0) || overlapsAny(alt, prior) || clipSec < beatSec * 2) continue;
+            seg = alt;
+          } else {
+            // Sampled motion + judged action decide the window; without samples the
+            // judge's own segment (or the library's) is used.
+            seg = sm.length ? bestSegment(sm, beatSec, clipSec) : (pick.segment0 && Number.isFinite(pick.segment0.start) ? pick.segment0 : bestSegment([], beatSec, clipSec));
+          }
+          const so = segmentOut(seg, beatSec);
+          uses.set(pick.clip.url, n + 1);
+          segs.set(pick.clip.url, [...prior, [so.inSec, so.outSec]]);
+          const team = pick.gate === 'team';
+          const why = team ? `${teamName} team footage, not ${subject.name || 'the subject'}${pick.aiChecked ? ` (${pick.relevance}/10 for the team)` : ' (not checked by AI: the post names the team)'}` : pick.gate === 'judge' ? `judge confirmed ${subject.name || 'the subject'} (${pick.relevance}/10)` : pick.gate === 'library' ? `confirmed before for ${subject.name || 'the subject'} (${pick.relevance}/10)` : `not checked by AI: the post names ${subject.name}`;
+          return { kind: wants === 'presser' ? 'presser' : 'clip', clip: pick.clip, segment: so, relevance: pick.relevance, moment: pick.moment, gate: pick.gate, aiChecked: Boolean(pick.aiChecked), confirmed: Boolean(pick.aiChecked) && pick.gate !== 'team', ...(team ? { label: teamName.toUpperCase().slice(0, 22), team: teamName } : {}), ...(pick.clip.rung ? { rung: pick.clip.rung } : {}), ...(n ? { reused: n } : {}), ...(pick.shared ? { shared: true } : {}), why: `${why}${n ? ' · another part of a clip used before' : ''}` };
+        }
+        return null;
       };
       const photoPick = (list, team) => {
         const p = list.find(x => !photoUses.has(x.sourceUrl || x.url)) || list[0] || null;
@@ -623,6 +698,8 @@
     const len = Math.max(0.5, Number(clipSec) || 0);
     const want = Math.max(0.5, Number(beatSec) || 2);
     const start0 = len > want + skip ? skip : 0;
+    // avoid: one [in, out] or a list of them (parts already used on other beats).
+    const ranges = !avoid ? [] : Array.isArray(avoid[0]) ? avoid : [avoid];
     if (!samples || !samples.length || len <= want + start0) return { inSec: start0, outSec: len, score: 0 };
     const value = s => (Number.isFinite(s.action) ? 0.6 * (s.action / 10) + 0.4 * (s.motion ?? 0.5) : (s.motion ?? 0.5));
     const at = t => {
@@ -635,13 +712,21 @@
     let best = { inSec: start0, outSec: Math.min(len, start0 + want), score: -1 };
     for (let s = start0; s + want <= len + 1e-6; s += step) {
       // avoid: [in, out] of a part already used on another beat.
-      if (avoid && s < avoid[1] && s + want > avoid[0]) continue;
+      if (ranges.some(r => s < r[1] && s + want > r[0])) continue;
       let sum = 0; let n = 0;
       for (let t = s; t <= s + want + 1e-6; t += step / 2) { sum += at(t); n += 1; }
       const score = sum / n - (s > len * 0.6 ? 0.02 : 0); // a small lean to the start of the clip on a tie
       if (score > best.score + 1e-9) best = { inSec: Math.round(s * 100) / 100, outSec: Math.round(Math.min(len, s + want) * 100) / 100, score: Math.round(score * 1000) / 1000 };
     }
     return best;
+  }
+
+  // Whether a window ({inSec,outSec} or {start,end}) overlaps any [in, out] part.
+  function overlapsAny(seg, parts = []) {
+    if (!seg) return true;
+    const a = Number.isFinite(seg.inSec) ? seg.inSec : Number(seg.start) || 0;
+    const b = Number.isFinite(seg.outSec) ? seg.outSec : Number(seg.end) || 0;
+    return (parts || []).some(r => a < r[1] - 0.01 && b > r[0] + 0.01);
   }
 
   // ─── Choosing the candidates to sample (free) ────────────────────────────
@@ -687,10 +772,12 @@
       let segment = bestSegment(sm, beatSec, clipSec);
       // A reused clip plays a different part: the best window away from the first.
       if (pick.reused) {
-        const first = Object.values(out).find(o => o.clip.url === pick.clip.url);
-        if (first && Math.abs(first.segment.inSec - segment.inSec) < beatSec) {
-          const alt = bestSegment(sm, beatSec, clipSec, { avoid: [first.segment.inSec, first.segment.outSec] });
-          if (alt.score >= 0) segment = alt;
+        const prior = Object.values(out).filter(o => o.clip.url === pick.clip.url).map(o => [o.segment.inSec, o.segment.outSec]);
+        if (overlapsAny(segment, prior)) {
+          const flat = sm.length ? sm : [{ t: 0, motion: 0.5 }, { t: clipSec, motion: 0.5 }];
+          const alt = bestSegment(flat, beatSec, clipSec, { avoid: prior });
+          if (alt.score >= 0 && !overlapsAny(alt, prior)) segment = alt;
+          else return; // no part of it left that has not played: the beat takes something else
         }
       }
       uses.set(pick.clip.url, (uses.get(pick.clip.url) || 0) + 1);
@@ -840,5 +927,5 @@
     if (pick.gate === 'text') return { tone: 'warn', text: `Not checked by AI: its post names ${who}` };
     return { tone: 'warn', text: 'Not checked by AI' };
   }
-  return { isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
+  return { BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
 }));

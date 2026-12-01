@@ -60,7 +60,9 @@ const { aiText, aiWebResearch, gatewayConfigured, isBudgetError, userOverHourlyL
 const RULES = require('../../frameup-rules.js');
 const rest = require('./_supabase-rest.js');
 const BRANDS = require('../../video-ads-brands.js');
-const TEAMS = require('../../video-ads-teams.js');
+// Teams: video-ads-teams.js (NFL / CFB / MLB) plus clip-sports-more.js (NBA,
+// WNBA, NHL, MLS, F1; Reels CLIPS lane 2026-12-01). A lookup in a sport stays in it.
+const TEAMS = require('./_clip-teams.js');
 const STYLE_RULES = require('../../video-ads-styles.js');
 // AI-TOOLS: the FrameUp context block and the JSON check + one repair pass.
 const AIX = require('./_ai-tools-context.js');
@@ -114,6 +116,9 @@ const clipSources = () => (isOffValue(process.env.CLIPS_EXTRA_SOURCES) ? [] : EX
 const isPaidSource = s => s.paid === true || s.ai === true || s.id === 'grok';
 
 const AD_SPORTS = ['nfl', 'cfb', 'mlb'];
+// find-clips (Reels and the clip search) covers every sport with trusted
+// sources (owner 2026-12-01); the Video Ads page's trends and moments stay AD_SPORTS.
+const CLIP_SPORTS = TEAMS.CLIP_SPORTS;
 const TREND_HOURS = 48;
 const VIDEO_HOST = 'video.twimg.com';
 
@@ -256,7 +261,7 @@ const httpsUrl = value => { try { const u = new URL(String(value)); return u.pro
 const isXPost = value => { try { tweet.normalizeTweetUrl(value); return true; } catch (error) { return false; } };
 const numberTokens = text => (String(text || '').match(/\d[\d,]*(?:\.\d+)?/g) || []).map(n => n.replace(/,/g, ''));
 const money = value => Number(Number(value || 0).toFixed(5));
-const SPORT_NAMES = { nfl: 'NFL', cfb: 'college football', mlb: 'MLB' };
+const SPORT_NAMES = { ...TEAMS.SPORT_NAMES, nfl: 'NFL', cfb: 'college football', mlb: 'MLB' };
 const withTimeout = (promise, ms, fallback) => Promise.race([
   Promise.resolve(promise).catch(() => fallback),
   new Promise(resolve => setTimeout(() => resolve(fallback), ms)),
@@ -325,6 +330,8 @@ function mlbOffseason(now = Date.now()) {
 }
 function windowFor(sport, now = Date.now()) {
   if (sport === 'mlb' && mlbOffseason(now)) return MLB_OFFSEASON_HOURS;
+  const more = TEAMS.windowHours(sport, now); // NBA, NHL, golf ...: their season (30 days out of it)
+  if (more) return more;
   return SPORT_WINDOW_HOURS[sport] || FIND_CLIPS.maxAgeHours;
 }
 const windowWords = hours => (hours % 24 === 0 ? `${hours / 24} days` : `${hours} hours`);
@@ -372,6 +379,18 @@ function searchPlan(args) {
   if (args.presser) {
     plan.presser = true;
     plan.subject = `${plan.subject} — press conferences and interviews only`;
+  }
+  // Reels AI-led search: the planner's trusted accounts lead the lists (the
+  // caller already checked each one against _clip-trust.js).
+  const accounts = (Array.isArray(args.accounts) ? args.accounts : []).filter(Boolean);
+  if (accounts.length) {
+    const kind = h => SOURCES.classifyHandle(h, args.sport);
+    const has = (list, h) => list.some(x => String(x).toLowerCase() === String(h).toLowerCase());
+    accounts.forEach(h => {
+      const k = kind(h);
+      const list = k === 'official' ? plan.official : k === 'media' ? plan.media : plan.league;
+      if (Array.isArray(list) && !has(list, h)) list.unshift(h);
+    });
   }
   return plan;
 }
@@ -785,7 +804,7 @@ function matchedTeams(clip, selection, sport) {
 // MLB's labelled last games of the season up to LAST_GAMES_HOURS.
 const reAge = (clips, sport = '') => clips
   .map(c => ({ ...c, ageHours: Math.round(ageHoursOf(c.postedAt) ?? Infinity) }))
-  .filter(c => c.ageHours <= (c.via === 'lastgames' ? LAST_GAMES_HOURS : c.via === 'older' ? Math.max(CLIP_LIBRARY.KEEP_DAYS * 24, windowFor(sport)) : windowFor(sport)))
+  .filter(c => c.ageHours <= (c.via === 'lastgames' ? LAST_GAMES_HOURS : c.via === 'older' ? Math.max(CLIP_LIBRARY.READ_DAYS * 24, windowFor(sport)) : windowFor(sport)))
   .map(c => (c.source ? { ...c, score: scoreClip(c, windowFor(sport)) } : c))
   .sort((a, b) => viaRank(a) - viaRank(b) || (b.score ?? 0) - (a.score ?? 0) || a.ageHours - b.ageHours);
 // The request's own clips first, then widened ones, then labelled fallbacks.
@@ -920,11 +939,14 @@ async function verifyCandidate(cand) {
 // assessed. Candidates already in the library (known urls) are not re-checked.
 // -> { clips, cost, diag: { <sourceId>: { searched, found, kept, cost, ... } } }
 // only: 'paid' runs just the paid sources (the cron's second, budgeted pass).
-async function runSources(opts, { track = {}, freeOnly = false, paid = true, only = '', known = new Set(), timeoutMs = LIBRARY.sourceMs } = {}) {
+// grok (Reels, 2026-12-01): Grok runs for this subject even on a free-only
+// rung (the reel's own Grok cap, _reel-sourcing.js LIMITS.grokCalls, decides).
+async function runSources(opts, { track = {}, freeOnly = false, paid = true, only = '', known = new Set(), timeoutMs = LIBRARY.sourceMs, grok = false } = {}) {
   const active = clipSources().filter(s => {
     try {
       if (!s.configured(process.env)) return false;
       if (only === 'paid') return isPaidSource(s) && !freeOnly;
+      if (grok && s.id === 'grok' && paid) return true;
       return !((freeOnly || !paid) && isPaidSource(s));
     } catch { return false; }
   });
@@ -1032,9 +1054,12 @@ const termHit = (clip, terms) => {
 
 // Library clips for a request. teams: team objects (empty = the whole sport);
 // terms: words that must appear (moments). -> { fresh, older } (re-scored, de-duplicated)
-async function libraryClips({ sport, teams = [], terms = [], token = '', presser = false } = {}) {
+// windowHours (Reels: 21-30 days): rows that old still count as fresh; the
+// Video Ads page reads its usual 7 days (READ_DAYS).
+async function libraryClips({ sport, teams = [], terms = [], token = '', presser = false, windowHours = 0 } = {}) {
   if (!CLIP_LIBRARY.enabled()) return { fresh: [], older: [] };
-  const rows = await withTimeout(CLIP_LIBRARY.read({ sport, teams: teams.map(t => t.name), sinceHours: CLIP_LIBRARY.KEEP_DAYS * 24, token }), LIBRARY.readMs, []);
+  const want = Math.min(CLIP_LIBRARY.KEEP_DAYS * 24, Math.max(0, Number(windowHours) || 0));
+  const rows = await withTimeout(CLIP_LIBRARY.read({ sport, teams: teams.map(t => t.name), sinceHours: Math.max(CLIP_LIBRARY.READ_DAYS * 24, want), token }), LIBRARY.readMs, []);
   const now = Date.now();
   const clips = (rows || [])
     .map(c => ({ ...c, ageHours: Math.round(ageHoursOf(c.postedAt, now) ?? Infinity) }))
@@ -1043,10 +1068,10 @@ async function libraryClips({ sport, teams = [], terms = [], token = '', presser
     .filter(c => !looksOld(c.text, new Date(now)) && (presser ? isPresser(c) : CLASSIFY.isGreat(c)))
     .filter(c => !terms.length || termHit(c, terms))
     .map(c => ({ ...TRUST.withTrust(c), score: scoreClip(c, windowFor(sport, now)) }));
-  const windowHours = windowFor(sport, now);
+  const fresh = Math.max(windowFor(sport, now), want);
   return {
-    fresh: rankClips(clips.filter(c => c.ageHours <= windowHours)),
-    older: rankClips(clips.filter(c => c.ageHours > windowHours)),
+    fresh: rankClips(clips.filter(c => c.ageHours <= fresh)),
+    older: rankClips(clips.filter(c => c.ageHours > fresh)),
   };
 }
 
@@ -1113,7 +1138,7 @@ function subjectHit(clip, subject) {
 async function findClips(body, track) {
   const subject = readClipSubject(body && body.subject);
   if (!subject) return findClipsCore(body, track);
-  const sport = AD_SPORTS.includes(body.sport) ? body.sport : '';
+  const sport = CLIP_SPORTS.includes(body.sport) ? body.sport : '';
   const has = body.team || (Array.isArray(body.teams) && body.teams.length) || body.color || (Array.isArray(body.colors) && body.colors.length);
   const next = { ...body };
   delete next.subject;
@@ -1136,7 +1161,7 @@ async function findClips(body, track) {
 
 async function findClipsCore(body, track) {
   const started = Date.now();
-  const sport = AD_SPORTS.includes(body.sport) ? body.sport : '';
+  const sport = CLIP_SPORTS.includes(body.sport) ? body.sport : '';
   if (!sport) return { ok: false, status: 400, error: 'Pick NFL, CFB or MLB first.' };
   // Precedence: team(s) > colour(s) > query. One team / one colour behaves
   // exactly as before; several are one union search (see PICK_MAX).
@@ -1169,8 +1194,12 @@ async function findClipsCore(body, track) {
   const noWiden = body.noWiden === true;
   const deadlineAt = Number(track.deadlineAt) || 0;
   const left = () => (deadlineAt ? deadlineAt - Date.now() : Infinity);
-  const key = `${clipKey(strategy, sport, { team, teams: multi, color, colors, query })}${presser ? '|presser' : ''}${olderHours ? `|w${olderHours}` : ''}${noWiden ? '|nw' : ''}`;
-  const hit = freeOnly ? null : fromCache(key);
+  // Reels AI-led search: trusted accounts the planner named (each re-checked against _clip-trust.js).
+  const accounts = (Array.isArray(body.accounts) ? body.accounts : []).map(h => clean(h, 20).replace(/^@/, '')).filter(h => /^[A-Za-z0-9_]{1,15}$/.test(h) && TRUST.isTrusted({ platform: 'x', handle: h, purpose: presser ? 'presser' : '' })).slice(0, 6);
+  const key = `${clipKey(strategy, sport, { team, teams: multi, color, colors, query })}${presser ? '|presser' : ''}${olderHours ? `|w${olderHours}` : ''}${noWiden ? '|nw' : ''}${accounts.length ? `|a${accounts.join(',').toLowerCase()}` : ''}`;
+  // A free-only run may read the 30-minute cache (reading it costs nothing);
+  // it never writes it (its answer can be thinner than a paid one).
+  const hit = fromCache(key);
   if (hit) return hit;
 
   // 1. The shared library: instant and free, ONE query (an overlap filter on
@@ -1178,7 +1207,7 @@ async function findClipsCore(body, track) {
   const named = query ? teamInTitle(query, sport) : null;
   const libTeams = team ? [team] : teams.length ? teams : (named ? [named] : []);
   const terms = query ? keyTerms(query, named) : [];
-  const lib = await libraryClips({ sport, teams: libTeams, terms: named ? [] : terms, token: track.token, presser });
+  const lib = await libraryClips({ sport, teams: libTeams, terms: named ? [] : terms, token: track.token, presser, windowHours: olderHours });
   // A league / network clip that is about the team (an ESPN or MLB.com clip
   // tagged with it) counts as the team's own result, not a widening.
   const aboutTeam = c => Boolean(team) && clipTeams(c, { sport }).includes(team.name);
@@ -1197,7 +1226,7 @@ async function findClipsCore(body, track) {
   //    aimed at the thinnest of the selection first (fewest library clips).
   const libCount = t => lib.fresh.filter(c => (c.teams || []).includes(t.name)).length;
   const searchTeams = multi.length ? [...multi].sort((a, b) => libCount(a) - libCount(b)) : colors.length ? teams : [];
-  const plan = searchPlan({ sport, team, teams: searchTeams, query, olderHours, presser });
+  const plan = searchPlan({ sport, team, teams: searchTeams, query, olderHours, presser, accounts });
   // Leave verifyMs for checking the posts after the search itself.
   const searchMs = Math.max(4000, Math.min(FIND_CLIPS.searchMs, left() - FIND_CLIPS.verifyMs - 1000));
   const [first, extra] = await Promise.all([
@@ -1205,8 +1234,8 @@ async function findClipsCore(body, track) {
       sport, track, feature: 'video-ads-find-clips', freeOnly,
       maxUses: FIND_CLIPS.maxUses, maxCostUsd: FIND_CLIPS.maxCostUsd, timeoutMs: searchMs,
     }),
-    runSources({ sport, team: team ? teamOut(team) : null, teams: (multi.length ? searchTeams : teams).map(teamOut), color, ...(colors.length > 1 ? { colors } : {}), query, ...(olderHours ? { olderHours } : {}), ...(presser ? { presser } : {}) }, {
-      track, freeOnly, known: new Set(lib.fresh.map(c => c.url)), timeoutMs: Math.min(LIBRARY.sourceMs, searchMs),
+    runSources({ sport, team: team ? teamOut(team) : null, teams: (multi.length ? searchTeams : teams).map(teamOut), color, ...(colors.length > 1 ? { colors } : {}), query, ...(olderHours ? { olderHours } : {}), ...(presser ? { presser } : {}), ...(accounts.length ? { accounts } : {}) }, {
+      track, freeOnly, grok: track.grok === true, known: new Set(lib.fresh.map(c => c.url)), timeoutMs: Math.min(LIBRARY.sourceMs, searchMs),
     }),
   ]);
   let cost = first.cost + extra.cost;
@@ -1425,7 +1454,7 @@ async function assembleMoments(pool, { sports, track, diag, older = [] }) {
   let ranking = built.thin ? 'newest' : 'trending';
   if (moments.length < MOMENTS.minFresh && older.length) {
     const have = new Set(pool.map(c => c.url));
-    const fill = MOMENTS_LIB.buildMoments(older.filter(c => !have.has(c.url)).map(c => ({ ...c, via: 'older' })), { windowHours: Math.max(windowHours, CLIP_LIBRARY.KEEP_DAYS * 24) }).moments;
+    const fill = MOMENTS_LIB.buildMoments(older.filter(c => !have.has(c.url)).map(c => ({ ...c, via: 'older' })), { windowHours: Math.max(windowHours, CLIP_LIBRARY.READ_DAYS * 24) }).moments;
     if (fill.length) {
       moments = [...moments, ...fill.map(m => ({ ...m, via: 'older' }))];
       note = 'Few fresh clips this week — older clips from the clip library (up to 7 days) are added at the end.';
@@ -2256,7 +2285,7 @@ function grammarCopy(body) {
 const PROTECTED = (() => {
   const terms = new Set(['EssentiallySports', 'Essentially Sports', 'ES']);
   (BRANDS.AD_BRANDS || []).forEach(b => [b.label, b.short, b.league, b.cta, b.wordmark?.text].forEach(t => t && terms.add(String(t))));
-  (TEAMS.TEAMS || []).forEach(t => [t.name, t.short].forEach(n => n && terms.add(String(n))));
+  (TEAMS.BASE.TEAMS || []).forEach(t => [t.name, t.short].forEach(n => n && terms.add(String(n))));
   return [...terms].filter(t => t.length >= 2).sort((a, b) => b.length - a.length);
 })();
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2546,7 +2575,7 @@ exports.findClipsFor = findClips;
 
 // The clip pipeline, for the prefetch cron (clips-prefetch.js).
 exports.clipPipeline = {
-  AD_SPORTS, FIND_CLIPS, LIBRARY, CLIP_LIBRARY, searchPlan, searchRound, runSources, rankClips, saveToLibrary, clipFromPost, checkMedia,
+  AD_SPORTS, CLIP_SPORTS, FIND_CLIPS, LIBRARY, CLIP_LIBRARY, searchPlan, searchRound, runSources, rankClips, saveToLibrary, clipFromPost, checkMedia,
   assessClip, teamInTitle, teamOut, isXPost, xApiOn, clipSources, isPaidSource, trends, mediaKey, CLASSIFY, libraryClips,
   TRUST, windowFor,
 };

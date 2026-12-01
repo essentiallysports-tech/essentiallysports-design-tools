@@ -6,12 +6,12 @@
 // Once a day (owner decision, 2026-11-18). One daily run refreshes every NFL,
 // CFB and MLB team. A Vercel function has 60 s, so the run is split into
 // batches: the team list (stable order) is dealt round-robin into
-// CLIPS_PREFETCH_BATCHES (default 12; 133 teams since 2026-11-19, <= 12 per batch) shares, and each call does one share:
+// CLIPS_PREFETCH_BATCHES (default: <= 12 teams a batch; 251 teams since 2026-12-01 -> 21) shares, and each call does one share:
 //   GET /api/clips-prefetch?batch=K        (K = 1..N; no batch = 1)
 // vercel.json has one daily cron per batch, five minutes apart from 10:00 UTC
 // (about 5-6am ET). Batch 1 also does today's trending teams first. Each batch
 // also re-checks a few stored links (marking dead ones) and deletes clips
-// older than 7 days.
+// older than 30 days.
 // Alternative to one cron per batch: `?batch=1&chain=1` makes each batch call
 // the next one when it finishes (needs CLIPS_PREFETCH_BASE_URL or Vercel's
 // VERCEL_PROJECT_PRODUCTION_URL; the secret is only ever sent there).
@@ -34,7 +34,7 @@ const crypto = require('node:crypto');
 const { authConfig, bearerToken } = require('./_supabase-auth.js');
 const { request, serviceRoleKey } = require('./_supabase-rest.js');
 const { gatewayConfigured, featureDisabled, cronSpendGate, freeModeGate, withAiMode } = require('./_ai-gateway.js');
-const TEAMS = require('../../video-ads-teams.js');
+const TEAMS = require('./_clip-teams.js'); // every clip sport's teams (video-ads-teams.js + clip-sports-more.js)
 const { clipPipeline: P } = require('./video-ads.js');
 
 const LIB = P.CLIP_LIBRARY;
@@ -102,7 +102,10 @@ async function isAdmin(token) {
 
 const usdEnv = (value, fallback) => (Number.isFinite(Number(value)) && value !== '' && value != null ? Math.max(0, Number(value)) : fallback);
 const settings = (env = process.env) => {
-  const batches = Math.max(1, Math.min(24, Math.floor(Number(env.CLIPS_PREFETCH_BATCHES) || 12)));
+  // Default: enough batches for <= 12 teams each (60 s a call). 133 teams -> 12;
+  // with NBA, WNBA, NHL, MLS and F1 (2026-12-01, 251 teams) -> 21. The daily
+  // AI cap below is unchanged, so more batches never means more spend.
+  const batches = Math.max(1, Math.min(24, Math.floor(Number(env.CLIPS_PREFETCH_BATCHES) || Math.max(12, Math.ceil(allTeams().length / 12)))));
   const maxUsd = usdEnv(env.CLIPS_PREFETCH_MAX_USD, 0.75);
   // Classification has its own daily cap (owner: <= $0.30/day).
   const classifyUsd = usdEnv(env.CLIPS_CLASSIFY_MAX_USD, 0.3);
@@ -111,8 +114,10 @@ const settings = (env = process.env) => {
 
 // Every team, in a stable order (sport, then name).
 function allTeams() {
-  const order = { nfl: 0, cfb: 1, mlb: 2 };
-  return TEAMS.TEAMS.filter(t => P.AD_SPORTS.includes(t.sport))
+  // Every clip sport (2026-12-01: NBA, WNBA, NHL, MLS and F1 teams too; the
+  // daily cap CLIPS_PREFETCH_MAX_USD is unchanged, so each team comes round less often).
+  const order = Object.fromEntries(P.CLIP_SPORTS.map((s, i) => [s, i]));
+  return TEAMS.TEAMS.filter(t => P.CLIP_SPORTS.includes(t.sport))
     .slice().sort((a, b) => order[a.sport] - order[b.sport] || a.name.localeCompare(b.name));
 }
 
@@ -241,7 +246,7 @@ async function recheckLinks(limit = CONFIG.recheck) {
 // Fresh likes / views for the newest X clips (posted in the last 72 h, not
 // read for 3 h), newest first. Free: fxtwitter, then X syndication. -> summary
 async function refreshEngagement({ limit = CONFIG.engagement, now = Date.now() } = {}) {
-  const rows = (await Promise.all(P.AD_SPORTS.map(sport => withTimeout(LIB.read({ sport, sinceHours: CONFIG.engagementMaxAgeHours }), 3500, []))))
+  const rows = (await Promise.all(P.CLIP_SPORTS.map(sport => withTimeout(LIB.read({ sport, sinceHours: CONFIG.engagementMaxAgeHours }), 3500, []))))
     .flat()
     .filter(c => (c.platform === 'x' || P.isXPost(c.url)) && (!c.checkedAt || now - new Date(c.checkedAt).getTime() >= CONFIG.engagementAfterHours * 3600e3))
     .sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt))
@@ -266,7 +271,7 @@ async function classifyPass({ capUsd, runId, limit = CONFIG.classifyPerBatch }) 
   const gate = await withTimeout(cronSpendGate({ feature: CLASSIFY_FEATURE }), 3000, null);
   if (gate) { out.off = gate.free || gate.reason || true; return out; }
   // Read without the game-action filter: rows the rules would hide still get an AI verdict.
-  const rows = (await Promise.all(P.AD_SPORTS.map(sport => withTimeout(LIB.read({ sport, sinceHours: P.FIND_CLIPS.maxAgeHours }), 3500, []))))
+  const rows = (await Promise.all(P.CLIP_SPORTS.map(sport => withTimeout(LIB.read({ sport, sinceHours: P.FIND_CLIPS.maxAgeHours }), 3500, []))))
     .flat()
     .filter(c => !(c.ai && typeof c.ai.isGameAction === 'boolean') && !P.CLASSIFY._test.MEMO.has(c.url))
     .sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt))

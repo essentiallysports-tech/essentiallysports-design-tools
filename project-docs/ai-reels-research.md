@@ -223,7 +223,7 @@ All on the Gateway, beta.
 
 | Model (Gateway id) | Price (2026) | Length / res / ratio | Audio | Best for | Notes |
 |---|---|---|---|---|---|
-| `google/veo-3.1-lite-generate-001` | **$0.05/s 720p, $0.08/s 1080p** ([benchlm snapshot of Google pricing, 2026-10-13](https://benchlm.ai/md/media-pricing/veo.md)) | 4/6/8 s; 720p/1080p; **9:16 supported** ([Gateway page](https://vercel.com/ai-gateway/models/veo-3.1-lite-generate-001)) | Native | **Cheapest decent b-roll**; i2v from an ES still | Released 2026-04-02 |
+| `google/veo-3.1-lite-generate-001` | **$0.05/s 720p, $0.08/s 1080p** (with audio; the live Gateway list on 2026-12-01 says $0.03/s 720p and $0.05/s 1080p WITHOUT audio, which is what Reels orders) ([benchlm snapshot of Google pricing, 2026-10-13](https://benchlm.ai/md/media-pricing/veo.md)) | 4/6/8 s; 720p/1080p; **9:16 supported** ([Gateway page](https://vercel.com/ai-gateway/models/veo-3.1-lite-generate-001)) | Native | **Cheapest decent b-roll**; i2v from an ES still | Released 2026-04-02 |
 | `google/veo-3.1-fast-generate-001` | $0.10/s 720p, $0.12/s 1080p, $0.30/s 4K | 4/6/8 s; 9:16 | Native | Premium b-roll | |
 | `google/veo-3.1-generate-001` | $0.40/s (4K $0.60) | 4/6/8 s | Native | Hero shots only | 8 s 1080p = $3.20 |
 | `klingai/kling-v3.0-i2v` / `-t2v` | from **$0.17/s** ([Gateway Kling index](https://vercel.com/ai-gateway/models/labs/klingai)); third parties list $0.17–0.35/s with audio ([Krea docs](https://docs.krea.ai/api-reference/video/kling-30.md)) | 3–15 s; 720p/1080p (Pro); **9:16** | Native in v3 | Longer single shots, good motion | |

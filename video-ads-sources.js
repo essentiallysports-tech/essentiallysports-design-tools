@@ -108,17 +108,28 @@
   };
 
   const lower = h => String(h || '').replace(/^@/, '').trim().toLowerCase();
+  // Reels (2026-12-01, owner: all sports on the NFL rights footing): NBA,
+  // WNBA, NHL, MLS, golf, tennis and F1 accounts live in clip-sports-more.js
+  // (verified 2026-12-01). The server always has them; a browser page has
+  // them only when it loads that file (Video Ads does not: its tabs stay
+  // NFL / CFB / MLB). Every lookup below asks this list after its own.
+  const MORE = (() => {
+    try {
+      if (typeof require === 'function') return require('./clip-sports-more.js');
+    } catch { /* optional */ }
+    return (typeof self !== 'undefined' && self.ClipSportsMore) || null;
+  })();
   const TEAM_BY_HANDLE = new Map(Object.entries(TEAM_HANDLES).map(([name, handle]) => [lower(handle), name]));
 
   // The team's official handle, or '' (accepts a team object or a full name).
   function handleFor(team) {
     const name = typeof team === 'string' ? team : team?.name;
-    return TEAM_HANDLES[name] || '';
+    return TEAM_HANDLES[name] || (MORE ? MORE.handleFor(team) : '') || '';
   }
 
   // League + media handles of a sport ({ league: [], media: [] }).
   function sourcesFor(sport) {
-    const s = SPORT_SOURCES[sport];
+    const s = SPORT_SOURCES[sport] || (MORE && MORE.LEAGUE[sport]) || null;
     return s ? { league: [...s.league], media: [...s.media] } : { league: [], media: [] };
   }
 
@@ -131,11 +142,11 @@
     const pools = SPORT_SOURCES[sport] ? [SPORT_SOURCES[sport]] : Object.values(SPORT_SOURCES);
     if (pools.some(p => p.league.some(h => lower(h) === key))) return 'league';
     if (pools.some(p => p.media.some(h => lower(h) === key))) return 'media';
-    return 'other';
+    return MORE ? MORE.classifyHandle(key) : 'other';
   }
 
   // The team (full name) behind an official handle, or ''.
-  const teamForHandle = handle => TEAM_BY_HANDLE.get(lower(handle)) || '';
+  const teamForHandle = handle => TEAM_BY_HANDLE.get(lower(handle)) || (MORE ? MORE.teamForHandle(handle) : '') || '';
 
   const isVerifiedSource = (handle, sport) => classifyHandle(handle, sport) !== 'other';
 

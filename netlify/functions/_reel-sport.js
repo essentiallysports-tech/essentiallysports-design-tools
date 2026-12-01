@@ -14,12 +14,23 @@
 // Words: plain sport vocabulary. A nickname two sports share (Giants,
 // Cardinals) counts only when the words pick the sport. College teams are
 // state / school names, so they count only with college words.
-const TEAMS = require('../../video-ads-teams.js');
+// 2026-12-01 (owner: all sports on the NFL rights footing): NBA, WNBA, NHL,
+// MLS, golf, tennis and F1 are clip sports too (_clip-teams.js joins
+// video-ads-teams.js and clip-sports-more.js). Nicknames now shared across
+// leagues (Panthers, Kings, Rangers, Jets) decide nothing alone, like Giants.
+const TEAMS = require('./_clip-teams.js');
 
-const CLIP_SPORTS = ['nfl', 'cfb', 'mlb'];
+const CLIP_SPORTS = TEAMS.CLIP_SPORTS;
 const WORDS = {
   nfl: /\b(nfl|super bowl|touchdowns?|tds?|quarterbacks?|qbs?|tight ends?|wide receivers?|receivers?|running backs?|linebackers?|cornerbacks?|pass rush(?:er)?|edge rushers?|field goals?|sacks?|sacked|interceptions?|picks? six|(?:fourth|4th|third|3rd) (?:and|down)|end zone|red zone|first downs?|rushing yards|receiving yards|passing yards|pro bowl|afc|nfc|kickers?|punts?|offensive line|defensive coordinator|offensive coordinator|playoff berth)\b/gi,
   cfb: /\b(college football|heisman|cfp|college football playoff|sec|big ten|big 12|acc|bowl game|ncaa|transfer portal|freshman|sophomore|redshirt|national championship)\b/gi,
+  nba: /\b(nba|wnba finals|nba finals|three-pointers?|3-pointers?|rebounds?|assists?|dunks?|dunked|triple-doubles?|double-doubles?|point guard|shooting guard|power forward|small forward|free throws?|nba cup|all-star game|eastern conference|western conference|in-season tournament)\b/gi,
+  wnba: /\b(wnba|commissioner'?s cup)\b/gi,
+  nhl: /\b(nhl|stanley cup|hockey|power[- ]play goals?|hat tricks?|goalies?|goaltenders?|shutouts?|slap shots?|penalty kill|puck|overtime winner|empty[- ]net)\b/gi,
+  mls: /\b(mls|mls cup|soccer|supporters'? shield|stoppage time|penalty kicks?|free kicks?|clean sheets?|midfielders?|strikers?|leagues cup)\b/gi,
+  golf: /\b(golf|golfers?|pga tour|lpga|birdies?|bogeys?|eagles? on|the masters|green jacket|ryder cup|the open championship|us open golf|fairways?|putts?|tee shots?|under par|over par|liv golf)\b/gi,
+  tennis: /\b(tennis|atp|wta|grand slam|wimbledon|roland garros|french open|australian open|us open tennis|aces?|tiebreaks?|break points?|match points?|sets? point|baseline|serve and volley)\b/gi,
+  f1: /\b(f1|formula 1|formula one|grand prix|pole position|pit stops?|podium finish|constructors'? championship|drivers'? championship|fastest lap|safety car|qualifying lap)\b/gi,
   mlb: /\b(mlb|home runs?|homers?|homered|innings?|pitchers?|pitched|strikeouts?|struck out|rbis?|batting|world series|bullpen|shortstop|outfielders?|grand slam|no-hitter|cy young|al mvp|nl mvp|spring training|starting rotation|walk-off|doubleheader)\b/gi,
 };
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -47,8 +58,8 @@ function teamsNamed(text) {
 function inferSport(text = '') {
   const s = String(text || '');
   if (!s.trim()) return { sport: '', team: null, why: 'empty' };
-  const score = { nfl: 0, cfb: 0, mlb: 0 };
-  CLIP_SPORTS.forEach(sp => { score[sp] += count(WORDS[sp], s); });
+  const score = Object.fromEntries(CLIP_SPORTS.map(sp => [sp, 0]));
+  CLIP_SPORTS.forEach(sp => { if (WORDS[sp]) score[sp] += count(WORDS[sp], s); });
   const named = teamsNamed(s);
   // Shared nicknames (Giants, Cardinals, Rangers in two sports): only the words decide.
   const shortCount = {};

@@ -280,7 +280,7 @@ assert.match(searchPrompt, /Mahomes rallies the Chiefs/);
 assert.deepEqual(res.body.teams, []);
 assert.deepEqual(res.body.clips.map(c => c.url), [tid(101)], 'cited posts are used when the reply has no text');
 assert.ok(res.body.cost <= _test.FIND_CLIPS.maxCostUsd);
-assert.equal((await post({ mode: 'find-clips', sport: 'nba', color: 'red' })).status, 400);
+assert.equal((await post({ mode: 'find-clips', sport: 'cricket', color: 'red' })).status, 400); // NBA is a clip sport since 2026-12-01
 assert.equal((await post({ mode: 'find-clips', sport: 'nfl' })).status, 400, 'a colour or a query is required');
 res = await post({ mode: 'find-clips', sport: 'cfb', color: 'teal' });
 if (TEAMS.teamsFor({ sport: 'cfb', color: 'teal' }).length === 0) {

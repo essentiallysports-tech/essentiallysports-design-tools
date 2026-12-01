@@ -107,7 +107,9 @@ await test('relevance gate: subject >= 7, the moment >= 5 when named, never a gr
   const sub = C.subjectOfBeat(PLAN.beats[0], PLAN);
   assert.equal(C.passesGate(J(sub.key, 9, { moment: { [sub.key]: 8 } }), sub), true);
   assert.equal(C.passesGate(J(sub.key, 6, { moment: { [sub.key]: 8 } }), sub), false, 'right team, another player');
-  assert.equal(C.passesGate(J(sub.key, 9), sub), false, 'the moment was not confirmed');
+  // 2026-12-01: a moment the judge did not score is "cannot tell" (5), as its prompt defines: it passes.
+  assert.equal(C.passesGate(J(sub.key, 9), sub), true, 'no moment score = cannot tell (5), not a refusal');
+  assert.equal(C.passesGate(J(sub.key, 9, { moment: { [sub.key]: 4 } }), sub), false, 'a scored moment under 5 still fails');
   assert.equal(C.passesGate(J(sub.key, 9, { moment: { [sub.key]: 2 } }), sub), false, 'wrong moment');
   assert.equal(C.passesGate(J(sub.key, 9, { kind: 'graphic-or-text', moment: { [sub.key]: 9 } }), sub), false);
   assert.equal(C.passesGate(null, sub), false);
@@ -224,7 +226,8 @@ await test('scene-media: one search per team (shared by its scenes), photos only
   assert.equal(res.beats[3].motionOk, false, 'a static statement with no picture fails the motion rule');
   assert.equal(res.needsClips, true);
   assert.equal(res.actions[0].action, 'find-clips');
-  assert.ok(calls.verifyGateways.length && calls.verifyGateways.every(f => f === 'reels-photo-verify'), 'photo vision logged as a Reels feature');
+  const photoCalls = calls.verifyGateways.filter(f => !['reels-clip-search', 'reels-clip-prescreen'].includes(f));
+  assert.ok(photoCalls.length && photoCalls.every(f => f === 'reels-photo-verify'), 'photo vision logged as a Reels feature');
   assert.equal(calls.maxPhotos, 4, 'at most 4 photos per vision check (v4: 3 subjects x 4, the same $0.03)');
   assert.equal(res.judge.threshold.relevance, 7);
 });
@@ -249,7 +252,8 @@ await test('scene-media: live clip search for at most 2 subjects, vision for at 
   const plan = { ...PLAN, beats: ['Aaron Rodgers|Green Bay Packers', 'George Kittle|San Francisco 49ers', 'Josh Allen|Buffalo Bills', 'Patrick Mahomes|Kansas City Chiefs', 'Lamar Jackson|Baltimore Ravens'].map((x, i) => ({ id: `b${i + 1}`, kind: i ? 'point' : 'hook', text: x, block: { type: i ? 'statement' : 'hook' }, subject: { type: 'player', name: x.split('|')[0], team: x.split('|')[1] } })) };
   const calls = {};
   const res = await SRC.sceneMedia({ plan }, { deps: mockDeps({ calls }), aiAllowed: true });
-  assert.equal(calls.find.filter(c => !c.freeOnly).length, 2, 'at most 2 paid live searches a reel, whatever the ladder');
+  // 2026-12-01: 6 paid live searches a reel (was 2).
+  assert.equal(calls.find.filter(c => !c.freeOnly).length, SRC.LIMITS.liveSearches, `at most ${SRC.LIMITS.liveSearches} paid live searches a reel, whatever the ladder`);
   assert.ok(calls.find.filter(c => c.freeOnly).length >= 3, 'the other rungs: library + free sources');
   assert.equal(calls.photos.filter(c => c.vision).length, 3);
   assert.equal(res.capped.clips, true);
@@ -430,7 +434,7 @@ await test('handler: scene-media and review answer for a signed-in user; free mo
   process.env.SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || 'pk';
   const realAi = gateway.aiText;
   let reviewCalls = 0;
-  gateway.aiText = async args => { reviewCalls += 1; assert.equal(args.track.feature, 'reels-review'); return { text: '{"issues":[]}', model: 'anthropic/claude-haiku-5.5', cost: 0.0005 }; };
+  gateway.aiText = async args => { if (['reels-clip-search', 'reels-clip-prescreen'].includes(args.track && args.track.feature)) return { text: '{}', model: 'm', cost: 0 }; reviewCalls += 1; assert.equal(args.track.feature, 'reels-review'); return { text: '{"issues":[]}', model: 'anthropic/claude-haiku-5.5', cost: 0.0005 }; };
   try {
     const call = async body => { const r = await handler({ httpMethod: 'POST', headers: { authorization: 'Bearer good' }, body: JSON.stringify(body) }); return { status: r.statusCode, body: JSON.parse(r.body) }; };
     const sm = await call({ mode: 'scene-media', plan: { ...PLAN, esStyle: 'receipts' } });

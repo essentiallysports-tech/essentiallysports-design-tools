@@ -61,7 +61,7 @@
   // error): a download, a proxy chunk, a video load, a frame sample and each
   // server call have one; a step past its deadline counts as a failure and
   // the chain moves on.
-  const LIMIT_MS = { direct: 45000, proxyChunk: 30000, load: 30000, sample: 20000, sceneMedia: 160000, judge: 100000, review: 120000 };
+  const LIMIT_MS = { run: 185000, direct: 45000, proxyChunk: 30000, load: 30000, sample: 20000, sceneMedia: 160000, judge: 100000, review: 120000 };
   function within(promise, ms, what) {
     let t;
     return Promise.race([Promise.resolve(promise), new Promise((_, reject) => { t = setTimeout(() => reject(Object.assign(new Error(`${what} took too long.`), { timeout: true, status: 504 })), ms); })]).finally(() => clearTimeout(t));
@@ -146,6 +146,15 @@
     const esStyle = clips.styleOf(plan, style);
     state.plan = plan;
     state.api = call;
+    // The judge cap is per reel (2026-12-01: it was per tab, so from about the
+    // 2nd reel in a tab the judge never ran): every run starts from zero.
+    state.spent = { judge: 0, media: 0, review: 0 };
+    state.partial = null;
+    // The whole run has a deadline (the page gives up at 200 s): past it, no
+    // new load or judge wave starts and what was judged is used.
+    const startedAt = Date.now();
+    const budgetMs = Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : LIMIT_MS.run;
+    const late = () => Date.now() - startedAt > budgetMs;
     progress('Finding the right pictures…');
     let media;
     try {
@@ -165,7 +174,9 @@
     try { state.judgeCache = state.judgeCache || clips.makeCache(storage()); } catch { state.judgeCache = clips.makeCache(null); }
     const subjects = (media.subjects || []).map(s => ({ key: s.key, label: s.label, ...(s.type ? { type: s.type } : {}), ...(s.team ? { team: s.team } : {}), ...(s.date ? { date: s.date } : {}), ...(s.moment ? { moment: s.moment } : {}), ...(s.wants ? { wants: s.wants } : {}) }));
     const cached = url => { const j = state.judgeCache.get(url); return j && subjects.every(s => s.key in j.relevance && (!s.moment || s.key in (j.moment || {}))) ? j : null; };
-    const queue = (media.judgeQueue || []).slice(0, clips.JUDGE.maxClips);
+    // Find clips on a few beats judges only those beats' candidates (it used to re-judge the whole plan).
+    const only = Array.isArray(opts.beatIds) && opts.beatIds.length ? new Set(opts.beatIds.map(String)) : null;
+    const queue = (media.judgeQueue || []).filter(item => !only || (item.beatIds || []).some(id => only.has(String(id)))).slice(0, clips.JUDGE.maxClips);
     const byUrl = new Map();
     (media.beats || []).forEach(b => (b.clips || []).forEach(c => byUrl.set(c.url, c)));
     const durs = new Map((opts.durations ? Object.entries(opts.durations) : []).map(([k, v]) => [k, Number(v) || 0]));
@@ -176,7 +187,9 @@
     const allowAi = opts.ai !== false && media.judge && media.judge.ready;
     if (queue.length) progress(`Checking ${queue.length} clips for relevance…`);
     // Load + sample 3 at a time (cached judgements need no frames for the judge, only motion).
+    let lateNote = false;
     for (let i = 0; i < queue.length; i += 3) {
+      if (late()) { lateNote = true; break; }
       await Promise.all(queue.slice(i, i + 3).map(async item => {
         const clip = byUrl.get(item.url);
         if (!clip) return;
@@ -201,12 +214,14 @@
     // retried by moving on (a second failure stops); a cap or a 429 stops at
     // once. Clips it could not judge may then pass the strict text gate.
     let judgeFailed = false;
+    state.partial = () => settle();
     let failures = 0;
     let stop = false;
     const JUDGE_PARALLEL = 3;
     const batches = [];
     for (let i = 0; i < toJudge.length; i += clips.JUDGE.perCall) batches.push(toJudge.slice(i, i + clips.JUDGE.perCall));
     for (let w = 0; allowAi && !stop && w < batches.length;) {
+      if (late()) { lateNote = true; judgeFailed = true; break; }
       const left = clips.JUDGE.maxUsdPerReel - state.spent.judge;
       if (left <= 0) { notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; break; }
       const est = clips.judgeCost({ clips: clips.JUDGE.perCall });
@@ -230,7 +245,11 @@
         if (data.capped) { if (!stop) notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; stop = true; }
       });
     }
-    // Picks under the gate (the same code as the server).
+    if (lateNote) notes.push('Finding clips ran long, so the clips checked so far are used.');
+    return settle();
+    // Picks under the gate (the same code as the server). Also the partial
+    // answer when the page's own deadline passes first (state.partial).
+    function settle() {
     const scenes = (media.beats || []).map(b => ({
       beatId: b.beatId, subject: b.subject, wants: b.wants, kind: b.kind, durMs: beatMs.get(b.beatId) || 0,
       beat: flat.find(x => sid(x) === b.beatId) || null,
@@ -240,7 +259,7 @@
       lost: (b.clips || []).filter(c => c && loadFailed.has(c.url)).map(c => loadFailed.get(c.url)),
     }));
     const judgeAvailable = Boolean(media.judge && media.judge.ready && opts.ai !== false);
-    const picks = clips.gatedPicks(scenes, { judgements, samples, judgeTimes, judgeAvailable, judgeFailed, used: new Set(opts.usedClips || []) });
+    const picks = clips.gatedPicks(scenes, { judgements, samples, judgeTimes, judgeAvailable, judgeFailed, used: new Set(opts.usedClips || []), usedSegments: opts.usedSegments || {} });
     const beats = {};
     const picksById = {};
     scenes.forEach(s => {
@@ -255,11 +274,18 @@
     const want = scenes.filter(s => isClipKind(s.wants)).length;
     if (want && used < want) notes.push(`${want - used} scene${want - used === 1 ? '' : 's'} had no clip confirmed for its subject and use${want - used === 1 ? 's' : ''} a verified photo, a module or a graphic instead.`);
     const summary = summarize(plan, picksById, opts);
-    if (media.sport === '') notes.push('This reel names no NFL, college football or MLB team or player we can search clips for, so its scenes use photos and modules.');
-    const result = { beats, cost: Number(((Number(media.cost) || 0) + state.spent.judge).toFixed(6)), judged: Object.keys(judgements).length, notes, esStyle, sport: media.sport || '', subjects, judgements, judgeFailed, ...summary };
+    if (media.sport === '') notes.push('This reel names no team, league or player we can search clips for, so its scenes use photos and modules.');
+    const result = { beats, cost: Number(((Number(media.cost) || 0) + state.spent.judge).toFixed(6)), judged: Object.keys(judgements).length, notes: [...notes], esStyle, sport: media.sport || '', subjects, judgements, judgeFailed, ...summary };
     state.last = result;
     progress('');
     return result;
+    }
+  }
+  // The page's deadline passed while mediaFor was still running: the picks
+  // from what was found and judged so far (null before scene-media answered).
+  function partial(plan) {
+    if (!state.partial || (plan && state.plan !== plan)) return null;
+    try { return state.partial(); } catch { return null; }
   }
   // The reel-level motion rule + stats (+ the AI b-roll offer for beats that
   // still do not move: offered with its price, never run here).
@@ -432,12 +458,12 @@
   }
 
   return {
-    mediaFor, candidates, choose, review, picksFor, nextCandidate, rank, motionCheck, keysFor,
+    mediaFor, partial, candidates, choose, review, picksFor, nextCandidate, rank, motionCheck, keysFor,
     // A clip file: direct download first, then the same-origin proxy (for the page's own loader).
     fetchClip: url => fetchClipFile(url),
     styleOf: (plan, wanted) => { const c = C(); return c ? c.styleOf(plan || {}, wanted) : ''; },
     get last() { return state.last; },
     get spent() { return { ...state.spent }; },
-    _test: { state, LIMIT_MS, within, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.last = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
+    _test: { state, LIMIT_MS, within, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.last = null; state.partial = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
   };
 }));

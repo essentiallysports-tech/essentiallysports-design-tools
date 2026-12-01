@@ -56,8 +56,8 @@
 //             picked media -> issues, auto-fixed plan, ready (_reel-sourcing.js
 //             review). A v4 / locked-script reel never gets a vo rewrite.
 //   ai-clip-start / ai-clip-status
-//             one AI b-roll clip as an async Gateway job (REELS_AI_CLIPS=gateway,
-//             capped by REELS_AI_CLIPS_MAX, default 2 per reel); the page polls
+//             one AI b-roll clip as an async Gateway job (on by default; REELS_AI_CLIPS=off pauses it,
+//             capped by REELS_AI_CLIPS_MAX, default 4 per reel); the page polls
 //
 // GET ?diag=voice (dashboard admins only, is_es_designer_admin(), fails
 // closed): one tiny real synthesis ("Test.", well under a cent) to verify the

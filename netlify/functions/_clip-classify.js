@@ -34,6 +34,9 @@ const str = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max
 // ── Rules ─────────────────────────────────────────────────────────────────
 const NOT_GAME = /\b(podcast|episode|ep\.?\s?\d|full show|the show|on air|live show|livestream|stream(?:ing)? now|press conference|presser|media availability|availability|interview|sits? down with|joins us|joined|speaks? (?:to|with|on|about)|talks?(?: about| with)?|discuss(?:es|ing)?|q&a|ama|mic['’]?d up podcast|reacts?|reaction|breakdown|film (?:room|study)|analysis|preview show|mailbag|tickets?|on sale|giveaway|merch|shop now|presented by|sponsored|schedule (?:release|reveal)|wallpaper|graphic|poster|uniform reveal|meme|caption this|vote now|birthday|happy birthday)\b/i;
 const GAME = /\b(touchdown|td|pick[- ]?six|interception|int\b|sack|fumble|field goal|fg\b|2-?pt|two-point|kick return|punt return|one-handed|catch|grab|run|rushing|scramble|dime|bomb|deep ball|hail mary|walk-?off|home run|homer|hr\b|grand slam|strikeout|struck out|k'?s\b|no-hitter|double play|diving|robbed|steal|rbi|go-ahead|game-winning|game winner|clutch|comeback|highlights?|play of the (?:day|game)|what a (?:play|catch|throw|run|grab|hit)|scores?|scoring|goal line|end zone|celebrat\w*|innings?|scoreless|strikeouts?|fans (?:\w+ )?(?:\d+|two|three|four|five|six|seven|eight|nine|ten)|single|double|triple|base hit|pitch(?:es|ing)?|throws?|pass(?:es)?|connects|hauls? in|picked off|picked)\b/i;
+// Added 2026-12-01 (Reels: all sports): basketball, hockey, soccer, golf,
+// tennis and F1 play words, for short clips the length rule does not carry.
+const GAME_MORE = /\b(dunks?|slams?|jams?|alley-?oop|three-?pointers?|3-?pointers?|triples?|and-?1|buzzer-?beater|blocks?|crossover|fadeaway|goals?|lights? the lamp|snipe|one-timer|hat trick|saves?|penalty kick|free kick|header|bicycle kick|volley|birdies?|eagles? putt|hole-in-one|ace\b|aces|chip-?in|drives? the green|rally|winner|break point|match point|overtakes?|overtaking|pole lap|fastest lap|pit stop|wins? the race|podium)\b/i;
 // Added 2026-11-19: baseball and college football play words from MLB.com and
 // ESPN clip titles ("tosses 5 2/3 scoreless innings", "connects for 9-yard TD
 // pass"), which the rules missed when a clip ran past 90 s.
@@ -44,7 +47,7 @@ function heuristic(clip = {}) {
   const secs = Number(clip.durationMs || 0) / 1000 || Number(clip.duration || 0);
   const side = Number(clip.shortSide) || 0;
   const notGame = NOT_GAME.test(text);
-  const game = GAME.test(text);
+  const game = GAME.test(text) || GAME_MORE.test(text);
   const trusted = ['official', 'league', 'media'].includes(kind);
   const lengthOk = secs >= 6 && secs <= 90;
   const isGameAction = !notGame && (game || (trusted && lengthOk));
