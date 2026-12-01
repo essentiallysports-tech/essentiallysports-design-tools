@@ -2319,6 +2319,9 @@
   body[data-current-page="newsletter"][data-newsletter-infographic="on"] #newsletter-brand-card {
     display: block;
   }
+  body[data-current-page="newsletter"][data-newsletter-infographic="on"][data-infographic-brand="off"] #newsletter-brand-card {
+    display: none;
+  }
   body[data-current-page="newsletter"][data-newsletter-asset="youtube-fi"] .text-card,
   body[data-current-page="newsletter"][data-newsletter-asset="youtube-fi"] #pill-position-card,
   body[data-current-page="newsletter"][data-newsletter-asset="youtube-fi"] #swipe-button-card,
@@ -8413,6 +8416,7 @@ body[data-current-page="faq"] .faq-cta-art img {
             <option value="archive-page-fi">Archive Page FI</option>
           </optgroup>
           <optgroup label="Infographic FIs" id="newsletter-infographic-group"></optgroup>
+          <optgroup label="Text blocks" id="newsletter-blocks-group"></optgroup>
           <optgroup label="Section headers">
             <option value="section-header">Section Header (Left)</option>
             <option value="section-header-2">Section Header (Centred)</option>
@@ -10071,7 +10075,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261111-pill1"></script>
+<script src="infographic-templates.js?v=20261201-qotd1"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -20276,7 +20280,8 @@ function registerInfographicTemplates() {
       const option = document.createElement('option');
       option.value = assetType;
       option.textContent = template.draft ? `${template.label} (draft)` : template.label;
-      (document.getElementById('newsletter-infographic-group') || select).appendChild(option);
+      const group = template.menu === 'blocks' ? 'newsletter-blocks-group' : 'newsletter-infographic-group';
+      (document.getElementById(group) || select).appendChild(option);
     }
   });
 }
@@ -20348,7 +20353,33 @@ function syncInfographicAfterHistory() {
 // Colour-choice fields: { type: 'swatches', id, label, group, options: 'Tennis', default }.
 // options names a Social Media sport; each of its variations is one swatch
 // (pill colour + text colour). Stored like text, so Undo covers it.
+// options: 'es-brand' = every ES brand colour: the ES core colours
+// (es-guidelines.js COLORS: ES Blue, ES Navy, Black) then every Newsletter
+// brand colour (NEWSLETTER_BRANDS), one swatch per colour. White is left out:
+// it is the panel. Text is white when it reads at 3:1 (WCAG large text: pill
+// text is 24px+ bold), else black. Near-white colours get an outline.
+function getEsBrandSwatchOptions() {
+  const core = window.ESGuidelines?.COLORS || {};
+  const named = [
+    ['ES Blue', core.esBlue?.hex],
+    ['ES Navy', core.esNavy?.hex],
+    ['Black', core.black?.hex],
+    ...NEWSLETTER_BRANDS.map(brand => [brand.label, brand.background]),
+  ];
+  const seen = new Set();
+  const options = [];
+  named.forEach(([key, hex]) => {
+    const fill = /^#[0-9a-f]{6}$/i.test(hex || '') ? hex.toUpperCase() : '';
+    if (!fill || seen.has(fill) || contrastRatio(fill, '#FFFFFF') < 1.05) return;
+    seen.add(fill);
+    const text = contrastRatio(fill, '#FFFFFF') >= 3 ? '#FFFFFF' : '#000000';
+    options.push({ key, fill, text, outline: contrastRatio(fill, '#FFFFFF') < 1.5 });
+  });
+  return options;
+}
+
 function getInfographicSwatchOptions(layer) {
+  if (layer.options === 'es-brand') return getEsBrandSwatchOptions();
   const sport = layer.options || 'Tennis';
   const options = BRAND_KIT.filter(entry => entry.sport === sport && entry.primary).map(entry => ({
     key: entry.variation || entry.team,
@@ -20460,6 +20491,8 @@ function drawInfographicBoxText(ctx, layer, text, scale, swatch) {
 }
 
 function drawInfographicText(ctx, template, layer, scale) {
+  // A field only: the template's custom layer draws it.
+  if (layer.panelOnly) return;
   let text = getInfographicText(template, layer);
   if (layer.uppercase) text = text.toUpperCase();
   if (!text.trim()) return;
@@ -20893,6 +20926,9 @@ function drawInfographic(ctx, W, H, scale) {
       drawInfographicPhoto(ctx, template, layer, scale);
     } else if (layer.type === 'text') {
       drawInfographicText(ctx, template, layer, scale);
+    } else if (layer.type === 'custom' && typeof layer.draw === 'function') {
+      // The template lays itself out (e.g. Quote of the Day fits its quote).
+      layer.draw(ctx, getInfographicCustomApi(template, scale));
     }
     if (infographicFlowDx) ctx.restore();
     infographicFlowDx = 0;
@@ -20901,6 +20937,24 @@ function drawInfographic(ctx, W, H, scale) {
     state.lastTextBounds = null;
     state.textHitRects = [];
   }
+}
+
+// What a custom layer may use: the fields' text (as typed), the chosen swatch,
+// the font string for a { family, weight } spec and the colour tokens.
+// lastLayout keeps the latest layout for the checks (scripts/check-nl-quote.mjs).
+const infographicCustomLayouts = {};
+function getInfographicCustomApi(template, scale) {
+  return {
+    scale,
+    text: id => {
+      const layer = template.layers.find(entry => entry.type === 'text' && entry.id === id);
+      return layer ? getInfographicText(template, layer) : '';
+    },
+    swatch: id => getInfographicSwatch(template, id),
+    font: (spec, size) => infographicFont({ font: spec }, size),
+    color: resolveInfographicColor,
+    set lastLayout(layout) { infographicCustomLayouts[template.id] = layout; },
+  };
 }
 
 function getEditableInfographicPhotos(template) {
@@ -21189,6 +21243,8 @@ function renderInfographicFields() {
   const template = getInfographicTemplate();
   const isOn = activeWorkspace === 'newsletter' && Boolean(template);
   document.body.dataset.newsletterInfographic = isOn ? 'on' : 'off';
+  // Text blocks with their own colour choice hide the Newsletter Brand picker.
+  document.body.dataset.infographicBrand = isOn && template.brandPicker === false ? 'off' : 'on';
   document.body.dataset.infographicPhoto = isOn && getInfographicMainPhotoLayer(template) ? 'on' : 'off';
   // Photo slots live in the panel, so the Photos / Image Pool tabs are hidden: show Content.
   if (isOn && document.body.dataset.infographicPhoto === 'off' && !['content', 'all'].includes(document.body.dataset.studioInspector)) {

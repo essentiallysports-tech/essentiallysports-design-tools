@@ -3,6 +3,25 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-01-quote-of-the-day",
+      "date": "2026-12-01",
+      "title": "Quote of the Day newsletter block",
+      "items": [
+        {
+          "title": "Quote of the Day",
+          "text": "A 960 x 350 newsletter block in Newsletter, under Text blocks: a header label in any ES brand colour, the quote and who said it. Your words stay exactly as typed; the quote resizes to fit up to three lines.",
+          "page": "index.html",
+          "route": "#newsletter"
+        }
+      ],
+      "templates": [
+        [
+          "newsletter",
+          "ig-quote-of-the-day"
+        ]
+      ]
+    },
+    {
       "id": "2026-11-30-social-templates-4",
       "date": "2026-11-30",
       "title": "Four new Social templates: Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid",
