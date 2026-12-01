@@ -84,7 +84,13 @@
       document.head.append(s);
     });
   };
+  // The "FrameUp was updated" banner's Reload waits while the radar finds or
+  // reads clips (frameup-update-check.js markBusy); not for the trend list.
   async function post(path, body) {
+    const releaseBusy = path === '/api/reel-radar' ? window.FrameUpUpdate?.markBusy?.('run') : null;
+    try { return await postInner(path, body); } finally { releaseBusy?.(); }
+  }
+  async function postInner(path, body) {
     if (!window.ESAuth?.fetchWithAuth) throw new Error('Sign-in is still loading. Try again in a moment.');
     let response;
     try {

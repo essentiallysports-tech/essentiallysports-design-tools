@@ -265,7 +265,18 @@
     let t;
     return Promise.race([Promise.resolve(promise), new Promise((_, reject) => { t = setTimeout(() => reject(Object.assign(new Error(`${what} took too long.`), { timeout: true })), ms); })]).finally(() => clearTimeout(t));
   }
+  // The "FrameUp was updated" banner's Reload waits while a run, a server
+  // step or an export is on (frameup-update-check.js markBusy). The functions
+  // that make, revise, voice or export a reel hold a token for their whole
+  // run (try/finally: released on errors and cancels too). A no-op when the
+  // checker did not load.
+  const markBusy = label => window.FrameUpUpdate?.markBusy?.(label) || (() => {});
+  const QUIET_MODES = new Set(['event', 'config']);
   async function api(body) {
+    const release = QUIET_MODES.has(body && body.mode) ? () => {} : markBusy('run');
+    try { return await apiInner(body); } finally { release(); }
+  }
+  async function apiInner(body) {
     if (!window.ESAuth?.fetchWithAuth) throw Object.assign(new Error('Sign-in is still loading. Try again in a moment.'), { offline: true });
     let response;
     const ms = apiTimeoutFor(body && body.mode);
@@ -689,7 +700,8 @@
   // director only ever reads what they keep. Undo puts the old words back.
   const draftBtn = $('rm-draft-btn');
   const draftStatus = $('rm-draft-status');
-  async function draftScript() {
+  async function draftScript() { const release = markBusy('run'); try { return await draftScriptInner(); } finally { release(); } }
+  async function draftScriptInner() {
     if (state.busy || state.flow.making) return;
     const typed = els.prompt.value.trim();
     const topic = [els.topic ? els.topic.value.trim() : '', typed].filter(Boolean).join('\n');
@@ -1109,7 +1121,8 @@
   // a picked story feed the fact checks and the sourcing. No style or length
   // is sent: the director decides both from the script.
   //   variant: 0 for a new reel; "Try a different treatment" sends 1, 2, …
-  async function makeReel({ variant = 0, avoid = null } = {}) {
+  async function makeReel(...args) { const release = markBusy('run'); try { return await makeReelInner(...args); } finally { release(); } }
+  async function makeReelInner({ variant = 0, avoid = null } = {}) {
     if (state.flow.making) return;
     if (G && TL && dataFmt()) { await makeDataReel(); return; }
     syncSource();
@@ -1236,7 +1249,8 @@
   // Your script (ES video system): your words, word for word, split into
   // scenes with a block each (code only, $0). Nothing is rewritten. The
   // length follows your words (or your own recording): no seconds to type.
-  async function makeFromScript() {
+  async function makeFromScript() { const release = markBusy('run'); try { return await makeFromScriptInner(); } finally { release(); } }
+  async function makeFromScriptInner() {
     const script = els.prompt.value.trim();
     if (F.wordCount(script) < 6) { els.writeStatus.textContent = 'Write your script first: a sentence or two at least.'; els.prompt.focus(); return; }
     clearReelUi();
@@ -1691,15 +1705,18 @@
     const cfg = state.config.aiClips;
     if (!cfg?.ready || state.aiClipsUsed >= cfg.max) return false;
     if (!state.photos[beat.id]?.length) await aiScene(beat);
+    // The clip renders for up to ~200 s after ai-clip-start; hold one 'run'
+    // token from the start call until poll() settles, so Reload waits for it.
+    const releaseClip = markBusy('run');
     let start;
     try {
       start = await api({ mode: 'ai-clip-start', scene: beat.scene || 'stadium', sport: state.plan.sport, colors: state.plan.team?.colors || [], used: state.aiClipsUsed });
-    } catch (error) { toast(error.message, { tone: 'error' }); return false; }
+    } catch (error) { releaseClip(); toast(error.message, { tone: 'error' }); return false; }
     state.aiClipsUsed += 1;
     state.spent.clips += Number(start.cost) || 0;
     state.visualNote = { ...(state.visualNote || {}), [beat.id]: 'AI clip rendering…' };
     renderBeats();
-    const poll = async () => {
+    const pollInner = async () => {
       let st = start.status === 'completed' ? start : null;
       for (let i = 0; !st && i < 40; i += 1) {
         await new Promise(r => setTimeout(r, 5000));
@@ -1718,8 +1735,9 @@
       rebuild(); renderBeats();
       return true;
     };
+    const poll = async () => { try { return await pollInner(); } finally { releaseClip(); } };
     if (wait) return poll();
-    poll();
+    poll().catch(() => {});
     return true;
   }
 
@@ -2369,7 +2387,8 @@
       if (label) label.textContent = findClipsLabel();
     });
   }
-  async function findClips() {
+  async function findClips() { const release = markBusy('run'); try { return await findClipsInner(); } finally { release(); } }
+  async function findClipsInner() {
     if (!state.plan) return;
     if (state.clipsRun && state.clipsRun.state === 'running') return;
     if (state.busy && state.busy !== 'clips') { toast('Wait for the current step to finish, then Find clips.'); return; }
@@ -2404,7 +2423,8 @@
   }
   // Check again with AI: the review and the critic again (an AI-built reel
   // whose critic did not answer the first time).
-  async function recheckWithAi(btn) {
+  async function recheckWithAi(...args) { const release = markBusy('run'); try { return await recheckWithAiInner(...args); } finally { release(); } }
+  async function recheckWithAiInner(btn) {
     if (!state.plan || state.busy) return;
     state.busy = 'recheck';
     if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
@@ -2899,7 +2919,8 @@
   // Revise (Ask AI). Your script is never rewritten: on a script reel the AI
   // changes the visuals (media, modules, on-screen words) and every voiceover
   // line comes back exactly as written, or the change is not used.
-  async function revise(instruction) {
+  async function revise(...args) { const release = markBusy('run'); try { return await reviseInner(...args); } finally { release(); } }
+  async function reviseInner(instruction) {
     if (!state.plan || state.busy) return;
     state.busy = 'revise';
     const chips = [...document.querySelectorAll('[data-revise], #rm-ask button')];
@@ -2949,7 +2970,8 @@
     }
   }
   // Ask AI about one scene: only that scene's visuals change (its words never).
-  async function reviseBeat(beatId, instruction, form) {
+  async function reviseBeat(...args) { const release = markBusy('run'); try { return await reviseBeatInner(...args); } finally { release(); } }
+  async function reviseBeatInner(beatId, instruction, form) {
     if (!state.plan || state.busy) return;
     const beat = state.plan.beats.find(b => b.id === beatId);
     if (!beat) return;
@@ -3034,7 +3056,8 @@
   // Voices every line that has no matching clip yet (the per-line cache makes
   // unchanged lines free). Returns { made, reused, failed }.
   let voiceRun = null;
-  async function makeVoice({ auto = false } = {}) {
+  async function makeVoice(...args) { const release = markBusy('run'); try { return await makeVoiceInner(...args); } finally { release(); } }
+  async function makeVoiceInner({ auto = false } = {}) {
     if (!state.plan || !state.config.voice.ready || !state.voiceOn) return { made: 0, reused: 0, failed: '' };
     if (ownVoice() || window.ReelMakerCtx?.modules.voiceInput?.pending()) return { made: 0, reused: 0, failed: '' }; // ── Reels 2.0: C (inputs) ── never bill an AI voice over the person's own
     if (voiceRun) return voiceRun;
@@ -3120,7 +3143,8 @@
 
   // ─── Music ───────────────────────────────────────────────────────────────
   // Optional generated bed (REELS_MUSIC=gateway): organic-only rights.
-  async function generateMusic() {
+  async function generateMusic() { const release = markBusy('run'); try { return await generateMusicInner(); } finally { release(); } }
+  async function generateMusicInner() {
     if (!state.timeline || state.busy) return;
     const btn = $('rm-music-gen');
     state.busy = 'music';
@@ -3631,7 +3655,8 @@
   }
   const audioLine = (result, tl) => (result.hasAudio ? (X.mixPlan(tl, state.buffers).vo ? ' with the voiceover' : ' with music') : ' with captions only (no audio)');
   const aiLine = tl => (L.usedAssets(tl).some(id => tl.assets[id]?.rights?.ai) ? 'It has AI-generated scenes: turn on the platform’s AI label when you post.' : 'No AI-generated video in it.');
-  async function exportReel() {
+  async function exportReel() { const release = markBusy('work'); try { return await exportReelInner(); } finally { release(); } }
+  async function exportReelInner() {
     if (state.exporting) { state.exporting.cancel?.(); return; }
     if (!await readyToExport()) return;
     const tl = state.timeline;
@@ -3666,7 +3691,8 @@
     }
   }
   // "Also export": the reel in the other size (4:5 feed or 9:16), checked again before it encodes.
-  async function exportOther() {
+  async function exportOther() { const release = markBusy('work'); try { return await exportOtherInner(); } finally { release(); } }
+  async function exportOtherInner() {
     if (state.exporting) { state.exporting.cancel?.(); return; }
     if (!await readyToExport()) return;
     const aspect = sizeOf(state.timeline)[1] === 1350 ? '9:16' : '4:5';
@@ -4546,7 +4572,8 @@
   els.dataStory.addEventListener('input', event => { if (event.target.id === 'rm-angle') state.angle = event.target.value; });
 
   // ── Make (data formats): data / frames -> script -> voice -> visuals -> build ─
-  async function makeDataReel() {
+  async function makeDataReel() { const release = markBusy('run'); try { return await makeDataReelInner(); } finally { release(); } }
+  async function makeDataReelInner() {
     const fmt = dataFmt();
     if (!FLOW.sourceReady(fmt, state.flow.source)) { els.writeStatus.textContent = `Pick a ${G.SOURCE_LABEL[srcKind()].toLowerCase()} first.`; goStep('source'); return; }
     if (fmt === 'gameswing' && state.data.game && !state.keyPlays.length) { els.writeStatus.textContent = 'Tick at least one key play.'; els.dataStory.querySelector('[data-keyplay]')?.focus(); return; }
@@ -5121,7 +5148,8 @@
     const attrib = fmt === 'gameswing' && state.data.game?.wp?.points?.length;
     if (attrib && !$('rm-attrib-export')) els.rights.insertAdjacentHTML('beforeend', `<p class="rm-attrib" id="rm-attrib-export">On screen: ${esc(state.data.game.attribution)}</p>`);
   }
-  async function exportCarousel() {
+  async function exportCarousel() { const release = markBusy('work'); try { return await exportCarouselInner(); } finally { release(); } }
+  async function exportCarouselInner() {
     if (state.exportingStills) return;
     const slides = buildSlidesNow();
     if (!slides?.length || typeof X.exportStills !== 'function') return;

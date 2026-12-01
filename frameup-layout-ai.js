@@ -513,7 +513,14 @@
   }
 
   // ─── Server calls ─────────────────────────────────────────────────────────
+  // Every call holds a 'run' token, so the "FrameUp was updated" banner's
+  // Reload waits for it (frameup-update-check.js markBusy; released on errors
+  // and aborts too). A no-op when the checker did not load.
   async function post(body, signal) {
+    const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+    try { return await postInner(body, signal); } finally { releaseBusy?.(); }
+  }
+  async function postInner(body, signal) {
     const doFetch = window.ESAuth?.fetchWithAuth || fetch;
     const response = await doFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal });
     const data = await response.json().catch(() => ({}));
@@ -650,13 +657,18 @@
         if (reply.subject) body.subject = reply.subject;
       }
       setStep('design');
-      const started = performance.now();
-      const designed = await post(body, signal);
-      if (!designed.layouts?.length) return { layouts: [], notes: designed.notes || [], designed };
-      const C = Core();
-      const data = designed.dataModel || C.dataFrom({ brief, ask, rows: body.rows || null, research: body.research || null, subject: designed.data?.subject || '', photos: designed.photos || [] });
-      const improved = await improve(designed.layouts.map(l => ({ id: l.id, scene: l.scene, name: l.name, why: l.why, structure: l.structure, source: l.source })), { brief, data, signal, onStep: setStep });
-      return { ...improved, data, photos: designed.photos || [], designed, ms: Math.round(performance.now() - started) };
+      // The whole design -> critic -> improve run holds one 'run' token (taken
+      // only once the brief's reply is in, so a brief that fails never leaks it).
+      const releaseBusy = window.FrameUpUpdate?.markBusy?.('run');
+      try {
+        const started = performance.now();
+        const designed = await post(body, signal);
+        if (!designed.layouts?.length) return { layouts: [], notes: designed.notes || [], designed };
+        const C = Core();
+        const data = designed.dataModel || C.dataFrom({ brief, ask, rows: body.rows || null, research: body.research || null, subject: designed.data?.subject || '', photos: designed.photos || [] });
+        const improved = await improve(designed.layouts.map(l => ({ id: l.id, scene: l.scene, name: l.name, why: l.why, structure: l.structure, source: l.source })), { brief, data, signal, onStep: setStep });
+        return { ...improved, data, photos: designed.photos || [], designed, ms: Math.round(performance.now() - started) };
+      } finally { releaseBusy?.(); }
     })();
     run.then(r => { result = r || { layouts: [] }; if (hooks) deliver(); else paintStatus(); })
       .catch(error => { if (error?.name === 'AbortError') return; failed = 'New layouts are unavailable right now; the template matches are ready.'; paintStatus(); });

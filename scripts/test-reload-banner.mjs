@@ -114,6 +114,7 @@ function makeEnv({ markers = [], running, protocol = 'https:', top = null, autos
     return answer(queue.length ? queue.shift() : fallback);
   };
   const reloads = [];
+  const events = [];
   const winListeners = {};
   const win = {
     document: doc,
@@ -125,7 +126,8 @@ function makeEnv({ markers = [], running, protocol = 'https:', top = null, autos
     Promise,
     URL,
     AbortController,
-    CustomEvent: class {},
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    dispatchEvent(event) { events.push(event); return true; },
     performance: { getEntriesByType: type => (type === 'resource' ? resources.map(name => ({ name: `https://frameup.test${name}`, initiatorType: name.endsWith('.css') ? 'link' : 'script' })) : []) },
     addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
   };
@@ -155,10 +157,11 @@ function makeEnv({ markers = [], running, protocol = 'https:', top = null, autos
     await flush();
   };
   const pageshow = async persisted => { (winListeners.pageshow || []).forEach(fn => fn({ persisted })); await flush(); };
+  const pagehide = async () => { (winListeners.pagehide || []).forEach(fn => fn({ persisted: false })); await flush(); };
   const banner = () => doc.body.children.find(c => c.dataset && 'updateBanner' in c.dataset) || null;
   const bannerShown = () => Boolean(banner() && !banner().hidden);
   const heads = () => calls.filter(c => c.kind === 'live' && c.url === path);
-  return { win, doc, calls, heads, reloads, flush, advance, setVisible, pageshow, banner, bannerShown, queue, setFallback: v => { fallback = v; }, setCachedPage: v => { cachedPage = v; } };
+  return { win, doc, calls, heads, reloads, events, pagehide, flush, advance, setVisible, pageshow, banner, bannerShown, queue, setFallback: v => { fallback = v; }, setCachedPage: v => { cachedPage = v; } };
 }
 
 const MIN = 60 * 1000;
@@ -557,6 +560,183 @@ test('wiring: every app-shell page loads the checker; editor guards Copy link', 
   assert.match(slides, /markBusy\?\.\('work'\)/, 'slide exports mark themselves busy');
   assert.match(read('es-ui.css'), /\.es-update-banner\b/);
   assert.match(read('es-ui.css'), /html\[data-theme="dark"\] \.es-update-banner/);
+});
+
+// ─── Busy tokens (AI runs, recordings, renders, exports) ──────────────────
+const reloadBtn = env => env.banner().querySelector('[data-update-reload]');
+const messageText = env => env.banner().querySelector('[data-update-message]').textContent;
+
+test('busy: overlapping runs each hold a token; Reload waits (aria-disabled + note) until the last ends', async () => {
+  const env = makeEnv({ markers: ['A', 'B'] });
+  await env.flush();
+  await env.advance(10 * MIN);
+  assert.equal(env.bannerShown(), true);
+  const api = env.win.FrameUpUpdate;
+  assert.equal(api.isBusy(), false);
+  const first = api.markBusy('run');
+  const second = api.markBusy('run');
+  assert.equal(api.isBusy(), true);
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), 'true', 'Reload waits while a run is on');
+  assert.equal(reloadBtn(env).disabled, false, 'never disabled (keeps focus)');
+  assert.equal(messageText(env), 'Finishing your current run. Reload when it’s done.');
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 0, 'never reloads mid-run');
+  first();
+  first(); // a second call of the same release changes nothing
+  assert.equal(api.isBusy(), true, 'the other run still holds its token');
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), 'true');
+  second();
+  assert.equal(api.isBusy(), false);
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), null, 'Reload is back when the last run ends');
+  assert.match(messageText(env), /Reload to get the latest version/);
+  assert.equal(env.reloads.length, 0, 'never reloads by itself');
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 1);
+});
+
+test('busy: the note names the most important run; unknown labels count as exports', async () => {
+  const env = makeEnv({ markers: ['A', 'B'] });
+  await env.flush();
+  await env.advance(10 * MIN);
+  const api = env.win.FrameUpUpdate;
+  const exp = api.markBusy('nonsense');
+  assert.match(messageText(env), /export is running/);
+  const run = api.markBusy('run');
+  assert.match(messageText(env), /current run/);
+  const rec = api.markBusy('recording');
+  assert.match(messageText(env), /recording is running/);
+  rec(); run();
+  assert.match(messageText(env), /export is running/);
+  exp();
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), null);
+});
+
+test('busy: a banner that appears during a run starts out waiting', async () => {
+  const env = makeEnv({ markers: ['A', 'B'] });
+  await env.flush();
+  const release = env.win.FrameUpUpdate.markBusy('run');
+  await env.advance(10 * MIN);
+  assert.equal(env.bannerShown(), true, 'the banner may show during a run');
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), 'true');
+  assert.match(messageText(env), /Finishing your current run/);
+  release();
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), null);
+});
+
+test('busy: pages that keep work in memory never reload mid-run, even after "Reload anyway"', async () => {
+  const env = makeEnv({ markers: ['A', 'B'], autosave: false, path: '/generate.html' });
+  await env.flush();
+  await env.advance(10 * MIN);
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(reloadBtn(env).textContent, 'Reload anyway');
+  const release = env.win.FrameUpUpdate.markBusy('run');
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 0, 'Reload anyway waits for the run');
+  assert.match(messageText(env), /Finishing your current run/);
+  release();
+  assert.equal(reloadBtn(env).textContent, 'Reload', 'back to the first step: the new result is in memory');
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 0, 'asks again first');
+  assert.match(messageText(env), /will be lost\. Reload anyway\?/);
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 1);
+});
+
+test('busy: a run that starts while Reload is saving stops the reload', async () => {
+  const env = makeEnv({ markers: ['A', 'B'] });
+  await env.flush();
+  await env.advance(10 * MIN);
+  let release = null;
+  env.win.FrameUpUpdate.onBeforeReload(async () => { if (!release) release = env.win.FrameUpUpdate.markBusy('run'); return true; });
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 0);
+  assert.match(messageText(env), /Finishing your current run/);
+  release();
+  reloadBtn(env).click();
+  await env.flush();
+  assert.equal(env.reloads.length, 1);
+});
+
+test('busy: every change fires frameup:busychange; pagehide drops all tokens', async () => {
+  const env = makeEnv({ markers: ['A', 'B'] });
+  await env.flush();
+  await env.advance(10 * MIN);
+  const api = env.win.FrameUpUpdate;
+  api.markBusy('run');
+  api.markBusy('upload');
+  const changes = env.events.filter(e => e.type === 'frameup:busychange');
+  assert.deepEqual(changes.map(e => [e.detail.busy, e.detail.label]), [[true, 'run'], [true, 'upload']]);
+  await env.pagehide();
+  assert.equal(api.isBusy(), false, 'leaving the page releases everything');
+  const last = env.events.filter(e => e.type === 'frameup:busychange').pop();
+  assert.deepEqual([last.detail.busy, last.detail.label], [false, '']);
+  assert.equal(reloadBtn(env).getAttribute('aria-disabled'), null);
+});
+
+test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the editor AI hold tokens for each run', () => {
+  const optional = /FrameUpUpdate\?\.markBusy\?\.\(/;
+  const generate = read('generate.html');
+  const setBusy = generate.slice(generate.indexOf('function setBusy(value)'), generate.indexOf('function setBusy(value)') + 400);
+  assert.match(setBusy, /FrameUpUpdate\?\.markBusy\?\.\('run'\)/, 'Generate runs (setBusy)');
+  assert.match(setBusy, /releaseRun\(\)/);
+  const callApi = generate.slice(generate.indexOf('async function callApi(path, body)'), generate.indexOf('function friendlyError'));
+  assert.match(callApi, optional, 'every Generate AI call');
+  assert.match(callApi, /finally \{\s*releaseBusy\?\.\(\);/);
+  assert.match(generate, /markBusy\?\.\(button\.dataset\.act === 'download' \? 'work' : 'run'\)[\s\S]{0,80}finally \{ releaseBusy\?\.\(\); \}/, 'card actions');
+  const zip = generate.slice(generate.indexOf("setBar.zip.addEventListener('click'"), generate.indexOf("setBar.zip.addEventListener('click'") + 2600);
+  assert.match(zip, /markBusy\?\.\('work'\)/, 'set ZIP export');
+  assert.match(zip, /finally \{\s*releaseBusy\?\.\(\);/);
+  const assistant = read('generate-assistant.js');
+  assert.equal((assistant.match(/FrameUpUpdate\?\.markBusy\?\.\('run'\)/g) || []).length, 2, 'assistant chat + improvements');
+  const reels = read('reels.js');
+  assert.match(reels, /window\.FrameUpUpdate\?\.markBusy\?\.\(label\) \|\| function \(\) \{\}/);
+  for (const fn of ['transcribeVideo', 'applyIntelligence']) {
+    const body = reels.slice(reels.indexOf(`async function ${fn}()`), reels.indexOf(`async function ${fn}()`) + 2500);
+    assert.match(body, /var releaseBusy = markBusy\('run'\);[\s\S]*finally \{\s*releaseBusy\(\);/, fn);
+  }
+  assert.match(reels, /markBusy\('recording'\)/, 'Reels captioned export recording');
+  assert.match(reels, /recorder\.onerror = function \(\) \{ if \(state\.releaseExport\) state\.releaseExport\(\); \}/);
+  assert.match(reels, /try \{ saveExport\(\); \} finally \{ if \(state\.releaseExport\) state\.releaseExport\(\); \}/);
+  const wrapped = (src, name, label) => assert.match(src, new RegExp(`async function ${name}\\((\\.\\.\\.args)?\\) \\{ const release = markBusy\\('${label}'\\); try \\{ return await ${name}Inner\\((\\.\\.\\.args)?\\); \\} finally \\{ release\\(\\); \\} \\}`), name);
+  const studio = read('reel-maker.js');
+  assert.match(studio, /const markBusy = label => window\.FrameUpUpdate\?\.markBusy\?\.\(label\) \|\| \(\(\) => \{\}\);/);
+  for (const name of ['draftScript', 'makeReel', 'makeFromScript', 'makeDataReel', 'findClips', 'recheckWithAi', 'revise', 'reviseBeat', 'generateMusic', 'makeVoice']) wrapped(studio, name, 'run');
+  for (const name of ['exportReel', 'exportOther', 'exportCarousel']) wrapped(studio, name, 'work');
+  assert.match(studio, /async function api\(body\) \{\s*const release = QUIET_MODES\.has/);
+  const voice = read('reel-voice-input.js');
+  assert.match(voice, /markBusy\?\.\('recording'\)/, 'voice take recording');
+  assert.match(voice, /addEventListener\('stop', \(\) => \{\s*releaseRecording\(\);/);
+  assert.match(voice, /function stopStream\(\) \{\s*releaseRecording\(\);/);
+  assert.match(read('reel-radar.js'), /path === '\/api\/reel-radar' \? window\.FrameUpUpdate\?\.markBusy\?\.\('run'\)/);
+  const ads = read('video-ads.js');
+  assert.match(ads, /const markBusy = label => window\.FrameUpUpdate\?\.markBusy\?\.\(label\) \|\| \(\(\) => \{\}\);/);
+  for (const name of ['downloadClip', 'loadLink', 'findClips', 'generateDrafts', 'checkGrammar', 'sendChat', 'makeSet', 'applyFix', 'scoreAd', 'saveClaimsEdit']) wrapped(ads, name, 'run');
+  wrapped(ads, 'exportSizes', 'work');
+  assert.match(read('video-ads-competitors.js'), /body\.mode !== 'status' \? window\.FrameUpUpdate\?\.markBusy\?\.\('run'\)/);
+  const merch = read('merch.js');
+  for (const name of ['createDesigns', 'refine', 'runQuick', 'requestMockups']) wrapped(merch, name, 'run');
+  wrapped(merch, 'createOnFourthwall', 'upload');
+  assert.match(read('frameup-brief.js'), /async function post\(body, signal\) \{\s*const releaseBusy = window\.FrameUpUpdate\?\.markBusy\?\.\('run'\);\s*try \{ return await postInner\(body, signal\); \} finally \{ releaseBusy\?\.\(\); \}/);
+  // The AI b-roll clip holds one token from ai-clip-start until its poll settles.
+  const clip = studio.slice(studio.indexOf('async function aiClip('), studio.indexOf('async function aiClip(') + 3500);
+  assert.match(clip, /const releaseClip = markBusy\('run'\);[\s\S]*catch \(error\) \{ releaseClip\(\);/, 'aiClip start failure releases');
+  assert.match(clip, /const poll = async \(\) => \{ try \{ return await pollInner\(\); \} finally \{ releaseClip\(\); \} \};/, 'aiClip poll releases');
+  // The editor's AI layouts: every server call and the whole design -> critic run.
+  const layoutAi = read('frameup-layout-ai.js');
+  assert.match(layoutAi, /async function post\(body, signal\) \{\s*const releaseBusy = window\.FrameUpUpdate\?\.markBusy\?\.\('run'\);\s*try \{ return await postInner\(body, signal\); \} finally \{ releaseBusy\?\.\(\); \}/);
+  assert.match(layoutAi, /setStep\('design'\);[\s\S]{0,400}const releaseBusy = window\.FrameUpUpdate\?\.markBusy\?\.\('run'\);\s*try \{[\s\S]*?\} finally \{ releaseBusy\?\.\(\); \}\s*\}\)\(\);/);
+  // Generate: a throw after the directions call still ends the run.
+  assert.match(read('generate.html'), /async function requestDirections\(options\) \{\s*try \{\s*return await requestDirectionsInner\(options\);\s*\} catch \(error\) \{[\s\S]{0,120}if \(busy\) setBusy\(false\);/);
+  // Changed scripts load at the new key.
+  const keys = { 'generate.html': ['generate-assistant.js'], 'reels.html': ['reels.js'], 'reel-maker.html': ['reel-maker.js', 'reel-voice-input.js', 'reel-radar.js'], 'video-ads.html': ['video-ads.js', 'video-ads-competitors.js'], 'merch.html': ['merch.js'], 'index.html': ['frameup-brief.js', 'frameup-layout-ai.js'] };
+  for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-busy1"`), `${page} ${file}`);
 });
 
 for (const [name, fn] of results) {
