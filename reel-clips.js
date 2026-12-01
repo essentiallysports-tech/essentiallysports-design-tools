@@ -239,6 +239,12 @@
   }
   const relOf = (j, key) => (j && j.relevance && Number.isFinite(j.relevance[key]) ? j.relevance[key] : null);
   const momOf = (j, key) => (j && j.moment && Number.isFinite(j.moment[key]) ? j.moment[key] : null);
+  // May a scene take its team's footage (the team gate)? Only a person whose
+  // own team was verified from the roster (sourcing sets teamVerified); a game,
+  // a moment or an unverified player never borrows a team's clip.
+  function teamGateOk(sub) {
+    return Boolean(sub && sub.type !== 'team' && sub.team && sub.teamVerified === true);
+  }
   // The judge confirmed this clip for this subject. A presser beat needs
   // press-conference / interview footage; a game beat refuses it (v4).
   const PRESSER_KINDS = ['press-conference', 'interview', 'studio-talk'];
@@ -537,7 +543,9 @@
       // may take a game clip of its team when no clip shows its subject (the
       // ladder's team rung): the judge rates the team as its own subject;
       // gate 'team', ranked under every clip of the subject, labelled as the team.
-      const teamName = s.subject && s.subject.type !== 'team' && s.subject.team ? String(s.subject.team) : '';
+      // 2026-12-01 live bug: only the subject's OWN team, verified from the roster
+      // (teamVerified), ever carries its beat; an unverified or script-guessed team never does.
+      const teamName = teamGateOk(s.subject) ? String(s.subject.team) : '';
       const teamSub = teamName ? { type: 'team', name: teamName, team: teamName, key: subjectKey({ name: teamName }) } : null;
       let judgedNo = 0;
       const own = (s.clips || []).filter(c => c && c.url);
@@ -974,5 +982,5 @@
     if (pick.gate === 'text') return { tone: 'warn', text: `Not checked by AI: its post names ${who}` };
     return { tone: 'warn', text: 'Not checked by AI' };
   }
-  return { fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
+  return { teamGateOk, fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
 }));

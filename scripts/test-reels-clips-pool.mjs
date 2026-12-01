@@ -88,6 +88,7 @@ function deps({ calls = {}, bySubject = {}, aiCall = null, aiText = null } = {})
     log: line => { calls.log = line; },
     gateway: { gatewayConfigured: () => true, featureDisabled: () => false, aiText: aiText || (async args => { calls.ai.push(args.track && args.track.feature); return { text: '{}', cost: 0 }; }) },
     ...(aiCall ? { aiCall: async args => { calls.ai.push(args.feature); return aiCall(args); } } : {}),
+    rosterTeam: require('./_reel-roster-mock.cjs').rosterTeam, // players' own teams (no network)
     confirmed: { keysFor: LIB.keysFor, read: async () => [] },
     findClips: async (body, track) => {
       calls.find.push({ subject: body.subject.name, query: body.query || '', team: body.team || '', accounts: body.accounts || [], windowHours: body.windowHours || 0, live: !track.freeOnly, grok: track.grok === true });
@@ -145,7 +146,7 @@ await test('live Eagles fixture: >= 4 clips placed, team footage labelled as the
 });
 
 await test('a wrong player is never labelled as that player (Jalen Coker judged for a Hurts beat)', () => {
-  const s = { type: 'player', name: 'Jalen Hurts', team: EAGLES, key: 'jalen hurts', moment: 'touchdown pass' };
+  const s = { type: 'player', name: 'Jalen Hurts', team: EAGLES, teamVerified: true, key: 'jalen hurts', moment: 'touchdown pass' };
   const coker = { ...WRONG[0], teams: [] };
   const scenes = [{ beatId: 'b1', subject: s, wants: 'clip', clips: [coker], durMs: 3000 }];
   const picks = C.gatedPicks(scenes, { judgements: { [coker.url]: { ...C.validateJudgement(judgeFor(coker.url)) } } });
@@ -181,7 +182,7 @@ await test('(b) reel-wide pool: a beat takes a judged clip found for another bea
   const j = C.validateJudgement(judgeFor(E[2].url));
   const scenes = [
     { beatId: 'b1', subject: { type: 'team', name: EAGLES, key: 'philadelphia eagles' }, wants: 'clip', clips: [E[2]], durMs: 3000 },
-    { beatId: 'b2', subject: { type: 'player', name: 'Saquon Barkley', team: EAGLES, key: 'saquon barkley' }, wants: 'clip', clips: [], durMs: 3000 },
+    { beatId: 'b2', subject: { type: 'player', name: 'Saquon Barkley', team: EAGLES, teamVerified: true, key: 'saquon barkley' }, wants: 'clip', clips: [], durMs: 3000 },
   ];
   const picks = C.gatedPicks(scenes, { judgements: { [E[2].url]: j } });
   assert.equal(picks.b2.kind, 'clip', 'Barkley\'s beat had no candidates of its own');
@@ -429,7 +430,7 @@ await test('(m) AI pre-screen: drops the Panthers clips, keeps every Eagles-at-C
 });
 
 await test('routing: the new AI features have routes (reason for the search plan, fast for the pre-screen) and readable names', () => {
-  assert.equal(gw.matchRoute('reels-clip-search').tier, 'reason');
+  assert.equal(gw.matchRoute('reels-clip-search').tier, 'fast', 'Sonnet: the Opus plan outlived the wait live (2026-12-01)');
   assert.equal(gw.matchRoute('reels-clip-prescreen').tier, 'fast');
   assert.ok(gw.matchRoute('reels-clip-search').timeoutMs > 0 && gw.matchRoute('reels-clip-prescreen').timeoutMs > 0);
   assert.equal(SEARCH.SEARCH_FEATURE, 'reels-clip-search');

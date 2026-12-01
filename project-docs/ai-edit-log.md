@@ -4,6 +4,15 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-01 — Suhail (Claude, CLIPS hotfix): Thunder reel got Rockets-Lakers clips labelled "LOS ANGELES LAKERS" (fix/clips-team-hotfix, uncommitted)
+- Live (c257f4d, NBA SGA script, director errored -> code plan): plan.team and every subject's team = Lakers (the first team named, the opponent); "Oklahoma City" typed as a player; 5 SGA beats took ESPN Rockets-Lakers clips through the team gate; planner and pre-screen timed out; stats.shares clip 0 vs clipCount 5.
+- `_reel-sport.js` `scriptTeam` (fans close +5, mentions, unique city, -2.5 after against/on/vs/beat/over...) and `teamByMention`. `_reel-director4.js` (team helper only): `withSport` sets read.team / read.opponents from it; scriptToV4 never takes an opponent as the team; a city or nickname is a team subject with its full name.
+- `_reel-sourcing.js` `verifyPlayerTeams`: every player's team comes from the roster (`_headshots.js` findHeadshot by league; name must match; ~1.1 s, 5 s cap, parallel). Unverified -> no team (no team rung, no team gate, no team photo). reelTeam from scriptTeam for team photos. `reel-clips.js` `teamGateOk`: the team gate needs `teamVerified`.
+- Timeouts: the planner runs on Sonnet (tier fast, 18 s call inside a 20 s wait); the clip ladder stops 23 s early so the pre-screen has its time; pre-screen thumbnails 24 -> 12.
+- Stats: server stats say `stage: 'server'`; the page recomputes clipCount / stats from what is really on each beat.
+- Cache key 20261201-clips4 (reel-clips, reel-maker); reload-banner `later` updated.
+- Tests: new scripts/test-reels-clips-team.mjs (8, in test:reels; 7 of 8 fail on c257f4d) and scripts/_reel-roster-mock.cjs; sourcing tests inject the mock roster (no network). Not covered: MLS / F1 / golf / tennis players (no roster in the index): no team gate for them; coaches / GMs (not on rosters) lose the team presser rung.
+
 ## 2026-12-01 — Suhail (Claude, CLIPS lane): review fixes on feat/reels-clips (uncommitted, on top of the merge with main)
 - Cross-sport nicknames: `video-ads-sources.js` `classifyHandle(h, sport)` is sport-aware (`sportsOfHandle`, `otherSport`; general networks like ESPN stay media everywhere). Another sport's team / league account is dropped in `video-ads.js` assessClip (`otherSport`), gets no tags in clipTeams, is never saved to the library under the wrong sport, and is filtered from library reads. `_reel-sourcing.js` `otherTeamOnly` / `teamMatch` / keep() drop it (sport from the reel, else the subject's team); `reel-clips.js` textGate refuses `otherSport`; the pre-screen never ties it on a shared nickname.
 - AI planner accounts: menu only (this sport's team, opponent, league, networks); find-clips keeps only this sport's accounts.

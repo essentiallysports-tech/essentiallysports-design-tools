@@ -724,10 +724,11 @@ function fansPrompt(text) {
 // never part of the name (2026-11-28: the subject was "Then Dak Prescott").
 const LEAD_WORDS = /^(?:the|a|an|number|chapter|part|rumou?r|press|then|but|and|so|now|when|after|before|if|still|yet|last|this|that|these|those|only|even|with|without|on|in|at|for|every|his|her|their|meanwhile|today|tonight|yesterday|sources?|via|per|why|how|what|who|where|while|since|until|because|as|by|from|to|of|or|nor|also|plus|here|there|it|its|was|is|are|were|did|does|do|ask|look|watch|remember|meet|forget|enter|imagine)$/i;
 // A name that is a team ("Dallas Cowboys", "49ers"), not a player.
-function isTeamName(name) {
+function isTeamName(name, sport = '') {
   const n = String(name || '').trim().toLowerCase();
   if (!n) return false;
-  return SPORT().teamsNamed(name).some(h => h.team.name.toLowerCase() === n || h.team.short.toLowerCase() === n);
+  // A city alone ("Oklahoma City") is a team too (2026-12-01: it was typed as a player).
+  return SPORT().teamsNamed(name).some(h => h.team.name.toLowerCase() === n || h.team.short.toLowerCase() === n) || Boolean(SPORT().teamByMention(name, sport));
 }
 function properName(text) {
   // A spoken credit ("Source: Pro Football Reference") names no subject.
@@ -763,20 +764,25 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
   // per-scene voice and media flows line up with the script's sentences.
   const segs = segmentScript(text, { mergeTiny: false });
   const r = read || withSport({ corpus: text, text, sport, team });
-  let teamName = (team && team.name) || (r.team && r.team.name) || '';
+  // The script's own team wins over a passed-in one; an opponent never is the team.
+  const st = SPORT().scriptTeam(text, r.sport || sport);
+  const opp = new Set(st.opponents.map(t => t.name));
+  if (st.team) team = D().teamInfo(st.team.name, st.team.sport) || { name: st.team.name };
+  else if (team && opp.has(team.name)) team = null;
+  let teamName = (team && team.name) || (st.team ? st.team.name : '') || (r.team && !opp.has(r.team.name) ? r.team.name : '');
   // No team from the brief: a team nickname in the words ("Jets") names it.
   if (!teamName) {
     for (const x of words(plain(text))) {
       const b = x.replace(/[^A-Za-z]/g, '');
       if (!/^[A-Z][a-z]{2,}s$/.test(b)) continue;
       const hit = D().teamInfo(b, r.sport || sport);
-      if (hit && hit.name && hit.name.toLowerCase().endsWith(` ${b.toLowerCase()}`)) { teamName = hit.name; team = team || hit; break; }
+      if (hit && hit.name && !opp.has(hit.name) && hit.name.toLowerCase().endsWith(` ${b.toLowerCase()}`)) { teamName = hit.name; team = team || hit; break; }
     }
   }
   // Still none: any nickname of the reel's sport ("49ers", "Red Sox").
   if (!teamName) {
     const hit = SPORT().teamIn(text, r.sport || sport);
-    if (hit && (r.sport || sport || hit.sport !== 'cfb')) { teamName = hit.name; team = team || D().teamInfo(hit.name, hit.sport) || { name: hit.name }; }
+    if (hit && !opp.has(hit.name) && (r.sport || sport || hit.sport !== 'cfb')) { teamName = hit.name; team = team || D().teamInfo(hit.name, hit.sport) || { name: hit.name }; }
   }
   const set = sourceNumbers(r.corpus || text);
   const reelSubject = properName(text) || teamName;
@@ -820,8 +826,10 @@ function scriptToV4(script, { esStyle = 'breakdown', length = 'full', read = nul
       const lead = bi === 0 ? leadLabel(vo) : null;
       if (lead) beat.tag = { text: lead.label, tone: /rumou?r|unconfirmed|report/i.test(lead.label) ? 'red' : 'ink' };
       const name = properName(vo);
-      const typeOf = n => (n === teamName || isTeamName(n) ? 'team' : 'player');
-      const subjectRaw = name ? { type: typeOf(name), name, ...(typeOf(name) === 'team' ? { team: name } : {}) } : (reelSubject ? { type: typeOf(reelSubject), name: reelSubject, team: teamName } : { type: 'moment', name: hookMoment, team: teamName });
+      const typeOf = n => (n === teamName || isTeamName(n, r.sport || sport) ? 'team' : 'player');
+      // A team named by its city or nickname gets its full name ("Oklahoma City" -> Oklahoma City Thunder).
+      const teamFull = n => { const t = SPORT().teamByMention(n, r.sport || sport); return t ? t.name : n; };
+      const subjectRaw = name ? (typeOf(name) === 'team' ? { type: 'team', name: teamFull(name), team: teamFull(name) } : { type: 'player', name }) : (reelSubject ? { type: typeOf(reelSubject), name: typeOf(reelSubject) === 'team' ? teamFull(reelSubject) : reelSubject, team: teamName } : { type: 'moment', name: hookMoment, team: teamName });
       // A data beat keeps the subject on screen (a verified photo, Ken Burns)
       // beside its module; with no subject the module carries it alone.
       let kind = beat.module ? (name ? 'clip' : (reelSubject ? 'photo' : 'none')) : 'clip';
@@ -1953,12 +1961,27 @@ function flattenV4(plan) {
 // The brief reader finds a sport only from a full team or city name; clip
 // search needs one (no sport = no clips, 2026-11-28). A nickname ("49ers"),
 // or plain sport words ("touchdowns", "tight end", "home runs") decide it.
+// 2026-12-01 live bug: the reel's team is the team the script is ABOUT
+// (_reel-sport scriptTeam: the "<X> fans" close, most mentions, its city),
+// never the first team named ("38 points on the Lakers" made the Lakers the
+// team of a Thunder reel). An opponent is never the reel's team.
 function withSport(read) {
-  if (!read || read.sport) return read;
-  const hit = SPORT().inferSport(read.corpus || read.text || '');
-  if (!hit.sport) return read;
-  read.sport = hit.sport;
-  if (!read.team && hit.team) read.team = D().teamInfo(hit.team.name, hit.sport) || { name: hit.team.name };
+  if (!read) return read;
+  if (!read.sport) {
+    const hit = SPORT().inferSport(read.corpus || read.text || '');
+    if (hit.sport) {
+      read.sport = hit.sport;
+      if (!read.team && hit.team) read.team = D().teamInfo(hit.team.name, hit.sport) || { name: hit.team.name };
+    }
+  }
+  const st = SPORT().scriptTeam(read.text || read.corpus || '', read.sport || '');
+  read.opponents = st.opponents.map(t => t.name);
+  if (st.team) {
+    if (!read.team || read.team.name !== st.team.name) read.team = D().teamInfo(st.team.name, st.team.sport) || { name: st.team.name };
+  } else if (read.team && (read.opponents.includes(read.team.name) || Object.keys(st.scores).length > 1)) {
+    // No clear team (a tie, or only an opponent): no reel team rather than a wrong one.
+    read.team = null;
+  }
   return read;
 }
 // sources: topic / trend / links text; facts: the capped fact check.

@@ -35,13 +35,13 @@ const LIMITS = {
   queriesPerSubject: 2,
   accountsPerSubject: 6,
   searchMaxTokens: 1600,
-  searchTimeoutMs: 25000,
+  searchTimeoutMs: 18000,
   prescreenPairs: 48,
-  prescreenThumbs: 24,
+  prescreenThumbs: 12, // 24 image fetches slowed the call past its wait (2026-12-01)
   prescreenMaxTokens: 1400,
-  prescreenTimeoutMs: 25000,
+  prescreenTimeoutMs: 18000,
   // Usual prices, counted when a call outlives the reel's wait (it is billed anyway).
-  estPlanUsd: 0.04,
+  estPlanUsd: 0.01,
   estPrescreenUsd: 0.03,
 };
 
@@ -113,7 +113,9 @@ async function planSearches(groups = [], { sport = '', track = null, aiAllowed =
   let reply;
   try {
     reply = await (deps.aiCall || defaultAiCall())({
-      feature: SEARCH_FEATURE, system: SEARCH_SYSTEM, context: false, json: true, effort: 'low',
+      // tier fast (Sonnet 5.5): the live Opus plan outlived the reel's wait (2026-12-01);
+      // writing a few quoted queries does not need Opus.
+      feature: SEARCH_FEATURE, tier: 'fast', system: SEARCH_SYSTEM, context: false, json: true, effort: 'low',
       maxTokens: LIMITS.searchMaxTokens, timeoutMs: LIMITS.searchTimeoutMs,
       messages: [{ role: 'user', content: `SUBJECTS:\n${searchRequest(list.map(g => ({ ...g, sport: g.sport || sport })), menus)}` }],
       track: track || {},

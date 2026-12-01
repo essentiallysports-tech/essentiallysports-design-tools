@@ -51,6 +51,7 @@ function deps({ calls, byTeam = {}, photosBy = {} }) {
     judgeCache: new Map(),
     log: line => { calls.log = line; },
     gateway: { gatewayConfigured: () => true, featureDisabled: () => false, aiText: async () => ({ text: '{}', cost: 0 }) },
+    rosterTeam: require('./_reel-roster-mock.cjs').rosterTeam, // players' own teams (no network)
     confirmed: { keysFor: LIB.keysFor, read: async () => [] },
     findClips: async (body, track) => {
       calls.find.push({ sport: body.sport, subject: body.subject.name, query: body.query || '', team: body.team || '', windowHours: body.windowHours || 0, live: !track.freeOnly });

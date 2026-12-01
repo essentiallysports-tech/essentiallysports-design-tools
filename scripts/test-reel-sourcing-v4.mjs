@@ -60,6 +60,7 @@ function deps({ calls = {}, byQuery = {}, byTeam = {}, photosBy = {}, confirmedR
     judgeCache: new Map(),
     log: line => { calls.log = line; },
     gateway: { gatewayConfigured: () => true, featureDisabled: () => false, aiText: async () => ({ text: '{}', cost: 0 }) },
+    rosterTeam: require('./_reel-roster-mock.cjs').rosterTeam, // players' own teams (no network)
     confirmed: { keysFor: LIB.keysFor, read: async keys => confirmedRows.filter(r => keys.includes(r.key)) },
     findClips: async (body, track) => {
       calls.find.push({ subject: body.subject.name, query: body.query || '', team: body.team || '', kind: body.kind || '', windowHours: body.windowHours || 0, freeOnly: Boolean(track.freeOnly), deadlineAt: track.deadlineAt });
@@ -257,8 +258,11 @@ await test('scene-media (v4 plan): the ladder stops when a rung names the subjec
   assert.equal(res.beats[3].pick.kind, 'cards');
   assert.equal(res.beats[3].pick.cards.filter(c => c.photo).length, 2);
   assert.equal(res.beats[4].pick.kind, 'cutout');
-  assert.equal(res.beats[5].pick.kind, 'photo', 'no photo of the subject: the team photo, with Ken Burns');
-  assert.ok(res.beats[5].pick.kenBurns);
+  // 2026-12-01 hotfix: "Nobody Known" is on no roster, so his team is unverified:
+  // no team photo (it could be the opponent's), the fallback block instead.
+  assert.equal(res.beats[5].pick.kind, 'none', 'an unverified player never borrows a team photo');
+  assert.equal(res.beats[5].subject.teamVerified, false);
+  assert.equal(res.beats[0].subject.teamVerified, true, 'Lamar Jackson: Ravens, from the roster');
   assert.equal(res.subjects.find(s => s.key === 'eric decosta').wants, 'presser');
   assert.match(calls.log, /^reels-sourcing \{/);
   assert.ok(typeof res.stats.shares.clip === 'number');
