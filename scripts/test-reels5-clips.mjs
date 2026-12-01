@@ -115,7 +115,7 @@ for (const [label, script, team, handle] of [['Dallas', DALLAS, 'Dallas Cowboys'
       if (body.mode === 'scene-media') return server(body);
       if (body.mode === 'clip-judge') {
         const judgements = {};
-        body.clips.forEach(c => { const rel = {}; body.subjects.forEach(s => { rel[s.key] = s.key === teamKey ? 8 : 5; }); judgements[c.url] = { kind: 'game-action', quality: 8, action: [3, 9, 4], relevance: rel }; });
+        body.clips.forEach(c => { const rel = {}; body.subjects.forEach(s => { rel[s.key] = s.key === teamKey ? 8 : 5; }); judgements[c.url] = { kind: 'game-action', quality: 8, action: [3, 9, 4], relevance: rel, actionTeam: team }; });
         return { ok: true, judgements, cost: 0.004 };
       }
       return { ok: true };

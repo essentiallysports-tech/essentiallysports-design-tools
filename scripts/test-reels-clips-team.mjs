@@ -167,7 +167,7 @@ await test('a verified Thunder player\'s beat takes Thunder footage (>= 7 for th
   const okc = espn('801', 'Thunder run in the 4th', [THUNDER]);
   const lal = untag(HOU_LAL[0]);
   const j = {
-    [okc.url]: C.validateJudgement({ kind: 'game-action', quality: 8, action: [8], relevance: { 'shai gilgeous alexander': 5, 'oklahoma city thunder': 8 } }),
+    [okc.url]: C.validateJudgement({ kind: 'game-action', quality: 8, action: [8], relevance: { 'shai gilgeous alexander': 5, 'oklahoma city thunder': 8 }, actionTeam: THUNDER }),
     [lal.url]: C.validateJudgement(judgeOf()),
   };
   const picks = C.gatedPicks([{ beatId: 'b1', subject: sub, wants: 'clip', clips: [lal, okc], durMs: 3000 }], { judgements: j });
@@ -204,7 +204,7 @@ await test('timeouts: the search plan runs on Sonnet inside its wait; the ladder
   assert.ok(S.LIMITS.searchTimeoutMs < SRC.LIMITS.planMs, 'the call ends before the wait (no billed call outlives it)');
   assert.ok(S.LIMITS.prescreenTimeoutMs < SRC.LIMITS.prescreenMs);
   const srv = fs.readFileSync(new URL('../netlify/functions/_reel-sourcing.js', import.meta.url), 'utf8');
-  assert.match(srv, /deadlineAt: deadlineAt - \(searchMod && aiAllowed \? LIMITS\.prescreenMs \+ 3000 : 0\)/);
+  assert.match(srv, /const ladderDeadline = deadlineAt - \(searchMod && aiAllowed \? LIMITS\.prescreenMs \+ 3000 : 0\);/);
   const cs = fs.readFileSync(new URL('../netlify/functions/_reel-clip-search.js', import.meta.url), 'utf8');
   assert.match(cs, /feature: SEARCH_FEATURE, tier: 'fast'/);
 });

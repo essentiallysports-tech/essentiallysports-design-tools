@@ -547,7 +547,8 @@ await test('ReelSourcing (v4): the judge runs up to 3 batches at a time, never p
     return { ok: true, judgements: Object.fromEntries(body.clips.map(c => [c.url, { kind: 'game-action', quality: 8, action: [8, 8, 8], relevance: { 'lamar jackson': 9 } }])), cost: est };
   };
   const out = await RS.mediaFor(RAVENS, 'hotseat', { api, loadVideo: async () => ({}), sampleClip: sampler });
-  assert.ok(maxInFlight >= 2 && maxInFlight <= 3, `side by side (${maxInFlight})`);
+  // 2026-12-01 speed: up to 4 judge calls at once (was 3), started as clips finish sampling.
+  assert.ok(maxInFlight >= 2 && maxInFlight <= 4, `side by side (${maxInFlight})`);
   const judged = Math.floor(C.JUDGE.maxUsdPerReel / est + 1e-9) * C.JUDGE.perCall;
   assert.equal(out.judged, Math.min(24, judged), 'as many clips judged as the cap covers one by one');
   assert.ok(budgets.length <= Math.ceil(24 / C.JUDGE.perCall));

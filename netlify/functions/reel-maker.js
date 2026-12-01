@@ -705,6 +705,8 @@ exports.handler = withAiMode(async function handler(event) {
       if (gate) return json(gate.status, { ok: false, reason: gate.reason, error: gate.error });
       if (await userOverHourlyLimit(token)) return json(429, { ok: false, reason: 'limit', error: 'Clips are ranked without the AI check this hour.' });
       const result = await clipJudge.judgeClips({ clips: body.clips, subjects: body.subjects, budgetUsd: Number(body.budgetUsd ?? CLIPS.JUDGE.maxUsdPerReel), track });
+      // The roster team of each player the judge named (never another team's play on a beat).
+      if (result.ok && result.judgements) { try { await sourcing.annotatePlayerTeams(result.judgements, String(body.sport || ''), { token }); } catch { /* the picker falls back to actionTeam */ } }
       // Reels v4: confirmed clips go into the confirmed-clip library (bounded wait, never fails the judge).
       if (result.ok) await reelSourcingConfirm(body, result);
       return json(result.ok ? 200 : (result.status || (result.reason === 'off' || result.reason === 'feature-off' ? 503 : 502)), result);

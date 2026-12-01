@@ -1906,6 +1906,12 @@
           usedClips.add(pick.clip.url);
           if (pick.segment && pick.segment.outSec > pick.segment.inSec) usedParts.set(pick.clip.url, [...(usedParts.get(pick.clip.url) || []), [pick.segment.inSec, pick.segment.outSec]]);
           state.visualSrc[beat.id] = 'x-clip';
+          // A press-conference beat that got game footage instead (no presser found):
+          // it is a clip beat now, and a "press conference" tag would be untrue.
+          if (pick.kind === 'clip' && beat.media && beat.media.kind === 'presser') {
+            beat.media = { ...beat.media, kind: 'clip' };
+            if (beat.tag && /press|presser|interview|media day/i.test(String(beat.tag.text || ''))) beat.tag = null;
+          }
           // A team clip on a player's scene says so on its label (honest window
           // tag, owner rule: "Team clip, not <person>"), never the person's name.
           const teamName = pick.gate === 'team' ? (pick.team || (subject && subject.team) || '') : '';

@@ -45,21 +45,21 @@ const LIMITS = {
   scenes: 32, // v4 reels run 80-100 s in chapters
   subjects: 8, // clip subjects per reel (each walks the ladder)
   photoSubjects: 8, // photo searches per reel (subjects, cards, teams)
-  budgetMs: 100000, // the whole scene-media call (reel-maker runs in 300 s; Opus photo checks and the AI search plan need the room)
+  budgetMs: 60000, // the whole scene-media call (2026-12-01 speed: was 100 s; media ready ~90 s after the plan)
   // 2026-12-01 (live: 0 clips placed): 6 paid live searches a reel (was 2),
   // Grok on every distinct subject up to grokCalls, the AI search plan and the
   // AI pre-screen once each (about $0.10-0.20 more a reel in all).
   liveSearches: 6, // paid live clip searches per reel (the rest: library + free sources)
   grokCalls: 8, // Grok (X search) runs per reel: one per subject, even on a free rung
-  planMs: 20000, // the AI search plan's wait before the ladder starts without it
-  prescreenMs: 20000,
+  planMs: 12000, // the AI search plan's wait before the ladder starts without it (Sonnet answers in ~3-5 s)
+  prescreenMs: 15000,
   broadExtraSearches: 1, // "Find clips" (the person asked): one more live search ($0.06 cap)
   visionSubjects: 3, // photo vision checks per reel (Opus 5.5, ~$0.005 a photo; 3 x 4 photos ~ $0.06; verdicts cached 7 days per photo)
   visionPhotos: 4, // photos per vision check (Generate uses 12; a scene needs one good photo)
   clipsPerScene: 12,
   photosPerSubject: 4,
-  searchMs: 40000,
-  photoMs: 40000,
+  searchMs: 25000,
+  photoMs: 30000,
   reviewCorpus: 8000,
 };
 // Every clip sport (2026-12-01: NBA, WNBA, NHL, MLS, golf, tennis, F1 joined).
@@ -310,6 +310,35 @@ async function rosterTeamDefault(name, sport, { token = '' } = {}) {
   return { team: r.best.team, source: r.source || 'roster' };
 }
 const ROSTER_MS = 5000;
+// The roster team of every player a judgement names (its featured player
+// first), so the picker can refuse another team's play on a player's or a
+// team's beat (2026-12-01 live: a Nets block on a Thunder beat). Cached per
+// name for 6 h; at most 8 lookups a call, 4 s each, in parallel.
+const ROSTER_CACHE = new Map();
+async function annotatePlayerTeams(judgements = {}, sport = '', { rosterTeam = rosterTeamDefault, token = '', clipTeams = null } = {}) {
+  if (!sport || !judgements || typeof judgements !== 'object') return judgements;
+  const teams = clipTeams || require('./_clip-teams.js');
+  const names = new Set();
+  Object.values(judgements).forEach(j => { if (j && typeof j === 'object') [j.actionPlayer, ...(Array.isArray(j.players) ? j.players : [])].map(n => clean(n, 40)).filter(n => n.split(' ').length >= 2).forEach(n => names.add(n)); });
+  const list = [...names].slice(0, 8);
+  const now = Date.now();
+  await Promise.all(list.map(async n => {
+    const key = `${sport}|${C.norm(n)}`;
+    const hit = ROSTER_CACHE.get(key);
+    if (hit && now - hit.at < 6 * 3600e3) return;
+    const r = await withTimeout(Promise.resolve().then(() => rosterTeam(n, sport, { token })), 4000, null);
+    const t = r && r.team ? (teams.findTeam(r.team, sport) || { name: clean(r.team, 60) }).name : '';
+    ROSTER_CACHE.set(key, { at: now, team: t });
+    if (ROSTER_CACHE.size > 500) ROSTER_CACHE.delete(ROSTER_CACHE.keys().next().value);
+  }));
+  Object.values(judgements).forEach(j => {
+    if (!j || typeof j !== 'object') return;
+    const pt = {};
+    [j.actionPlayer, ...(Array.isArray(j.players) ? j.players : [])].map(n => clean(n, 40)).filter(Boolean).forEach(n => { const e = ROSTER_CACHE.get(`${sport}|${C.norm(n)}`); if (e && e.team) pt[n] = e.team; });
+    if (Object.keys(pt).length) j.playerTeams = pt;
+  });
+  return judgements;
+}
 async function verifyPlayerTeams(scenes, { sport, deps, track, plan }) {
   const people = scenes.filter(s => isPerson(s.subject));
   const names = [...new Set(people.map(s => s.subject.name).filter(Boolean))].slice(0, 12);
@@ -431,22 +460,41 @@ async function sceneMedia(body = {}, ctx = {}) {
   const aiCallVia = deps.aiCall || (args => require('./_ai-call.js').aiCall({ ...args, deps: { aiText: deps.gateway && deps.gateway.aiText } }));
   const aiDeps = { aiCall: aiCallVia, gateway: deps.gateway, teams: deps.clipTeams || deps.teams, sources: deps.sources };
   const live0 = groups.slice(0, LIMITS.subjects);
-  const searchPlan = searchMod && sport && aiAllowed && live0.length
-    ? await withTimeout(searchMod.planSearches(live0.map((g, i) => ({ id: `s${i + 1}`, name: g.sub.name, type: g.sub.type, team: g.sub.team || '', opponents: g.sub.opponents || [], moment: g.sub.moment || '', date: g.sub.date || '', wants: g.wants, sport })), { sport, track, aiAllowed, deps: aiDeps }), Math.min(LIMITS.planMs, Math.max(1000, deadlineAt - now() - 30000)), { plans: {}, cost: 0, skipped: 'timeout' })
-    : { plans: {}, cost: 0, skipped: aiAllowed ? 'none' : 'ai-off' };
-  costs.ai += Number(searchPlan.cost) || 0;
-  // A plan call that ran past our wait is still billed: its usual price is counted (estimated).
-  if (searchPlan.skipped === 'timeout') { costs.ai += searchMod.LIMITS.estPlanUsd || 0; costs.aiEstimated = true; }
+  // Speed (2026-12-01 live: 165 s): the plan call runs while the photos start;
+  // each subject's ladder waits for it (Sonnet, a few seconds), never longer than planMs.
+  let searchPlan = { plans: {}, cost: 0, skipped: aiAllowed ? 'none' : 'ai-off' };
+  const planPromise = (searchMod && sport && aiAllowed && live0.length
+    ? withTimeout(searchMod.planSearches(live0.map((g, i) => ({ id: `s${i + 1}`, name: g.sub.name, type: g.sub.type, team: g.sub.team || '', opponents: g.sub.opponents || [], moment: g.sub.moment || '', date: g.sub.date || '', wants: g.wants, sport })), { sport, track, aiAllowed, deps: aiDeps }), Math.min(LIMITS.planMs, Math.max(1000, deadlineAt - now() - 30000)), { plans: {}, cost: 0, skipped: 'timeout' })
+    : Promise.resolve(searchPlan)).then(r => {
+    searchPlan = r || searchPlan;
+    costs.ai += Number(searchPlan.cost) || 0;
+    // A plan call that ran past our wait is still billed: its usual price is counted (estimated).
+    if (searchPlan.skipped === 'timeout') { costs.ai += (searchMod && searchMod.LIMITS.estPlanUsd) || 0; costs.aiEstimated = true; }
+    return searchPlan;
+  });
+  const ladderDeadline = deadlineAt - (searchMod && aiAllowed ? LIMITS.prescreenMs + 3000 : 0);
   const clipWork = live0.map(async (g, i) => {
+    const sp = await planPromise;
+    const mine = scenes.filter(s => groupKey(s) === g.key); // fixed before a presser beat may switch to clip
     // The ladder stops early enough to leave the pre-screen its time (live 2026-12-01:
     // the searches ran to the deadline, so the pre-screen always timed out).
-    const res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt: deadlineAt - (searchMod && aiAllowed ? LIMITS.prescreenMs + 3000 : 0), now, broad, need: 1 + g.beats, plan: searchPlan.plans[`s${i + 1}`] || null });
+    let res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt: ladderDeadline, now, broad, need: 1 + g.beats, plan: sp.plans[`s${i + 1}`] || null });
+    // A press-conference beat with no presser anywhere (live NBA 2026-12-01):
+    // the person's own game footage instead of a photo (still checked by the judge).
+    if (g.wants === 'presser' && !res.clips.length && isPerson(g.sub)) {
+      const alt = await clipsForSubject(g.sub, 'clip', { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt: ladderDeadline, now, broad, need: 2, plan: null });
+      if (alt.clips.length) {
+        res = { ...alt, cost: res.cost + alt.cost, rungs: [...res.rungs, ...alt.rungs], dropped: (res.dropped || 0) + (alt.dropped || 0) };
+        mine.forEach(s => { s.wants = 'clip'; s.presserFallback = true; });
+      } else res = { ...res, cost: res.cost + alt.cost, rungs: [...res.rungs, ...alt.rungs] };
+    }
     costs.clips += res.cost;
     dropped.otherTeams += res.dropped || 0;
     ladders[g.key] = res.rungs;
     const rungOrder = r => (r === 'library' || r === 'ai' ? -1 : C.RUNGS.indexOf(r));
     groupClips[g.key] = res.clips.sort((a, b) => (Boolean(b.confirmed) - Boolean(a.confirmed)) || (b.subjectHit - a.subjectHit) || (rungOrder(a.rung) - rungOrder(b.rung))).slice(0, LIMITS.clipsPerScene);
-    scenes.filter(s => groupKey(s) === g.key).forEach(s => { s.clips = groupClips[g.key]; s.noClipReason = res.reason; });
+    mine.forEach(s => { s.clips = groupClips[g.key]; s.noClipReason = res.reason; s.ladderKey = g.key; });
+    g.scenes = mine;
   });
   scenes.filter(s => (s.wants === 'clip' || s.wants === 'presser') && !live0.some(g => g.key === groupKey(s))).forEach(s => { s.noClipReason = 'subject-cap'; });
   // The cheap AI pre-screen (Sonnet), before the Opus judge pays for a clip:
@@ -461,7 +509,7 @@ async function sceneMedia(body = {}, ctx = {}) {
     if (!pairs.length) return;
     const res = await withTimeout(searchMod.prescreen(pairs, { sport, track, aiAllowed, deps: aiDeps }), Math.min(LIMITS.prescreenMs, Math.max(1000, deadlineAt - now() - 5000)), null);
     if (!res) { const est = searchMod.LIMITS.estPrescreenUsd || 0; costs.ai += est; costs.aiEstimated = true; prescreenInfo = { skipped: 'timeout', cost: est, estimated: true }; return; }
-    prescreenInfo = { skipped: res.skipped || '', cost: res.cost || 0, dropped: res.drop ? res.drop.size : 0 };
+    prescreenInfo = { skipped: res.skipped || '', ...(res.errorCode ? { errorCode: res.errorCode } : {}), cost: res.cost || 0, dropped: res.drop ? res.drop.size : 0 };
     costs.ai += Number(res.cost) || 0;
     if (!res.drop || !res.drop.size) return;
     const gone = new Map();
@@ -469,7 +517,7 @@ async function sceneMedia(body = {}, ctx = {}) {
     gone.forEach((urls, gk) => {
       dropped.prescreen += urls.size;
       groupClips[gk] = (groupClips[gk] || []).filter(c => !urls.has(c.url));
-      scenes.filter(s => groupKey(s) === gk).forEach(s => { s.clips = groupClips[gk]; if (!s.clips.length && !s.noClipReason) s.noClipReason = 'prescreen'; });
+      (live0.find(g => g.key === gk)?.scenes || []).forEach(s => { s.clips = groupClips[gk]; if (!s.clips.length && !s.noClipReason) s.noClipReason = 'prescreen'; });
     });
   });
 
@@ -605,7 +653,8 @@ async function sceneMedia(body = {}, ctx = {}) {
         why: p.why || '',
       },
       motion, motionOk: motion !== 'none', failures: p.failures || [],
-      ladder: ladders[groupKey(s)] || [],
+      ladder: ladders[s.ladderKey || groupKey(s)] || [],
+      ...(s.presserFallback ? { presserFallback: true } : {}),
     };
   });
   const summary = C.motionSummary({ beats: scenes.map(s => s.beat) }, picksById);
@@ -614,14 +663,14 @@ async function sceneMedia(body = {}, ctx = {}) {
   const ms = now() - started;
   if (deps.log) {
     // stage 'server': the picks before the browser's judge (the final shares are the page's).
-    try { deps.log(`reels-sourcing ${JSON.stringify({ stage: 'server', roster, sport: sport || 'none', planSport: plan.sport || '', broad, beats: stats.beats, clip: stats.clip, photo: stats.photo, module: stats.module, none: stats.none, failures: stats.failures, rungs: stats.rungs, cost: money(cost), aiCost: money(costs.ai), ms, liveSearches: live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, aiPlanSkipped: searchPlan.skipped || '', prescreen: prescreenInfo, dropped })}`); } catch { /* logging never breaks sourcing */ }
+    try { deps.log(`reels-sourcing ${JSON.stringify({ stage: 'server', roster, sport: sport || 'none', planSport: plan.sport || '', broad, beats: stats.beats, clip: stats.clip, photo: stats.photo, module: stats.module, none: stats.none, failures: stats.failures, rungs: stats.rungs, cost: money(cost), aiCost: money(costs.ai), ms, liveSearches: live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, aiPlanSkipped: searchPlan.skipped || '', aiPlanError: searchPlan.errorCode || '', prescreen: prescreenInfo, dropped })}`); } catch { /* logging never breaks sourcing */ }
   }
   return {
     ok: true, v: 4, esStyle: style, sport, broad, beats, judgeQueue, subjects, photoDrops,
     clipCount: summary.clipCount, needsClips: summary.needsClips, motionOk: summary.motionOk, actions: summary.actions, stats: { ...stats, stage: 'server' }, roster, reelTeam, ms,
     judge: { ready: judgeAvailable, maxClips: C.JUDGE.maxClips, perCall: C.JUDGE.perCall, maxUsdPerReel: C.JUDGE.maxUsdPerReel, threshold: { relevance: C.GATE.relevance, moment: C.GATE.moment } },
     cost: money(cost), costs: { clips: money(costs.clips), photos: money(costs.photos), ai: money(costs.ai), ...(costs.aiEstimated ? { aiEstimated: true } : {}) }, capped,
-    search: { live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, ...(searchPlan.skipped ? { aiPlanSkipped: searchPlan.skipped } : {}), prescreen: prescreenInfo, dropped },
+    search: { live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, ...(searchPlan.skipped ? { aiPlanSkipped: searchPlan.skipped } : {}), ...(searchPlan.errorCode ? { aiPlanError: searchPlan.errorCode } : {}), ...(searchPlan.model ? { aiPlanModel: searchPlan.model } : {}), prescreen: prescreenInfo, dropped },
   };
 }
 
@@ -647,6 +696,8 @@ async function confirmJudged({ clips = [], subjects = [], judgements = {}, sport
     const handle = clean(meta.handle || (raw && raw.handle), 40);
     subs.forEach(sub => {
       if (!C.passesGate(j, sub, C.GATE, sub.wants)) return;
+      // Never keep another team's play under this subject (2026-12-01).
+      if (!C.playFits(j, 'judge', sub, sub.team)) return;
       const trusted = TRUST.isTrusted({ platform, handle, url, mediaUrl: platform === 'x' ? '' : variants[0].url, purpose: sub.wants === 'presser' ? 'presser' : '' });
       if (!trusted) return;
       store.keysFor(sub, { sport }).forEach(key => entries.push({
@@ -967,4 +1018,4 @@ async function review(body = {}, ctx = {}) {
   return { ok: true, ready, issues: issues.slice(0, 40), plan, cost: money(cost), model, esStyle: style };
 }
 
-module.exports = { reelWindowHours, REEL_WINDOW, otherTeamOnly, teamMatch, fromOtherSport, REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };
+module.exports = { annotatePlayerTeams, ROSTER_CACHE, rosterTeamDefault, reelWindowHours, REEL_WINDOW, otherTeamOnly, teamMatch, fromOtherSport, REEL_PHOTO_VERIFY_TIER, REVIEW_TIER, REVIEW_CALL, PHOTO_VERIFY_CALL, reviewSystem, scriptLocked, sceneMedia, reelPhotoOk, confirmJudged, clipsForSubject, clipProxy, proxyHostAllowed, PROXY, review, codeReview, reviewRequest, get REVIEW_SYSTEM() { return reviewSystem(); }, PHOTO_FEATURE, REVIEW_FEATURE, LIMITS, v3BlockStrings, unsourcedIn, _test: { searchKey, trackedGateway, photoVerifyGateway, photoOut, wrapLines, stripNumber } };

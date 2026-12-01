@@ -34,12 +34,12 @@ const LIMITS = {
   subjects: 8,
   queriesPerSubject: 2,
   accountsPerSubject: 6,
-  searchMaxTokens: 1600,
-  searchTimeoutMs: 18000,
+  searchMaxTokens: 1000, // the router needs the model's expected time to fit its slice: Sonnet ~6.8 s at 1000 tokens
+  searchTimeoutMs: 11000, // inside the 12 s wait (Sonnet answers in ~3-5 s; measured 3.2 s 2026-12-01)
   prescreenPairs: 48,
   prescreenThumbs: 12, // 24 image fetches slowed the call past its wait (2026-12-01)
-  prescreenMaxTokens: 1400,
-  prescreenTimeoutMs: 18000,
+  prescreenMaxTokens: 900, // a short drop list; Sonnet ~6.3 s fits the 13 s call
+  prescreenTimeoutMs: 13000, // inside the 15 s wait
   // Usual prices, counted when a call outlives the reel's wait (it is billed anyway).
   estPlanUsd: 0.01,
   estPrescreenUsd: 0.03,
@@ -95,6 +95,26 @@ function queryFits(q, g, teamShort = '') {
   return hay.includes(` ${name} `) || (team && hay.includes(` ${team} `)) || (short && hay.includes(` ${short} `));
 }
 
+// A safe error code (no message text, no keys) for logs and the reply
+// (2026-12-01 live: aiPlanSkipped 'error' told nothing).
+function errorCode(error) {
+  const e = error || {};
+  const msg = String(e.message || '');
+  const status = Number(e.status) || 0;
+  if (e.code === 'free-mode' || e.freeMode) return 'free-mode';
+  if (e.code === 'feature-off') return 'feature-off';
+  if (/AI_GATEWAY_API_KEY is not set/.test(msg)) return 'no-key';
+  if (status === 402 || /budget|credit|quota/i.test(msg)) return 'budget';
+  if (status === 429 || /rate.?limit|too many/i.test(msg)) return 'rate-limit';
+  if (status === 401 || status === 403) return 'auth';
+  if (e.code === 'timeout' || e.name === 'AbortError' || e.name === 'TimeoutError' || /time(?:d)? ?out|aborted|ran out of time/i.test(msg)) return 'timeout';
+  if (/empty reply/i.test(msg)) return 'empty';
+  if (status >= 500) return 'http-5xx';
+  if (status >= 400) return `http-${status}`;
+  if (/model|not found|unknown/i.test(msg)) return 'model';
+  return 'other';
+}
+
 async function planSearches(groups = [], { sport = '', track = null, aiAllowed = true, deps = {} } = {}) {
   const list = (Array.isArray(groups) ? groups : []).filter(g => g && g.id && g.name).slice(0, LIMITS.subjects);
   if (!list.length) return { plans: {}, cost: 0, model: '', skipped: 'no-subjects' };
@@ -111,20 +131,26 @@ async function planSearches(groups = [], { sport = '', track = null, aiAllowed =
     menus[g.id] = accountMenu(g.sport || sport, named, sources);
   });
   let reply;
+  const ask = maxTokens => (deps.aiCall || defaultAiCall())({
+    // tier fast (Sonnet 5.5): the live Opus plan outlived the reel's wait (2026-12-01);
+    // writing a few quoted queries does not need Opus.
+    feature: SEARCH_FEATURE, tier: 'fast', system: SEARCH_SYSTEM, context: false, json: true, effort: 'low',
+    maxTokens, timeoutMs: LIMITS.searchTimeoutMs,
+    messages: [{ role: 'user', content: `SUBJECTS:\n${searchRequest(list.map(g => ({ ...g, sport: g.sport || sport })), menus)}` }],
+    track: track || {},
+  });
   try {
-    reply = await (deps.aiCall || defaultAiCall())({
-      // tier fast (Sonnet 5.5): the live Opus plan outlived the reel's wait (2026-12-01);
-      // writing a few quoted queries does not need Opus.
-      feature: SEARCH_FEATURE, tier: 'fast', system: SEARCH_SYSTEM, context: false, json: true, effort: 'low',
-      maxTokens: LIMITS.searchMaxTokens, timeoutMs: LIMITS.searchTimeoutMs,
-      messages: [{ role: 'user', content: `SUBJECTS:\n${searchRequest(list.map(g => ({ ...g, sport: g.sport || sport })), menus)}` }],
-      track: track || {},
-    });
+    reply = await ask(LIMITS.searchMaxTokens);
   } catch (error) {
-    return { plans: {}, cost: 0, model: '', skipped: 'error', error: clean(error && error.message, 80) };
+    // One retry for a passing failure (a timeout, a 5xx, a cut-off model chain), smaller.
+    const code = errorCode(error);
+    if (!['timeout', 'http-5xx', 'rate-limit', 'other', 'empty'].includes(code)) return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: code };
+    try { reply = await ask(Math.round(LIMITS.searchMaxTokens * 0.6)); } catch (error2) { return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: errorCode(error2), firstError: code }; }
   }
+  if (!reply || !String(reply.text || '').trim()) return { plans: {}, cost: Number(reply && reply.cost) || 0, model: (reply && reply.model) || '', skipped: 'error', errorCode: 'empty' };
   const parsed = parseJson(reply && reply.text);
-  const rows = Array.isArray(parsed && parsed.subjects) ? parsed.subjects : [];
+  if (!parsed || !Array.isArray(parsed.subjects)) return { plans: {}, cost: Number(reply.cost) || 0, model: reply.model || '', skipped: 'error', errorCode: 'bad-json' };
+  const rows = parsed.subjects;
   const plans = {};
   rows.forEach(row => {
     const g = list.find(x => x.id === clean(row && row.id, 40));
@@ -195,8 +221,8 @@ async function prescreen(pairs = [], { sport = '', track = null, aiAllowed = tru
     reply = await ask(content);
   } catch (error) {
     // A thumbnail the model host cannot fetch fails the whole call: once more, captions only.
-    if (!thumbs) return none({ skipped: 'error', error: clean(error && error.message, 80) });
-    try { reply = await ask(content.filter(p => p.type === 'text')); thumbs = 0; } catch (error2) { return none({ skipped: 'error', error: clean(error2 && error2.message, 80) }); }
+    if (!thumbs) return none({ skipped: 'error', errorCode: errorCode(error) });
+    try { reply = await ask(content.filter(p => p.type === 'text')); thumbs = 0; } catch (error2) { return none({ skipped: 'error', errorCode: errorCode(error2) }); }
   }
   const parsed = parseJson(reply && reply.text);
   const drop = new Set();
@@ -211,4 +237,4 @@ async function prescreen(pairs = [], { sport = '', track = null, aiAllowed = tru
   return { drop, why, cost: Number(reply && reply.cost) || 0, model: (reply && reply.model) || '', kept: list.length - drop.size, thumbs };
 }
 
-module.exports = { planSearches, prescreen, accountMenu, queryFits, tiedToSubject, SEARCH_FEATURE, PRESCREEN_FEATURE, LIMITS, SEARCH_SYSTEM, PRESCREEN_SYSTEM };
+module.exports = { errorCode, planSearches, prescreen, accountMenu, queryFits, tiedToSubject, SEARCH_FEATURE, PRESCREEN_FEATURE, LIMITS, SEARCH_SYSTEM, PRESCREEN_SYSTEM };

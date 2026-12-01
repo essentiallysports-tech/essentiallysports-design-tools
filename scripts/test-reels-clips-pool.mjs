@@ -72,7 +72,8 @@ const LIVE_REL = [
 ];
 const judgeFor = url => {
   const i = E.findIndex(c => c.url === url);
-  if (i >= 0) return { kind: 'game-action', quality: 8, action: [4, 9, 5], relevance: LIVE_REL[i], teams: ['Philadelphia Eagles', 'Dallas Cowboys'], players: [] };
+  // actionTeam (2026-12-01 follow-up): the judge says whose play it is; the team gate needs it.
+  if (i >= 0) return { kind: 'game-action', quality: 8, action: [4, 9, 5], relevance: LIVE_REL[i], teams: ['Philadelphia Eagles', 'Dallas Cowboys'], players: [], actionTeam: 'Philadelphia Eagles' };
   return { kind: 'game-action', quality: 7, action: [6, 6, 6], relevance: { 'philadelphia eagles': 0, 'jalen hurts': 1, 'saquon barkley': 0 }, teams: ['Carolina Panthers'], players: [url.includes('p1') ? 'Jalen Coker' : 'Tyrel Dodson'] };
 };
 const photo = name => ({ url: `/api/es-image-search?image=${name}`, sourceUrl: `https://image-cdn.essentiallysports.com/${name}.jpg`, title: name, verified: true, verifiedBy: 'vision', focus: { x: 0.3, y: 0.1, w: 0.4, h: 0.6 } });
@@ -569,7 +570,7 @@ await test('review 8: an abandoned run never overwrites the newer run\'s result 
   assert.equal(RS.last, b, 'the older run did not replace the newer result');
   assert.equal(RS.spent.judge, spentB, 'the older run did not add to the newer run\'s spend');
   const srv = fs.readFileSync(new URL('../netlify/functions/_reel-sourcing.js', import.meta.url), 'utf8');
-  assert.match(srv, /if \(searchPlan\.skipped === 'timeout'\) \{ costs\.ai \+= searchMod\.LIMITS\.estPlanUsd/, 'a plan call past the wait is still counted');
+  assert.match(srv, /if \(searchPlan\.skipped === 'timeout'\) \{ costs\.ai \+= \(searchMod && searchMod\.LIMITS\.estPlanUsd\)/, 'a plan call past the wait is still counted');
   assert.match(srv, /if \(!res\) \{ const est = searchMod\.LIMITS\.estPrescreenUsd/, 'so is a pre-screen call');
 });
 

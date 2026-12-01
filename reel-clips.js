@@ -239,6 +239,31 @@
   }
   const relOf = (j, key) => (j && j.relevance && Number.isFinite(j.relevance[key]) ? j.relevance[key] : null);
   const momOf = (j, key) => (j && j.moment && Number.isFinite(j.moment[key]) ? j.moment[key] : null);
+  // Same team? Full names, or a nickname against a full name ("Thunder" / "Oklahoma City Thunder").
+  function sameTeam(a, b) {
+    const x = norm(a);
+    const y = norm(b);
+    if (!x || !y) return false;
+    return x === y || x.endsWith(` ${y}`) || y.endsWith(` ${x}`);
+  }
+  // Does the featured play belong to this scene? how: 'judge' | 'library' | 'team' | 'text'.
+  //  - a named player whose roster team (playerTeams) is not the subject's team never fits
+  //    (unless that player IS the subject);
+  //  - the team gate on a person's beat needs the judge to say the play is the team's (actionTeam);
+  //  - a team's own beat refuses a play the judge gives to another team.
+  function playFits(j, how, subject = {}, teamName = '') {
+    if (!j) return true;
+    const own = subject.type === 'team' ? (subject.name || subject.team) : (subject.team || teamName);
+    const subjName = norm(subject.name);
+    const pt = j.playerTeams || {};
+    // The featured player: the judge's actionPlayer, else the only player it named.
+    const name = j.actionPlayer || ((j.players || []).length === 1 ? j.players[0] : '');
+    const featured = name ? Object.entries(pt).find(([p]) => norm(p) === norm(name)) : null;
+    if (featured && featured[1] && own && !sameTeam(featured[1], own) && norm(featured[0]) !== subjName) return false;
+    if (j.actionTeam && own && !sameTeam(j.actionTeam, own)) return false;
+    if (how === 'team') return Boolean(j.actionTeam && sameTeam(j.actionTeam, teamName));
+    return true;
+  }
   // May a scene take its team's footage (the team gate)? Only a person whose
   // own team was verified from the roster (sourcing sets teamVerified); a game,
   // a moment or an unverified player never borrows a team's clip.
@@ -548,6 +573,7 @@
       const teamName = teamGateOk(s.subject) ? String(s.subject.team) : '';
       const teamSub = teamName ? { type: 'team', name: teamName, team: teamName, key: subjectKey({ name: teamName }) } : null;
       let judgedNo = 0;
+      const whyNo = new Set();
       const own = (s.clips || []).filter(c => c && c.url);
       const ownUrls = new Set(own.map(c => c.url));
       const fromPool = wants === 'clip' || wants === 'presser' ? [...reelPool.values()].filter(c => !ownUrls.has(c.url)) : [];
@@ -563,11 +589,22 @@
         let pass;
         let how;
         let aiChecked = false;
-        if (judged) { pass = passesGate(j, subject, gate, clipWants); how = 'judge'; aiChecked = true; if (!pass && !shared) judgedNo += 1; } else if (conf && !confTeamOnly) { pass = true; how = 'library'; aiChecked = true; } else { pass = !shared && (!judgeAvailable || judgeFailed) && textGate(clip, subject, clipWants); how = 'text'; }
+        if (judged) {
+          pass = passesGate(j, subject, gate, clipWants); how = 'judge'; aiChecked = true;
+          if (!pass && !shared) {
+            judgedNo += 1;
+            // Why (failures, for the logs): the subject was there but not the moment.
+            if (relOf(j, subject.key) >= gate.relevance && subject.moment) whyNo.add('moment-mismatch');
+          }
+        } else if (conf && !confTeamOnly) { pass = true; how = 'library'; aiChecked = true; } else { pass = !shared && (!judgeAvailable || judgeFailed) && textGate(clip, subject, clipWants); how = 'text'; }
         if (!pass && teamSub) {
           const teamJudged = Boolean(j && relOf(j, teamSub.key) != null);
           if (teamJudged ? passesGate(j, teamSub, gate, clipWants) : (!judged && confTeamOnly)) { pass = true; how = 'team'; aiChecked = true; } else if (!shared && !teamJudged && !judged && (!judgeAvailable || judgeFailed) && textGate(clip, teamSub, clipWants)) { pass = true; how = 'team'; aiChecked = false; }
         }
+        // 2026-12-01 live: a Thunder-Nets clip of a NETS player's block went on
+        // a Chet Holmgren beat as "THUNDER". The featured play must be the
+        // subject's own (or its team's): never another team's player's play.
+        if (pass && j && !playFits(j, how, subject, teamName)) { pass = false; if (!shared) judgedNo += 1; whyNo.add('other-team-play'); }
         if (!pass) return null;
         const sc = judgedScore(clip, subject, j);
         const reused = uses.get(clip.url) || 0;
@@ -577,7 +614,7 @@
       }).filter(Boolean).sort((a, b) => b.score - a.score);
       if (['clip', 'presser'].includes(wants)) {
         if (!own.length && !ok.length) failures.push(s.noClipReason || 'no-candidates');
-        else if (!ok.length) failures.push(judgedNo ? 'judge-rejected' : (judgeAvailable && !judgeFailed ? 'judge-unavailable' : 'text-gate'));
+        else if (!ok.length) failures.push(judgedNo ? 'judge-rejected' : (judgeAvailable && !judgeFailed ? 'judge-unavailable' : 'text-gate'), ...whyNo);
       }
       const verified = list => (list || []).filter(p => p && p.verified === true && p.url);
       const photos = verified(s.photos);
@@ -636,7 +673,12 @@
         return { kind: 'cards', cards, why: `${cards.filter(c => c.photo).length} of ${cards.length} cards with verified photos` };
       };
       let pick = null;
-      if (wants === 'clip' || wants === 'presser') pick = tryClip() || tryPhoto();
+      if (wants === 'clip' || wants === 'presser') {
+        pick = tryClip();
+        // Passed clips exist but each is already used on every part this beat could take.
+        if (!pick && ok.length) failures.push('reuse-no-room');
+        if (!pick) pick = tryPhoto();
+      }
       else if (s.kind === 'cards') pick = tryCards();
       else if (wants === 'photo' || wants === 'cutout') pick = tryPhoto();
       if (!pick && (wants === 'photo' || wants === 'cutout') && s.kind !== 'cards' && !photos.length) failures.push('no-photo');
@@ -869,6 +911,11 @@
       moment,
       textOverlay: raw.textOverlay === true,
       note: String(raw.note || '').replace(/\s+/g, ' ').slice(0, 80),
+      // 2026-12-01: who makes the featured play (judge), and the roster team of
+      // each named player (the server adds it: playerTeams { name: team }).
+      ...(raw.actionTeam ? { actionTeam: String(raw.actionTeam).replace(/\s+/g, ' ').trim().slice(0, 40) } : {}),
+      ...(raw.actionPlayer ? { actionPlayer: String(raw.actionPlayer).replace(/\s+/g, ' ').trim().slice(0, 40) } : {}),
+      ...(raw.playerTeams && typeof raw.playerTeams === 'object' ? { playerTeams: Object.fromEntries(Object.entries(raw.playerTeams).slice(0, 6).map(([k, v]) => [String(k).slice(0, 40), String(v || '').slice(0, 60)]).filter(([, v]) => v)) } : {}),
       // v4: the best moment inside the clip (seconds), when given.
       ...(raw.segment && Number.isFinite(Number(raw.segment.start)) && Number(raw.segment.end) > Number(raw.segment.start) && Number(raw.segment.start) >= 0
         ? { segment: { start: Math.round(Number(raw.segment.start) * 100) / 100, end: Math.round(Math.min(Number(raw.segment.end), Number(raw.segment.start) + 120) * 100) / 100, ...(raw.segment.short ? { short: true } : {}) } } : {}),
@@ -908,7 +955,7 @@
   }
 
   // ─── Cache (per clip URL) ────────────────────────────────────────────────
-  function makeCache(storage, { key = 'frameup.reelClipJudge.v1', days = JUDGE.cacheDays, now = () => Date.now() } = {}) {
+  function makeCache(storage, { key = 'frameup.reelClipJudge.v2', days = JUDGE.cacheDays, now = () => Date.now() } = {}) {
     let data = {};
     try { data = JSON.parse((storage && storage.getItem(key)) || '{}') || {}; } catch { data = {}; }
     const ttl = days * 864e5;
@@ -982,5 +1029,5 @@
     if (pick.gate === 'text') return { tone: 'warn', text: `Not checked by AI: its post names ${who}` };
     return { tone: 'warn', text: 'Not checked by AI' };
   }
-  return { teamGateOk, fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
+  return { sameTeam, playFits, teamGateOk, fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
 }));

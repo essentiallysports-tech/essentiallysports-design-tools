@@ -61,7 +61,8 @@
   // error): a download, a proxy chunk, a video load, a frame sample and each
   // server call have one; a step past its deadline counts as a failure and
   // the chain moves on.
-  const LIMIT_MS = { run: 185000, direct: 45000, proxyChunk: 30000, load: 30000, sample: 20000, sceneMedia: 160000, judge: 100000, review: 120000 };
+  // 2026-12-01 speed: scene-media answers in ~60 s (its own budget); the run caps at 150 s.
+  const LIMIT_MS = { run: 150000, direct: 45000, proxyChunk: 30000, load: 20000, sample: 20000, sceneMedia: 90000, judge: 60000, review: 120000 };
   function within(promise, ms, what) {
     let t;
     return Promise.race([Promise.resolve(promise), new Promise((_, reject) => { t = setTimeout(() => reject(Object.assign(new Error(`${what} took too long.`), { timeout: true, status: 504 })), ms); })]).finally(() => clearTimeout(t));
@@ -189,69 +190,78 @@
     const durs = new Map((opts.durations ? Object.entries(opts.durations) : []).map(([k, v]) => [k, Number(v) || 0]));
     const beatMs = new Map(flat.map(b => [sid(b), durs.get(sid(b)) || Number(b.durMs) || 0]));
     const wantMsOf = item => Math.max(0, ...(item.beatIds || []).map(id => beatMs.get(id) || 0)) || 2500;
-    const toJudge = [];
     const frames = {};
     const allowAi = opts.ai !== false && media.judge && media.judge.ready;
     if (queue.length) progress(`Checking ${queue.length} clips for relevance…`);
-    // Load + sample 3 at a time (cached judgements need no frames for the judge, only motion).
+    // Speed (2026-12-01 live: 165 s from scene-media to media ready): loading,
+    // sampling and judging run as one pipeline. Clips load LOAD_PARALLEL at a
+    // time; a judge call of 4 starts as soon as 4 sampled clips are waiting
+    // (up to JUDGE_PARALLEL calls at once), instead of after every clip is
+    // sampled. The per-reel cap holds: each call's budget is what is left after
+    // the calls still running reserve their estimated price. One failed call is
+    // passed over (a second failure stops); a cap or a 429 stops at once.
+    // Clips it could not judge may then pass the strict text gate.
+    const LOAD_PARALLEL = 6;
+    const JUDGE_PARALLEL = 4;
     let lateNote = false;
-    for (let i = 0; i < queue.length; i += 3) {
-      if (late()) { lateNote = true; break; }
-      await Promise.all(queue.slice(i, i + 3).map(async item => {
-        const clip = byUrl.get(item.url);
-        if (!clip) return;
-        const hit = cached(item.url);
-        if (hit) judgements[item.url] = hit;
-        if (!allowAi && !hit) return;
-        loadFailures.delete(item.url);
-        const video = await within(loadVideo(clip), LIMIT_MS.load, 'Loading a clip').catch(error => { if (error && error.timeout) loadFailures.set(item.url, 'timeout'); return null; });
-        if (!video || typeof sample !== 'function') { if (!video) loadFailed.set(item.url, loadFailures.get(item.url) || 'load-failed'); return; }
-        const sm = await within(sample(video), LIMIT_MS.sample, 'Sampling a clip').catch(() => null);
-        if (!sm) return;
-        samples[item.url] = sm.samples || [];
-        judgeTimes[item.url] = sm.times || [];
-        if (!hit && (sm.frames || []).length) { frames[item.url] = sm.frames; toJudge.push({ clip, wantMs: wantMsOf(item) }); }
-      }));
-    }
-    // The judge: batches of 4, up to JUDGE_PARALLEL at a time (2026-11-29,
-    // latency: six calls in a row were the slowest part of Visuals). A wave
-    // only holds as many calls as the rest of the per-reel cap covers at the
-    // estimated price, and each call's budget leaves room for the others, so
-    // the cap and the number of clips judged are the same as one by one. One failed batch is
-    // retried by moving on (a second failure stops); a cap or a 429 stops at
-    // once. Clips it could not judge may then pass the strict text gate.
     let judgeFailed = false;
     if (current()) state.partial = () => settle();
     let failures = 0;
     let stop = false;
-    const JUDGE_PARALLEL = 3;
-    const batches = [];
-    for (let i = 0; i < toJudge.length; i += clips.JUDGE.perCall) batches.push(toJudge.slice(i, i + clips.JUDGE.perCall));
-    for (let w = 0; allowAi && !stop && w < batches.length;) {
-      if (late()) { lateNote = true; judgeFailed = true; break; }
-      const left = clips.JUDGE.maxUsdPerReel - spent.judge;
-      if (left <= 0) { notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; break; }
-      const est = clips.judgeCost({ clips: clips.JUDGE.perCall });
-      const size = Math.max(1, Math.min(JUDGE_PARALLEL, Math.floor(left / est) || 1));
-      const wave = batches.slice(w, w + size);
-      const share = Math.max(0, left - est * (wave.length - 1));
-      const results = await Promise.all(wave.map(batch => within(call({
-        mode: 'clip-judge', budgetUsd: share, subjects, sport: media.sport || plan.sport || '',
-        clips: batch.map(({ clip: c, wantMs }) => ({ url: c.url, text: c.text, handle: c.handle, frames: frames[c.url], times: judgeTimes[c.url], durationMs: c.durationMs, wantMs, meta: metaOf(c) })),
-      }), LIMIT_MS.judge, 'The clip check').then(data => ({ data }), error => ({ error }))));
-      w += wave.length;
-      results.forEach(({ data, error }) => {
-        if (error) {
+    let loadingDone = false;
+    let reserved = 0;
+    const pending = [];
+    const inflight = new Set();
+    const est = clips.judgeCost({ clips: clips.JUDGE.perCall });
+    const capNote = () => { if (!notes.some(n => /per-reel cap/.test(n))) notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); };
+    const fire = () => {
+      while (allowAi && !stop && inflight.size < JUDGE_PARALLEL && (pending.length >= clips.JUDGE.perCall || (loadingDone && pending.length))) {
+        if (late()) { lateNote = true; judgeFailed = true; stop = true; return; }
+        const left = clips.JUDGE.maxUsdPerReel - spent.judge - reserved;
+        if (left <= 0) { capNote(); judgeFailed = true; stop = true; return; }
+        const batch = pending.splice(0, clips.JUDGE.perCall);
+        const hold = Math.min(est, left);
+        reserved += hold;
+        const job = within(call({
+          mode: 'clip-judge', budgetUsd: left, subjects, sport: media.sport || plan.sport || '',
+          clips: batch.map(({ clip: c, wantMs }) => ({ url: c.url, text: c.text, handle: c.handle, frames: frames[c.url], times: judgeTimes[c.url], durationMs: c.durationMs, wantMs, meta: metaOf(c) })),
+        }), LIMIT_MS.judge, 'The clip check').then(data => {
+          spent.judge += Number(data.cost) || 0;
+          Object.entries(data.judgements || {}).forEach(([url, raw]) => { const j = clips.validateJudgement(raw); if (j) { judgements[url] = j; state.judgeCache.set(url, j); } });
+          if (data.capped) { capNote(); judgeFailed = true; stop = true; }
+        }, error => {
           judgeFailed = true;
           failures += 1;
           if (error && (error.status === 429 || error.status === 402 || error.status === 503 || failures >= 2)) stop = true;
-          return;
-        }
-        spent.judge += Number(data.cost) || 0;
-        Object.entries(data.judgements || {}).forEach(([url, raw]) => { const j = clips.validateJudgement(raw); if (j) { judgements[url] = j; state.judgeCache.set(url, j); } });
-        if (data.capped) { if (!stop) notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; stop = true; }
-      });
-    }
+        }).finally(() => { reserved -= hold; inflight.delete(job); fire(); });
+        inflight.add(job);
+      }
+    };
+    let next = 0;
+    const worker = async () => {
+      while (next < queue.length) {
+        if (late()) { lateNote = true; return; }
+        const item = queue[next];
+        next += 1;
+        const clip = byUrl.get(item.url);
+        if (!clip) continue;
+        const hit = cached(item.url);
+        if (hit) judgements[item.url] = hit;
+        if (!allowAi && !hit) continue;
+        loadFailures.delete(item.url);
+        const video = await within(loadVideo(clip), LIMIT_MS.load, 'Loading a clip').catch(error => { if (error && error.timeout) loadFailures.set(item.url, 'timeout'); return null; });
+        if (!video || typeof sample !== 'function') { if (!video) loadFailed.set(item.url, loadFailures.get(item.url) || 'load-failed'); continue; }
+        const sm = await within(sample(video), LIMIT_MS.sample, 'Sampling a clip').catch(() => null);
+        if (!sm) continue;
+        samples[item.url] = sm.samples || [];
+        judgeTimes[item.url] = sm.times || [];
+        if (!hit && (sm.frames || []).length) { frames[item.url] = sm.frames; pending.push({ clip, wantMs: wantMsOf(item) }); fire(); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOAD_PARALLEL, queue.length) }, worker));
+    loadingDone = true;
+    fire();
+    while (inflight.size) { await Promise.race([...inflight]); fire(); }
     if (lateNote) notes.push('Finding clips ran long, so the clips checked so far are used.');
     return settle();
     // Picks under the gate (the same code as the server). Also the partial
