@@ -170,10 +170,13 @@ function repairNote(problems) {
 async function askJson({ api, tier, system, user, effort = 'medium', maxTokens = 8000, timeoutMs = 60000, track = null, check, repair = true, canRepair = () => true, cacheSystem = true }) {
   let cost = 0;
   let calls = 0;
+  const fallbacks = [];
   const send = async (messages, task) => {
     calls += 1;
     const reply = await api.aiText({ tier, system, cacheSystem, json: true, effort, maxTokens, timeoutMs, messages, track: track ? { ...track, ...(task ? { task } : {}) } : undefined });
     cost += Number(reply.cost) || 0;
+    if (Array.isArray(reply.fallbacks)) fallbacks.push(...reply.fallbacks); // models that failed before this one (debug)
+    if (Array.isArray(reply.skipped)) reply.skipped.forEach(model => fallbacks.push({ model, error: 'skipped: not enough time' }));
     return reply;
   };
   const read = reply => {
@@ -196,7 +199,7 @@ async function askJson({ api, tier, system, user, effort = 'medium', maxTokens =
       if ((again.value && !best.value) || (again.value && again.problems.length < best.problems.length)) best = again;
     } catch (error) { repairError = error; }
   }
-  return { value: best.value, parsed: best.parsed, problems: best.problems, model: best.model, cost, calls, repaired, repairUsed: best !== first, repairError };
+  return { value: best.value, parsed: best.parsed, problems: best.problems, model: best.model, cost, calls, repaired, repairUsed: best !== first, repairError, fallbacks };
 }
 
 module.exports.extractJson = extractJson;
