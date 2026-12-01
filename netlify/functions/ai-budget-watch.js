@@ -72,7 +72,7 @@ exports.handler = async function handler(event) {
     console.warn(JSON.stringify({ event: 'ai-cache-purge-in-budget-watch', error: String(error?.message || error).slice(0, 200) }));
   }
   // Usage logs older than 8 days go to the daily rollups here (same two-cron
-  // rule). OFF unless FRAMEUP_USAGE_RETENTION=on (_usage-retention.js). Soft-fail.
+  // rule). On by default; FRAMEUP_USAGE_RETENTION=off pauses it (_usage-retention.js). Soft-fail.
   try {
     const retention = await require('./_usage-retention.js').runRetention();
     if (retention && retention.ok === false) console.warn(JSON.stringify({ event: 'usage-retention-in-budget-watch', ...retention }));

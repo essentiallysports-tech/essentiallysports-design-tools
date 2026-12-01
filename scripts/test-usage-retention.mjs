@@ -100,15 +100,15 @@ await test('schedule file: guarded pg_cron block, needs the main file first', ()
 
 // ── 3. Vercel-cron path ─────────────────────────────────────────────────────
 const helper = require(path.resolve('netlify/functions/_usage-retention.js'));
-await test('off unless FRAMEUP_USAGE_RETENTION=on: no call at all', async () => {
+await test('on by default; FRAMEUP_USAGE_RETENTION=off pauses it (no call at all)', async () => {
   let calls = 0;
   const rpc = async () => { calls += 1; return 0; };
-  for (const v of [undefined, '', '0', 'off', 'true', '1']) {
+  for (const v of ['off', ' OFF ', '0', 'false', 'no']) {
     const r = await helper.runRetention({ env: { FRAMEUP_USAGE_RETENTION: v, SUPABASE_SERVICE_ROLE_KEY: 'k' }, rpc });
     assert.deepEqual(r, { ok: true, skipped: 'off' }, String(v));
   }
   assert.equal(calls, 0);
-  assert.equal(helper.enabled({ FRAMEUP_USAGE_RETENTION: ' ON ' }), true);
+  for (const v of [undefined, '', 'on', ' ON ']) assert.equal(helper.enabled({ FRAMEUP_USAGE_RETENTION: v }), true, String(v));
 });
 
 await test('on: both purges, small batches, as the service role', async () => {

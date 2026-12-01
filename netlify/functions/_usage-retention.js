@@ -4,8 +4,8 @@
 // (supabase/migrations/20261201100000_frameup_usage_retention.sql).
 // Rides the daily /api/ai-budget-watch cron, for projects without pg_cron.
 //
-// OFF unless FRAMEUP_USAGE_RETENTION=on, so nothing is deleted before the
-// owner switches it on (after the Dashboard reads the rollups). Soft-fail:
+// ON by default since 2026-12-01 (owner: keep 1 week of usage history; the
+// Dashboard reads the rollups). FRAMEUP_USAGE_RETENTION=off pauses it. Soft-fail:
 // never throws; a missing function (migration not run) reports not_installed.
 const REST = require('./_supabase-rest.js');
 
@@ -15,7 +15,8 @@ const MAX_BATCHES = 5;
 const FUNCTIONS = ['frameup_purge_usage_events', 'frameup_purge_ai_usage'];
 
 function enabled(env = process.env) {
-  return String(env.FRAMEUP_USAGE_RETENTION ?? '').trim().toLowerCase() === 'on';
+  const v = String(env.FRAMEUP_USAGE_RETENTION ?? '').trim().toLowerCase();
+  return !['off', '0', 'false', 'no'].includes(v);
 }
 
 async function runRetention({ env = process.env, rpc = REST.rpc } = {}) {
