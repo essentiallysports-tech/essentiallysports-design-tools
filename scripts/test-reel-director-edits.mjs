@@ -142,7 +142,7 @@ await test('validateV4: video first (>= 50% clip / presser for NFL), data beats 
   assert.ok(out.issues.some(i => /Video first/.test(i)));
 });
 await test('video first leaves sports without clip search alone', () => {
-  const plan = { sport: 'nba', chapters: [{ beats: [{ vo: 'a b c', media: { kind: 'photo' } }, { vo: 'd e f', media: { kind: 'none' }, module: { type: 'statTiles' } }] }] };
+  const plan = { sport: 'cricket', chapters: [{ beats: [{ vo: 'a b c', media: { kind: 'photo' } }, { vo: 'd e f', media: { kind: 'none' }, module: { type: 'statTiles' } }] }] };
   assert.equal(D4.videoFirst(plan), 0);
   assert.equal(plan.chapters[0].beats[0].media.kind, 'photo');
 });
@@ -309,7 +309,7 @@ await test('critic: low video share lowers the mean but never fails the pass alo
   const c = D4.codeCritique(plan('nfl'));
   assert.ok(c.scores.videoShare <= 3);
   assert.deepEqual(D4.CRITIC_ADVISORY, ['videoShare']);
-  const nba = D4.codeCritique(plan('nba'));
+  const nba = D4.codeCritique(plan('cricket'));
   assert.equal(nba.scores.videoShare, undefined, 'no clip search: not scored');
   assert.ok(nba.na.includes('videoShare'));
 });

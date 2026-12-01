@@ -268,7 +268,9 @@
     const text = ` ${norm([clip.text, ...(clip.players || [])].join(' '))} `;
     const source = clip.source || clip.sourceKind;
     const trusted = ['official', 'league', 'media'].includes(source) || clip.trusted === true;
-    if (!trusted) return false;
+    // Another sport's account (the server marks it; 2026-12-01 review: an
+    // @FlaPanthers post passed for the NFL Panthers on its nickname).
+    if (!trusted || clip.otherSport === true) return false;
     if (subject.type === 'team') {
       const tagged = (clip.teams || []).some(t => norm(t) === norm(subject.name));
       return source === 'official' && tagged;
@@ -585,14 +587,17 @@
           let seg;
           if (n || prior.length) {
             // Never the same part twice: a window that overlaps no part already used.
-            const flat = sm.length ? sm : [{ t: 0, motion: 0.5 }, { t: clipSec, motion: 0.5 }];
-            const alt = bestSegment(flat, beatSec, clipSec, { avoid: prior.length ? prior : null });
-            if (!(alt.score >= 0) || overlapsAny(alt, prior) || clipSec < beatSec * 2) continue;
-            seg = alt;
+            seg = freeWindow(sm, beatSec, clipSec, prior);
+            if (!seg) continue;
           } else {
             // Sampled motion + judged action decide the window; without samples the
-            // judge's own segment (or the library's) is used.
-            seg = sm.length ? bestSegment(sm, beatSec, clipSec) : (pick.segment0 && Number.isFinite(pick.segment0.start) ? pick.segment0 : bestSegment([], beatSec, clipSec));
+            // judge's own segment (or the library's) is used, cut to the beat's length.
+            const raw = sm.length ? bestSegment(sm, beatSec, clipSec) : (pick.segment0 && Number.isFinite(pick.segment0.start) ? pick.segment0 : bestSegment([], beatSec, clipSec));
+            // 2026-12-01 review: on a short clip the best window sat mid-clip (2.9-5.9
+            // of 7 s), so no second part ever fitted. Nudge it (never further than one
+            // beat) to where a second use fits too.
+            // Only with the beat's real length (the page sends it; the server's preview may not know it).
+            seg = Number(s.durMs) > 0 ? leaveRoom(fitWindow(raw, beatSec, clipSec), beatSec, clipSec) : raw;
           }
           const so = segmentOut(seg, beatSec);
           uses.set(pick.clip.url, n + 1);
@@ -721,6 +726,48 @@
     return best;
   }
 
+  const r2 = v => Math.round(v * 100) / 100;
+  const winOf = seg => ({ a: Number.isFinite(seg.inSec) ? seg.inSec : Number(seg.start) || 0, b: Number.isFinite(seg.outSec) ? seg.outSec : Number(seg.end) || 0 });
+  // A window no longer than the beat (a judge segment of 8 s on a 3 s beat
+  // keeps its first 3 s; a clip shorter than the beat stays whole).
+  function fitWindow(seg, beatSec, clipSec) {
+    if (!seg) return seg;
+    const { a, b } = winOf(seg);
+    const len = Number(clipSec) || b;
+    const want = Math.max(0.5, Number(beatSec) || 2.5);
+    if (b - a <= want + 0.05) return seg;
+    const start = Math.max(0, Math.min(a, len - want));
+    return { ...seg, inSec: r2(start), outSec: r2(start + want), start: r2(start), end: r2(start + want) };
+  }
+  // A first window placed so that a second, non-overlapping one still fits
+  // (clip >= 2 beats), moving it at most one beat from its best moment.
+  function leaveRoom(seg, beatSec, clipSec) {
+    if (!seg) return seg;
+    const len = Number(clipSec) || 0;
+    const want = Math.max(0.5, Number(beatSec) || 2.5);
+    const { a, b } = winOf(seg);
+    const w = b - a;
+    if (!len || len < 2 * want - 0.01 || w > want + 0.05) return seg;
+    if (a >= want - 0.01 || len - b >= want - 0.01) return seg; // room already
+    const opts = [Math.min(a, len - want - w), Math.max(a, want)].filter(x => x >= 0 && x + w <= len + 0.01).map(x => ({ x, d: Math.abs(x - a) })).sort((p, q) => p.d - q.d);
+    const best = opts[0];
+    if (!best || best.d > want + 0.01) return seg;
+    return { ...seg, inSec: r2(best.x), outSec: r2(best.x + w), start: r2(best.x), end: r2(best.x + w) };
+  }
+  // A beat-length window that overlaps none of the parts already used: the
+  // best by motion when sampled, else the edges of the used parts (no sampling
+  // grid can miss an exact fit, e.g. 4-7 of a 7 s clip after 1-4). null = none.
+  function freeWindow(samples, beatSec, clipSec, prior = []) {
+    const len = Number(clipSec) || 0;
+    const want = Math.max(0.5, Number(beatSec) || 2.5);
+    if (len < want * 2 - 0.01) return null;
+    const flat = samples && samples.length ? samples : [{ t: 0, motion: 0.5 }, { t: len, motion: 0.5 }];
+    const alt = bestSegment(flat, want, len, { avoid: prior.length ? prior : null });
+    if (alt.score >= 0 && alt.outSec - alt.inSec <= want + 0.05 && !overlapsAny(alt, prior)) return alt;
+    const edges = [0, ...prior.flatMap(r => [r[1], r[0] - want]), len - want].filter(x => x >= 0 && x + want <= len + 0.01);
+    const hit = edges.map(x => ({ inSec: r2(x), outSec: r2(Math.min(len, x + want)), score: 0 })).find(w => !overlapsAny(w, prior));
+    return hit || null;
+  }
   // Whether a window ({inSec,outSec} or {start,end}) overlaps any [in, out] part.
   function overlapsAny(seg, parts = []) {
     if (!seg) return true;
@@ -927,5 +974,5 @@
     if (pick.gate === 'text') return { tone: 'warn', text: `Not checked by AI: its post names ${who}` };
     return { tone: 'warn', text: 'Not checked by AI' };
   }
-  return { BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
+  return { fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
 }));

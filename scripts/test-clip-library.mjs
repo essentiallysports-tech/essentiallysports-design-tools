@@ -433,7 +433,9 @@ assert.deepEqual(res.body.teams.map(t => [t.name, t.count]), [['Kansas City Chie
 res = await post({ mode: 'library', sport: 'nfl', team: 'Lions' });
 assert.equal(res.body.total, 1);
 assert.equal(res.body.teams.length, 2, 'team chips list every team, not just the filtered one');
-assert.equal((await post({ mode: 'library', sport: 'nba' })).status, 400);
+// 2026-12-01: the library serves every clip sport (Reels shows the reel's own sport tab); an unknown sport is still 400.
+assert.equal((await post({ mode: 'library', sport: 'nba' })).status, 200);
+assert.equal((await post({ mode: 'library', sport: 'cricket' })).status, 400);
 
 // ═══ 7. Prefetch cron ══════════════════════════════════════════════════════
 const C = cron._test;

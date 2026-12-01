@@ -40,6 +40,9 @@ const LIMITS = {
   prescreenThumbs: 24,
   prescreenMaxTokens: 1400,
   prescreenTimeoutMs: 25000,
+  // Usual prices, counted when a call outlives the reel's wait (it is billed anyway).
+  estPlanUsd: 0.04,
+  estPrescreenUsd: 0.03,
 };
 
 const clean = (v, n = 200) => String(v == null ? '' : v).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -56,7 +59,7 @@ const defaultSources = () => require('../../video-ads-sources.js');
 // The accounts the planner may pick from for a sport and its teams (all
 // already on the trusted list): team accounts first, then league, then media.
 function accountMenu(sport, teamNames = [], sources = defaultSources()) {
-  const own = teamNames.map(t => sources.handleFor(t)).filter(Boolean);
+  const own = teamNames.map(t => sources.handleFor(t)).filter(h => h && !(sources.otherSport && sources.otherSport(h, sport)));
   const s = sources.sourcesFor(sport);
   return [...new Set([...own, ...s.league, ...s.media])].slice(0, 24);
 }
@@ -128,7 +131,9 @@ async function planSearches(groups = [], { sport = '', track = null, aiAllowed =
     const queries = (Array.isArray(row.queries) ? row.queries : []).map(q => clean(q, 120)).filter(q => q.length >= 4 && queryFits(q, g, team && team.short)).slice(0, LIMITS.queriesPerSubject);
     const menu = new Set((menus[g.id] || []).map(h => h.toLowerCase()));
     const accounts = (Array.isArray(row.accounts) ? row.accounts : []).map(h => clean(h, 20).replace(/^@/, ''))
-      .filter(h => /^[A-Za-z0-9_]{1,15}$/.test(h) && (menu.has(h.toLowerCase()) || trust.isTrusted({ platform: 'x', handle: h, purpose: g.wants === 'presser' ? 'presser' : '' })))
+      // Only accounts from the menu (this sport's team, opponent, league, networks):
+      // a trusted account of another sport (@FlaPanthers for the NFL Panthers) is never searched.
+      .filter(h => /^[A-Za-z0-9_]{1,15}$/.test(h) && menu.has(h.toLowerCase()) && trust.isTrusted({ platform: 'x', handle: h, purpose: g.wants === 'presser' ? 'presser' : '' }))
       .filter((h, i, a) => a.findIndex(x => x.toLowerCase() === h.toLowerCase()) === i).slice(0, LIMITS.accountsPerSubject);
     if (queries.length || accounts.length) plans[g.id] = { queries, accounts };
   });
@@ -146,7 +151,9 @@ const PRESCREEN_SYSTEM = [
 // nickname or opponent)? Then the AI may not drop it.
 // A team's broadcast abbreviation ("PHI", "DAL") from its ESPN logo key (pro leagues only).
 const abbrOf = t => { const m = String((t && t.logo) || '').match(/\/(?:nfl|mlb|nba|wnba|nhl)\/500\/([a-z]{2,4})\.png$/); return m ? m[1] : ''; };
-function tiedToSubject(clip = {}, sub = {}, teamsMod = null, sport = '') {
+function tiedToSubject(clip = {}, sub = {}, teamsMod = null, sport = '', sources = null) {
+  // Another sport's account is never tied by a shared nickname ("Panthers").
+  if (sources && sources.otherSport && sport && (!clip.platform || clip.platform === 'x') && sources.otherSport(clip.handle, sport)) return false;
   const meta = words([clip.text, ...(clip.players || []), ...(clip.teams || [])].join(' '));
   const names = [sub.name, sub.team, ...(sub.opponents || [])].filter(Boolean);
   const abbrs = [];
@@ -164,8 +171,9 @@ async function prescreen(pairs = [], { sport = '', track = null, aiAllowed = tru
   if (gw && gw.gatewayConfigured && !gw.gatewayConfigured()) return none({ skipped: 'no-gateway' });
   if (gw && gw.featureDisabled && gw.featureDisabled(PRESCREEN_FEATURE)) return none({ skipped: 'feature-off' });
   const teamsMod = deps.teams || null;
+  const sources = deps.sources || defaultSources();
   // Only the candidates code cannot already vouch for go to the model.
-  const open = list.map((p, i) => ({ p, i })).filter(({ p }) => !tiedToSubject(p.clip, p.sub, teamsMod, sport));
+  const open = list.map((p, i) => ({ p, i })).filter(({ p }) => !tiedToSubject(p.clip, p.sub, teamsMod, sport, sources));
   if (!open.length) return none({ skipped: 'all-tied' });
   const content = [{ type: 'text', text: `Candidates (${open.length}):` }];
   let thumbs = 0;

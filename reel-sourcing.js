@@ -148,13 +148,20 @@
     state.api = call;
     // The judge cap is per reel (2026-12-01: it was per tab, so from about the
     // 2nd reel in a tab the judge never ran): every run starts from zero.
-    state.spent = { judge: 0, media: 0, review: 0 };
+    // Each run has an id (2026-12-01 review): a run the page gave up on (it
+    // took the 200 s partial) keeps going in the background, but it never
+    // writes state.last, state.partial or the spend of a newer run.
+    const runId = (state.runSeq = (Number(state.runSeq) || 0) + 1);
+    const current = () => state.runSeq === runId;
+    const spent = { judge: 0, media: 0, review: 0 };
+    state.spent = spent;
     state.partial = null;
     // The whole run has a deadline (the page gives up at 200 s): past it, no
     // new load or judge wave starts and what was judged is used.
     const startedAt = Date.now();
     const budgetMs = Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : LIMIT_MS.run;
-    const late = () => Date.now() - startedAt > budgetMs;
+    // A run that a newer one replaced stops starting new loads and judge waves too.
+    const late = () => !current() || Date.now() - startedAt > budgetMs;
     progress('Finding the right pictures…');
     let media;
     try {
@@ -163,7 +170,7 @@
     } catch (error) {
       return { ...empty, esStyle, notes: [error.message || 'Pictures could not be found right now.'] };
     }
-    state.spent.media += Number(media.cost) || 0;
+    spent.media += Number(media.cost) || 0;
     const judgements = {};
     const samples = {};
     const judgeTimes = {};
@@ -214,7 +221,7 @@
     // retried by moving on (a second failure stops); a cap or a 429 stops at
     // once. Clips it could not judge may then pass the strict text gate.
     let judgeFailed = false;
-    state.partial = () => settle();
+    if (current()) state.partial = () => settle();
     let failures = 0;
     let stop = false;
     const JUDGE_PARALLEL = 3;
@@ -222,7 +229,7 @@
     for (let i = 0; i < toJudge.length; i += clips.JUDGE.perCall) batches.push(toJudge.slice(i, i + clips.JUDGE.perCall));
     for (let w = 0; allowAi && !stop && w < batches.length;) {
       if (late()) { lateNote = true; judgeFailed = true; break; }
-      const left = clips.JUDGE.maxUsdPerReel - state.spent.judge;
+      const left = clips.JUDGE.maxUsdPerReel - spent.judge;
       if (left <= 0) { notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; break; }
       const est = clips.judgeCost({ clips: clips.JUDGE.perCall });
       const size = Math.max(1, Math.min(JUDGE_PARALLEL, Math.floor(left / est) || 1));
@@ -240,7 +247,7 @@
           if (error && (error.status === 429 || error.status === 402 || error.status === 503 || failures >= 2)) stop = true;
           return;
         }
-        state.spent.judge += Number(data.cost) || 0;
+        spent.judge += Number(data.cost) || 0;
         Object.entries(data.judgements || {}).forEach(([url, raw]) => { const j = clips.validateJudgement(raw); if (j) { judgements[url] = j; state.judgeCache.set(url, j); } });
         if (data.capped) { if (!stop) notes.push('The clip check reached its per-reel cap; unchecked clips use the strict caption check.'); judgeFailed = true; stop = true; }
       });
@@ -275,9 +282,8 @@
     if (want && used < want) notes.push(`${want - used} scene${want - used === 1 ? '' : 's'} had no clip confirmed for its subject and use${want - used === 1 ? 's' : ''} a verified photo, a module or a graphic instead.`);
     const summary = summarize(plan, picksById, opts);
     if (media.sport === '') notes.push('This reel names no team, league or player we can search clips for, so its scenes use photos and modules.');
-    const result = { beats, cost: Number(((Number(media.cost) || 0) + state.spent.judge).toFixed(6)), judged: Object.keys(judgements).length, notes: [...notes], esStyle, sport: media.sport || '', subjects, judgements, judgeFailed, ...summary };
-    state.last = result;
-    progress('');
+    const result = { beats, cost: Number(((Number(media.cost) || 0) + spent.judge).toFixed(6)), judged: Object.keys(judgements).length, notes: [...notes], esStyle, sport: media.sport || '', subjects, judgements, judgeFailed, ...summary };
+    if (current()) { state.last = result; progress(''); }
     return result;
     }
   }
@@ -464,6 +470,6 @@
     styleOf: (plan, wanted) => { const c = C(); return c ? c.styleOf(plan || {}, wanted) : ''; },
     get last() { return state.last; },
     get spent() { return { ...state.spent }; },
-    _test: { state, LIMIT_MS, within, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.last = null; state.partial = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
+    _test: { state, LIMIT_MS, within, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.runSeq = 0; state.last = null; state.partial = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
   };
 }));

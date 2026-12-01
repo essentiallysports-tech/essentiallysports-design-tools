@@ -140,7 +140,8 @@ await test('gatedPicks: an irrelevant clip is refused -> verified photo; no phot
   assert.equal(out.b2.kind, 'none', 'crowd refused, unverified photo refused');
   assert.equal(out.b2.fallback.type, 'statement');
   assert.ok(out.b2.fallback.lines.length >= 1);
-  assert.notEqual(out.b4.kind === 'clip' && out.b4.clip.url, RODGERS.url, 'the same clip is not put on a second scene');
+  // 2026-12-01: a clip may come back on another scene, only on a part it has not played.
+  if (out.b4.kind === 'clip' && out.b4.clip.url === RODGERS.url) assert.ok(!C.overlapsAny(out.b4.segment, [[out.b1.segment.inSec, out.b1.segment.outSec]]), 'a reused clip plays another part');
   assert.ok(out.b1.candidates.every(c => c.kind === 'photo' || c.gate), 'Swap only offers gated clips and verified photos');
   // No judge at all (AI off): only the strict text gate.
   const off = C.gatedPicks([{ ...scenes[0], clips: [CROWD, RODGERS] }], { judgeAvailable: false });

@@ -468,16 +468,23 @@
   // Built only from the closed SCENES list, the sport and a colour mood. Any
   // free text is ignored, so a player's or team's name can never reach the
   // image or video model.
-  const SPORT_WORDS = { nfl: 'American football', cfb: 'college American football', mlb: 'baseball', golf: 'golf', '': 'sports' };
+  // 2026-12-01: every clip sport gets its own words and venue (a court, a
+  // rink, a pitch, a track, a green), never "a basketball stadium".
+  const SPORT_WORDS = { nfl: 'American football', cfb: 'college American football', mlb: 'baseball', nba: 'basketball', wnba: 'basketball', nhl: 'ice hockey', mls: 'soccer', golf: 'golf', tennis: 'tennis', f1: 'Formula 1', '': 'sports' };
+  const VENUE = { nfl: 'stadium', cfb: 'stadium', mlb: 'ballpark', nba: 'arena', wnba: 'arena', nhl: 'arena', mls: 'stadium', golf: 'golf course', tennis: 'tennis stadium', f1: 'race circuit', '': 'stadium' };
+  const SURFACE = { nfl: 'field', cfb: 'field', mlb: 'infield', nba: 'hardwood court', wnba: 'hardwood court', nhl: 'rink', mls: 'grass pitch', golf: 'putting green', tennis: 'tennis court', f1: 'race track', '': 'field' };
+  const BALL = { nfl: 'football', cfb: 'football', mlb: 'baseball', nba: 'basketball', wnba: 'basketball', nhl: 'hockey puck', mls: 'soccer ball', golf: 'golf ball', tennis: 'tennis ball', f1: 'racing helmet', '': 'ball' };
+  // No scene may contain a person: the crowd scene is EMPTY lit stands (the
+  // old "silhouettes of a crowd" contradicted "No people").
   const SCENE_TEXT = {
-    stadium: 'a vast empty {sport} stadium at dusk, floodlights glowing, seats in soft focus',
-    crowd: 'blurred silhouettes of a stadium crowd under bright lights, bokeh, no faces visible',
-    field: 'a low-angle close-up of a freshly lined {sport} field, dew and stadium lights',
-    ball: 'a single {sport} ball resting on the turf, dramatic rim light, shallow depth of field',
+    stadium: 'a vast empty {sport} {venue} at dusk, floodlights glowing, empty seats in soft focus',
+    crowd: 'empty {sport} {venue} stands under bright lights, rows of empty seats, glowing bokeh, nobody in them',
+    field: 'a low-angle close-up of a freshly prepared {sport} {surface}, {venue} lights in the distance',
+    ball: 'a single {ball} resting on the {surface}, dramatic rim light, shallow depth of field',
     trophy: 'a gleaming plain silver trophy on a pedestal, no engraving, dark studio backdrop',
-    skyline: 'a city skyline at blue hour seen from above a stadium roof, no signage',
+    skyline: 'a city skyline at blue hour seen from above a {venue} roof, no signage',
     locker: 'an empty locker room bench with plain unmarked towels, moody light',
-    scoreboard: 'a blank unlit stadium scoreboard frame against the night sky',
+    scoreboard: 'a blank unlit {venue} scoreboard frame against the night sky',
   };
   const COLOR_WORDS = [['red', [200, 40, 40]], ['blue', [30, 70, 200]], ['navy', [20, 30, 80]], ['green', [30, 140, 70]], ['gold', [230, 180, 40]], ['orange', [240, 120, 30]], ['black', [20, 20, 20]], ['silver', [170, 170, 175]], ['teal', [0, 128, 128]], ['maroon', [110, 20, 40]]];
   function colorWord(hex) {
@@ -493,7 +500,8 @@
   function scenePrompt({ scene = 'stadium', sport = '', colors = [], motion = false } = {}) {
     const s = SCENES.includes(scene) ? scene : 'stadium';
     const words = (Array.isArray(colors) ? colors : []).map(colorWord).filter(Boolean).slice(0, 2);
-    const base = SCENE_TEXT[s].replace('{sport}', SPORT_WORDS[SPORTS.some(x => x.id === sport) ? sport : '']);
+    const sp = Object.prototype.hasOwnProperty.call(SPORT_WORDS, sport) ? sport : '';
+    const base = SCENE_TEXT[s].replace('{sport}', SPORT_WORDS[sp]).replace('{venue}', VENUE[sp]).replace('{surface}', SURFACE[sp]).replace('{ball}', BALL[sp]);
     const mood = words.length ? ` Lighting accents in ${[...new Set(words)].join(' and ')}.` : '';
     const move = motion ? ' Slow, smooth camera push-in, steady, 4 seconds.' : '';
     return { scene: s, prompt: `${base}.${mood}${move} ${NO_PEOPLE}` };

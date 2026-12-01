@@ -591,6 +591,8 @@ function assessClip(c, { sport = '', now = Date.now(), windowHours: wantHours = 
   const platform = c.platform || 'x';
   const trust = TRUST.classify({ platform, handle: c.handle, url: c.url, mediaUrl: platform === 'x' ? '' : c.variants[0]?.url, purpose: presser ? 'presser' : '' });
   if (!trust.trusted) return { reason: 'untrusted' };
+  // Another sport's team / league account is never this sport's clip.
+  if (platform === 'x' && SOURCES.otherSport(c.handle, sport)) return { reason: 'otherSport' };
   const age = ageHoursOf(c.postedAt, now);
   if (age === null) return { reason: 'noDate' };
   // MLB offseason: MLB.com's last games of the season, labelled, when the window had none.
@@ -646,7 +648,9 @@ function sourceOf(c, sport) {
   if (!c.platform || c.platform === 'x') {
     // Ranking is per sport; a trusted account of another sport's list ranks as media.
     const kind = SOURCES.classifyHandle(c.handle, sport);
-    return kind === 'other' && SOURCES.classifyHandle(c.handle) !== 'other' ? 'media' : kind;
+    // A general network outside this sport's list ranks as media; another
+    // sport's team or league account is 'other' (and dropped in assessClip).
+    return kind === 'other' && !SOURCES.otherSport(c.handle, sport) && SOURCES.classifyHandle(c.handle) !== 'other' ? 'media' : kind;
   }
   const kind = TRUST.classify({ platform: c.platform, url: c.url, mediaUrl: c.variants?.[0]?.url }).kind;
   return ['official', 'league', 'media'].includes(kind) ? kind : 'other';
@@ -941,12 +945,14 @@ async function verifyCandidate(cand) {
 // only: 'paid' runs just the paid sources (the cron's second, budgeted pass).
 // grok (Reels, 2026-12-01): Grok runs for this subject even on a free-only
 // rung (the reel's own Grok cap, _reel-sourcing.js LIMITS.grokCalls, decides).
-async function runSources(opts, { track = {}, freeOnly = false, paid = true, only = '', known = new Set(), timeoutMs = LIBRARY.sourceMs, grok = false } = {}) {
+async function runSources(opts, { track = {}, freeOnly = false, paid = true, only = '', known = new Set(), timeoutMs = LIBRARY.sourceMs, grok = undefined } = {}) {
   const active = clipSources().filter(s => {
     try {
       if (!s.configured(process.env)) return false;
       if (only === 'paid') return isPaidSource(s) && !freeOnly;
-      if (grok && s.id === 'grok' && paid) return true;
+      // grok false (Reels: this reel's Grok cap is used up): never Grok, even on a live rung.
+      if (s.id === 'grok' && grok === false) return false;
+      if (grok === true && s.id === 'grok' && paid) return true;
       return !((freeOnly || !paid) && isPaidSource(s));
     } catch { return false; }
   });
@@ -1030,6 +1036,9 @@ function teamsInText(text, sport) {
 // The teams a clip is about: the official account's team, teams named in its
 // text, and the searched team when the clip came from the team's own search.
 function clipTeams(clip, { sport, team = null } = {}) {
+  // Another sport's account (@FlaPanthers in an NFL search): its nickname is
+  // not this sport's team, so no tags from it at all (2026-12-01 review).
+  if (SOURCES.otherSport(clip.handle, sport)) return [];
   const own = SOURCES.teamForHandle(clip.handle);
   const ownInSport = own && TEAMS.findTeam(own, sport) ? [own] : [];
   return [...new Set([...(clip.teams || []), ...ownInSport, ...teamsInText(clip.text, sport), ...(team ? [team.name] : [])])].slice(0, 8);
@@ -1038,7 +1047,8 @@ function clipTeams(clip, { sport, team = null } = {}) {
 // Writes verified clips back to the library (best effort, bounded wait).
 async function saveToLibrary(clips, { sport, team = null } = {}) {
   if (!clips.length || !CLIP_LIBRARY.enabled()) return 0;
-  const items = clips.filter(c => !c.fromLibrary && c.via !== 'older').map(c => {
+  // Never stored under the wrong sport (an @FlaPanthers post found by an NFL search).
+  const items = clips.filter(c => !c.fromLibrary && c.via !== 'older' && !SOURCES.otherSport(c.handle, sport)).map(c => {
     const { via, ...clip } = c;
     const ownSearch = team && (via === 'search' || !via) && (SOURCES.teamForHandle(c.handle) === team.name || teamsInText(c.text, sport).includes(team.name));
     return { clip: { ...clip, mediaKey: mediaKey(c) }, sport, teams: clipTeams(c, { sport, team: ownSearch ? team : null }), foundBy: c.foundBy || '' };
@@ -1064,7 +1074,7 @@ async function libraryClips({ sport, teams = [], terms = [], token = '', presser
   const clips = (rows || [])
     .map(c => ({ ...c, ageHours: Math.round(ageHoursOf(c.postedAt, now) ?? Infinity) }))
     // Trusted sources only: rows saved before the rule (fan / Reddit / Bluesky clips) are hidden.
-    .filter(c => Number.isFinite(c.ageHours) && TRUST.isTrusted({ platform: c.platform || 'x', handle: c.handle, url: c.url, mediaUrl: c.platform && c.platform !== 'x' ? c.variants?.[0]?.url : '', purpose: presser ? 'presser' : '' }))
+    .filter(c => Number.isFinite(c.ageHours) && TRUST.isTrusted({ platform: c.platform || 'x', handle: c.handle, url: c.url, mediaUrl: c.platform && c.platform !== 'x' ? c.variants?.[0]?.url : '', purpose: presser ? 'presser' : '' }) && !((c.platform || 'x') === 'x' && SOURCES.otherSport(c.handle, sport)))
     .filter(c => !looksOld(c.text, new Date(now)) && (presser ? isPresser(c) : CLASSIFY.isGreat(c)))
     .filter(c => !terms.length || termHit(c, terms))
     .map(c => ({ ...TRUST.withTrust(c), score: scoreClip(c, windowFor(sport, now)) }));
@@ -1195,7 +1205,8 @@ async function findClipsCore(body, track) {
   const deadlineAt = Number(track.deadlineAt) || 0;
   const left = () => (deadlineAt ? deadlineAt - Date.now() : Infinity);
   // Reels AI-led search: trusted accounts the planner named (each re-checked against _clip-trust.js).
-  const accounts = (Array.isArray(body.accounts) ? body.accounts : []).map(h => clean(h, 20).replace(/^@/, '')).filter(h => /^[A-Za-z0-9_]{1,15}$/.test(h) && TRUST.isTrusted({ platform: 'x', handle: h, purpose: presser ? 'presser' : '' })).slice(0, 6);
+  // Only this sport's accounts (or a general network): never another sport's team or league.
+  const accounts = (Array.isArray(body.accounts) ? body.accounts : []).map(h => clean(h, 20).replace(/^@/, '')).filter(h => /^[A-Za-z0-9_]{1,15}$/.test(h) && TRUST.isTrusted({ platform: 'x', handle: h, purpose: presser ? 'presser' : '' }) && (SOURCES.classifyHandle(h, sport) !== 'other' || (presser && !SOURCES.otherSport(h, sport)))).slice(0, 6);
   const key = `${clipKey(strategy, sport, { team, teams: multi, color, colors, query })}${presser ? '|presser' : ''}${olderHours ? `|w${olderHours}` : ''}${noWiden ? '|nw' : ''}${accounts.length ? `|a${accounts.join(',').toLowerCase()}` : ''}`;
   // A free-only run may read the 30-minute cache (reading it costs nothing);
   // it never writes it (its answer can be thinner than a paid one).
@@ -1235,7 +1246,7 @@ async function findClipsCore(body, track) {
       maxUses: FIND_CLIPS.maxUses, maxCostUsd: FIND_CLIPS.maxCostUsd, timeoutMs: searchMs,
     }),
     runSources({ sport, team: team ? teamOut(team) : null, teams: (multi.length ? searchTeams : teams).map(teamOut), color, ...(colors.length > 1 ? { colors } : {}), query, ...(olderHours ? { olderHours } : {}), ...(presser ? { presser } : {}), ...(accounts.length ? { accounts } : {}) }, {
-      track, freeOnly, grok: track.grok === true, known: new Set(lib.fresh.map(c => c.url)), timeoutMs: Math.min(LIBRARY.sourceMs, searchMs),
+      track, freeOnly, grok: track.grok === true ? true : track.grok === false ? false : undefined, known: new Set(lib.fresh.map(c => c.url)), timeoutMs: Math.min(LIBRARY.sourceMs, searchMs),
     }),
   ]);
   let cost = first.cost + extra.cost;
@@ -1554,7 +1565,8 @@ async function momentsWithClips(body, track) {
 // ─── Clip library browsing (no AI, no cost) ────────────────────────────────
 // POST { mode: 'library', sport, teams?: [] (or team?), sort: 'newest' | 'popular', offset, limit }
 async function libraryMode(body, { token = '' } = {}) {
-  const sport = AD_SPORTS.includes(body.sport) ? body.sport : '';
+  // Any clip sport (Reels shows an NBA / NHL ... tab for its own reel's sport).
+  const sport = CLIP_SPORTS.includes(body.sport) ? body.sport : '';
   if (!sport) return { ok: false, status: 400, error: 'Pick NFL, CFB or MLB first.' };
   // Team filter: `teams: []` (any of them, one overlap query) or the old single
   // `team`. Unknown names are dropped (a filter, not a search); at most PICK_MAX.

@@ -4,6 +4,19 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-01 — Suhail (Claude, CLIPS lane): review fixes on feat/reels-clips (uncommitted, on top of the merge with main)
+- Cross-sport nicknames: `video-ads-sources.js` `classifyHandle(h, sport)` is sport-aware (`sportsOfHandle`, `otherSport`; general networks like ESPN stay media everywhere). Another sport's team / league account is dropped in `video-ads.js` assessClip (`otherSport`), gets no tags in clipTeams, is never saved to the library under the wrong sport, and is filtered from library reads. `_reel-sourcing.js` `otherTeamOnly` / `teamMatch` / keep() drop it (sport from the reel, else the subject's team); `reel-clips.js` textGate refuses `otherSport`; the pre-screen never ties it on a shared nickname.
+- AI planner accounts: menu only (this sport's team, opponent, league, networks); find-clips keeps only this sport's accounts.
+- Caps: the live slot is refunded only on a genuine cache / library answer; Grok counts on every live rung and is sent `grok: false` past the cap (runSources honours it). Probe: 9 subjects with failing searches -> live 6, Grok <= 8.
+- autoBroll skips beats with an AI clip rendering (`state.aiClipJobs`) or a Swap pick (`state.swapped`); aiClip reserves its slot before any await and gives it back on a failed start.
+- B-roll prompts: per-sport words, venue, surface and ball (court, rink, pitch, track, green); the crowd scene is empty lit stands.
+- `inferSport(text, { hint })`: a shared nickname with no other signal goes to the plan's sport, else ES priority (NFL, NBA, MLB, CFB, NHL ...); "\d+ saves" counts for the NHL.
+- `reel-sourcing.js` runs have ids: an abandoned run never writes state.last / partial / spend and stops starting new judge waves. Plan / pre-screen calls that outlive the wait add their usual price to `costs.ai` (`aiEstimated`).
+- Page: `CLIP_SPORTS` comes from config.clipSports (server: `_clip-teams.CLIP_SPORTS`), fallback list kept in sync by test; the clip library panel adds the reel's own sport tab; library mode accepts every clip sport. SPORTS_FOR unchanged (game / player data are NFL / CFB / MLB / golf only).
+- Reuse window: the first use is cut to the beat's length (when the page sends it) and nudged at most one beat so a second part fits; reuse looks at the used parts' edges too (7 s clip, 3 s beats: 3-6 then 0-3; judge 1-4 then 4-7).
+- Cache keys 20261201-clips3 (reel-formats, reel-clips, reel-sourcing, reel-maker in reel-maker.html); test-reload-banner `later` accepts clips3.
+- Tests: 9 new "review" cases in scripts/test-reels-clips-pool.mjs (25 total); updated test-reels5-clips, test-reel-sourcing (reuse on another part), test-reload-banner.
+
 ## 2026-12-01 — Suhail (Claude, CLIPS lane): real clips into Reels (pool, reuse, all sports, AI b-roll, AI-led search, full-bleed)
 - Status: uncommitted on feat/reels-clips (off origin/main) in ds-branches/reels-clips. Not pushed, not merged. No Supabase / Vercel changes, no migrations. Plan: ~/.claude/plans/can-we-plan-on-witty-spark.md Phase 1 + owner add-on "yes add ai-led search".
 - Live cause (Eagles script, 0 clips from 22 judged): the team beat's moment never reached the judge and a missing moment counted as a refusal; a beat could only use its own candidates; no reuse; first-name matches (Jalen Coker) filled the pool; judge cap per tab.

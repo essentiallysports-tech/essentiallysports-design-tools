@@ -689,6 +689,8 @@ exports.handler = withAiMode(async function handler(event) {
         dataFormats: F.DATA_FORMAT_IDS,
         formatModes: Object.fromEntries(Object.entries(FORMAT_MODES).map(([id, m]) => [id, typeof m.run === 'function'])),
         aiClips: (({ ready, model, max, seconds, perClip, reason }) => ({ ready, model, max, seconds, perClip, reason }))(media.clipsStatus()),
+        // Every sport with clip search (the page's Find clips and its honest 'why no clips').
+        clipSports: require('./_clip-teams.js').CLIP_SPORTS,
         scenes: { ready: gatewayConfigured(), perImage: F.PRICES.sceneImage },
         clipJudge: { ready: gatewayConfigured(), model: process.env.REELS_CLIP_JUDGE_MODEL || CLIPS.JUDGE.model, maxUsdPerReel: CLIPS.JUDGE.maxUsdPerReel, maxClips: CLIPS.JUDGE.maxClips, perCall: CLIPS.JUDGE.perCall, gate: { relevance: CLIPS.GATE.relevance, moment: CLIPS.GATE.moment } },
         sourcing: { styles: CLIPS.STYLE_IDS, modes: ['scene-media', 'review', ...REEL_SOURCING_MODES], kinds: CLIPS.MEDIA_KINDS },

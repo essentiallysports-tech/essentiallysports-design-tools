@@ -303,7 +303,7 @@ await test('(h) all sports: league / team / network accounts and official sites 
   assert.equal(SPORT.inferSport('Connor McDavid scored a hat trick for the Edmonton Oilers').sport, 'nhl');
   assert.equal(SPORT.inferSport('Scottie Scheffler birdied the 18th to win the Masters').sport, 'golf');
   assert.equal(SPORT.inferSport('Max Verstappen took pole position at the Las Vegas Grand Prix').sport, 'f1');
-  assert.equal(SPORT.inferSport('The Panthers won again').sport, '', 'a nickname two leagues share decides nothing alone');
+  assert.equal(SPORT.inferSport('The Panthers won again').sport, 'nfl', 'a shared nickname falls back to the bigger ES sport');
   // Season windows per league.
   assert.equal(TEAMS.windowHours('nba', Date.UTC(2026, 11, 1)), 120);
   assert.equal(TEAMS.windowHours('wnba', Date.UTC(2026, 11, 1)), 720, 'offseason: 30 days');
@@ -396,7 +396,7 @@ await test('(l) Grok on every distinct subject, capped at 8 a reel; live searche
   assert.ok(res.cost > 0 && Number.isFinite(res.costs.clips));
   // video-ads: Grok may run on a free rung when the reel asks (and only Grok).
   const va = fs.readFileSync(new URL('../netlify/functions/video-ads.js', import.meta.url), 'utf8');
-  assert.match(va, /if \(grok && s\.id === 'grok' && paid\) return true;/);
+  assert.match(va, /if \(grok === true && s\.id === 'grok' && paid\) return true;/);
 });
 
 await test('(m) AI pre-screen: drops the Panthers clips, keeps every Eagles-at-Cowboys clip, never drops a team / game match', async () => {
@@ -434,6 +434,178 @@ await test('routing: the new AI features have routes (reason for the search plan
   assert.ok(gw.matchRoute('reels-clip-search').timeoutMs > 0 && gw.matchRoute('reels-clip-prescreen').timeoutMs > 0);
   assert.equal(SEARCH.SEARCH_FEATURE, 'reels-clip-search');
   assert.equal(SEARCH.PRESCREEN_FEATURE, 'reels-clip-prescreen');
+});
+
+// ─── Review fixes (2026-12-01, independent review) ──────────────────────
+const SHARED = [
+  ['Panthers', 'FlaPanthers', 'nhl', 'Panthers', 'nfl', 'Carolina Panthers'],
+  ['Kings', 'LAKings', 'nhl', 'SacramentoKings', 'nba', 'Sacramento Kings'],
+  ['Rangers', 'NYRangers', 'nhl', 'Rangers', 'mlb', 'Texas Rangers'],
+  ['Jets', 'NHLJets', 'nhl', 'nyjets', 'nfl', 'New York Jets'],
+  ['Cardinals', 'Cardinals', 'mlb', 'AZCardinals', 'nfl', 'Arizona Cardinals'],
+  ['Giants', 'SFGiants', 'mlb', 'Giants', 'nfl', 'New York Giants'],
+];
+await test('review 1: a shared nickname never crosses sports (Panthers, Kings, Rangers, Jets, Cardinals, Giants)', () => {
+  const P = require('../netlify/functions/video-ads.js').clipPipeline;
+  const d = deps({});
+  SHARED.forEach(([nick, otherHandle, otherSport, ownHandle, sport, teamName]) => {
+    assert.equal(SOURCES.classifyHandle(otherHandle, sport), 'other', `@${otherHandle} in ${sport}`);
+    assert.equal(SOURCES.classifyHandle(ownHandle, sport), 'official', `@${ownHandle} in ${sport}`);
+    assert.equal(SOURCES.otherSport(otherHandle, sport), true);
+    assert.equal(TRUST.classify({ platform: 'x', handle: otherHandle }).trusted, true, 'still a trusted account (for its own sport)');
+    const post = { ok: true, platform: 'x', handle: otherHandle, url: `https://x.com/${otherHandle}/status/1`, text: `${nick} win it in overtime! Highlights`, postedAt: new Date(Date.now() - 3600e3).toISOString(), durationMs: 20000, variants: [{ url: 'https://video.twimg.com/a.mp4', width: 1280, height: 720 }] };
+    assert.equal(P.assessClip(post, { sport }).reason, 'otherSport', `${otherHandle} dropped from a ${sport} search`);
+    const clip = { ...post, source: SOURCES.classifyHandle(otherHandle, sport), teams: [teamName] };
+    const sub = { type: 'team', name: teamName, team: teamName, key: C.norm(teamName) };
+    assert.equal(SRC.otherTeamOnly(clip, sub, [C.norm(teamName), C.norm(nick)], d, sport), true, `${otherHandle} is another team's clip for the ${teamName}`);
+    assert.equal(SRC.otherTeamOnly(clip, sub, [C.norm(teamName), C.norm(nick)], d), true, 'the sport comes from the subject\'s team when the reel has none');
+    assert.equal(SRC.teamMatch(clip, [C.norm(teamName), C.norm(nick)], d, sport), false);
+    assert.equal(C.textGate({ ...clip, otherSport: true }, sub, 'clip'), false);
+    assert.equal(C.textGate(clip, sub, 'clip'), false, 'not official in this sport: the caption gate refuses it');
+    assert.equal(SEARCH.tiedToSubject(clip, sub, TEAMS, sport, SOURCES), false, `the pre-screen never ties @${otherHandle} on "${nick}"`);
+    // The team's own account still counts.
+    const own = { ...clip, handle: ownHandle, url: `https://x.com/${ownHandle}/status/2` };
+    assert.equal(SRC.otherTeamOnly(own, sub, [C.norm(teamName), C.norm(nick)], d, sport), false);
+  });
+  const va = fs.readFileSync(new URL('../netlify/functions/video-ads.js', import.meta.url), 'utf8');
+  assert.match(va, /if \(SOURCES\.otherSport\(clip\.handle, sport\)\) return \[\];/, 'clipTeams: no nickname tags from another sport\'s account');
+  assert.match(va, /c\.via !== 'older' && !SOURCES\.otherSport\(c\.handle, sport\)/, 'saveToLibrary never stores it under the wrong sport');
+  // General networks stay usable in every sport.
+  ['espn', 'SportsCenter'].forEach(h => ['nfl', 'nba', 'golf', 'f1'].forEach(sp => assert.equal(SOURCES.otherSport(h, sp), false, `${h} ${sp}`)));
+});
+
+await test('review 2: the AI planner only keeps accounts from its menu (this sport); find-clips filters by sport too', async () => {
+  const aiCall = async () => ({ text: JSON.stringify({ subjects: [{ id: 's1', queries: ['"Carolina Panthers" overtime win'], accounts: ['FlaPanthers', 'NHL', 'LAKings', 'Panthers', 'SportsCenter'] }] }), cost: 0.01 });
+  const r = await SEARCH.planSearches([{ id: 's1', name: 'Carolina Panthers', type: 'team', team: 'Carolina Panthers', sport: 'nfl', wants: 'clip' }], { sport: 'nfl', deps: { aiCall, teams: TEAMS } });
+  assert.deepEqual(r.plans.s1.accounts, ['Panthers', 'SportsCenter']);
+  assert.ok(!SEARCH.accountMenu('nhl', ['Carolina Panthers']).includes('Panthers'), 'the menu never offers another sport\'s team account');
+  const va = fs.readFileSync(new URL('../netlify/functions/video-ads.js', import.meta.url), 'utf8');
+  assert.match(va, /SOURCES\.classifyHandle\(h, sport\) !== 'other'/, 'findClipsCore keeps only this sport\'s accounts');
+});
+
+await test('review 3: per-reel caps hold: live <= 6 (no refund on failure or timeout), Grok <= 8 (live rungs count)', async () => {
+  const run = async (reply) => {
+    let live = 0; let liveCalls = 0; let grokRuns = 0; let gN = 0;
+    const claimLive = () => (live >= 6 ? false : (live += 1, true));
+    const refundLive = () => { live = Math.max(0, live - 1); };
+    const claimGrok = () => (gN < 8 ? (gN += 1, true) : false);
+    const findClips = async (body, track) => { if (!track.freeOnly) liveCalls += 1; if (track.grok === true || (!track.freeOnly && track.grok !== false)) grokRuns += 1; return reply(); };
+    const d = { findClips, clipTeams: TEAMS, sources: SOURCES, confirmed: { read: async () => [] } };
+    const subs = ['Jalen Hurts', 'A.J. Brown', 'DeVonta Smith', 'Saquon Barkley', 'Jordan Davis', 'Jalen Carter', 'Zack Baun', 'Cooper DeJean', 'Lane Johnson'].map(n => ({ type: 'player', name: n, team: EAGLES, key: n.toLowerCase(), moment: 'win over the Cowboys' }));
+    await Promise.all(subs.map(sub => SRC.clipsForSubject(sub, 'clip', { deps: d, sport: 'nfl', track: {}, exclude: new Set(), claimLive, refundLive, claimGrok, deadlineAt: Date.now() + 100000, now: Date.now, need: 2, plan: { queries: [`"${sub.name}" touchdown`, `"${sub.name}" highlights`], accounts: [] } })));
+    return { liveCalls, grokRuns, gN };
+  };
+  const failing = await run(() => ({ ok: false, error: 'upstream 500' }));
+  assert.ok(failing.liveCalls <= 6, `live searches run: ${failing.liveCalls}`);
+  assert.ok(failing.grokRuns <= 8 && failing.gN <= 8, `Grok runs: ${failing.grokRuns}`);
+  const timedOut = await run(() => null);
+  assert.ok(timedOut.liveCalls <= 6, 'a timed-out search keeps its live slot');
+  // A genuine cache / library answer gives the slot back (no search ran).
+  const cached = await run(() => ({ ok: true, clips: [], cost: 0, cached: true }));
+  assert.ok(cached.liveCalls > 6, 'cache answers do not use the live cap');
+  const va = fs.readFileSync(new URL('../netlify/functions/video-ads.js', import.meta.url), 'utf8');
+  assert.match(va, /if \(s\.id === 'grok' && grok === false\) return false;/, 'grok: false keeps Grok off a live rung');
+});
+
+await test('review 5: autoBroll never re-targets a rendering beat or a Swap pick; the AI clip slot is reserved before any await', () => {
+  const page = fs.readFileSync(new URL('../reel-maker.js', import.meta.url), 'utf8');
+  const auto = page.slice(page.indexOf('function autoBroll('), page.indexOf('function autoBroll(') + 2200);
+  assert.match(auto, /state\.aiClipJobs && state\.aiClipJobs\.has\(b\.id\)\) \|\| \(state\.swapped && state\.swapped\[b\.id\]\)/);
+  const clip = page.slice(page.indexOf('async function aiClip('), page.indexOf('async function aiClip(') + 2600);
+  const reserve = clip.indexOf('state.aiClipsUsed += 1;');
+  assert.ok(reserve > 0 && reserve < clip.indexOf('await aiScene(beat)'), 'the slot is taken before the first await');
+  assert.match(clip, /mode: 'ai-clip-start'[^\n]*used \}\)/, 'the start call sends the reserved count');
+  assert.match(clip, /catch \(error\) \{ releaseClip\(\); unreserve\(\);/, 'a failed start gives the slot back');
+  assert.match(page, /state\.swapped = \{ \.\.\.\(state\.swapped \|\| \{\}\), \[beatId\]: true \}/, 'Swap picks are remembered');
+});
+
+await test('review 6: b-roll prompts name each sport\'s venue; the crowd scene has no people', () => {
+  const F = require('../reel-formats.js');
+  const p = (scene, sport) => F.scenePrompt({ scene, sport }).prompt;
+  assert.match(p('field', 'nba'), /basketball hardwood court/);
+  assert.match(p('field', 'nhl'), /ice hockey rink/);
+  assert.match(p('field', 'mls'), /soccer grass pitch/);
+  assert.match(p('field', 'f1'), /Formula 1 race track/);
+  assert.match(p('ball', 'golf'), /golf ball resting on the putting green/);
+  assert.match(p('field', 'tennis'), /tennis court/);
+  assert.match(p('stadium', 'wnba'), /basketball arena/);
+  ['nfl', 'nba', 'nhl', 'mls', 'golf', 'tennis', 'f1', ''].forEach(sp => {
+    const crowd = p('crowd', sp);
+    assert.doesNotMatch(crowd, /silhouette|crowd of|fans|faces visible/i, sp);
+    assert.match(crowd, /empty/);
+    assert.match(crowd, /No people/);
+  });
+});
+
+await test('review 7: team-only scripts keep a sport: other signals first, else the bigger ES sport', () => {
+  assert.equal(SPORT.inferSport('The Panthers won in overtime last night').sport, 'nfl');
+  assert.equal(SPORT.inferSport('The Panthers won in overtime last night').team.name, 'Carolina Panthers');
+  assert.equal(SPORT.inferSport('The Jets lost again. Aaron Glenn under pressure.').sport, 'nfl');
+  assert.equal(SPORT.inferSport('The Panthers won in overtime last night', { hint: 'nhl' }).team.name, 'Florida Panthers', 'the plan\'s sport decides');
+  assert.equal(SPORT.inferSport('Rangers rally late; Igor Shesterkin makes 35 saves').sport, 'nhl', 'league words still win');
+  assert.equal(SPORT.inferSport('The Kings lost again').sport, 'nba');
+  assert.equal(SPORT.inferSport('Florida Panthers: Barkov scores twice').sport, 'nhl', 'a full name decides');
+  assert.equal(SPORT.inferSport('Virat Kohli scored a century').sport, '', 'no clip sport stays honest');
+});
+
+await test('review 8: an abandoned run never overwrites the newer run\'s result or spend', async () => {
+  RS._test.reset();
+  let releaseA;
+  const holdA = new Promise(r => { releaseA = r; });
+  const d = deps({ bySubject: BY_SUBJECT });
+  let n = 0;
+  const mk = slow => async body => {
+    if (body.mode === 'scene-media') { if (slow) await holdA; return SRC.sceneMedia(body, { deps: d, aiAllowed: true }); }
+    if (body.mode === 'clip-judge') { const judgements = {}; body.clips.forEach(c => { judgements[c.url] = judgeFor(c.url); }); n += 1; return { ok: true, judgements, cost: slow ? 0.3 : 0.01 }; }
+    return { ok: true };
+  };
+  const sample = async () => ({ frames: ['data:image/jpeg;base64,AAAA'], times: [3], samples: [{ t: 1, motion: 0.5 }, { t: 10, motion: 0.5 }] });
+  const a = RS.mediaFor(PLAN, 'breakdown', { api: mk(true), loadVideo: async () => ({ duration: 20 }), sampleClip: sample, ai: true });
+  const b = await RS.mediaFor(PLAN, 'breakdown', { api: mk(false), loadVideo: async () => ({ duration: 20 }), sampleClip: sample, ai: true });
+  const spentB = RS.spent.judge;
+  releaseA();
+  await a;
+  assert.equal(RS.last, b, 'the older run did not replace the newer result');
+  assert.equal(RS.spent.judge, spentB, 'the older run did not add to the newer run\'s spend');
+  const srv = fs.readFileSync(new URL('../netlify/functions/_reel-sourcing.js', import.meta.url), 'utf8');
+  assert.match(srv, /if \(searchPlan\.skipped === 'timeout'\) \{ costs\.ai \+= searchMod\.LIMITS\.estPlanUsd/, 'a plan call past the wait is still counted');
+  assert.match(srv, /if \(!res\) \{ const est = searchMod\.LIMITS\.estPrescreenUsd/, 'so is a pre-screen call');
+});
+
+await test('review 9: the page uses the shared clip sport list (config.clipSports), its fallback matches the server', () => {
+  const page = fs.readFileSync(new URL('../reel-maker.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(page, /const CLIP_SPORTS = \['nfl', 'cfb', 'mlb'\];/);
+  const fb = page.match(/const CLIP_SPORTS_FALLBACK = (\[[^\]]*\]);/);
+  assert.ok(fb);
+  assert.deepEqual(JSON.parse(fb[1].replace(/'/g, '"')), TEAMS.CLIP_SPORTS, 'the fallback list is in sync with _clip-teams.js');
+  assert.match(page, /if \(!clipSports\(\)\.includes\(plan\.sport\)\) return plan\.sport \?/);
+  assert.match(page, /clipSports\(\)\.includes\(own\)\) libTabs\.push/, 'the library panel shows the reel\'s own sport tab');
+  const srv = fs.readFileSync(new URL('../netlify/functions/reel-maker.js', import.meta.url), 'utf8');
+  assert.match(srv, /clipSports: require\('\.\/_clip-teams\.js'\)\.CLIP_SPORTS/);
+});
+
+await test('review 10: the first use of a short clip leaves room for a second, distinct part', () => {
+  const sub = { type: 'player', name: 'Jalen Hurts', team: EAGLES, key: 'jalen hurts' };
+  const run = (clipMs, beatMs, n, samples, seg0) => {
+    const url = 'https://x.com/Eagles/status/9';
+    const clip = { url, durationMs: clipMs, text: 'Jalen Hurts TD', source: 'official', variants: [{ url: 'x' }] };
+    const j = C.validateJudgement({ kind: 'game-action', relevance: { [sub.key]: 9 }, action: [6, 7, 8] });
+    if (seg0) j.segment = seg0;
+    const scenes = Array.from({ length: n }, (_, i) => ({ beatId: `b${i}`, subject: sub, wants: 'clip', durMs: beatMs, clips: [clip] }));
+    const picks = C.gatedPicks(scenes, { judgements: { [url]: j }, samples: samples ? { [url]: samples } : {} });
+    return scenes.map(s => picks[s.beatId]).filter(p => p.kind === 'clip').map(p => [p.segment.inSec, p.segment.outSec]);
+  };
+  const sm = len => Array.from({ length: len + 1 }, (_, k) => ({ t: k, motion: 0.5 }));
+  const ok = parts => parts.every((a, i) => parts.every((b, k) => i >= k || a[1] <= b[0] + 0.01 || b[1] <= a[0] + 0.01));
+  const seven = run(7000, 3000, 3, sm(7));
+  assert.equal(seven.length, 2, `7 s clip, 3 s beats: two parts (${JSON.stringify(seven)})`);
+  assert.ok(ok(seven));
+  const judged = run(7000, 3000, 3, null, { start: 1, end: 4 });
+  assert.deepEqual(judged, [[1, 4], [4, 7]], 'the judge\'s 1-4 s, then 4-7 s');
+  const noSamples = run(12000, 3000, 3, null);
+  assert.equal(noSamples.length, 3, 'without samples the first use is one beat long, not the whole clip');
+  assert.ok(ok(noSamples));
+  assert.equal(run(5000, 3000, 2, sm(5)).length, 1, 'too short for two parts: used once');
 });
 
 console.log(`\n${passed} Reels clips (pool, reuse, sports, b-roll, AI search) tests passed.`);

@@ -65,7 +65,9 @@ await test('sport + team from a script with a nickname and sport words (Kittle /
   assert.equal(SPORT.inferSport(KITTLE).sport, 'nfl');
   assert.equal(SPORT.inferSport(KITTLE).team.name, 'San Francisco 49ers');
   assert.equal(SPORT.inferSport('Aaron Judge homered twice and drove in five RBIs').sport, 'mlb');
-  assert.equal(SPORT.inferSport('The Giants lost again').sport, '', 'a nickname two sports share decides nothing alone');
+  // 2026-12-01 review: a nickname two sports share falls back to the bigger ES sport (NFL), never to nothing.
+  assert.equal(SPORT.inferSport('The Giants lost again').sport, 'nfl', 'shared nickname: ES priority');
+  assert.equal(SPORT.inferSport('The Giants lost again', { hint: 'mlb' }).sport, 'mlb', 'the plan\'s own sport wins the tie');
   assert.equal(SPORT.inferSport('The Kansas City Chiefs won').team.name, 'Kansas City Chiefs', 'full names first: never "Kansas"');
   // 2026-12-01 (owner: all sports): the NBA is a clip sport now; cricket is not.
   assert.equal(SPORT.inferSport(LAKERS).sport, 'nba');

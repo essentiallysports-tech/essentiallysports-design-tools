@@ -133,16 +133,65 @@
     return s ? { league: [...s.league], media: [...s.media] } : { league: [], media: [] };
   }
 
+  // The sport of every team in the registry (video-ads-teams.js + clip-sports-more.js),
+  // for the cross-sport rule below. Unknown (no team data loaded) -> ''.
+  let teamSport = null;
+  function sportOfTeam(name) {
+    if (!teamSport) {
+      teamSport = new Map();
+      try {
+        const base = typeof require === 'function' ? require('./video-ads-teams.js') : (typeof self !== 'undefined' ? self.VideoAdsTeams : null);
+        ((base && base.TEAMS) || []).forEach(t => teamSport.set(t.name, t.sport));
+      } catch { /* no team data: the cross-sport rule cannot apply */ }
+      ((MORE && MORE.TEAMS) || []).forEach(t => teamSport.set(t.name, t.sport));
+    }
+    return teamSport.get(name) || '';
+  }
+  // Every sport an account belongs to: its team's sport, or the sports whose
+  // league / media lists carry it (ESPN is in several). [] = not in the registry.
+  function sportsOfHandle(handle) {
+    const key = lower(handle);
+    if (!key) return [];
+    const team = TEAM_BY_HANDLE.get(key) || (MORE ? MORE.teamForHandle(key) : '');
+    if (team) { const sp = sportOfTeam(team); return sp ? [sp] : []; }
+    const out = new Set();
+    Object.entries(SPORT_SOURCES).forEach(([sp, p]) => { if ([...p.league, ...p.media].some(h => lower(h) === key)) out.add(sp); });
+    if (MORE) Object.entries(MORE.LEAGUE).forEach(([sp, p]) => { if ([...p.league, ...p.media].some(h => lower(h) === key)) out.add(sp); });
+    return [...out];
+  }
+  // 2026-12-01 review: a trusted account of ANOTHER sport (@FlaPanthers in an
+  // NFL search, @LAKings in an NBA one) is another team's clip there, never
+  // "official". true only when the account is known and none of its sports match.
+  function otherSport(handle, sport) {
+    if (!sport) return false;
+    const list = sportsOfHandle(handle);
+    // A network listed under several sports (ESPN, SportsCenter) is general: never "another sport".
+    if (list.length > 1 && !teamForHandle(handle)) return false;
+    return list.length > 0 && !list.includes(sport);
+  }
+
   // 'official' (a team account in the registry), 'league', 'media' or 'other'.
-  // Without a sport, every sport's league / media lists are checked.
+  // Without a sport, every sport's lists are checked (trust). With a sport,
+  // only that sport's accounts count (ranking, tags): another sport's team or
+  // league account is 'other' there.
   function classifyHandle(handle, sport) {
     const key = lower(handle);
     if (!key) return 'other';
+    if (sport && otherSport(key, sport)) return 'other';
     if (TEAM_BY_HANDLE.has(key)) return 'official';
-    const pools = SPORT_SOURCES[sport] ? [SPORT_SOURCES[sport]] : Object.values(SPORT_SOURCES);
+    const pools = SPORT_SOURCES[sport] ? [SPORT_SOURCES[sport]] : sport && MORE && MORE.LEAGUE[sport] ? [] : Object.values(SPORT_SOURCES);
     if (pools.some(p => p.league.some(h => lower(h) === key))) return 'league';
     if (pools.some(p => p.media.some(h => lower(h) === key))) return 'media';
-    return MORE ? MORE.classifyHandle(key) : 'other';
+    if (!MORE) return 'other';
+    if (sport && MORE.LEAGUE[sport]) {
+      const p = MORE.LEAGUE[sport];
+      if (MORE.teamForHandle(key)) return 'official';
+      if (p.league.some(h => lower(h) === key)) return 'league';
+      if (p.media.some(h => lower(h) === key)) return 'media';
+      // A general network (ESPN, SportsCenter) listed under another sport still counts as media.
+      return sportsOfHandle(key).length > 1 ? 'media' : 'other';
+    }
+    return sport ? 'other' : MORE.classifyHandle(key);
   }
 
   // The team (full name) behind an official handle, or ''.
@@ -167,5 +216,5 @@
     return out;
   }
 
-  return { TEAM_HANDLES, SPORT_SOURCES, CONFERENCE_SOURCES, handleFor, sourcesFor, classifyHandle, teamForHandle, isVerifiedSource, conferenceFor, coverage };
+  return { TEAM_HANDLES, SPORT_SOURCES, CONFERENCE_SOURCES, handleFor, sourcesFor, classifyHandle, teamForHandle, sportsOfHandle, otherSport, sportOfTeam, isVerifiedSource, conferenceFor, coverage };
 }));

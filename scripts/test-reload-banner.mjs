@@ -727,7 +727,7 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   // The AI b-roll clip holds one token from ai-clip-start until its poll settles.
   const clip = studio.slice(studio.indexOf('async function aiClip('), studio.indexOf('async function aiClip(') + 3500);
   assert.match(clip, /const releaseClip = markBusy\('run'\);[\s\S]*catch \(error\) \{ releaseClip\(\);/, 'aiClip start failure releases');
-  assert.match(clip, /const poll = async \(\) => \{ try \{ return await pollInner\(\); \} finally \{ releaseClip\(\); \} \};/, 'aiClip poll releases');
+  assert.match(clip, /const poll = async \(\) => \{ try \{ return await pollInner\(\); \} finally \{ releaseClip\(\);[^}]*\} \};/, 'aiClip poll releases');
   // The editor's AI layouts: every server call and the whole design -> critic run.
   const layoutAi = read('frameup-layout-ai.js');
   assert.match(layoutAi, /async function post\(body, signal\) \{\s*const releaseBusy = window\.FrameUpUpdate\?\.markBusy\?\.\('run'\);\s*try \{ return await postInner\(body, signal\); \} finally \{ releaseBusy\?\.\(\); \}/);
@@ -738,7 +738,8 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   const keys = { 'generate.html': ['generate-assistant.js'], 'reels.html': ['reels.js'], 'reel-maker.html': ['reel-maker.js', 'reel-voice-input.js', 'reel-radar.js'], 'video-ads.html': ['video-ads.js', 'video-ads-competitors.js'], 'merch.html': ['merch.js'], 'index.html': ['frameup-brief.js', 'frameup-layout-ai.js'] };
   // (frameup-brief.js moved on to 20261201-qotdai1: Quote of the Day from the AI box.)
   // (reel-maker.js moved on to 20261201-director1: the Reels DIRECTOR lane.)
-  const later = { 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2' };
+  // (reel-maker.js moved on to 20261201-clips3: the CLIPS lane review fixes.)
+  const later = { 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2|clips3' };
   for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-(?:busy1${later[file] || ''})"`), `${page} ${file}`);
 });
 

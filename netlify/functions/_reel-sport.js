@@ -26,7 +26,7 @@ const WORDS = {
   cfb: /\b(college football|heisman|cfp|college football playoff|sec|big ten|big 12|acc|bowl game|ncaa|transfer portal|freshman|sophomore|redshirt|national championship)\b/gi,
   nba: /\b(nba|wnba finals|nba finals|three-pointers?|3-pointers?|rebounds?|assists?|dunks?|dunked|triple-doubles?|double-doubles?|point guard|shooting guard|power forward|small forward|free throws?|nba cup|all-star game|eastern conference|western conference|in-season tournament)\b/gi,
   wnba: /\b(wnba|commissioner'?s cup)\b/gi,
-  nhl: /\b(nhl|stanley cup|hockey|power[- ]play goals?|hat tricks?|goalies?|goaltenders?|shutouts?|slap shots?|penalty kill|puck|overtime winner|empty[- ]net)\b/gi,
+  nhl: /\b(nhl|stanley cup|hockey|\d+ saves|stops \d+ shots?|power[- ]play goals?|hat tricks?|goalies?|goaltenders?|shutouts?|slap shots?|penalty kill|puck|overtime winner|empty[- ]net)\b/gi,
   mls: /\b(mls|mls cup|soccer|supporters'? shield|stoppage time|penalty kicks?|free kicks?|clean sheets?|midfielders?|strikers?|leagues cup)\b/gi,
   golf: /\b(golf|golfers?|pga tour|lpga|birdies?|bogeys?|eagles? on|the masters|green jacket|ryder cup|the open championship|us open golf|fairways?|putts?|tee shots?|under par|over par|liv golf)\b/gi,
   tennis: /\b(tennis|atp|wta|grand slam|wimbledon|roland garros|french open|australian open|us open tennis|aces?|tiebreaks?|break points?|match points?|sets? point|baseline|serve and volley)\b/gi,
@@ -55,13 +55,19 @@ function teamsNamed(text) {
   return hits;
 }
 
-function inferSport(text = '') {
+// The sports ES covers most, first: a team-only script with a nickname two
+// leagues share ("The Panthers won in overtime") falls back to the bigger ES
+// sport instead of nothing (2026-12-01 review; owner: video-first everywhere).
+const ES_PRIORITY = ['nfl', 'nba', 'mlb', 'cfb', 'nhl', 'wnba', 'mls', 'golf', 'tennis', 'f1'];
+//   opts.hint: the plan's sport the page sends (wins any tie it is part of).
+function inferSport(text = '', { hint = '' } = {}) {
   const s = String(text || '');
-  if (!s.trim()) return { sport: '', team: null, why: 'empty' };
+  const h0 = CLIP_SPORTS.includes(hint) ? hint : '';
+  if (!s.trim()) return h0 ? { sport: h0, team: null, why: 'hint' } : { sport: '', team: null, why: 'empty' };
   const score = Object.fromEntries(CLIP_SPORTS.map(sp => [sp, 0]));
   CLIP_SPORTS.forEach(sp => { if (WORDS[sp]) score[sp] += count(WORDS[sp], s); });
   const named = teamsNamed(s);
-  // Shared nicknames (Giants, Cardinals, Rangers in two sports): only the words decide.
+  // Shared nicknames (Giants, Cardinals, Rangers in two sports): only the words decide here.
   const shortCount = {};
   named.forEach(h => { if (h.how === 'short') shortCount[h.team.short] = (shortCount[h.team.short] || 0) + 1; });
   named.forEach(h => {
@@ -71,11 +77,20 @@ function inferSport(text = '') {
     if (sp === 'cfb' && h.how === 'short') { if (score.cfb > 0) score.cfb += 1; return; }
     score[sp] += h.how === 'name' ? 3 : 2;
   });
+  const pickTeam = sport => {
+    const t = named.find(h => h.team.sport === sport && (h.how === 'name' || sport !== 'cfb' || score.cfb > 1));
+    return t ? t.team : null;
+  };
   const ranked = CLIP_SPORTS.map(sp => [sp, score[sp]]).sort((a, b) => b[1] - a[1]);
-  if (!ranked[0][1] || ranked[0][1] === ranked[1][1]) return { sport: '', team: null, why: ranked[0][1] ? 'tie' : 'no-signal' };
-  const sport = ranked[0][0];
-  const team = named.find(h => h.team.sport === sport && (h.how === 'name' || sport !== 'cfb' || score.cfb > 1)) || null;
-  return { sport, team: team ? team.team : null, why: `words ${score[sport]}` };
+  if (ranked[0][1] && ranked[0][1] !== ranked[1][1]) return { sport: ranked[0][0], team: pickTeam(ranked[0][0]), why: `words ${score[ranked[0][0]]}` };
+  // No winner. The candidates: the tied leaders, else the sports of a shared nickname.
+  const top = ranked[0][1] ? ranked.filter(r => r[1] === ranked[0][1]).map(r => r[0]) : [];
+  const shared = [...new Set(named.filter(h => h.how === 'short' && shortCount[h.team.short] > 1 && h.team.sport !== 'cfb').map(h => h.team.sport))];
+  const pool = top.length ? top : shared;
+  if (h0 && (!pool.length || pool.includes(h0))) return { sport: h0, team: pickTeam(h0), why: 'hint' };
+  if (!pool.length) return { sport: '', team: null, why: ranked[0][1] ? 'tie' : 'no-signal' };
+  const sport = ES_PRIORITY.find(sp => pool.includes(sp)) || pool[0];
+  return { sport, team: pickTeam(sport), why: top.length ? 'tie: ES priority' : 'shared nickname: ES priority' };
 }
 
 // The first team of `sport` the text names (full name, then nickname).
@@ -84,4 +99,4 @@ function teamIn(text = '', sport = '') {
   return hit ? hit.team : null;
 }
 
-module.exports = { inferSport, teamIn, teamsNamed, CLIP_SPORTS, WORDS };
+module.exports = { ES_PRIORITY, inferSport, teamIn, teamsNamed, CLIP_SPORTS, WORDS };

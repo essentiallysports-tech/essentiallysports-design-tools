@@ -1496,7 +1496,7 @@
     plan.style = S.STYLES[plan.style] ? plan.style : (state.style === 'auto' ? state.styleSuggested.id : state.style);
     state.selected = plan.beats[0]?.id || '';
     state.visualSrc = {};
-    state.aiClipsUsed = 0;
+    state.aiClipsUsed = 0; state.aiClipJobs = new Set(); state.swapped = {};
     state.plan = plan;
     state.planSource = data.source || '';
     state.notice = data.notice || (data.source === 'draft' ? 'This is a draft built from your words. Edit the beats, or write again when AI is available.' : '');
@@ -1616,9 +1616,14 @@
   }
 
   // Clips: one verified search per reel (team, else the story), via Video Ads.
-  const CLIP_SPORTS = ['nfl', 'cfb', 'mlb'];
+  // Every sport with clip search: the server's list (config.clipSports, from
+  // _clip-teams.js); this copy is the fallback before config loads and is kept
+  // in sync by scripts/test-reels-clips-pool.mjs.
+  const CLIP_SPORTS_FALLBACK = ['nfl', 'cfb', 'mlb', 'nba', 'wnba', 'nhl', 'mls', 'golf', 'tennis', 'f1'];
+  const CLIP_SPORT_LABELS = { nfl: 'NFL', cfb: 'CFB', mlb: 'MLB', nba: 'NBA', wnba: 'WNBA', nhl: 'NHL', mls: 'MLS', golf: 'Golf', tennis: 'Tennis', f1: 'F1' };
+  const clipSports = () => (Array.isArray(state.config && state.config.clipSports) && state.config.clipSports.length ? state.config.clipSports : CLIP_SPORTS_FALLBACK);
   async function clipPool(plan) {
-    const sport = CLIP_SPORTS.includes(plan.sport) ? plan.sport : '';
+    const sport = clipSports().includes(plan.sport) ? plan.sport : '';
     if (!sport || !state.useClips || state.config.offline || !window.ESAuth?.fetchWithAuth) return [];
     const team = plan.team?.name || '';
     const key = `${sport}|${team || plan.title}`;
@@ -1797,6 +1802,9 @@
     // What is really on each beat now (a clip that failed to load is not a clip).
     // The person's own uploads are never replaced (they count as kept, like a real clip).
     plan.beats.forEach(b => { if (['x-clip', 'ai-clip', 'upload-clip', 'upload'].includes(state.visualSrc[b.id])) picks[b.id] = { kind: 'clip', clip: { url: b.id } }; else if (picks[b.id] && ['clip', 'presser'].includes(picks[b.id].kind)) picks[b.id] = { kind: (state.photos[b.id] || []).length ? 'photo' : 'none' }; });
+    // Never a beat whose AI clip is still rendering, nor a picture the person chose in Swap
+    // (2026-12-01 review): both count as kept.
+    plan.beats.forEach(b => { if ((state.aiClipJobs && state.aiClipJobs.has(b.id)) || (state.swapped && state.swapped[b.id])) picks[b.id] = { kind: 'clip', clip: { url: b.id } }; });
     CLIPS.brollTargets(plan, picks, { max: cfg.max, used: state.aiClipsUsed }).forEach(t => {
       const beat = plan.beats.find(b => b.id === t.beatId);
       if (beat) aiClip({ ...beat, scene: beat.scene || t.scene }).catch(() => {});
@@ -1806,15 +1814,21 @@
   async function aiClip(beat, { wait = false } = {}) {
     const cfg = state.config.aiClips;
     if (!cfg?.ready || state.aiClipsUsed >= cfg.max) return false;
+    state.aiClipJobs = state.aiClipJobs || new Set();
+    if (state.aiClipJobs.has(beat.id)) return false; // already rendering for this beat
+    // Reserve the slot BEFORE any await, so two calls close together never both send used: 0.
+    const used = state.aiClipsUsed;
+    state.aiClipsUsed += 1;
+    state.aiClipJobs.add(beat.id);
+    const unreserve = () => { state.aiClipsUsed = Math.max(0, state.aiClipsUsed - 1); state.aiClipJobs.delete(beat.id); };
     if (!state.photos[beat.id]?.length) await aiScene(beat);
     // The clip renders for up to ~200 s after ai-clip-start; hold one 'run'
     // token from the start call until poll() settles, so Reload waits for it.
     const releaseClip = markBusy('run');
     let start;
     try {
-      start = await api({ mode: 'ai-clip-start', scene: beat.scene || 'stadium', sport: state.plan.sport, colors: state.plan.team?.colors || [], used: state.aiClipsUsed });
-    } catch (error) { releaseClip(); toast(error.message, { tone: 'error' }); return false; }
-    state.aiClipsUsed += 1;
+      start = await api({ mode: 'ai-clip-start', scene: beat.scene || 'stadium', sport: state.plan.sport, colors: state.plan.team?.colors || [], used });
+    } catch (error) { releaseClip(); unreserve(); toast(error.message, { tone: 'error' }); return false; }
     state.spent.clips += Number(start.cost) || 0;
     state.visualNote = { ...(state.visualNote || {}), [beat.id]: 'AI clip rendering…' };
     renderBeats();
@@ -1837,7 +1851,7 @@
       rebuild(); renderBeats();
       return true;
     };
-    const poll = async () => { try { return await pollInner(); } finally { releaseClip(); } };
+    const poll = async () => { try { return await pollInner(); } finally { releaseClip(); state.aiClipJobs.delete(beat.id); } };
     if (wait) return poll();
     poll().catch(() => {});
     return true;
@@ -2070,7 +2084,7 @@
       const beat = state.plan.beats.find(x => x.id === beatId);
       const pick = cand.kind === 'clip' ? { kind: 'clip', clip: cand.data.clip, segment: cand.data.segment || null, relevance: cand.data.relevance, gate: cand.data.gate || (cand.verified ? 'judge' : ''), aiChecked: cand.data.aiChecked, label: cand.data.label, team: cand.data.team } : { kind: 'photo', photo: { ...cand.data.photo, verified: cand.verified } };
       ok = Boolean(beat) && (await applyPick(beat, pick, subject)) !== 'none';
-      if (ok) { SRC()?.choose?.(beatId, cand.data); feedback('swap_media', { beatId, before: { key: was }, after: { key: cand.key, kind: cand.kind } }); }
+      if (ok) { state.swapped = { ...(state.swapped || {}), [beatId]: true }; SRC()?.choose?.(beatId, cand.data); feedback('swap_media', { beatId, before: { key: was }, after: { key: cand.key, kind: cand.kind } }); }
       if (!ok) toast(cand.kind === 'clip' ? 'That clip did not load. Try another.' : 'That photo did not load. Try another.', { tone: 'error' });
     } finally {
       delete state.visualNote[beatId];
@@ -2453,7 +2467,7 @@
   function clipShareReason() {
     const plan = state.plan;
     if (!plan) return '';
-    if (!CLIP_SPORTS.includes(plan.sport)) return plan.sport ? `no clip search for ${String(plan.sport).toUpperCase()} yet` : 'no sport found for clip search';
+    if (!clipSports().includes(plan.sport)) return plan.sport ? `no clip search for ${String(plan.sport).toUpperCase()} yet` : 'no sport found for clip search';
     if (!state.useClips || state.config.offline) return 'clips are switched off';
     return '';
   }
@@ -4467,7 +4481,12 @@
       return;
     }
     if (c.origin === 'library') {
-      panel.innerHTML = `${seg('rm-c-sport', 'League', [['nfl', 'NFL'], ['cfb', 'CFB'], ['mlb', 'MLB']], c.libSport, 'csport')}<p class="rm-hint">Official clips from the last few days. Free.</p><ul class="rm-clips" id="rm-clips" role="radiogroup" aria-label="Clips in the library"></ul>`;
+      // NFL / CFB / MLB always; another clip sport's tab when this reel is about it
+      // (its searches fill the library with that sport's clips).
+      const libTabs = [['nfl', 'NFL'], ['cfb', 'CFB'], ['mlb', 'MLB']];
+      const own = state.plan && state.plan.sport;
+      if (own && !libTabs.some(t => t[0] === own) && clipSports().includes(own)) libTabs.push([own, CLIP_SPORT_LABELS[own] || String(own).toUpperCase()]);
+      panel.innerHTML = `${seg('rm-c-sport', 'League', libTabs, c.libSport, 'csport')}<p class="rm-hint">Official clips from the last few days. Free.</p><ul class="rm-clips" id="rm-clips" role="radiogroup" aria-label="Clips in the library"></ul>`;
       renderLibrary();
       if (c.libStatus === 'idle') loadLibrary();
       return;
@@ -5341,7 +5360,7 @@
     try {
       const data = await api({ mode: 'config' });
       // A partial or old config reply (no voice block) must never break the page: captions only.
-      state.config = { ai: data.ai, voice: { mode: 'off', ready: false, label: 'Captions only', ...(data.voice && typeof data.voice === 'object' ? data.voice : {}) }, music: data.music || null, aiClips: data.aiClips || null, offline: false, formatModes: data.formatModes || {}, dataFormats: data.dataFormats || [] };
+      state.config = { clipSports: Array.isArray(data.clipSports) ? data.clipSports : null, ai: data.ai, voice: { mode: 'off', ready: false, label: 'Captions only', ...(data.voice && typeof data.voice === 'object' ? data.voice : {}) }, music: data.music || null, aiClips: data.aiClips || null, offline: false, formatModes: data.formatModes || {}, dataFormats: data.dataFormats || [] };
       if (data.voice?.defaultVoice && !(data.voice.voices || []).some(v => v.id === state.voiceId)) state.voiceId = data.voice.defaultVoice;
       if (data.admin === true) state.config.admin = true;
     } catch (error) {
