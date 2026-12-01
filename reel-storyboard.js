@@ -479,7 +479,6 @@
         const b = tl ? tl.beats.find(x => x.id === id) : null;
         const on = id === state.selected;
         const end = isEnd(beat, i);
-        const name = ui.beatName(beat);
         const time = b ? `${ui.fmtTime(b.inMs)}–${ui.fmtTime(b.outMs)}` : '';
         const [tw, th] = thumbSize();
         const m = mediaOf(beat);
@@ -487,15 +486,15 @@
         const media = takes(beat) && !end;
         const mv = ui.motionOf ? ui.motionOf(beat) : null;
         const still = Boolean(mv && !mv.ok && !end);
+        const mod = beat.module && beat.module.type ? ` data-module="${esc(beat.module.type)}"` : '';
         return `<li class="rm-card${on ? ' is-on' : ''}${end ? ' is-end' : ''}${still ? ' is-still' : ''}" data-beat="${esc(id)}" data-ri-beat="${esc(id)}" data-kind="${esc(beat.kind)}">
-          <button class="rm-card__face" type="button" data-sb-face data-beat-select draggable="${end ? 'false' : 'true'}" aria-pressed="${on}" aria-label="Scene ${i + 1} of ${n}, ${esc(name)}${words ? `: ${esc(String(words).replace(/[*]/g, '').slice(0, 80))}` : ''}${media ? `, ${esc(mediaBadge(m))}` : ''}${still ? ', no motion yet' : ''}${time ? `, ${time}` : ''}. ${end ? 'Always last.' : 'Alt and an arrow key moves it.'}" title="${esc(`${name}: ${words || ''}`)}">
+          <button class="rm-card__face" type="button" data-sb-face data-beat-select${mod} draggable="${end ? 'false' : 'true'}" aria-pressed="${on}" aria-label="Scene ${i + 1} of ${n}${words ? `: ${esc(String(words).replace(/[*]/g, '').slice(0, 80))}` : ''}${media ? `, ${esc(mediaBadge(m))}` : ''}${still ? ', no motion yet' : ''}${time ? `, ${time}` : ''}. ${end ? 'Always last.' : 'Alt and an arrow key moves it.'}" title="${esc(String(words || '').replace(/[*]/g, ''))}">
             <span class="rm-card__media"><canvas class="rm-card__thumb" width="${tw}" height="${th}" data-sb-thumb aria-hidden="true"></canvas>
               <span class="rm-card__n" aria-hidden="true">${i + 1}</span>
               ${media ? `<span class="rm-card__badge${m.asset ? (m.clip ? ' is-clip' : (m.verified ? ' is-verified' : '')) : ' is-none'}" aria-hidden="true">${m.asset ? (m.clip ? ICON.film : ICON.image) : ICON.stat}</span>` : ''}
               ${still ? '<span class="rm-card__still" aria-hidden="true">Static</span>' : ''}</span>
-            <span class="rm-card__label" aria-hidden="true"><b class="rm-card__type">${esc(name)}</b><span class="rm-card__words">${esc(String(words || '').replace(/[*]/g, '').replace(/\s+/g, ' ').trim() || '—')}</span></span>
+            <span class="rm-card__label" aria-hidden="true"><span class="rm-card__words">${esc(String(words || '').replace(/[*]/g, '').replace(/\s+/g, ' ').trim() || '—')}</span></span>
           </button>
-          ${media ? `<button class="rm-card__swap" type="button" data-visual="swap" aria-label="Swap the media for scene ${i + 1}" title="Swap media">${ICON.refresh}<span class="es-sr-only">Swap</span></button>` : ''}
           <p class="rm-beat__flag" aria-live="polite"></p>
         </li>`;
       }
@@ -505,8 +504,8 @@
         const groups = chaptersOf(state.plan);
         const idx = new Map(all.map((b, k) => [b.id, k]));
         if (groups.length <= 1 && !groups[0]?.headline && !(state.plan && Array.isArray(state.plan.chapters))) return all.map(cardHtml).join('');
-        return groups.map(g => `<li class="rm-chap" data-chap="${esc(g.id)}"><span class="rm-chap__head"><span class="rm-chap__marker${g.tone === 'red' ? ' is-red' : ''}">${esc(g.marker)}</span><span class="rm-chap__title" title="${esc(g.headline)}">${esc(g.headline || `Chapter ${g.n}`)}</span></span>
-          <ol class="rm-chap__beats" aria-label="${esc(`Chapter ${g.n}${g.headline ? `: ${g.headline}` : ''}`)}">${g.beats.map(b => cardHtml(b, idx.get(b.id))).join('')}</ol></li>`).join('');
+        return groups.map(g => `<li class="rm-chap" data-chap="${esc(g.id)}"><span class="rm-chap__head" aria-hidden="true"><span class="rm-chap__title" title="${esc(g.headline)}">${esc(String(g.headline || `Part ${g.n}`).replace(/[*]/g, ''))}</span></span>
+          <ol class="rm-chap__beats" aria-label="${esc(`Part ${g.n}${g.headline ? `: ${String(g.headline).replace(/[*]/g, '')}` : ''}`)}">${g.beats.map(b => cardHtml(b, idx.get(b.id))).join('')}</ol></li>`).join('');
       }
       // Thumbnails: the real renderer, past the wipe and the entrances.
       function drawThumb(card) {
@@ -645,7 +644,7 @@
           <div class="rm-scene__mediarow">
             <span class="rm-scene__thumb${m.img ? '' : ' is-empty'}" aria-hidden="true">${m.img ? (m.img.tagName === 'CANVAS' ? '<span data-sb-poster></span>' : `<img src="${esc(m.img.src)}" alt="">`) : ICON.image}</span>
             <div class="rm-scene__mediameta"><p class="rm-scene__src">${esc(SOURCE[m.src] || m.src)}${esc(credit)}</p>${note ? `<p class="rm-hint">${esc(note)}</p>` : status}</div>
-            <button class="es-btn es-btn--sm" type="button" data-sb-swap aria-expanded="${open}" aria-controls="rm-swap-${esc(beat.id)}">${ICON.refresh}<span>Swap</span></button>
+            <button class="es-btn es-btn--sm" type="button" data-sb-swap aria-expanded="${open}" aria-controls="rm-swap-${esc(beat.id)}">${ICON.refresh}<span>${ui.v4Beat && ui.v4Beat(beat) ? (m.asset ? (m.clip ? 'Change clip' : 'Change picture') : 'Add a clip') : 'Swap'}</span></button>
           </div>
           <div class="rm-swap" id="rm-swap-${esc(beat.id)}" ${open ? '' : 'hidden'}>
             <ul class="rm-swap__grid" data-swap-list aria-label="Other media for scene ${i + 1}" aria-busy="true"><li class="rm-swap__sk"><span class="es-skeleton"></span></li><li class="rm-swap__sk"><span class="es-skeleton"></span></li><li class="rm-swap__sk"><span class="es-skeleton"></span></li></ul>
@@ -685,23 +684,76 @@
           <option value=""${cur ? '' : ' selected'}>None (media only)</option>${MODULES.map(t => `<option value="${t}"${t === cur ? ' selected' : ''}>${esc(label[t] || nice(t))}</option>`).join('')}</select></div>`;
       }
       function chapterOf(beat) { return (state.plan.chapters || []).find(c => (c.beats || []).some(b => b.id === beat.id)) || null; }
-      function v4Body(beat) {
-        const id = beat.id;
-        const parts = [];
+      // SIMPLE (2026-12-01): the on-screen headline as plain words, with a
+      // highlight-word picker. Under the hood it is still the *word* format.
+      function hlParse(text) {
+        const words = [];
+        const on = new Set();
+        let inside = false;
+        String(text || '').split(/\s+/).filter(Boolean).forEach(tok => {
+          const m = tok.match(/^(\*?)(.*?)(\*?)([.,!?:;'"’”)]*)$/) || ['', '', tok, '', ''];
+          if (m[1]) inside = true;
+          const word = `${m[2].replace(/\*/g, '')}${m[4]}`;
+          if (word) { if (inside) on.add(words.length); words.push(word); }
+          if (m[3]) inside = false;
+        });
+        return { words, on };
+      }
+      function hlJoin(words, on) {
+        return words.map((w, i) => { const a = on.has(i); const lead = a && !on.has(i - 1) ? '*' : ''; const m = w.match(/^(.*?)([.,!?:;'"’”)]*)$/); return a && !on.has(i + 1) ? `${lead}${m[1]}*${m[2]}` : `${lead}${w}`; }).join(' ');
+      }
+      function hlChips({ words, on }, id) {
+        if (!words.length) return '<span class="rm-meta">Type a headline first.</span>';
+        return words.map((w, k) => `<button class="rm-hlword${on.has(k) ? ' is-on' : ''}" type="button" id="rm-hl-${esc(id)}-w${k}" data-sb-hl="${k}" aria-pressed="${on.has(k)}">${esc(w)}</button>`).join('');
+      }
+      function headlineHtml(beat) {
         const ch = chapterOf(beat);
-        if (ch && ch.beats[0] && ch.beats[0].id === id) parts.push(field(id, 'chap.headline', 'Chapter headline', ch.headline || '', { max: 60, ph: 'DALLAS BLEW A *21-POINT LEAD*' }), '<p class="rm-hint">Holds for the whole chapter. Wrap one word in *asterisks* to colour it.</p>');
+        if (!ch) return '';
+        const id = beat.id;
+        const hl = hlParse(ch.headline || '');
+        const all = beats();
+        const nums = (ch.beats || []).map(b => all.findIndex(x => x.id === b.id) + 1).filter(n => n > 0);
+        const span = nums.length > 1 ? `Same headline on scenes ${nums[0]}–${nums[nums.length - 1]}.` : '';
+        return `<div class="rm-bf rm-headline" data-sb-hlwrap>
+          <label class="rm-bf__label" for="rm-hl-${esc(id)}">Headline on screen</label>
+          <input class="es-input rm-bf__input" id="rm-hl-${esc(id)}" data-sb-headline type="text" maxlength="60" value="${esc(hl.words.join(' '))}" placeholder="DALLAS BLEW A 21-POINT LEAD" aria-describedby="rm-hl-${esc(id)}-hint">
+          <input type="hidden" data-field="chap.headline" value="${esc(ch.headline || '')}">
+          <div class="rm-hlrow"><span class="rm-hlrow__label" id="rm-hl-${esc(id)}-words">Colour a word</span><div class="rm-hlwords" role="group" aria-labelledby="rm-hl-${esc(id)}-words" data-sb-hlwords>${hlChips(hl, id)}</div></div>
+          <p class="rm-hint" id="rm-hl-${esc(id)}-hint">Click a word to colour it. ${span}</p>
+        </div>`;
+      }
+      // Advanced: the module, the media type and the small on-screen labels.
+      function advancedHtml(beat, i) {
+        const id = beat.id;
+        const parts = [moduleSelect(beat)];
+        if (takes(beat) && beat.media) parts.push(`<p class="rm-adv__line"><span class="rm-bf__label">Media type</span><span>${esc(MEDIA_NAME[beat.media.kind] || beat.media.kind)}</span></p>`);
         if (beat.media && beat.media.kind !== 'none') parts.push(field(id, 'v4.media.label', 'Media label', (beat.media && beat.media.label) || '', { max: 24, ph: 'EAGLES BALL' }));
         parts.push(`<div class="rm-bf-pair">${field(id, 'v4.stamp.text', 'Stamp', (beat.stamp && beat.stamp.text) || '', { max: 24, ph: 'BAD CALL' })}${field(id, 'v4.tag.text', 'Tag', (beat.tag && beat.tag.text) || '', { max: 28, ph: '0:02 LEFT' })}</div>`);
-        if (beat.module && beat.module.type) parts.push(`<h4 class="rm-insp__h rm-modfields__h">Module · ${esc((ui.moduleLabel && ui.moduleLabel[beat.module.type]) || nice(beat.module.type))}</h4><div class="rm-modfields">${genericBody(id, beat.module).replace(/data-field="es\./g, 'data-field="v4.module.').replace(/(id|for)="rm-es-/g, '$1="rm-v4m-')}</div><p class="rm-hint">Numbers must come from a source.</p>`);
-        parts.push(voHtml(beat));
-        return parts.join('');
+        if (beat.module && beat.module.type) parts.push(`<h4 class="rm-insp__h rm-modfields__h">${esc((ui.moduleLabel && ui.moduleLabel[beat.module.type]) || nice(beat.module.type))}</h4><div class="rm-modfields">${genericBody(id, beat.module).replace(/data-field="es\./g, 'data-field="v4.module.').replace(/(id|for)="rm-es-/g, '$1="rm-v4m-')}</div><p class="rm-hint">Numbers must come from a source.</p>`);
+        parts.push(sceneActions(i));
+        return `<details class="rm-adv" data-sb-adv${state.advOpen ? ' open' : ''}><summary>Advanced</summary><div class="rm-adv__body">${parts.join('')}</div></details>`;
+      }
+      function v4Body(beat) {
+        return voHtml(beat);
       }
       // Ask AI about this one scene: the visuals change, your words do not.
       function askHtml(beat, i) {
         if (!ui.reviseBeat || !state.config.ai || state.config.offline) return '';
-        return `<form class="rm-askbeat" data-sb-ask><label class="rm-bf__label" for="rm-askbeat-${esc(beat.id)}">Ask AI about scene ${i + 1}</label>
-          <div class="rm-askbeat__row"><input class="es-input" id="rm-askbeat-${esc(beat.id)}" type="text" maxlength="200" placeholder="Show the 4th-down clip"><button class="es-btn" type="submit">${ICON.sparkles || ''}<span>Ask</span></button></div>
-          <p class="rm-hint">Changes the media, module or on-screen words. Your script stays as written.</p></form>`;
+        return `<form class="rm-askbeat" data-sb-ask><label class="rm-bf__label" for="rm-askbeat-${esc(beat.id)}">Ask AI to change this scene</label>
+          <div class="rm-askbeat__row"><input class="es-input" id="rm-askbeat-${esc(beat.id)}" type="text" maxlength="200" placeholder="Tell the AI what to change" aria-describedby="rm-askbeat-${esc(beat.id)}-hint"><button class="es-btn" type="submit">${ICON.sparkles || ''}<span>Ask</span></button></div>
+          <p class="rm-hint" id="rm-askbeat-${esc(beat.id)}-hint">Like “use a closer clip”. Your words stay as written.</p></form>`;
+      }
+      // Move and Delete for the picked scene (in Advanced on a v4 reel).
+      function sceneActions(i) {
+        const n = beats().length;
+        const endI = endAt();
+        if (isEnd(beats()[i], i)) return '';
+        return `<div class="rm-scene__actions" role="group" aria-label="Scene ${i + 1}">
+              <span class="rm-bf__label">Scene</span>
+              <button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-sb-move="-1" aria-label="Move scene ${i + 1} earlier"${canMove(n, i, i - 1, endI) ? '' : ' disabled'}>${ICON.up}<span>Earlier</span></button>
+              <button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-sb-move="1" aria-label="Move scene ${i + 1} later"${canMove(n, i, i + 1, endI) ? '' : ' disabled'}>${ICON.down}<span>Later</span></button>
+              <button class="es-btn es-btn--sm es-btn--tertiary rm-scene__del" type="button" data-remove aria-label="Delete scene ${i + 1}"${n <= 2 ? ' disabled' : ''}>${ICON.trash}<span>Delete</span></button>
+            </div>`;
       }
       function renderEditor() {
         if (!editorEl) return;
@@ -718,9 +770,10 @@
         const voiced = state.voice[id] && state.voice[id].text === beat.vo;
         let side = '';
         let body = '';
+        let simple = false;
         if (ui.v4Beat && ui.v4Beat(beat)) {
-          side = moduleSelect(beat);
-          body = `${takes(beat) ? `<h4 class="rm-insp__h">Media · ${esc(MEDIA_NAME[beat.media.kind] || beat.media.kind)}</h4>${mediaSection(beat, i)}` : ''}<h4 class="rm-insp__h">On screen</h4><div class="rm-beat__fields">${v4Body(beat)}</div>${askHtml(beat, i)}`;
+          simple = true;
+          body = `${takes(beat) ? mediaSection(beat, i) : ''}${headlineHtml(beat)}<div class="rm-beat__fields">${v4Body(beat)}</div>${askHtml(beat, i)}${advancedHtml(beat, i)}`;
         } else if (es()) {
           const type = ES.blockOf(beat).type;
           side = end ? '<span class="rm-meta">The end card is always last.</span>'
@@ -735,7 +788,7 @@
         const prev = beats()[i - 1];
         const next = beats()[i + 1];
         editorEl.innerHTML = `<div class="rm-scene__head">
-            <div class="rm-scene__title"><span class="rm-scene__n">Scene ${i + 1}<span class="rm-meta"> / ${n}</span></span><span class="rm-meta">${b ? `${ui.fmtTime(b.inMs)}–${ui.fmtTime(b.outMs)}` : ''}${voiced ? ' · VO ready' : ''}</span></div>
+            <div class="rm-scene__title"><span class="rm-scene__n">Scene ${i + 1}<span class="rm-meta"> of ${n}</span></span><span class="rm-meta">${b ? `${ui.fmtTime(b.inMs)}–${ui.fmtTime(b.outMs)}` : ''}${voiced ? ' · VO ready' : ''}</span></div>
             <div class="rm-scene__nav" role="group" aria-label="Go to scene">
               <button class="rm-icon-btn rm-icon-btn--sm" type="button" data-sb-go="${prev ? esc(prev.id) : ''}" aria-label="Previous scene" title="Previous scene"${prev ? '' : ' disabled'}>${ICON.left}</button>
               <button class="rm-icon-btn rm-icon-btn--sm" type="button" data-sb-go="${next ? esc(next.id) : ''}" aria-label="Next scene" title="Next scene"${next ? '' : ' disabled'}>${ICON.chevronRight}</button>
@@ -745,12 +798,7 @@
           ${side}
           <p class="rm-scene__flag" data-scene-flag hidden></p>
           ${body}
-          ${end ? '' : `<div class="rm-scene__actions" role="group" aria-label="Scene ${i + 1}">
-              <span class="rm-bf__label">Scene</span>
-              <button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-sb-move="-1" aria-label="Move scene ${i + 1} earlier"${canMove(n, i, i - 1, endI) ? '' : ' disabled'}>${ICON.up}<span>Earlier</span></button>
-              <button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-sb-move="1" aria-label="Move scene ${i + 1} later"${canMove(n, i, i + 1, endI) ? '' : ' disabled'}>${ICON.down}<span>Later</span></button>
-              <button class="es-btn es-btn--sm es-btn--tertiary rm-scene__del" type="button" data-remove aria-label="Delete scene ${i + 1}"${n <= 2 ? ' disabled' : ''}>${ICON.trash}<span>Delete</span></button>
-            </div>`}
+          ${end || simple ? '' : sceneActions(i)}
           </div>`;
         drawEditorThumb();
         if (state.swapOpen === id) fillSwap(id);
@@ -815,6 +863,38 @@
           if (line) line.textContent = `${dotsLine(editorEl.querySelector('[data-field="es.count"]').value, editorEl.querySelector('[data-field="es.highlight"]').value)} Up to 2,600.`;
         }
       });
+      // The headline: plain words in, *word* format out (the hidden data-field input commits it).
+      function commitHeadline(wrap, words, on) {
+        const out = wrap.querySelector('[data-field="chap.headline"]');
+        if (!out) return;
+        out.value = hlJoin(words, on);
+        out.dispatchEvent(new Event('input', { bubbles: true }));
+        const box = wrap.querySelector('[data-sb-hlwords]');
+        if (box) box.innerHTML = hlChips({ words, on }, editorEl.dataset.beat);
+      }
+      editorEl.addEventListener('input', event => {
+        const t = event.target;
+        if (!t.matches('[data-sb-headline]')) return;
+        const wrap = t.closest('[data-sb-hlwrap]');
+        const was = hlParse(wrap.querySelector('[data-field="chap.headline"]').value);
+        const keep = new Set([...was.on].map(k => was.words[k].toUpperCase()));
+        const words = String(t.value).replace(/\*/g, '').split(/\s+/).filter(Boolean);
+        const on = new Set();
+        words.forEach((w, k) => { if (keep.has(w.toUpperCase())) on.add(k); });
+        commitHeadline(wrap, words, on);
+      });
+      editorEl.addEventListener('click', event => {
+        const chip = event.target.closest('[data-sb-hl]');
+        if (!chip) return;
+        const wrap = chip.closest('[data-sb-hlwrap]');
+        const cur = hlParse(wrap.querySelector('[data-field="chap.headline"]').value);
+        const k = Number(chip.dataset.sbHl);
+        if (cur.on.has(k)) cur.on.delete(k); else cur.on.add(k);
+        commitHeadline(wrap, cur.words, cur.on);
+        ctx.rebuild();
+        wrap.querySelector(`[data-sb-hl="${k}"]`)?.focus({ preventScroll: true });
+      });
+      editorEl.addEventListener('toggle', event => { if (event.target.matches && event.target.matches('[data-sb-adv]')) state.advOpen = event.target.open; }, true);
       editorEl.addEventListener('submit', event => {
         const form = event.target.closest('[data-sb-ask]');
         if (!form) return;

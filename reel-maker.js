@@ -625,7 +625,7 @@
     radios(els.voiceChoice, 'voicechoice', state.voiceChoice);
     if (state.voiceChoice === 'own') { const vi = mods().voiceInput; if (vi && typeof vi.open === 'function') vi.open(); else toast('Recording opens in Review, under Voice and music.'); }
     else state.voiceOn = true;
-    els.voiceChoiceHint.textContent = state.voiceChoice === 'own' ? 'Record or upload your read. Captions follow your timing.' : 'An ES voice reads it. Captions are always on.';
+    els.voiceChoiceHint.textContent = state.voiceChoice === 'own' ? 'Record or upload your read. Captions follow your timing.' : 'An ES voice reads it. You can turn captions off on Review.';
   });
   // With a reel open, Create offers the way back to it.
   function renderResume() {
@@ -919,7 +919,7 @@
     radios(els.aspect, 'aspect', state.aspect);
     els.sources.hidden = !state.plan;
     els.capstyleField.hidden = S.get(styleId()).caption.mode !== 'user';
-    els.captionsMeta.textContent = 'Always on';
+    els.captionsMeta.textContent = state.plan && state.plan.captions === false ? 'Off' : 'On';
     els.detailsMeta.textContent = [state.aspect === '4:5' ? 'Feed 4:5' : 'Reel 9:16', state.sources.length ? `${state.sources.length} source${state.sources.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     syncAdmin();
   }
@@ -1253,7 +1253,7 @@
     logEvent('plan', { source: made.source, format: made.plan.format, style: made.plan.style, esStyle: made.plan.esStyle || '', treatment: Boolean(made.plan.treatment), variant: state.variant, beats: made.plan.beats.length, chapters: v4(made.plan) ? made.plan.chapters.length : 0, cost: made.cost || 0 });
     const groups = SBC ? SBC.chaptersOf(made.plan) : [];
     showChapters(groups);
-    flowEvent({ type: 'stage-done', stage: 'script', note: `${v4(made.plan) ? `${made.plan.chapters.length} chapters · ` : ''}${made.plan.beats.length} scenes` });
+    flowEvent({ type: 'stage-done', stage: 'script', note: `${v4(made.plan) ? `${made.plan.chapters.length} parts · ` : ''}${made.plan.beats.length} scenes` });
     await finishMake(started);
   }
   // What the plan's own sources say (title, claim, text): numbers on screen may come from them.
@@ -2533,7 +2533,8 @@
     if (!tl) return;
     const sec = tl.durationMs / 1000;
     els.beatsMeta.textContent = `${(state.plan && state.plan.beats ? state.plan.beats.length : tl.beats.length)} scenes · ${sec.toFixed(0)} s`;
-    els.stageMeta.textContent = `${tl.format && tl.format !== 'explainer' ? `${F.FORMATS[tl.format].label} · ` : ''}${sec.toFixed(1)} s · ${(tl.size || [1080, 1920]).join('×')}${tl.timing && tl.timing.estimate ? ' · timing estimated' : ''}`;
+    // SIMPLE (2026-12-01): the transport shows the time; size and timing notes are not the editor's concern.
+    els.stageMeta.textContent = tl.format && tl.format !== 'explainer' && F.FORMATS[tl.format] ? F.FORMATS[tl.format].label : '';
     els.time.textContent = `${fmtTime(state.t)} / ${fmtTime(tl.durationMs)}`;
     // Review v4: a tick on the scrubber at every chapter (v4) or scene (v3) start.
     if (els.ticks) {
@@ -2730,6 +2731,25 @@
   // ── Reels Studio v3 (UI) ── the checks are one "Ready to post" badge that
   // expands to the checklist: the ES checks, the AI review and every issue.
   const REVIEW_KIND = { media: 'Picture', fact: 'Fact', text: 'Words', brand: 'Brand' };
+  // SIMPLE (2026-12-01): the badge in plain words. Red (tone bad) only for real
+  // blockers; the checklist under it keeps the full reasons.
+  const things = n => `${n} thing${n === 1 ? '' : 's'}`;
+  // The checks say "beat"; the page says "scene".
+  const plainIssue = text => String(text || '').replace(/\bBeat (\d+)/g, 'Scene $1').replace(/\bbeats\b/g, 'scenes').replace(/\bbeat\b/g, 'scene');
+  function plainReady(rd, critical, warnings) {
+    if (!rd) return critical ? `${things(critical)} to fix` : (warnings ? `Ready to post · ${warnings} to check` : 'Ready to post');
+    const n = Number(String(rd.label).match(/^\d+/)?.[0]) || 0;
+    switch (rd.state) {
+      case 'ready': return warnings ? `Ready to post · ${warnings} to check` : 'Ready to post';
+      case 'fix': return `${things(n || critical || 1)} to fix`;
+      case 'motion': return `${rd.still || n || 1} still scene${(rd.still || n) === 1 ? '' : 's'} to fix`;
+      case 'critic': return 'Story needs work';
+      case 'unchecked': return 'Not checked by AI yet';
+      case 'free': return 'Built without AI · rebuild';
+      case 'voice': return 'Voice did not record';
+      default: return rd.label;
+    }
+  }
   function renderLint() {
     const lint = state.lint;
     if (!lint) return;
@@ -2749,7 +2769,7 @@
     const tone = rd ? rd.tone : (critical ? 'bad' : (warnings ? 'warn' : 'good'));
     els.ready.dataset.tone = tone;
     els.ready.dataset.state = rd ? rd.state : '';
-    els.readyText.textContent = rd ? rd.label : (critical ? `${critical} to fix before posting` : (warnings ? `Ready to post · ${warnings} to review` : 'Ready to post'));
+    els.readyText.textContent = plainReady(rd, critical, warnings);
     if (els.findClips) { els.findClips.hidden = !(rd && (rd.needsClips || rd.still)) && !(state.clipsRun && state.clipsRun.state === 'running'); els.findClips.classList.toggle('is-go', Boolean(rd && rd.needsClips)); }
     // ES: the kit's "Check" result, "Safe frame ✓" when every word is inside it.
     const safeOk = esOn() && !lint.issues.some(i => i.id === 'safe-frame' || i.id === 'safe-zone');
@@ -2765,7 +2785,7 @@
     const beatN = id => (state.plan ? state.plan.beats.findIndex(b => b.id === id) : -1);
     const go = (id, n) => (n >= 0 ? `<button class="es-btn es-btn--tertiary es-btn--sm" type="button" data-goto="${esc(id)}">Scene ${n + 1}</button>` : '');
     const items = [
-      ...list.map(issue => `<li class="rm-issue is-${issue.severity}">${sevIcon[issue.severity]}<div><p>${esc(issue.message)}</p>${issue.fix ? `<span>${esc(issue.fix)}</span>` : ''}</div>${go(issue.beat, beatN(issue.beat))}</li>`),
+      ...list.map(issue => `<li class="rm-issue is-${issue.severity}">${sevIcon[issue.severity]}<div><p>${esc(plainIssue(issue.message))}</p>${issue.fix ? `<span>${esc(plainIssue(issue.fix))}</span>` : ''}</div>${go(issue.beat, beatN(issue.beat))}</li>`),
       ...rvOpen.map(i => `<li class="rm-issue is-${i.severity === 'critical' ? 'critical' : 'warning'}">${i.severity === 'critical' ? ICON.alert : ICON.warn}<div><p>${esc(REVIEW_KIND[i.kind] || 'Review')}: ${esc(i.message || 'needs a look')}</p></div>${go(i.beatId, beatN(i.beatId))}</li>`),
     ];
     els.issues.innerHTML = items.length ? items.join('') : `<li class="rm-issue is-good">${ICON.check}<div><p>Hook, safe frame, captions, sources and rights all check out.</p></div></li>`;
