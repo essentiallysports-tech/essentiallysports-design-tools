@@ -4,11 +4,14 @@
  * Click a composed design and it opens big, Figma-style:
  *   top bar    back to results · design n of N · prev / next · size switch
  *              (4:5 1080×1350 · 9:16 1080×1920 · 1:1 1080×1080) · undo / redo ·
- *              PNG / JPG · Open in editor (only when the editor can take it)
+ *              PNG / JPG (gen-edit 2026-12-01: the dead "Open in editor" button is
+ *              gone: FrameUpCompose never had openInEditor, so it was always hidden)
  *   left rail  every design of the run, to jump between them
  *   stage      the design drawn at full quality, Fit or 100 %, with a layer
  *              outline when a layer is hovered in the panel
  *   panel      Assistant (#gen-assistant-slot, filled by generate-assistant.js) ·
+ *              Edit (the card's Edit panel: text + fit meter, highlight, swipe
+ *              button, photo + crop grid, layouts that fit, reset) ·
  *              Director (score, strengths, what could be better + Apply, next
  *              time) · Layers (text edits, swap photo) · History (every version,
  *              restore any)
@@ -289,7 +292,7 @@
     pill: svg('<rect width="20" height="12" x="2" y="6" rx="6"/>'),
     logo: svg('<path d="M12 3 4 7v6c0 4.4 3.4 7.5 8 8 4.6-.5 8-3.6 8-8V7z"/>'),
     keyboard: svg('<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>'),
-    editor: svg('<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>'),
+    edit: svg('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>'),
   };
   const LAYER_ICON = { background: ICON.square, photo: ICON.image, cutout: ICON.image, text: ICON.text, number: ICON.hash, shape: ICON.square, logo: ICON.logo, chart: ICON.chart, pill: ICON.pill };
   const SIZES = [
@@ -310,7 +313,7 @@
     view.assistantTried = true;
     return new Promise(resolve => {
       const s = doc.createElement('script');
-      s.src = 'generate-assistant.js?v=20261201-gentype1';
+      s.src = 'generate-assistant.js?v=20261201-genedit1';
       s.async = true;
       s.onload = () => resolve(Boolean(root.FrameUpAssistant));
       s.onerror = () => { s.remove(); resolve(false); };
@@ -345,7 +348,6 @@
             <button class="gfx-icon" type="button" data-fx="redo" aria-label="Redo" aria-keyshortcuts="${isMac ? 'Meta' : 'Control'}+Shift+Z" data-tip="Redo · ${mod} ⇧ Z">${ICON.redo}</button>
           </div>
           <button class="gfx-icon gfx-keys-btn" type="button" data-fx="keys" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="gfx-keys" data-tip="Shortcuts · ?">${ICON.keyboard}</button>
-          <button class="es-btn es-btn--sm es-btn--tertiary gfx-editor" type="button" data-fx="editor" hidden>${ICON.editor}Open in editor</button>
           <button class="es-btn es-btn--sm gfx-jpg" type="button" data-fx="jpeg" data-tip="Download JPG 1080">JPG</button>
           <button class="es-btn es-btn--sm es-btn--primary gfx-png" type="button" data-fx="png" aria-keyshortcuts="E" data-tip="Download PNG 1080 · E">${ICON.download}PNG</button>
         </div>
@@ -383,6 +385,7 @@
         <aside class="gfx-panel" aria-label="Design tools">
           <div class="gfx-tabs" role="tablist" aria-label="Design tools">
             <button class="gfx-tab" type="button" role="tab" id="gfx-tab-assistant" data-tab="assistant" aria-controls="gfx-pane-assistant">${ICON.sparkles}Assistant</button>
+            <button class="gfx-tab" type="button" role="tab" id="gfx-tab-edit" data-tab="edit" aria-controls="gfx-pane-edit">${ICON.edit}Edit</button>
             <button class="gfx-tab" type="button" role="tab" id="gfx-tab-director" data-tab="director" aria-controls="gfx-pane-director">${ICON.clapper}Director<span class="gfx-tab__count" id="gfx-better-count" hidden></span></button>
             <button class="gfx-tab" type="button" role="tab" id="gfx-tab-layers" data-tab="layers" aria-controls="gfx-pane-layers">${ICON.layers}Layers</button>
             <button class="gfx-tab" type="button" role="tab" id="gfx-tab-history" data-tab="history" aria-controls="gfx-pane-history">${ICON.history}History</button>
@@ -390,6 +393,7 @@
           <div class="gfx-pane gfx-pane--assistant" role="tabpanel" id="gfx-pane-assistant" aria-labelledby="gfx-tab-assistant">
             <section id="gen-assistant-slot" class="gfx-slot" data-design-id="" aria-label="AI assistant"></section>
           </div>
+          <div class="gfx-pane gfx-pane--edit" role="tabpanel" id="gfx-pane-edit" aria-labelledby="gfx-tab-edit" hidden></div>
           <div class="gfx-pane" role="tabpanel" id="gfx-pane-director" aria-labelledby="gfx-tab-director" hidden></div>
           <div class="gfx-pane" role="tabpanel" id="gfx-pane-layers" aria-labelledby="gfx-tab-layers" hidden></div>
           <div class="gfx-pane" role="tabpanel" id="gfx-pane-history" aria-labelledby="gfx-tab-history" hidden></div>
@@ -457,15 +461,24 @@
     $('gfx-meta').textContent = `${d.layout} · Design ${i + 1} of ${list.length}`;
     view.el.querySelector('[data-fx="prev"]').disabled = list.length < 2;
     view.el.querySelector('[data-fx="next"]').disabled = list.length < 2;
-    view.el.querySelector('[data-fx="editor"]').hidden = typeof d.openInEditor !== 'function';
     renderRail(list, d.designId);
     paintTabs();
     paintTop();
     renderDirector();
     renderLayers();
+    renderEdit();
     renderHistory();
     mountAssistant();
     draw();
+  }
+
+  // gen-edit: the Edit tab is the card's own Edit panel (generate-creative.js
+  // mountEdit), so both stay in step after every change.
+  function renderEdit() {
+    const d = current();
+    const pane = $('gfx-pane-edit');
+    if (!d || !pane) return;
+    if (!d.mountEdit?.(pane)) pane.innerHTML = '<p class="gfx-muted">Editing is not available for this design.</p>';
   }
 
   function paintTop() {
@@ -745,7 +758,6 @@
       try { await d.export(fx === 'jpeg' ? 'image/jpeg' : 'image/png'); } finally { setTimeout(() => { b.disabled = false; }, 600); }
       return;
     }
-    if (fx === 'editor') return d.openInEditor?.();
     if (fx === 'photo') return d.swapPhoto(Number(b.dataset.index));
     if (fx === 'apply') {
       b.disabled = true;
@@ -825,6 +837,7 @@
     }
     if (accel && (k === 'y' || k === 'Y') && !isMac) { event.preventDefault(); d.redo(); return; }
     if (typingIn(event.target) || accel || event.altKey) return;
+    if (event.target.closest?.('.gen-edit')) return; // the Edit panel's own controls
     if (k === 'ArrowLeft' && !event.target.closest?.('.gfx-rail')) { event.preventDefault(); step(-1); }
     else if (k === 'ArrowRight' && !event.target.closest?.('.gfx-rail')) { event.preventDefault(); step(1); }
     else if (k === '1' || k === '2' || k === '3') setSize(SIZES[Number(k) - 1][0]);

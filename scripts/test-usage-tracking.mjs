@@ -490,7 +490,7 @@ const TAKES = [
   ['generate.html', /track\?\.\('open', \{ tool: 'generate', action: 'open-carousel'/, 'Generate open as carousel'],
   ['generate.html', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'generate', format: 'zip', dest: 'download'/, 'Generate set ZIP'],
   ['generate-creative.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'generate', format: type === 'image\/jpeg'/, 'Creative PNG/JPEG'],
-  ['generate-creative.js', /track\?\.\('open', \{ tool: 'generate', action: 'open-in-editor'/, 'Creative open in editor'],
+  // gen-edit (2026-12-01): Creative's "Open in editor" was dead (no FrameUpCompose.openInEditor) and is removed.
   ['frameup-posted.js', /track\?\.\('generate', \{ tool: 'generate'/, 'Generate runs'],
   ['video-ads.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'video-ads', format: ext, dest: 'download'/, 'Video Ads MP4s, one row per file (incl. daily sets)'],
   ['video-ads.js', /track\?\.\('download', \{ tool: 'video-ads', action: 'download-again'/, 'Video Ads download again'],

@@ -85,7 +85,7 @@ export function qaProxyFile(url) {
   return m ? qaFile(new URL(`http://x/__qa/${m[1]}/${m[2]}.svg`)) : null;
 }
 
-export async function buildPlan(text, { want = 4 } = {}) {
+export async function buildPlan(text, { want = 4, copy = null } = {}) {
   if (!composer) {
     composer = require(path.join(ROOT, 'netlify/functions/_composer.js'));
     composer.setAssetService(fakeAssets);
@@ -94,7 +94,7 @@ export async function buildPlan(text, { want = 4 } = {}) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('no network in QA fixtures'); };
   try {
-    const plan = await composer.plan({ brief: text, found: { articles: [], digest: '', corpus: '' }, steer: {}, want, track: null, localFind: null, nameCandidates: null, lessons: [], cacheKey: `qa|${want}|${text}` });
+    const plan = await composer.plan({ brief: text, found: { articles: [], digest: '', corpus: '' }, steer: {}, want, track: null, localFind: null, nameCandidates: null, lessons: [], cacheKey: `qa|${want}|${text}${copy ? `|${JSON.stringify(copy)}` : ''}`, ...(copy ? { copy } : {}) });
     return { ...plan, runId: `qa-${hash(text)}`, research: { articles: [{ title: 'Sample ES story for this brief', url: 'https://www.essentiallysports.com/', date: '2026-11-20' }] }, notes: [] };
   } finally {
     globalThis.fetch = realFetch;

@@ -2369,7 +2369,7 @@ function mergeRecent(client = [], logged = []) {
   }).slice(0, 12);
 }
 
-async function creative({ brief, steer = {}, token, email, count = 4, trend = null, fresh = false, nonce = '', recent = [], avoid = [] }) {
+async function creative({ brief, steer = {}, token, email, count = 4, trend = null, fresh = false, nonce = '', recent = [], avoid = [], copy = null }) {
   const started = clock.now();
   const runId = newRunId();
   const notes = [];
@@ -2396,10 +2396,11 @@ async function creative({ brief, steer = {}, token, email, count = 4, trend = nu
   // what people change before export, and the ranking line (7 + 1 <= the composer's 8).
   const lessons = ({ sport, recent: shown = [] }) => creativeMemory.lessonsFor({ token, sport, archetypes: '*', limit: 7, rank: true, recent: shown });
   // A trend run plans from more context than the same brief alone: its own cache entry.
-  const cacheKey = found.trend ? `${brief}|${JSON.stringify(steer)}|${want}|trend:${found.trend.id || found.trend.title}` : '';
+  // gen-edit: locked copy is part of the plan (its own cache entry; plan() adds it to its default key).
+  const cacheKey = found.trend ? `${brief}|${JSON.stringify(steer)}|${want}|trend:${found.trend.id || found.trend.title}${copy ? `|copy:${JSON.stringify(copy)}` : ''}` : '';
   const avoidLines = (Array.isArray(avoid) ? avoid : []).map(line => clean(line).slice(0, 120)).filter(Boolean).slice(0, 12);
   const seed = /^[\w-]{1,64}$/.test(String(nonce || '')) ? String(nonce) : runId;
-  const result = await composer.plan({ brief, found, steer, want, track: { email, token, runId }, localFind, pickPhoto, nameCandidates, lessons, cacheKey, fresh: fresh === true, seed, recent: history, avoid: avoidLines });
+  const result = await composer.plan({ brief, found, steer, want, track: { email, token, runId }, localFind, pickPhoto, nameCandidates, lessons, cacheKey, fresh: fresh === true, seed, recent: history, avoid: avoidLines, copy });
   // This person's history for the next run (their own row; RLS checks it).
   if (!result.cached && result.looks?.length) {
     await directionMemory.recordEvent({ token, email, event: { type: 'directions_shown', runId, sport: result.read?.sport || '', payload: { look: 'creative', looks: result.looks.slice(0, 8) } } }).catch(() => false);
@@ -2635,7 +2636,10 @@ exports.handler = withAiMode(async function handler(event) {
     const runBrief = trend ? TREND.withTrendSport(brief, trend) : brief;
     // Creative: composed designs (the page renders and judges the candidates).
     if (body.mode === 'creative') {
-      return json(200, await creative({ brief: runBrief, steer, token, email: auth.user.email, count: body.count, trend, fresh: body.fresh === true, nonce: String(body.nonce || '').slice(0, 64), recent: body.recent, avoid: body.avoid }));
+      // gen-edit: "Your copy (used word for word)": { headline, subhead, body }, locked.
+      const copyProblem = composer.copyError(body.copy);
+      if (copyProblem) return json(400, { error: copyProblem, reason: 'copy-too-long' });
+      return json(200, await creative({ brief: runBrief, steer, token, email: auth.user.email, count: body.count, trend, fresh: body.fresh === true, nonce: String(body.nonce || '').slice(0, 64), recent: body.recent, avoid: body.avoid, copy: composer.lockedCopy(body.copy) }));
     }
     // Director-first step 1: the named directions only (no designs yet).
     if (body.mode === 'direct') {

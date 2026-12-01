@@ -25,6 +25,11 @@ if (typeof WebSocket !== 'function') { console.log('generate ui: skipped (needs 
 
 const BRIEF = 'Josh Allen goes over 1000+ rushing yards as the Bills beat the Chiefs 30-21.\nSport: NFL';
 const PLAN = await buildPlan(BRIEF, { want: 4 });
+// gen-edit: the person's own copy (locked), and copy no layout can hold.
+const COPY = { headline: 'Josh Allen just ran past 1000 yards and the Bills are not slowing down', subhead: 'Bills 30, Chiefs 21' };
+const PLAN_COPY = await buildPlan(BRIEF, { want: 4, copy: COPY });
+const NOFIT = { headline: 'Josh Allen ran for more yards this season than any quarterback in the history of the Buffalo Bills and he still has six games left to add to a total that already looks out of reach', subhead: 'The Bills quarterback keeps running through defenders, records and every doubt anyone had about his legs', body: 'He did it on a night the Bills beat the Chiefs and took a big step toward the top seed. Nobody at his position has run like this, and the season is not over yet. Watch for more of the same next week.' };
+const PLAN_NOFIT = await buildPlan(BRIEF, { want: 2, copy: NOFIT });
 // gen v4: the server's design review (fixed while designing + creative ideas),
 // with one repair the page must never offer, and several dated ES sources.
 const REVIEW_FIRST = 'Try a versus layout: the Bills and the Chiefs side by side, with the 30-21 score between them as the one big number';
@@ -59,7 +64,7 @@ const TRENDS = {
 };
 
 // What the stubs answer (changed per state).
-const stub = { trends: 'ok', creative: 'ok', delay: 0, free: false, one: false, live: false, briefs: [] };
+const stub = { trends: 'ok', creative: 'ok', delay: 0, free: false, one: false, live: false, copy: '', briefs: [], bodies: [] };
 const api = (req, url, body) => {
   const p = url.pathname;
   if (p === '/api/es-image-search' && url.searchParams.get('image')) { const f = qaProxyFile(url); return f ? { type: f.type, body: f.body } : { status: 404, body: {} }; }
@@ -77,6 +82,8 @@ const api = (req, url, body) => {
     const mode = body?.mode || '';
     if (mode === 'creative') {
       stub.briefs.push(String(body?.brief || ''));
+      stub.bodies.push(body || {});
+      if (stub.copy) return { body: JSON.parse(JSON.stringify(stub.copy === 'nofit' ? PLAN_NOFIT : PLAN_COPY)) };
       if (stub.creative === 'limit') return { status: 429, body: { error: 'You have reached the hourly limit for Generate.', reason: 'hourly' } };
       return { body: JSON.parse(JSON.stringify(stub.live ? PLAN_LIVE : stub.one ? PLAN_ONE : PLAN)), delay: stub.delay };
     }
@@ -223,7 +230,8 @@ const SCAN = `(() => {
   return { issues: [...new Set(issues)], grid: [...new Set(grid)] };
 })()`;
 
-const WIDTHS = [1440, 1024, 375];
+// QA_UI_WIDTHS=1440,390 sweeps other widths (gen-edit screenshots).
+const WIDTHS = (process.env.QA_UI_WIDTHS || '1440,1024,375').split(',').map(Number).filter(Boolean);
 const THEMES = ['light', 'dark'];
 const results = [];
 const gridAll = new Set();
@@ -361,13 +369,39 @@ try {
   await sweep('sources-open');
   await evaluate(`document.getElementById('gen-research').open = false, true`);
 
-  // Card panels: photos and text.
-  await evaluate(`(() => { const c = document.querySelector('#gen-grid .gen-cc'); c.querySelector('[data-cc="photos"]')?.click(); c.querySelector('[data-cc="text"]')?.click(); return true; })()`);
-  await sleep(500);
-  expect(await evaluate(`(() => { const c = document.querySelector('#gen-grid .gen-cc'); const p = c.querySelector('.gen-cc__photos'), t = c.querySelector('.gen-cc__text'); return (!p || !p.hidden) && (!t || !t.hidden); })()`), 'card: Swap photo and Edit text open their panels');
-  await sweep('card-panels');
+  // gen-edit: the card's Edit panel (text + fit meter, highlight, swipe, photo + crop, layouts, reset).
+  await evaluate(`document.querySelector('#gen-grid .gen-cc [data-cc="edit"]')?.click(), true`);
+  await sleep(700);
+  expect(await evaluate(`(() => { const p = document.querySelector('#gen-grid .gen-cc .gen-cc__edit'); return p && !p.hidden && p.querySelectorAll('[data-edit="text"]').length > 0 && p.querySelector('[data-edit="swipe"]') && p.querySelector('[data-edit="reset"]'); })()`), 'card: Edit opens the panel (text, swipe, reset)');
+  expect(await waitFor(`[...document.querySelectorAll('#gen-grid .gen-cc .gen-cc__edit .gen-fit')].some(f => f.dataset.status !== 'none')`, 5000), 'edit: the fit meter measures the text');
+  expect(await evaluate(`!document.querySelector('#gen-grid .gen-cc .gen-cc__edit [data-edit*="logo"], #gen-grid .gen-cc .gen-cc__edit [data-edit*="credit"]')`), 'edit: no logo or credit controls');
+  await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit')?.scrollIntoView({ block: 'start' }), true`);
+  await sweep('card-edit');
+  // Swipe on: the ES logo goes top-left, the swipe asset sits bottom-right, one History entry; then off.
+  await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit [data-edit="swipe"]')?.click(), true`);
+  await sleep(1200);
+  expect(await evaluate(`(() => { const s = window.FrameUpCreative.state.cards[0]._scene; const sw = s.layers.find(l => l.kind === 'swipe'); return s.swipe === true && sw && sw.w === 200 && sw.h === 56 && sw.x === s.size.w - 250 && sw.y === s.size.h - 106 && window.FrameUpCompose.edit.swipeClear(s).length === 0; })()`), 'edit: swipe on puts the 200x56 ES swipe button bottom-right, corner clear');
+  expect(await evaluate(`/Swipe button on/.test(window.FrameUpCreative.state.cards[0]._history.entries.at(-1).label)`), 'edit: the swipe change is one History entry (undo works)');
+  await evaluate(`document.querySelector('#gen-grid .gen-cc')?.scrollIntoView({ block: 'start' }), true`);
+  await sweep('card-edit-swipe');
+  // Highlight a word, then pick a layout; the highlight and the swipe come along.
+  await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit [data-edit="hi-word"][aria-pressed="false"]')?.click(), true`);
+  await sleep(900);
+  const lit = await evaluate(`(window.FrameUpCreative.state.cards[0]._scene.layers.find(l => l.role === 'headline')?.highlight?.words || []).join(' ')`);
+  const chip = await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit [data-edit="layout"][aria-checked="false"]')?.dataset.id || ''`);
+  if (chip) {
+    await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit [data-edit="layout"][aria-checked="false"]').click(), true`);
+    await sleep(1200);
+    const now = await evaluate(`(() => { const s = window.FrameUpCreative.state.cards[0]._scene; return { arch: s.archetype, swipe: s.swipe, words: (s.layers.find(l => l.role === 'headline')?.highlight?.words || []).join(' ') }; })()`);
+    const msg = await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit .gen-edit__msg')?.textContent || ''`);
+    expect(now.arch === chip ? now.swipe && (!lit || now.words.includes(lit.split(' ')[0])) : /Not applied|could not|would/.test(msg), `edit: a layout chip rebuilds with the highlight (${lit}) and swipe kept (got ${JSON.stringify(now)} ${msg})`);
+  }
+  await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit [data-edit="reset"]')?.click(), true`);
+  await sleep(1000);
+  expect(await evaluate(`(() => { const c = window.FrameUpCreative.state.cards[0]; return JSON.stringify(c._scene.layers) === JSON.stringify(c._history.entries[0].scene.layers); })()`), 'edit: Reset to the AI version');
+  expect(await evaluate(`/Quick check|AI judge/.test(document.querySelector('#gen-grid .gen-cc__score')?.textContent || '')`), 'score: says which check scored it');
   // The director's note open (What could be better, Apply).
-  await evaluate(`(() => { document.querySelectorAll('#gen-grid .gen-cc').forEach(c => { c.querySelector('[data-cc="photos"][aria-expanded="true"]')?.click(); c.querySelector('[data-cc="text"][aria-expanded="true"]')?.click(); const d = c.querySelector('.gen-cc__director'); if (d) d.open = true; }); return true; })()`);
+  await evaluate(`(() => { document.querySelectorAll('#gen-grid .gen-cc').forEach(c => { c.querySelector('[data-cc="edit"][aria-expanded="true"]')?.click(); const d = c.querySelector('.gen-cc__director'); if (d) d.open = true; }); return true; })()`);
   await sleep(500);
   expect(await evaluate(`[...document.querySelectorAll('#gen-grid .gen-cc__director')].every(d => d.open)`), 'card: the director note opens');
   expect(await evaluate(`/Fixed while designing/.test(document.querySelector('#gen-grid .gen-cc__fixed:not([hidden])')?.textContent || '')`), 'review: cards say what was fixed while designing');
@@ -385,7 +419,8 @@ try {
   // Focus view, every tab.
   await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__media')?.click()`);
   expect(await waitFor(`Boolean([...document.querySelectorAll('.gfx')].find(e => e.getBoundingClientRect().width > 0))`, 5000), 'focus: opens on a design click');
-  for (const tab of ['assistant', 'director', 'layers', 'history']) {
+  expect(await evaluate(`!document.querySelector('.gfx [data-fx="editor"]')`), 'focus: no dead "Open in editor" button');
+  for (const tab of ['assistant', 'edit', 'director', 'layers', 'history']) {
     await evaluate(`document.querySelector('.gfx [data-tab="${tab}"].gfx-tab')?.click()`);
     await sleep(500);
     expect(await evaluate(`document.querySelector('.gfx [data-tab="${tab}"].gfx-tab')?.getAttribute('aria-selected') === 'true'`), `focus: ${tab} tab selects`);
@@ -395,12 +430,48 @@ try {
       expect(chips.length === 2 && chips[0] === REVIEW_FIRST, `focus: idea chips show the full text, creative only (got ${JSON.stringify(chips)})`);
       expect(await evaluate(`/Fixed while designing: Brighter photo/.test(document.querySelector('.gfx .fa-fixed:not([hidden])')?.textContent || '')`), 'focus: the quiet "Fixed while designing" line');
     }
+    if (tab === 'edit') expect(await evaluate(`document.querySelectorAll('.gfx #gfx-pane-edit [data-edit="text"]').length > 0 && Boolean(document.querySelector('.gfx #gfx-pane-edit [data-edit="swipe"]'))`), 'focus: the Edit tab is the same panel');
     await sweep(`focus-${tab}`);
   }
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await sleep(400);
   expect(await evaluate(`![...document.querySelectorAll('.gfx')].some(e => e.getBoundingClientRect().width > 0)`), 'focus: Escape closes');
+
+  // gen-edit: "Your copy (used word for word)": sent locked, on every design, no-fit said.
+  await open({ look: 'creative' });
+  await typeBrief(BRIEF);
+  await evaluate(`(() => { const d = document.getElementById('gen-copy'); d.open = true; const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }; set('gen-copy-headline', ${JSON.stringify(COPY.headline)}); set('gen-copy-subhead', ${JSON.stringify(COPY.subhead)}); d.scrollIntoView({ block: 'center' }); return true; })()`);
+  await sleep(300);
+  expect(await evaluate(`/Locked/.test(document.getElementById('gen-copy-state').textContent)`), 'copy: the box says the copy is locked');
+  await sweep('copy-box');
+  stub.copy = 'ok';
+  await evaluate(`document.getElementById('gen-submit').click()`);
+  expect(await waitFor(`document.querySelectorAll('#gen-grid .gen-cc:not(.is-skeleton)').length >= 2 && !window.FrameUpGenerate.isBusy()`, 60000), 'copy: designs arrive');
+  await sleep(800);
+  const sent = stub.bodies.at(-1)?.copy || null;
+  expect(sent && sent.headline === COPY.headline && sent.subhead === COPY.subhead, `copy: sent word for word (got ${JSON.stringify(sent)})`);
+  const onCards = await evaluate(`window.FrameUpCreative.state.cards.map(c => ({ head: c._scene.layers.filter(l => l.role === 'headline').map(l => l.text).join(' '), noFit: Boolean(c._noFit) }))`);
+  expect(onCards.length >= 2 && onCards.every(c => c.noFit || c.head === COPY.headline.toUpperCase()), `copy: on every design word for word (got ${JSON.stringify(onCards)})`);
+  await evaluate(`document.querySelector('#gen-grid .gen-cc [data-cc="edit"]')?.click(), true`);
+  await sleep(800);
+  expect(await evaluate(`/Your copy/.test(document.querySelector('#gen-grid .gen-cc .gen-cc__edit')?.textContent || '')`), 'copy: the Edit panel marks the locked fields');
+  await evaluate(`document.querySelector('#gen-grid .gen-cc .gen-cc__edit')?.scrollIntoView({ block: 'start' }), true`);
+  await sweep('copy-edit');
+  stub.copy = 'nofit';
+  await open({ look: 'creative' });
+  await typeBrief(BRIEF);
+  await evaluate(`(() => { const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }; set('gen-copy-headline', ${JSON.stringify(NOFIT.headline)}); set('gen-copy-subhead', ${JSON.stringify(NOFIT.subhead)}); set('gen-copy-body', ${JSON.stringify(NOFIT.body)}); return true; })()`);
+  await evaluate(`document.getElementById('gen-submit').click()`);
+  expect(await waitFor(`document.querySelectorAll('#gen-grid .gen-cc:not(.is-skeleton)').length >= 1 && !window.FrameUpGenerate.isBusy()`, 60000), 'no-fit: designs arrive');
+  await waitFor(`document.querySelectorAll('#gen-grid .gen-cc.is-nofit').length >= 1`, 15000);
+  const nofitCards = await evaluate(`window.FrameUpCreative.state.cards.map(c => ({ arch: c._scene.archetype, noFit: c._noFit || '', over: (window.FrameUpCompose.edit.copyFit(c._scene, c._report || {}) || []).filter(f => f.status === 'over' || f.status === 'small').map(f => f.role + ':' + f.status + ':' + f.size + '/' + f.min), held: window.FrameUpCompose.edit.copyHeld(c._scene, ${JSON.stringify(NOFIT)}).ok }))`);
+  expect(await evaluate(`(() => { const c = document.querySelector('#gen-grid .gen-cc.is-nofit'); return Boolean(c) && /never cut/.test(c.querySelector('.gen-cc__nofit')?.textContent || '') && c.querySelector('[data-cc="download"]').disabled; })()`), `no-fit: the card says so and holds the download (${JSON.stringify(nofitCards)})`);
+  // Every other card shows the words whole (measured): never a cut design without the note.
+  expect(nofitCards.every(c => c.noFit || (c.held && !c.over.length)), `no-fit: no card cuts the words silently (${JSON.stringify(nofitCards)})`);
+  await evaluate(`document.querySelector('#gen-grid .gen-cc.is-nofit')?.scrollIntoView({ block: 'center' }), true`);
+  await sweep('copy-nofit');
+  stub.copy = '';
 
   // Error: a limit reply keeps the brief and offers Try again.
   stub.creative = 'limit';
