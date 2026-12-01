@@ -1468,7 +1468,8 @@
     highlight: { words: (opts.words || []).map(upper), color: opts.hi || pal.boxHi },
     ...(opts.fx ? { fx: opts.fx } : {}),
   });
-  const swipePill = (i, pal, W, H) => (i.swipe ? { type: 'pill', role: 'label', text: 'SWIPE >>', x: W - SAFE - 200, y: H - SAFE - 46, h: 46, maxW: 200, align: 'right', color: pal.boxInk, bg: pal.box } : null);
+  // gen-edit (SM-11): the official ES swipe asset, 200x56, bottom-right, 50px in (see swipeLayer below).
+  const swipePill = (i, pal, W, H) => (i.swipe ? swipeLayer(W, H) : null);
   const tagPill = (text, x, y, pal, opts = {}) => (clean(text) ? { type: 'pill', role: 'label', text: upper(text), x, y, h: opts.h || 42, maxW: opts.maxW || 360, align: opts.align || 'left', color: opts.ink || pal.tagInk, bg: opts.bg || pal.tag } : null);
   const paperBg = pal => ({ type: 'background', fill: { kind: 'solid', colors: [pal.bg] }, ...(pal.toneName === 'paper' ? { texture: 'grain', textureOpacity: 0.12 } : {}) });
   // Ranks / positions are ordinals, not claims: the fact gate lets 1-30 through.
@@ -5319,6 +5320,145 @@
     return layer ? layer.src : '';
   }
 
+  // ─── LANE 3 · gen-edit (2026-12-01): swipe button, highlight, locked copy ──
+  // Pure helpers for Generate's per-design Edit panel (generate-creative.js),
+  // the focus view and the server's locked-copy pass (_composer.js lockCopy).
+  //   swipeLayer / setSwipe: the official ES swipe asset (SM-11) at exactly
+  //     200x56, 50px in from the bottom-right; the ES mark moves top-left
+  //     (scene.swipe, SM-02). The corner is kept clear of text, numbers, pills
+  //     and charts: a box is narrowed or lifted, or the change is refused.
+  //   setHighlight / highlightColors: the headline's highlight words, in the
+  //     team palette only, readable on what they sit on.
+  //   copyHeld / copyFit: the person's own copy, word for word (case and
+  //     spacing aside: ES type is set in capitals), and whether the measured
+  //     render fits it (the live fit meter, the no-fit note).
+  //   faceCut: is the subject's face outside its photo slot after a crop?
+  const SWIPE = Object.freeze({ w: 200, h: 56, src: 'swipe-button-200x56.webp', from: 'swipe-button-blue-background.webp' });
+  const isSwipeLayer = l => Boolean(l) && ((l.type === 'logo' && l.kind === 'swipe') || ((l.type === 'pill' || l.type === 'text') && /^SWIPE\s*>>$/i.test(clean(l.text))));
+  function swipeBox(scene) {
+    const W = scene?.size?.w || 1080;
+    const H = scene?.size?.h || 1350;
+    return { x: W - SAFE - SWIPE.w, y: H - SAFE - SWIPE.h, w: SWIPE.w, h: SWIPE.h };
+  }
+  function swipeLayer(W = 1080, H = 1350) {
+    return { type: 'logo', kind: 'swipe', src: `${SCRIPT_BASE}${SWIPE.src}`, x: W - SAFE - SWIPE.w, y: H - SAFE - SWIPE.h, w: SWIPE.w, h: SWIPE.h };
+  }
+  const SWIPE_KEEP_OUT = new Set(['text', 'number', 'pill', 'chart']);
+  const boxOf = l => ({ x: l.x || 0, y: l.y || 0, w: l.w || l.maxW || 0, h: l.h || 0 });
+  // Layers (indexes) whose box runs into the swipe corner.
+  function swipeClear(scene) {
+    if (!scene?.swipe) return [];
+    const zone = swipeBox(scene);
+    return (scene.layers || []).map((l, i) => ({ l, i }))
+      .filter(({ l }) => SWIPE_KEEP_OUT.has(l.type) && !isSwipeLayer(l) && clean(l.text || l.value || l.label || (l.type === 'chart' ? 'chart' : '')) && overlaps(boxOf(l), zone))
+      .map(({ i }) => i);
+  }
+  // A copy of the scene with the swipe button on or off. { scene, fixes, errors }.
+  function setSwipe(scene, on) {
+    const next = JSON.parse(JSON.stringify(scene));
+    const fixes = [];
+    const errors = [];
+    next.layers = (next.layers || []).filter(l => !isSwipeLayer(l));
+    next.swipe = Boolean(on);
+    if (!on) return { scene: next, fixes, errors };
+    const W = next.size?.w || 1080;
+    const H = next.size?.h || 1350;
+    const zone = swipeBox(next);
+    swipeClear(next).forEach(i => {
+      const l = next.layers[i];
+      const b = boxOf(l);
+      const tag = `${l.type}${l.role ? `:${l.role}` : ''} #${i + 1}`;
+      const narrower = zone.x - b.x;
+      const lifted = b.y + b.h - zone.y;
+      if (b.x < zone.x && narrower >= Math.max(120, b.w * 0.6) && l.type !== 'number') {
+        if (l.maxW && !l.w) l.maxW = narrower; else l.w = narrower;
+        fixes.push({ rule: 'swipe-clear', what: `${tag}: narrowed to keep the swipe button clear` });
+      } else if (b.y - lifted >= SAFE) {
+        l.y = b.y - lifted;
+        fixes.push({ rule: 'swipe-clear', what: `${tag}: lifted to keep the swipe button clear` });
+      } else errors.push({ rule: 'swipe-clear', msg: `${tag} sits where the swipe button goes` });
+    });
+    next.layers.push(swipeLayer(W, H));
+    return { scene: next, fixes, errors };
+  }
+
+  // Highlight colours: the team palette (team colours and the look's accents),
+  // only those readable on the headline's own box or the background.
+  function highlightColors(scene, teamColors = []) {
+    const pal = scene?.palette || {};
+    const allowed = new Set((pal.allowed || []).map(normHex).filter(Boolean));
+    const head = (scene?.layers || []).find(l => l.role === 'headline' && (l.type === 'text' || l.type === 'pill'));
+    const under = normHex(head?.box?.color || head?.bg || pal.bg || '#000000') || '#000000';
+    const ink = normHex(head?.color || pal.ink || '#FFFFFF');
+    const pool = [...(teamColors || []), pal.accent, pal.accent2, head?.highlight?.color].map(normHex).filter(Boolean);
+    return [...new Set(pool)].filter(c => (!allowed.size || allowed.has(c) || (teamColors || []).map(normHex).includes(c)) && contrast(c, under) >= 3 && c !== ink).slice(0, 6);
+  }
+  // The headline's highlight: words (kept to those in the headline, 3 at most) and colour.
+  function setHighlight(scene, { words: list = [], color = '' } = {}) {
+    const next = JSON.parse(JSON.stringify(scene));
+    const key = w => clean(w).replace(/[^\w$%'-]/g, '').replace(/^'+|'+$/g, '').toUpperCase();
+    next.layers.filter(l => l.role === 'headline' && (l.type === 'text' || l.type === 'pill')).forEach(l => {
+      const have = new Set(words(l.text).map(key));
+      const keep = [...new Set((list || []).map(key))].filter(w => w && have.has(w)).slice(0, 3);
+      const hex = normHex(color) || l.highlight?.color || scene.palette?.accent || '';
+      l.highlight = { words: keep, color: hex };
+    });
+    if (normHex(color) && next.palette && Array.isArray(next.palette.allowed) && !next.palette.allowed.map(normHex).includes(normHex(color))) next.palette.allowed = [...next.palette.allowed, normHex(color)];
+    return next;
+  }
+
+  // The person's own copy ({ headline, subhead, body }) on a scene, word for
+  // word. subhead sits in the kicker, body in the body text.
+  const COPY_ROLES = { headline: ['headline'], subhead: ['kicker'], body: ['body'] };
+  const same = v => clean(v).toUpperCase();
+  function copyHeld(scene, copy = {}) {
+    const missing = [];
+    Object.entries(COPY_ROLES).forEach(([field, roles]) => {
+      const want = clean(copy?.[field]);
+      if (!want) return;
+      const got = (scene?.layers || []).filter(l => roles.includes(l.role) && (l.type === 'text' || l.type === 'pill')).map(l => clean(l.text)).join(' ');
+      if (same(got) !== same(want)) missing.push(field);
+    });
+    return { ok: !missing.length, missing };
+  }
+  // Fit of each editable text layer from a render report: the fit meter.
+  //   { index, role, status: 'fits' | 'tight' | 'small' | 'over', size, max, min, lines }
+  function copyFit(scene, report = {}) {
+    const items = (report.items || []).filter(it => it.type === 'text');
+    const drawn = (scene?.layers || []).map((l, index) => ({ l, index })).filter(({ l }) => l.type === 'text' && clean(l.text));
+    return drawn.map(({ l, index }, k) => {
+      const it = items[k];
+      if (!it || !['headline', 'kicker', 'body', 'quote', 'name'].includes(l.role)) return null;
+      const max = l.size || 100;
+      // The ES floor: a boxed headline never goes under the Cover pill minimum (84px).
+      const own = l.minSize || Math.min(max, 24);
+      const min = l.box && l.role === 'headline' ? Math.min(max, Math.max(own, PILL.minSize)) : own;
+      // 'small': set under the ES minimum to stay inside its box (fitText's last resort).
+      const status = it.overflow ? 'over' : it.size < min - 0.5 ? 'small' : it.size <= min + 0.5 ? 'tight' : 'fits';
+      return { index, role: l.role, status, size: Math.round(it.size), max, min, lines: it.lines || 0 };
+    }).filter(Boolean);
+  }
+  // Is the face (head point, else the top of the subject's box) outside the
+  // photo slot? photo: one report.photos entry; focus: the photo's own framing.
+  function faceCut(photo, focus) {
+    if (!photo?.crop?.iw || !photo.slot) return { known: false, cut: false };
+    const f = framingOf(focus || {});
+    if (!f.head && !f.box) return { known: false, cut: false };
+    const at = framedOnCanvas(photo.crop.iw, photo.crop.ih, photo.slot, photo.crop, focus, false);
+    const s = photo.slot;
+    const margin = 8;
+    const inside = p => p.x >= s.x + margin && p.x <= s.x + s.w - margin && p.y >= s.y + margin && p.y <= s.y + s.h - margin;
+    let cut = false;
+    if (at.head) cut = !inside(at.head);
+    if (!cut && at.box) {
+      const faceH = at.box.h * 0.22; // the head: about the top fifth of a person's box
+      cut = at.box.y < s.y - 2 || at.box.y + faceH > s.y + s.h || at.box.x + at.box.w < s.x + 4 || at.box.x > s.x + s.w - 4;
+    }
+    return { known: true, cut, head: at.head, box: at.box };
+  }
+  const editKit = { SWIPE, swipeBox, swipeLayer, swipeClear, setSwipe, isSwipeLayer, highlightColors, setHighlight, copyHeld, copyFit, faceCut, COPY_ROLES };
+  // ─── end LANE 3 · gen-edit ──────────────────────────────────────────────
+
   return {
     mainPhoto, repair, REPAIR_OPS, PERSON_LOOKS, cleanKicker,
     VERSION, SIZES, SAFE, LOGO, FONTS, FONT_WEIGHT, ARTWORK_FONT, fontStatus, LAYER_TYPES, ROLES, FIXES, FX_LIMITS, PROC_ART, ARCHETYPES, BY_ID, NEEDS, TONES, FAMILIES,
@@ -5331,5 +5471,7 @@
     _test: { contrast, mix, lum, normHex, digitsIn, logoZone, coverRect, readable, phraseWrap, keepPairsOf, isRule, clearOfRules },
     // Photo framing (tests): the crop, the subject on the canvas, cut-out headroom.
     _framing: { coverRect, framingOf, focusOf, framedOnCanvas, planHeadroom, planFaces, faceCheck, faceCore, faceIssues, photoOpts, photoSafety, isFramed, fadeBand, PHOTO_SAFE },
+    // LANE 3 · gen-edit: swipe button, highlight, locked copy, fit meter, face check.
+    edit: editKit,
   };
 }));

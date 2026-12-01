@@ -61,15 +61,15 @@
 <link rel="stylesheet" href="frameup-posted.css?v=20261130-polish2">
 <script src="frameup-impact.js?v=20261118-rel1"></script>
 <script src="frameup-posted.js?v=20261201-director1"></script>
-<link rel="stylesheet" href="generate-creative.css?v=20261130-genset1">
+<link rel="stylesheet" href="generate-creative.css?v=20261201-genedit1">
 <script src="frameup-rules.js?v=20261125-pills" defer></script>
-<script src="frameup-compose.js?v=20261201-genphoto1" defer></script>
+<script src="frameup-compose.js?v=20261201-genmix1" defer></script>
 <script src="frameup-cutout.js?v=20261120-img1" defer></script>
 <script src="frameup-assets.js?v=20261130-genlive" defer></script>
-<script src="generate-focus.js?v=20261122-rel" defer></script>
-<script src="generate-assistant.js?v=20261201-gentype1" defer></script>
+<script src="generate-focus.js?v=20261201-genedit1" defer></script>
+<script src="generate-assistant.js?v=20261201-genedit1" defer></script>
 <script src="generate-gate.js?v=20261130-genset1" defer></script>
-<script src="generate-creative.js?v=20261201-gentype1" defer></script>
+<script src="generate-creative.js?v=20261201-genedit1" defer></script>
 <script src="frameup-learning.js?v=20261122-rel" defer></script><!-- gen4-learning: export / shuffle capture -->
   <style>
     html:not([data-theme="dark"]) body.gen-body { background: #fff; }
@@ -734,6 +734,18 @@
         <label class="gen-sr" for="gen-brief">Brief</label>
         <textarea id="gen-brief" maxlength="1500" aria-describedby="gen-brief-hint gen-found" placeholder="Who, what happened, and a quote or stats&#10;e.g. Caitlin Clark scores 30 PTS 9 AST against the Sky"></textarea>
         <ul class="gen-found" id="gen-found" aria-label="Found in your brief" aria-live="polite"></ul>
+        <!-- gen-edit (2026-12-01): the person's own copy, locked. Creative only:
+             used word for word on every design (no word cap); only layouts
+             that hold it are used, and a design that cannot says so. -->
+        <details class="gen-copy" id="gen-copy">
+          <summary class="gen-copy__summary"><span class="gen-copy__title">Your copy (used word for word)</span><span class="gen-copy__state" id="gen-copy-state">Optional</span></summary>
+          <div class="gen-copy__body">
+            <p class="gen-copy__hint" id="gen-copy-hint">Goes on every design exactly as you write it. Only layouts that fit it are used; if none fits, the design says so. Your words are never cut.</p>
+            <label class="es-field gen-copy__field"><span class="es-field__label">Headline</span><input class="es-input" type="text" id="gen-copy-headline" maxlength="200" autocomplete="off" aria-describedby="gen-copy-hint"></label>
+            <label class="es-field gen-copy__field"><span class="es-field__label">Subhead</span><input class="es-input" type="text" id="gen-copy-subhead" maxlength="120" autocomplete="off" aria-describedby="gen-copy-hint"></label>
+            <label class="es-field gen-copy__field"><span class="es-field__label">Body</span><textarea class="es-input" id="gen-copy-body" maxlength="220" rows="2" aria-describedby="gen-copy-hint"></textarea></label>
+          </div>
+        </details>
         <div class="gen-format">
           <div class="gen-format__head">
             <span class="gen-row__label" id="gen-format-label">Format</span>

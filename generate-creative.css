@@ -376,3 +376,99 @@ html[data-theme="dark"] .gfx-zoom { box-shadow: inset 0 0 0 1px var(--es-slate-6
   .gfx [data-tip]::after { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .gfx-hilite { transition: none; } .gfx-slot.is-loading::before { animation: none; } }
+
+/* ── gen-edit (2026-12-01): "Your copy", the per-design Edit panel, the score label ── */
+/* Your copy (used word for word): Creative only, under the brief. */
+.gen-copy { margin-top: var(--es-space-3, 12px); border-radius: var(--es-radius-control); background: var(--es-sunk); }
+#gen-form:not(.is-creative) .gen-copy { display: none; }
+.gen-copy__summary { display: flex; align-items: center; gap: var(--es-space-2, 8px); min-height: 44px; padding: 0 var(--es-space-3, 12px); border-radius: var(--es-radius-control); color: var(--es-ink); font: 600 14px/1.3 var(--es-font-ui); list-style: none; cursor: pointer; }
+.gen-copy__summary::-webkit-details-marker { display: none; }
+.gen-copy__summary::before { content: ''; flex: none; width: 8px; height: 8px; border-right: 2px solid var(--es-ink-3); border-bottom: 2px solid var(--es-ink-3); transform: rotate(-45deg); transition: transform var(--es-dur) var(--es-ease); }
+.gen-copy[open] > .gen-copy__summary::before { transform: rotate(45deg); }
+.gen-copy__summary:focus-visible { outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); }
+.gen-copy__state { margin-left: auto; padding: 0 var(--es-space-2, 8px); border-radius: var(--es-radius-pill, 999px); color: var(--es-ink-3); font-size: 12px; font-weight: 500; line-height: 24px; white-space: nowrap; }
+.gen-copy.is-set .gen-copy__state { background: var(--es-brand-soft); color: var(--es-brand-text); font-weight: 600; }
+.gen-copy__body { display: grid; gap: var(--es-space-3, 12px); padding: 0 var(--es-space-3, 12px) var(--es-space-3, 12px); }
+.gen-copy__hint { margin: 0; color: var(--es-ink-2); font-size: 13px; line-height: 1.45; }
+#gen-form .gen-copy textarea.es-input { min-height: 72px; padding: 10px 14px; background: var(--es-bg); font: 400 15px/1.5 var(--es-font-ui); box-shadow: inset 0 0 0 1px var(--es-line-2); }
+#gen-form .gen-copy textarea.es-input:focus { box-shadow: inset 0 0 0 1px var(--es-focus-color), var(--es-focus-halo); }
+.gen-copy .es-input { background: var(--es-bg); }
+html[data-theme="dark"] .gen-copy { background: var(--es-slate-700); }
+html[data-theme="dark"] #gen-form .gen-copy textarea.es-input, html[data-theme="dark"] .gen-copy .es-input { background: var(--es-slate-700); box-shadow: inset 0 0 0 1px var(--es-slate-400); color: var(--es-white); }
+
+/* Score: which check scored it (AI judge vs the free quick check). */
+.gen-cc__score-kind { color: var(--es-ink-3); font-weight: 500; }
+.gen-cc__score[data-kind="quick"] svg { color: var(--es-ink-3); fill: none; stroke: currentColor; stroke-width: 2; }
+html[data-theme="dark"] .gen-cc__score-kind { color: var(--es-slate-200); }
+
+/* A design whose locked copy does not fit: shown, labelled, not exported. */
+.gen-cc.is-nofit .gen-cc__media img { opacity: .45; }
+.gen-cc__nofit { position: absolute; left: var(--es-space-3, 12px); right: var(--es-space-3, 12px); top: 50%; z-index: 2; display: flex; align-items: flex-start; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px); border-radius: var(--es-radius-control); background: var(--es-bg); color: var(--es-bad); font: 600 13px/1.45 var(--es-font-ui); text-align: left; box-shadow: var(--es-shadow-float), inset 0 0 0 1px var(--es-bad); transform: translateY(-50%); }
+.gen-cc__nofit[hidden] { display: none; }
+.gen-cc__nofit svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+html[data-theme="dark"] .gen-cc__nofit { background: var(--es-slate-800); color: var(--es-bad-on-dark); box-shadow: var(--es-shadow-float), inset 0 0 0 1px var(--es-bad-on-dark); }
+
+/* The Edit panel (card and focus view). */
+.gen-edit { display: grid; gap: 0; }
+.gen-cc__edit.gen-edit { margin: 0 calc(-1 * var(--es-space-2, 8px)); border-radius: var(--es-radius-control); box-shadow: inset 0 0 0 1px var(--es-line); }
+.gen-edit__sec { display: grid; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px); border-bottom: 1px solid var(--es-line); }
+.gfx .gen-edit__sec { padding: var(--es-space-4, 16px); border-bottom-color: var(--gfx-line, var(--es-line)); }
+.gen-edit__h { margin: 0; color: var(--es-ink-3); font-size: var(--es-type-eyebrow-size, 11px); font-weight: var(--es-type-eyebrow-weight, 600); letter-spacing: var(--es-type-eyebrow-tracking, .08em); line-height: 16px; text-transform: uppercase; }
+.gen-edit__field { display: grid; gap: var(--es-space-1, 4px); }
+.gen-edit__label { display: flex; align-items: center; gap: var(--es-space-2, 8px); color: var(--es-ink-2); font-size: 12px; font-weight: 600; }
+.gen-edit__tag { padding: 0 6px; border-radius: var(--es-radius-pill, 999px); background: var(--es-brand-soft); color: var(--es-brand-text); font-size: 11px; line-height: 18px; }
+.gen-edit__field :is(input, textarea) { box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px var(--es-space-3, 12px); border: 0; border-radius: var(--es-radius-control); background: var(--es-bg); color: var(--es-ink); font: 500 14px/1.4 var(--es-font-ui); box-shadow: inset 0 0 0 1px var(--es-line-2); }
+.gen-edit__field input { text-transform: uppercase; }
+.gen-edit__field textarea { resize: vertical; }
+.gen-edit__field :is(input, textarea):focus { outline: none; box-shadow: inset 0 0 0 1px var(--es-focus-color), var(--es-focus-halo); }
+.gen-edit__field :is(input, textarea):invalid { box-shadow: inset 0 0 0 1px var(--es-bad); }
+/* The live fit meter: how full the box is at the size the type landed on. */
+.gen-fit { display: flex; align-items: center; gap: var(--es-space-2, 8px); color: var(--es-ink-3); font-size: 12px; line-height: 16px; }
+.gen-fit__bar { position: relative; flex: 0 0 64px; height: 4px; overflow: hidden; border-radius: 999px; background: var(--es-line); }
+.gen-fit__bar > span { position: absolute; inset: 0 auto 0 0; width: var(--fit, 0%); border-radius: inherit; background: var(--es-good); transition: width var(--es-dur) var(--es-ease); }
+.gen-fit[data-status="tight"] .gen-fit__bar > span { background: var(--es-warn); }
+.gen-fit:is([data-status="over"], [data-status="small"]) .gen-fit__bar > span { background: var(--es-bad); }
+.gen-fit:is([data-status="over"], [data-status="small"]) .gen-fit__text { color: var(--es-bad); font-weight: 600; }
+.gen-fit[data-status="tight"] .gen-fit__text { color: var(--es-warn); }
+.gen-edit__chips { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
+.gen-edit__chip { min-height: 32px; font-size: 12px; }
+.gen-edit__swatches { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
+.gen-edit__swatch { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 1px var(--es-line-2); cursor: pointer; }
+.gen-edit__swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--es-bg), 0 0 0 4px var(--es-ink); }
+.gen-edit__swatch:focus-visible, .gen-edit__cell:focus-visible, .gen-edit__chip:focus-visible, .gen-edit__switch:focus-visible { outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); }
+.gen-edit .gen-edit__switch { justify-self: start; margin-left: 0; padding-left: 0; color: var(--es-ink); }
+.gen-edit__hint { margin: 0; color: var(--es-ink-3); font-size: 12px; line-height: 1.45; }
+.gen-edit__crop { display: flex; align-items: flex-start; gap: var(--es-space-3, 12px); }
+.gen-edit__grid { display: grid; flex: none; grid-template-columns: repeat(3, 28px); grid-template-rows: repeat(3, 28px); gap: 2px; padding: 2px; border-radius: var(--es-radius-control); background: var(--es-line); }
+.gen-edit__cell { padding: 0; border: 0; border-radius: 4px; background: var(--es-bg); cursor: pointer; }
+.gen-edit__cell:hover { background: var(--es-sunk); }
+.gen-edit__cell[aria-pressed="true"] { background: var(--es-brand); }
+.gen-edit__crop-side { display: grid; gap: var(--es-space-2, 8px); justify-items: start; min-width: 0; }
+.gen-edit__face { display: flex; align-items: center; gap: var(--es-space-1, 4px); margin: 0; color: var(--es-bad); font-size: 12px; font-weight: 600; }
+.gen-edit__face[hidden] { display: none; }
+.gen-edit__face svg { flex: none; width: 14px; height: 14px; }
+.gen-edit__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--es-space-2, 8px); padding: var(--es-space-3, 12px); }
+.gfx .gen-edit__foot { padding: var(--es-space-4, 16px); }
+.gen-edit__foot .es-btn svg { width: 16px; height: 16px; }
+.gen-edit__msg { margin: 0; color: var(--es-ink-2); font-size: 12px; line-height: 1.45; }
+.gen-edit__msg:empty { display: none; }
+.gen-edit__msg[data-kind="bad"] { color: var(--es-bad); }
+@media (pointer: coarse) { .gen-edit__grid { grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); } .gen-edit__swatch { width: 44px; height: 44px; } }
+@media (max-width: 600px) { .gen-edit__field :is(input, textarea) { font-size: 16px; } }
+html[data-theme="dark"] .gen-cc__edit.gen-edit { box-shadow: inset 0 0 0 1px var(--es-slate-600); }
+html[data-theme="dark"] .gen-edit__sec { border-bottom-color: var(--es-slate-600); }
+html[data-theme="dark"] .gen-edit__h, html[data-theme="dark"] .gen-edit__hint, html[data-theme="dark"] .gen-fit { color: var(--es-slate-200); }
+html[data-theme="dark"] .gen-edit__label { color: var(--es-slate-100); }
+html[data-theme="dark"] .gen-edit__field :is(input, textarea) { background: var(--es-slate-800); box-shadow: inset 0 0 0 1px var(--es-slate-500); color: var(--es-white); }
+html[data-theme="dark"] .gen-fit__bar { background: var(--es-slate-600); }
+html[data-theme="dark"] .gen-fit:is([data-status="over"], [data-status="small"]) .gen-fit__text, html[data-theme="dark"] :is(.gen-edit__face, .gen-edit__msg[data-kind="bad"]) { color: var(--es-bad-on-dark); }
+html[data-theme="dark"] .gen-fit[data-status="tight"] .gen-fit__text { color: var(--es-warn-on-dark); }
+html[data-theme="dark"] .gen-edit__grid { background: var(--es-slate-600); }
+html[data-theme="dark"] .gen-edit__cell { background: var(--es-slate-800); }
+html[data-theme="dark"] .gen-edit__cell:hover { background: var(--es-slate-700); }
+html[data-theme="dark"] .gen-edit__swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--es-slate-800), 0 0 0 4px var(--es-white); }
+html[data-theme="dark"] .gen-edit .gen-edit__switch { color: var(--es-white); }
+html[data-theme="dark"] .gen-edit__msg { color: var(--es-slate-100); }
+/* Five panel tabs (Edit added): labels only on wide screens so they never overlap; icons stay on narrow sheets. */
+@media (min-width: 1024px) { .gfx-tabs .gfx-tab { flex: 1 1 auto; gap: 0; padding: 0 6px; } .gfx-tabs .gfx-tab > svg { display: none; } }
+.gen-edit__more { color: var(--es-brand-text); }

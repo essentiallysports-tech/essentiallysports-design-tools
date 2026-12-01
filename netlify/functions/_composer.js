@@ -480,7 +480,10 @@ function readCreative(brief, found = {}, tools = {}) {
   // An editor's (or Trends') "Headline:" line: the first cover-family design may use it.
   const headLine = text.split('\n').find(line => /^\s*headline\s*:/i.test(line));
   const headline = headLine ? clean(stripCoverage(headLine.replace(/^\s*headline\s*:\s*/i, ''))).replace(/[“”"]/g, '') : '';
-  return { brief: String(brief || ''), instruction, ranking, sport, headline: headline.split(' ').length <= 9 ? headline : '', stories, facts, quotes, teams, people, fullNames, research: (found.articles || []).slice(0, 8).map((a, i) => ({ id: `A${i + 1}`, title: clean(a.title), url: a.url, excerpt: cut(a.excerpt, 260), image: a.image || '' })) };
+  // gen-edit: the person's own copy ("Your copy", tools.copy) is locked: word
+  // for word, no word cap, on every design (lockCopy below).
+  const locked = lockedCopy(tools.copy);
+  return { brief: String(brief || ''), instruction, ranking, sport, headline: locked ? locked.headline : headline.split(' ').length <= 9 ? headline : '', locked, stories, facts, quotes, teams, people, fullNames, research: (found.articles || []).slice(0, 8).map((a, i) => ({ id: `A${i + 1}`, title: clean(a.title), url: a.url, excerpt: cut(a.excerpt, 260), image: a.image || '' })) };
 }
 
 // The Trends feed's team for the story ("Los Angeles Rams") when the brief
@@ -933,7 +936,8 @@ function inputsFor(direction, read, assets = {}) {
     facts: read.facts.filter(f => f.id === direction.numberFact || (direction.factIds || []).includes(f.id) || f.story === story.id)
       .concat(read.quotes.filter(q => q.story === story.id).map(q => ({ id: q.id, text: q.text })))
       .concat((direction.cited || []).map(c => ({ id: c.id, text: c.text, source: c.url })))
-      .concat(read.headline ? [{ id: 'headline', text: read.headline }] : []),
+      .concat(read.headline ? [{ id: 'headline', text: read.headline }] : [])
+      .concat([read.locked?.subhead, read.locked?.body].filter(Boolean).map((text, k) => ({ id: `copy${k + 1}`, text }))),
   };
   if (scoreFact && storyTeams.length >= 2) {
     const [ta, tb] = storyTeams;
@@ -1165,6 +1169,7 @@ function directionSkeleton(read, story, archetype, assets, used) {
   let text = archetype === 'scoreboard' && scoreFact ? clean(story.text.replace(scoreFact.text, '').replace(/\s+(?:at|to)\s+\d{1,2}-\d{1,2}$/, ''))
     : stripNumber(story.text, ['prize-poster', 'big-number', 'unit-grid', 'hero-number', 'record-badge'].includes(archetype) ? hero : null);
   // The brief's own headline, once per set, on a cover-family design about its first story.
+  // gen-edit: locked copy (read.locked) is put on every design at the end of the plan (lockCopy).
   const useHeadline = Boolean(read.headline && !used.headline && story.id === (read.stories[0]?.id || 's1') && ['cover', 'lifestyle'].includes(familyOf(archetype)));
   if (useHeadline) text = read.headline;
   const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(archetype)) && !['stat-sheet', 'scoreboard', 'split-versus', 'versus-split'].includes(archetype);
@@ -2515,7 +2520,7 @@ function designTimeFixes(directions, read, assets, review) {
     // never drops the story's turn ("... AS UK SUPPLIERS WENT UNPAID").
     const longFamily = ['cover', 'extra', 'lifestyle'].includes(familyOf(d.archetype));
     const limit = longFamily ? 12 : 7;
-    if (d.source !== 'director' && story && clean(d.headline).split(' ').length > limit) {
+    if (d.source !== 'director' && !d.usedHeadline && !d.locked && story && clean(d.headline).split(' ').length > limit) {
       // Board looks keep the turn; older looks keep their short lines (they cannot hold more).
       const keepsTurn = h => tierOf(d.archetype) > 1 || keepsTurnOf(d.headline, h);
       const shorter = codeHeadline(story.text, story, read, { all: true, long: longFamily }).find(h => h.split(' ').length >= 3 && h.split(' ').length <= limit && keepsTurn(h) && !weakHeadline(h, read, story) && !directions.some(o => o !== d && squash(o.headline) === squash(h)) && !repeatsNumber({ ...d, headline: h }, read, inputsFor({ ...d, headline: h }, read, assets)));
@@ -2838,13 +2843,13 @@ function scenesFor(direction, read, assets, perDesign = 3) {
 // nonce or the run id) shuffles ties between strong looks; recent ([{ archetype,
 // tone }], newest first) is what this person was just shown; avoid: lines the
 // editor already has. Research, photo and judge caches are unaffected.
-async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = null, localFind = null, pickPhoto = null, nameCandidates = null, director = true, cacheKey = '', lessons: lessonSource = null, fresh = false, seed = '', recent = [], avoid = [] } = {}) {
+async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = null, localFind = null, pickPhoto = null, nameCandidates = null, director = true, cacheKey = '', lessons: lessonSource = null, fresh = false, seed = '', recent = [], avoid = [], copy = null } = {}) {
   const { want, perDesign } = budgetFor(wantRaw);
-  const key = cacheKey || `${brief}|${JSON.stringify(steer)}|${want}`;
+  const key = cacheKey || `${brief}|${JSON.stringify(steer)}|${want}${lockedCopy(copy) ? `|copy:${JSON.stringify(lockedCopy(copy))}` : ''}`;
   const hit = fresh ? null : PLAN_CACHE.get(key);
   if (hit && now() - hit.at < PLAN_TTL_MS) return { ...hit.value, cached: true, cost: { ...hit.value.cost, total: 0, cachedFrom: hit.value.cost.total } };
   const started = now();
-  const read = readCreative(brief, found, { nameCandidates });
+  const read = readCreative(brief, found, { nameCandidates, copy });
   const runSeed = String(seed || '') || (fresh ? `fresh-${started}` : '');
   if (runSeed) read.variety = varietyFor({ seed: runSeed, recent });
   // es-generate research: the Trends story the brief came from (optional).
@@ -3005,7 +3010,11 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     finalSet(directions, { read, assets, review, finish, spares, want });
   }
   review.short = directions.length < want ? { asked: want, made: directions.length, note: shortNote(directions.length, want) } : null;
+  // gen-edit: the person's own copy on every design, in looks that hold it;
+  // design-time repairs never undo it.
+  const lockedBefore = lockCopy(directions, read, assets, review, finish);
   designTimeFixes(directions, read, assets, review);
+  keepLockedCopy(directions, read, lockedBefore);
   setCritique(directions, read, assets, review);
   review.checks = setChecks(directions, read, assets);
   // Near-repeat headlines on different looks (code-only runs, no director lines left): logged, not a failed check.
@@ -3019,6 +3028,8 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     dropped: ai.dropped,
     // gen-set: why the set is shorter than asked ("3 strong designs; a 4th would repeat one").
     note: review.short?.note || '',
+    // gen-edit: the person's own copy (locked) and, per design, whether a look holds it.
+    copy: read.locked ? { ...read.locked, locked: true } : null,
     director: { source: ai.source, model: ai.model, calls: ai.calls || 0, escalated: Boolean(ai.escalated), refs: ai.refs || 0, spareHeadlines: (ai.headlines || []).length },
     review,
     lessons: lessons.map(({ id, key: lessonKey, text, kind, scope, scopeValue }) => ({ id, key: lessonKey, text, kind, scope, scopeValue })),
@@ -3104,6 +3115,8 @@ function publicDirection(d) {
     critique: d.critique || { strengths: [], improvements: [], nextTime: '' },
     // gen4 contract: design.review = { autoFixed, suggestions } (suggestions creative only).
     review: { autoFixed: d.review?.autoFixed || [], suggestions: d.review?.suggestions || [] },
+    // gen-edit: locked copy: does this look hold the person's words? ({ ok, note })
+    ...(d.copyFit ? { copyFit: d.copyFit } : {}),
   };
 }
 
@@ -3355,6 +3368,107 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
   return out;
 }
 
+// ─── LANE 3 · gen-edit (2026-12-01): the person's own copy, locked ─────────
+// "Your copy (used word for word)" on the Generate page: { headline, subhead,
+// body }. Locked copy is never cut, shortened or rewritten (no 9-word cap, no
+// code headline, no fixer), goes on EVERY design, and only looks that hold it
+// are used: subhead sits in the kicker, body in the body text. A look that
+// cannot hold it is swapped for one that can (same photo); when none can, the
+// design says so (copyFit.ok false) instead of cutting the words. The page
+// measures the real render too (generate-creative.js lockedFit).
+const COPY_LIMITS = { headline: 200, subhead: 120, body: 220 }; // the editor's setText keeps 220
+function lockedCopy(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const one = v => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const copy = { headline: one(raw.headline), subhead: one(raw.subhead), body: one(raw.body) };
+  if (!copy.headline && !copy.subhead && !copy.body) return null;
+  // Too long is refused by the API (copyError), never cut here.
+  if (Object.entries(COPY_LIMITS).some(([k, max]) => copy[k].length > max)) return null;
+  return copy;
+}
+function copyError(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const one = v => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const over = Object.entries(COPY_LIMITS).find(([k, max]) => one(raw[k]).length > max);
+  return over ? `Your ${over[0]} is over ${over[1]} characters. Shorten it; your copy is never cut.` : '';
+}
+// A rough room check from the layer boxes (the page measures the real fit):
+// characters a line at the smallest size, times the lines allowed.
+function copyRoom(scene) {
+  return (scene.layers || []).every(l => {
+    if (l.type !== 'text' || !['headline', 'kicker', 'body'].includes(l.role)) return true;
+    const min = l.box && l.role === 'headline' ? Math.max(l.minSize || 52, COMPOSE.PILL?.minSize || 84) : (l.minSize || 24);
+    const em = l.font === 'body' ? 0.5 : 0.43;
+    const perLine = Math.max(1, (l.w || l.maxW || 0) / (min * em));
+    return clean(l.text).length <= perLine * (l.maxLines || 3) * 1.15;
+  });
+}
+const NO_FIT_NOTE = 'Your copy does not fit any layout for this design at the smallest ES type size. Shorten it to use this design; your words are never cut.';
+function lockCopy(directions, read, assets, review, finish) {
+  const copy = read.locked;
+  const before = new Map();
+  if (!copy) return before;
+  const headWords = new Set(clean(copy.headline).toUpperCase().split(' ').map(w => w.replace(/[^\w$%'-]/g, '')));
+  const apply = d => ({
+    ...d,
+    headline: copy.headline || d.headline,
+    kicker: copy.subhead || (copy.headline ? '' : d.kicker),
+    body: copy.body || '',
+    // The director's highlight words stay only when they are the person's words.
+    highlight: copy.headline ? (d.highlight || []).filter(w => headWords.has(clean(w).toUpperCase().replace(/[^\w$%'-]/g, ''))) : (d.highlight || []),
+    usedHeadline: Boolean(copy.headline) || d.usedHeadline,
+    locked: true,
+  });
+  const holds = sc => COMPOSE.edit.copyHeld(sc, copy).ok && copyRoom(sc);
+  const make = base => {
+    const t = apply(base);
+    if (!COMPOSE.fits(t.archetype, inputsFor(t, read, assets))) return null;
+    const done = finish({ ...t, candidates: [], holes: [] });
+    const good = (done.candidates || []).filter(holds);
+    if (!good.length) return null;
+    done.candidates = good;
+    return done;
+  };
+  directions.forEach((d, i) => {
+    let done = make(d);
+    if (!done) {
+      const taken = new Set(directions.filter(o => o !== d).map(o => o.archetype));
+      const pool = COMPOSE.ARCHETYPES.map(a => a.id).filter(id => id !== d.archetype && !taken.has(id) && id !== 'split-versus');
+      const at = lookOrder(read, pool);
+      const fam = familyOf(d.archetype);
+      const ordered = [...pool].sort((a, b) => (familyOf(a) === fam ? 0 : 1) - (familyOf(b) === fam ? 0 : 1) || tierOf(a) - tierOf(b) || at.indexOf(a) - at.indexOf(b));
+      for (const id of ordered) {
+        const tones = tonesOf(id);
+        done = make({ ...d, archetype: id, tone: tones.includes(d.tone) ? d.tone : tones[0], note: '', critique: null });
+        if (done) { review.fixed.push({ check: 'locked-copy', what: `${d.id}: ${d.archetype} could not hold your copy; ${id} can` }); break; }
+      }
+    }
+    if (done) {
+      done.copyFit = { ok: true };
+      directions[i] = done;
+    } else {
+      // No look holds it: the copy still goes on (never cut in code) and the card says so.
+      const t = finish({ ...apply(d), candidates: [], holes: [] });
+      t.copyFit = { ok: false, note: NO_FIT_NOTE };
+      directions[i] = t;
+      review.fixed.push({ check: 'locked-copy', what: `${d.id}: no layout holds your copy` });
+    }
+    before.set(directions[i].id, JSON.parse(JSON.stringify(directions[i].candidates || [])));
+  });
+  return before;
+}
+// After design-time repairs: a candidate that lost the person's words (a
+// repair dropped the body or rewrote the headline) goes back to its version
+// from lockCopy.
+function keepLockedCopy(directions, read, before) {
+  if (!read.locked || !before?.size) return;
+  directions.forEach(d => {
+    const was = before.get(d.id) || [];
+    d.candidates = (d.candidates || []).map(sc => (COMPOSE.edit.copyHeld(sc, read.locked).ok ? sc : was.find(o => o.id === sc.id) || sc));
+  });
+}
+// ─── end LANE 3 · gen-edit ────────────────────────────────────────────────
+
 module.exports = {
   isInstruction, echoesInstruction, rankingIn, honestNote, capEchoes,
   repairsFrom,
@@ -3366,6 +3480,8 @@ module.exports = {
   normalizeRecent, varietyFor, lookOrder, seededRank, STRONG_LOOKS, directorEffort, cardTitle, judgeTierFor, judgeEstimate, RUN_CAP_USD, artDirectorTier,
   unquote,
   editorialKicker,
+  // gen-edit: locked copy.
+  lockedCopy, copyError, copyRoom, lockCopy, keepLockedCopy, NO_FIT_NOTE, COPY_LIMITS,
   readCreative, addTrendTeam, splitStories, factsIn, properNames, planDeterministic, validateDirections, runArtDirector, DIRECTOR_SYSTEM, directorRequest,
   inputsFor, scenesFor, plan, judge, judgePrompt, dedupePhotos, photoKey, photoFactsFor, distinctPhotos, resolvePhotos, procArtFor, paletteFor, paletteByKey, defaultNote,
   assetService, setAssetService, PLAN_CACHE, JUDGE_CACHE, NEEDS, RUBRIC,

@@ -11,7 +11,15 @@
  *   4. Cards: big preview (click = the focus view, generate-focus.js), one badge
  *      row (layout · the judge's grade · score), the name, the story, the director's
  *      note with "What could be better" (Apply), and one labelled toolbar:
- *      Open, Try another composition, Swap photo, Edit text, PNG, JPG.
+ *      Open, Try another composition, Edit, PNG, JPG.
+ *   5. gen-edit (2026-12-01): "Your copy (used word for word)" (generate.html
+ *      #gen-copy) is sent as copy: { headline, subhead, body } and is locked:
+ *      only layouts that hold it are kept (measured here, lockedFit); a design
+ *      that cannot hold it says so and is not exported. The Edit panel (card
+ *      and focus view, editPanel): Edit text with a live fit meter, highlight
+ *      words in team colours, the ES swipe button (the ES logo moves top-left,
+ *      SM-02), Swap photo + a 3x3 crop grid with a face check, every layout
+ *      that fits, and Reset to the AI version. No logo or credit controls.
  *
  * Every change to a design goes through commit(): a version in its history
  * (undo / redo / restore in the focus view), the card preview and the focus
@@ -46,6 +54,10 @@
     sparkles: svg('<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>'),
     star: svg('<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>'),
     chevron: svg('<path d="m6 9 6 6 6-6"/>'),
+    pencil: svg('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>'),
+    gauge: svg('<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
+    reset: svg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'),
+    alert: svg('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>'),
     bulb: svg('<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>'),
   };
 
@@ -199,11 +211,11 @@
       card._thumb = dataUrl;
       card._report = report;
       card.classList.remove('is-failed');
-      const missing = report.missing?.length;
-      const warn = card.querySelector('.gen-cc__warn');
-      warn.hidden = !missing;
-      warn.textContent = missing ? 'An image did not load; swap the photo or try another composition.' : '';
+      paintWarn(card);
       paintCritique(card);
+      refreshEditors(card, 'fit');
+      // gen-edit: the person's locked copy must show whole (no-op without it).
+      await lockedFit(card);
     } catch (error) {
       card.classList.add('is-failed');
     } finally {
@@ -262,14 +274,12 @@
         <div class="gen-cc__bar" role="toolbar" aria-label="Design actions">
           ${tool('open', ICON.expand, 'Open', 'Open the design to edit with AI')}
           ${tool('another', ICON.shuffle, 'Shuffle', 'Try another composition')}
-          ${tool('photos', ICON.image, 'Photo', 'Swap photo', 'aria-expanded="false"')}
-          ${tool('text', ICON.type, 'Text', 'Edit text', 'aria-expanded="false"')}
+          ${tool('edit', ICON.pencil, 'Edit', 'Edit text, swipe, photo, layout', 'aria-expanded="false"')}
           <span class="gen-cc__bar-sep" aria-hidden="true"></span>
           ${tool('download', ICON.download, 'PNG', 'Download PNG (1080)')}
           ${tool('jpeg', ICON.download, 'JPG', 'Download JPEG (1080)')}
         </div>
-        <div class="gen-cc__panel gen-cc__photos" hidden></div>
-        <form class="gen-cc__panel gen-cc__text" hidden></form>
+        <div class="gen-cc__panel gen-cc__edit" hidden></div>
       </div>`;
     card._dir = dir;
     card._verdict = verdict || {};
@@ -316,9 +326,15 @@
     guide.title = quality?.label ? `Art director's grade: ${Number(quality.total).toFixed(1)} of 5${quality.board != null ? `, ${quality.board} of 5 next to real ES posts` : ''}` : '';
     const score = card.querySelector('.gen-cc__score');
     const total = scoreOf(card)?.total;
+    // gen-edit: say which check scored it. "AI judge" = the vision art director
+    // ran; "Quick check" = only the free layout check (it starts at 4.4 and
+    // cannot see cut faces or wrong words), never shown as an AI grade.
+    const judged = card._verdict.source === 'vision';
     score.hidden = !total;
-    score.innerHTML = total ? `${ICON.star}<span>${Number(total).toFixed(1)}</span><span class="gen-cc__of">/5</span>` : '';
-    score.title = card._verdict.source === 'vision' ? 'Art director score (vision), out of 5' : 'Quick check score (no AI), out of 5';
+    score.dataset.kind = judged ? 'judge' : 'quick';
+    score.innerHTML = total ? `${judged ? ICON.star : ICON.gauge}<span class="gen-cc__score-kind">${judged ? 'AI judge' : 'Quick check'}</span><span>${Number(total).toFixed(1)}</span><span class="gen-cc__of">/5</span>` : '';
+    score.title = judged ? 'Scored by the AI art director (vision), out of 5' : 'Quick check only (no AI judge ran): text fit, phone size and contrast, out of 5';
+    score.setAttribute('aria-label', total ? `${judged ? 'AI judge score' : 'Quick check score, no AI judge'}: ${Number(total).toFixed(1)} of 5` : '');
     const cited = (dir.cited || []).find(c => /^https?:\/\//.test(c.url));
     const source = card.querySelector('.gen-cc__source');
     source.hidden = !cited;
@@ -327,8 +343,6 @@
       a.href = cited.url;
       a.textContent = cited.title || cited.url;
     }
-    // Swap photo only where a photo or cut-out is on the design (not concept art).
-    card.querySelector('[data-cc="photos"]').hidden = !(dir.photos || []).length || !(C().mainPhoto(scene) || scene.layers.some(l => l.type === 'cutout'));
     card.querySelector('[data-cc="another"]').disabled = dir.candidates.length < 2;
     const label = `${layout}: ${C().editableText(scene).map(t => t.text).join(' · ')}`;
     card.querySelector('img').alt = label;
@@ -400,12 +414,14 @@
   }
 
   // ── Every change goes through here ───────────────────────────────────────
-  const LABELS = { another: 'Another composition', photo: 'Swapped photo', text: 'Edited text', size: 'Changed size', fix: 'Applied fix', assistant: 'AI assistant', undo: 'Undo', redo: 'Redo', restore: 'Restored' };
+  const LABELS = { another: 'Another composition', photo: 'Swapped photo', text: 'Edited text', size: 'Changed size', fix: 'Applied fix', assistant: 'AI assistant', undo: 'Undo', redo: 'Redo', restore: 'Restored', edit: 'Edit' };
   async function commit(card, scene, { label = '', source = 'edit', record = true, coalesce = false } = {}) {
     if (!scene || !Array.isArray(scene.layers)) return false;
     card._scene = scene;
     if (record && card._history) card._history.push(scene, label || LABELS[source] || 'Edit', source, { coalesce });
     fill(card);
+    // A text edit keeps the field being typed in; anything else repaints the Edit panels.
+    refreshEditors(card, source === 'text' ? 'fit' : 'all');
     const done = preview(card);
     F()?.refresh?.(card._designId, { parts: source === 'text' ? 'text' : 'all' });
     document.dispatchEvent(new CustomEvent('frameup:design-changed', { detail: { designId: card._designId, scene, label: label || LABELS[source] || 'Edit', source, origin: 'generate' } }));
@@ -478,15 +494,17 @@
   // Composer input for a rebuild: the server's input for this direction, with
   // the current version's copy, photo and palette when they were edited.
   function inputFor(card) {
-    const base = card._scene.input || card._dir.input || null;
-    if (!base) return null;
+    const base0 = card._scene.input || card._dir.input || null;
+    if (!base0) return null;
+    // gen-edit: the swipe button and the highlight words come along on every rebuild.
+    const base = { ...base0, swipe: Boolean(card._scene.swipe), highlight: highlightOf(card._scene).words.length ? highlightOf(card._scene).words : (base0.highlight || []) };
     const A = window.FrameUpAssistant;
     const first = card._history?.entries?.[0]?.scene;
     if (!A?.inputsFromScene || !first || JSON.stringify(first) === JSON.stringify(card._scene)) return base;
     const was = A.inputsFromScene(first);
     const now = A.inputsFromScene(card._scene);
     const out = { ...base };
-    ['kicker', 'headline', 'body', 'name'].forEach(k => { if (now[k] !== was[k]) { out[k] = now[k]; if (k === 'headline') out.highlight = []; } });
+    ['kicker', 'headline', 'body', 'name'].forEach(k => { if (now[k] !== was[k]) out[k] = now[k]; });
     if (now.photo?.src && now.photo.src !== was.photo?.src) out.photo = now.photo;
     if (now.cutout?.src !== was.cutout?.src) out.cutout = now.cutout;
     if (JSON.stringify(now.palette) !== JSON.stringify(was.palette)) out.palette = now.palette;
@@ -519,11 +537,11 @@
       score: () => scoreOf(card),
       photos: () => card._dir.photos || [],
       checkDigits: value => digitError(card, value),
-      setText: (index, text) => commit(card, C().setText(card._scene, index, text), { label: 'Edited text', source: 'text', coalesce: true }),
+      setText: (index, text) => checkedCommit(card, C().setText(card._scene, index, text), { label: 'Edited text', source: 'text', coalesce: true }),
       swapPhoto: index => {
         const photo = card._dir.photos?.[index];
         if (!photo) return false;
-        return commit(card, C().swapPhoto(card._scene, { from: C().mainPhoto(card._scene), to: photo.src, cutout: photo.cutout || '', photo }), { label: 'Swapped photo', source: 'photo' });
+        return checkedCommit(card, C().swapPhoto(card._scene, { from: C().mainPhoto(card._scene), to: photo.src, cutout: photo.cutout || '', photo }), { label: 'Swapped photo', source: 'photo' });
       },
       resize: key => {
         // Built from its inputs when the server sends them (plan.directions[].input),
@@ -534,8 +552,8 @@
         try { next = input && C().build && C().fits?.(card._scene.archetype, { ...input, size: key }) !== false ? C().build(card._scene.archetype, { ...input, size: key }, card._scene.variant || 0) : U().reframe(card._scene, key); } catch (error) { next = null; }
         if (!next) { try { next = U().reframe(card._scene, key); } catch (error) { next = null; } }
         if (!next) return false;
-        next.id = card._scene.id;
-        if (!next.facts?.length) next.facts = card._scene.facts;
+        next = withEdits(card, next);
+        if (!next) return false;
         const checked = C().checkScene?.(next, { facts: factsFor(card) });
         if (checked && !checked.ok) return false;
         const names = { portrait: '4:5 · 1080 × 1350', story: '9:16 · 1080 × 1920', square: '1:1 · 1080 × 1080' };
@@ -548,10 +566,9 @@
       applyImprovement: id => applyImprovement(card, id),
       isApplied: id => isApplied(card, id),
       export: type => exportCard(card, type),
-      openInEditor: typeof window.FrameUpCompose?.openInEditor === 'function' ? () => {
-        window.FrameUpTrack?.track?.('open', { tool: 'generate', action: 'open-in-editor', label: card._dir?.name || card._scene.archetypeName, meta: { look: 'creative', template: card._scene.archetype } });
-        return window.FrameUpCompose.openInEditor(card._scene);
-      } : undefined,
+      // gen-edit: the per-design Edit panel (the focus view mounts the same one).
+      mountEdit: host => mountEdit(card, host),
+      noFit: () => card._noFit || '',
     };
   }
   const designs = () => state.cards.filter(c => c.isConnected).map(c => design(c._designId)).filter(Boolean);
@@ -597,6 +614,19 @@
     } catch (error) { /* storage blocked: the server history still works */ }
   }
   const runNonce = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  // gen-edit: the person's own copy from generate.html #gen-copy (null when empty).
+  function yourCopy() {
+    const val = id => String(document.getElementById(id)?.value || '').replace(/\s+/g, ' ').trim();
+    const copy = { headline: val('gen-copy-headline'), subhead: val('gen-copy-subhead'), body: val('gen-copy-body') };
+    return copy.headline || copy.subhead || copy.body ? copy : null;
+  }
+  function paintCopyState() {
+    const copy = yourCopy();
+    const el = document.getElementById('gen-copy-state');
+    if (el) el.textContent = copy ? `Locked: ${['headline', 'subhead', 'body'].filter(k => copy[k]).join(', ')}` : 'Optional';
+    document.getElementById('gen-copy')?.classList.toggle('is-set', Boolean(copy));
+  }
+  document.addEventListener('input', event => { if (event.target.closest?.('#gen-copy')) paintCopyState(); });
 
   async function run(brief) {
     const g = G();
@@ -621,7 +651,9 @@
     try {
       // Variety: every Generate / Try again is a fresh plan (no plan cache), seeded
       // by a nonce, told what this browser was just shown.
-      const plan = await g.callApi('/api/es-generate', { mode: 'creative', brief, count: n, steer: g.steer(), fresh: true, nonce: runNonce(), recent: recentLooks() });
+      // gen-edit: "Your copy (used word for word)": locked on every design.
+      const copy = yourCopy();
+      const plan = await g.callApi('/api/es-generate', { mode: 'creative', brief, count: n, steer: g.steer(), fresh: true, nonce: runNonce(), recent: recentLooks(), ...(copy ? { copy } : {}) });
       try { rememberLooks(plan?.looks || (plan?.directions || []).map(d => ({ archetype: d.archetype, tone: d.tone || '' }))); } catch (error) { /* history is optional */ }
       if (!plan?.directions?.length) {
         progress.stop();
@@ -640,13 +672,18 @@
         // gen-type (LANE 1): a candidate whose text does not fit its box is
         // held back (scoreReport.blocked); no line is ever dropped to make it fit.
         const kept = [];
+        const blocked = [];
         for (const scene of dir.candidates) {
           const { dataUrl, report } = await small(scene);
-          if (report.heuristic?.blocked) continue;
+          if (report.heuristic?.blocked) { blocked.push(scene); continue; }
           kept.push(scene);
           heuristics[scene.id] = { score: report.heuristic.score, fix: report.heuristic.fix };
           items.push({ id: scene.id, image: dataUrl });
         }
+        // gen-edit: with the person's locked copy a design whose every candidate
+        // overflows still gets its card: lockedFit tries the layouts that hold the
+        // words, and when none does the card says so (download refused).
+        if (!kept.length && blocked.length && plan.copy) { kept.push(blocked[0]); dir.copyBlocked = true; heuristics[blocked[0].id] = { score: 1, fix: '' }; }
         dir.candidates = kept;
         if (items.length) sets.push({ direction: dir.id, archetype: dir.archetype, headline: dir.headline || '', items });
       }
@@ -708,7 +745,7 @@
       // gen-set: why fewer: the plan's note ("3 strong designs; a 4th would repeat one") or the gate's.
       const why = [plan.note, gated.note].filter(Boolean).join(' ');
       const fewer = cards.length < n || why ? ` <span class="gen-summary__muted">(${why ? esc(why) : `asked for ${n}; the brief had ${cards.length} strong idea${cards.length === 1 ? '' : 's'}`})</span>` : '';
-      g.setSummary(`<span class="gen-mode is-ai">Creative</span><span class="gen-mode">${judged.source === 'vision' ? 'Art director · vision' : 'Quick check'}</span><span><strong>${cards.length} design${cards.length === 1 ? '' : 's'}</strong> from ${composed} compositions · ${Math.max(1, Math.round(seconds))}s · ${plan.cached ? 'cached' : money(cost)}${fewer}</span><span class="gen-summary__hint">Click a design to open it</span>`);
+      g.setSummary(`<span class="gen-mode is-ai">Creative</span><span class="gen-mode">${judged.source === 'vision' ? 'Art director · vision' : 'Quick check (no AI judge)'}</span>${plan.copy ? '<span class="gen-mode">Your copy, word for word</span>' : ''}<span><strong>${cards.length} design${cards.length === 1 ? '' : 's'}</strong> from ${composed} compositions · ${Math.max(1, Math.round(seconds))}s · ${plan.cached ? 'cached' : money(cost)}${fewer}</span><span class="gen-summary__hint">Click a design to open it</span>`);
       try { renderDropped(plan); } catch (error) { report(error, 'creative-dropped'); }
       try { if (plan.research?.articles) g.showResearch(plan.research.articles); } catch (error) { report(error, 'creative-research'); }
       try { g.track('directions_shown', { runId: plan.runId, payload: { look: 'creative', event: 'generate_run', designs: cards.length, asked: n, cost, judge: judged.source, looks: (plan.looks || []).slice(0, 8) } }); } catch (error) { /* tracking never matters */ }
@@ -792,7 +829,9 @@
       let rebuilt = [];
       try {
         rebuilt = C().candidates(dir.archetype, input, Math.max(2, dir.candidates.length))
-          .filter(scene => C().checkScene(scene, { facts: input.facts }).ok);
+          .filter(scene => C().checkScene(scene, { facts: input.facts }).ok)
+          // gen-edit: a cut-out version keeps the person's locked copy too.
+          .filter(scene => !plan.copy || !C().edit || C().edit.copyHeld(scene, plan.copy).ok);
       } catch (error) { rebuilt = []; }
       dir.input = input;
       if (!rebuilt.some(scene => scene.layers?.some(l => l.type === 'cutout'))) return;
@@ -830,6 +869,8 @@
       if (quick && !repairs.some(r => r.op === quick)) repairs.push({ op: quick, issue: quick });
       let res = { scene: best, applied: [] };
       try { res = fix1(best, repairs, dir); } catch (error) { report(error, 'creative-repair'); }
+      // gen-edit: a repair never cuts or rewrites the person's locked copy.
+      if (plan.copy && C().edit && !C().edit.copyHeld(res.scene, plan.copy).ok) res = { scene: best, applied: [] };
       return { id: dir.id, dir, verdict, best, scene: res.scene, applied: res.applied || [], quality: verdict.quality || null };
     });
     // gen-set: the one extra pass covers every repaired pick AND every weak
@@ -857,6 +898,7 @@
         }
         if (!Array.isArray(v.repairs) || !v.repairs.length) return;
         const res = fix1(p.scene, v.repairs, p.dir);
+        if (plan.copy && C().edit && !C().edit.copyHeld(res.scene, plan.copy).ok) return;
         p.scene = res.scene;
         p.applied.push(...(res.applied || []));
       });
@@ -879,6 +921,8 @@
 
   // ── Card actions ─────────────────────────────────────────────────────────
   async function exportCard(card, type) {
+    // gen-edit: a design that would cut the person's own words is never exported.
+    if (card._noFit) { G().setNotice('Not downloaded', ` ${card._noFit}`); return; }
     const scene = card._scene;
     const canvas = document.createElement('canvas');
     const started = performance.now();
@@ -921,32 +965,258 @@
     if (window.FrameUpLearning) window.FrameUpLearning.capture({ event: 'download', designId: card._designId, format: type }); else window.FrameUpAssistant?.signal?.('export', card._designId);
   }
 
-  function photosPanel(card) {
-    const panel = card.querySelector('.gen-cc__photos');
-    const dir = card._dir;
-    const current = C().mainPhoto(card._scene) || card._scene.layers.find(l => l.type === 'cutout')?.src || '';
-    panel.innerHTML = `<span class="gen-photos__label">ES photos</span><div class="gen-photos__strip">${(dir.photos || []).map((p, i) => `<button class="gen-thumb" type="button" data-cc="pick" data-index="${i}" aria-pressed="${p.src === current || p.cutout === current}" aria-label="${G().esc(`ES photo ${i + 1}${p.person ? ` of ${p.person}` : ''}`)}"><img src="${G().esc(p.src)}" alt="" loading="lazy"></button>`).join('')}</div><p class="gen-photos__hint">Cut-outs stay with their own photo; a swapped photo fills the photo slots.</p>`;
+  // ── gen-edit: the per-design Edit panel (card + focus view) ──────────────
+  // One panel, rendered into any host (the card's .gen-cc__edit, the focus
+  // view's Edit tab) and repainted after every change. Every change is
+  // checked by the ES gate (checkScene) and lands through commit(), so undo,
+  // History and the focus view follow. No control moves or hides the ES logo
+  // (SM-02: it moves top-left only with the swipe button); no credit line.
+  const E = () => C()?.edit;
+  const hosts = new Map(); // designId -> Set of mounted panel hosts
+  const headIndex = scene => (scene.layers || []).findIndex(l => l.role === 'headline' && (l.type === 'text' || l.type === 'pill'));
+  function highlightOf(scene) {
+    const l = scene?.layers?.[headIndex(scene || {})];
+    return { words: (l?.highlight?.words || []).slice(), color: l?.highlight?.color || '' };
+  }
+  const mainPhotoIndex = scene => (scene.layers || []).findIndex(l => l.type === 'photo' && l.role !== 'art' && !String(l.src || '').startsWith('proc:'));
+  // The photo's own framing (face box / head point from the photo check), for the face check.
+  function photoFocus(card, src) {
+    const entry = (card._dir.photos || []).find(p => p.src === src) || (card._dir.photo?.src === src ? card._dir.photo : null);
+    const F0 = C()?._framing;
+    const own = entry && F0?.focusOf ? F0.focusOf(entry) : null;
+    if (own) return own;
+    const first = card._history?.entries?.[0]?.scene;
+    return first?.layers?.find(l => l.type === 'photo' && l.src === src)?.focus || null;
+  }
+  function say(card, text, kind = 'info') {
+    (hosts.get(card._designId) || new Set()).forEach(host => {
+      const msg = host.querySelector('.gen-edit__msg');
+      if (!msg) return;
+      msg.textContent = text;
+      msg.dataset.kind = kind;
+    });
+  }
+  // Every Edit-panel change: the ES gate first, then commit (one History entry).
+  async function checkedCommit(card, next, { label = 'Edit', source = 'edit', coalesce = false } = {}) {
+    if (!next) return false;
+    if (!next.facts?.length) next.facts = card._scene.facts;
+    if (card._scene.id) next.id = card._scene.id;
+    const checked = C().checkScene?.(next, { facts: factsFor(card) });
+    if (checked && !checked.ok) { say(card, `Not applied: ${checked.errors?.[0]?.msg || 'that change breaks the ES guidelines.'}`, 'bad'); return false; }
+    const scene = checked?.scene || next;
+    // The gate's own moves must not put anything back into the swipe corner.
+    if (scene.swipe && E()?.swipeClear(scene).length) { say(card, 'Not applied: text would sit under the swipe button. Try another layout.', 'bad'); return false; }
+    say(card, '');
+    return commit(card, scene, { label, source, coalesce });
+  }
+  // A rebuilt scene keeps this version's edits: id and facts, the highlight
+  // colour, the swipe button, and the photo crop when it is the same photo.
+  function withEdits(card, next) {
+    if (!next) return null;
+    let out = next;
+    out.id = card._scene.id;
+    if (!out.facts?.length) out.facts = card._scene.facts;
+    // Only a colour the person picked comes along, and only while it reads on the new look.
+    const hl = highlightOf(card._scene);
+    if (E() && card._hiColor && headIndex(out) >= 0 && E().highlightColors(out, card._dir.input?.teamColors || []).includes(card._hiColor)) out = E().setHighlight(out, { words: highlightOf(out).words.length ? highlightOf(out).words : hl.words, color: card._hiColor });
+    const was = card._scene.layers[mainPhotoIndex(card._scene)];
+    const at = mainPhotoIndex(out);
+    if (was?.cropSet && at >= 0 && out.layers[at].src === was.src) out.layers[at] = { ...out.layers[at], focus: was.focus, cropSet: was.cropSet };
+    if (E() && card._scene.swipe) {
+      const res = E().setSwipe(out, true);
+      if (res.errors.length) return null;
+      out = res.scene;
+    }
+    return out;
+  }
+  // Layouts that fit this design's inputs (and hold the person's locked copy).
+  function layoutsFor(card) {
+    const input = inputFor(card);
+    if (!input || !C()?.fitting) return [];
+    const copy = state.run?.plan?.copy;
+    return C().fitting(input).filter(id => {
+      if (id === card._scene.archetype) return true;
+      if (!copy) return true;
+      try { return E().copyHeld(C().build(id, input, 0), copy).ok; } catch (error) { return false; }
+    }).slice(0, 24);
+  }
+  const FIT_TEXT = { fits: 'Fits', tight: 'Tight: at the smallest size', small: 'Too long: under the smallest ES size', over: 'Does not fit: words would be cut' };
+  function fitHtml(f) {
+    if (!f) return '<span class="gen-fit" data-status="none"><span class="gen-fit__bar" aria-hidden="true"><span></span></span><span class="gen-fit__text">Measuring…</span></span>';
+    const pct = f.status === 'over' || f.status === 'small' ? 100 : Math.round(Math.min(100, Math.max(8, (1 - (f.size - f.min) / Math.max(1, f.max - f.min)) * 100)));
+    return `<span class="gen-fit" data-status="${f.status}" style="--fit:${pct}%"><span class="gen-fit__bar" aria-hidden="true"><span></span></span><span class="gen-fit__text">${FIT_TEXT[f.status]}${f.status === 'over' ? '' : ` · ${f.size}px`}</span></span>`;
+  }
+  const roleLabel = role => ({ headline: 'Headline', kicker: 'Subhead', body: 'Body', quote: 'Quote', name: 'Name' }[role] || role);
+  function editHtml(card) {
+    const scene = card._scene;
+    const id = card._designId;
+    const fits = new Map((E()?.copyFit(scene, card._report || {}) || []).map(f => [f.index, f]));
+    const copy = state.run?.plan?.copy;
+    const fields = C().editableText(scene);
+    const hi = highlightOf(scene);
+    const hIdx = headIndex(scene);
+    const headWords = hIdx >= 0 ? [...new Set(String(scene.layers[hIdx].text || '').split(/\s+/).map(w => w.replace(/[^\w$%'-]/g, '').toUpperCase()).filter(w => w.length > 1))] : [];
+    const colors = hIdx >= 0 && E() ? E().highlightColors(scene, card._dir.input?.teamColors || []) : [];
+    const photoAt = mainPhotoIndex(scene);
+    const photo = photoAt >= 0 ? scene.layers[photoAt] : null;
+    const current = C().mainPhoto(scene) || scene.layers.find(l => l.type === 'cutout')?.src || '';
+    const photos = card._dir.photos || [];
+    const canSwap = photos.length && (C().mainPhoto(scene) || scene.layers.some(l => l.type === 'cutout'));
+    const cell = photo?.cropSet || '';
+    const layouts = layoutsFor(card);
+    const changed = (card._history?.entries?.length || 1) > 1 && card._history.index > 0;
+    const sec = (key, title, body, extra = '') => `<section class="gen-edit__sec" aria-labelledby="ge-${id}-${key}"${extra}><h4 class="gen-edit__h" id="ge-${id}-${key}">${title}</h4>${body}</section>`;
+    return `
+      ${sec('text', 'Edit text', fields.length ? fields.map(f => {
+        const locked = copy && ((f.role === 'headline' && copy.headline) || (f.role === 'kicker' && copy.subhead) || (f.role === 'body' && copy.body));
+        const ctl = f.role === 'body' ? `<textarea rows="2" maxlength="220" data-edit="text" data-index="${f.index}">${esc(f.text)}</textarea>` : `<input type="text" maxlength="200" data-edit="text" data-index="${f.index}" value="${esc(f.text)}">`;
+        return `<label class="gen-edit__field"><span class="gen-edit__label">${roleLabel(f.role)}${locked ? '<span class="gen-edit__tag">Your copy</span>' : ''}</span>${ctl}<span data-fit-index="${f.index}">${fitHtml(fits.get(f.index))}</span></label>`;
+      }).join('') : '<p class="gen-edit__hint">This layout has no editable text.</p>')}
+      ${hIdx >= 0 && headWords.length ? sec('hi', 'Highlight', `<div class="gen-edit__chips" role="group" aria-label="Highlight words (up to 3)">${headWords.map(w => { const on = hi.words.includes(w); return `<button class="es-chip gen-edit__chip" type="button" data-edit="hi-word" data-word="${esc(w)}" aria-pressed="${on}" ${!on && hi.words.length >= 3 ? 'disabled' : ''}>${esc(w)}</button>`; }).join('')}</div>
+        ${colors.length ? `<div class="gen-edit__swatches" role="radiogroup" aria-label="Highlight colour (team palette)">${colors.map(c => `<button class="gen-edit__swatch" type="button" role="radio" data-edit="hi-color" data-color="${c}" aria-checked="${String(c).toUpperCase() === String(hi.color).toUpperCase()}" aria-label="Highlight colour ${c}" style="--sw:${c}"></button>`).join('')}</div>` : ''}
+        <p class="gen-edit__hint">Team palette colours only.</p>`) : ''}
+      ${sec('swipe', 'Swipe button', `<button class="gen-switch gen-edit__switch" type="button" role="switch" data-edit="swipe" aria-checked="${Boolean(scene.swipe)}"><span class="gen-switch__track" aria-hidden="true"></span>Swipe button</button>
+        <p class="gen-edit__hint">The ES swipe button, 200 × 56 bottom-right. The ES logo moves top-left with it (SM-02).</p>`)}
+      ${canSwap || photo ? sec('photo', 'Photo', `${canSwap ? `<div class="gen-photos__strip" role="group" aria-label="Swap photo">${photos.map((p, i) => `<button class="gen-thumb" type="button" data-edit="photo" data-index="${i}" aria-pressed="${p.src === current || p.cutout === current}" aria-label="${esc(`Swap photo: ES photo ${i + 1}${p.person ? ` of ${p.person}` : ''}`)}"><img src="${esc(p.src)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+        ${photo ? `<div class="gen-edit__crop"><div class="gen-edit__grid" role="group" aria-label="Photo crop: where the photo is centred">${[0, 1, 2].flatMap(r => [0, 1, 2].map(c => { const key = `${r}${c}`; const names = [['top left', 'top', 'top right'], ['left', 'centre', 'right'], ['bottom left', 'bottom', 'bottom right']]; return `<button type="button" class="gen-edit__cell" data-edit="crop" data-cell="${key}" aria-pressed="${cell === key}" aria-label="Crop to the ${names[r][c]}"></button>`; })).join('')}</div>
+          <div class="gen-edit__crop-side"><p class="gen-edit__hint">Pick the part of the photo to keep in the frame.</p><p class="gen-edit__face" data-face hidden>${ICON.alert}<span>Face cut off: pick another crop or photo.</span></p>${cell ? '<button class="es-btn es-btn--sm es-btn--tertiary" type="button" data-edit="crop-auto">Auto crop</button>' : ''}</div></div>` : ''}`) : ''}
+      ${layouts.length > 1 ? sec('layout', 'Layout', `<div class="gen-edit__chips" role="radiogroup" aria-label="Layouts that fit">${(card._allLayouts ? layouts : [scene.archetype, ...layouts.filter(l => l !== scene.archetype)].slice(0, 8)).map(lid => `<button class="es-chip gen-edit__chip" type="button" role="radio" data-edit="layout" data-id="${esc(lid)}" aria-checked="${lid === scene.archetype}">${esc(C().BY_ID?.[lid]?.name || lid)}</button>`).join('')}${!card._allLayouts && layouts.length > 8 ? `<button class="es-chip gen-edit__chip gen-edit__more" type="button" data-edit="layout-more">${layouts.length - 8} more</button>` : ''}</div>
+        <p class="gen-edit__hint">${copy ? 'Only layouts that hold your copy word for word.' : 'Every layout this design can be made in.'}</p>`) : ''}
+      <div class="gen-edit__foot">
+        <button class="es-btn es-btn--sm" type="button" data-edit="reset" ${changed ? '' : 'disabled'}>${ICON.reset}Reset to the AI version</button>
+        <p class="gen-edit__msg" role="status" aria-live="polite"></p>
+      </div>`;
+  }
+  function mountEdit(card, host) {
+    if (!card || !host || !C()) return false;
+    host.classList.add('gen-edit');
+    host.dataset.designId = card._designId;
+    hosts.forEach(set => set.delete(host)); // a host (the focus view's tab) shows one design at a time
+    if (!hosts.has(card._designId)) hosts.set(card._designId, new Set());
+    hosts.get(card._designId).add(host);
+    host.innerHTML = editHtml(card);
+    paintFace(card, host);
+    return true;
+  }
+  // parts 'fit': only the fit meters and the face check (keeps the field being typed in).
+  function refreshEditors(card, parts = 'all') {
+    const set = hosts.get(card._designId);
+    if (!set) return;
+    [...set].forEach(host => {
+      if (!host.isConnected) { set.delete(host); return; }
+      if (host.hidden && host.classList.contains('gen-cc__edit')) return;
+      if (parts === 'fit') {
+        const fits = new Map((E()?.copyFit(card._scene, card._report || {}) || []).map(f => [f.index, f]));
+        host.querySelectorAll('[data-fit-index]').forEach(el => { el.innerHTML = fitHtml(fits.get(Number(el.dataset.fitIndex))); });
+        paintFace(card, host);
+        return;
+      }
+      const active = host.contains(document.activeElement) ? document.activeElement : null;
+      const key = active?.dataset?.edit ? `[data-edit="${active.dataset.edit}"]${active.dataset.index != null ? `[data-index="${active.dataset.index}"]` : ''}${active.dataset.id ? `[data-id="${active.dataset.id}"]` : ''}${active.dataset.word ? `[data-word="${active.dataset.word}"]` : ''}${active.dataset.color ? `[data-color="${active.dataset.color}"]` : ''}${active.dataset.cell ? `[data-cell="${active.dataset.cell}"]` : ''}` : '';
+      host.innerHTML = editHtml(card);
+      paintFace(card, host);
+      if (key) host.querySelector(key)?.focus({ preventScroll: true });
+    });
+  }
+  function faceState(card) {
+    const at = mainPhotoIndex(card._scene);
+    const ph = at >= 0 ? (card._report?.photos || []).find(p => p.layer === at) : null;
+    if (!ph || !E()) return { known: false, cut: false };
+    return E().faceCut(ph, photoFocus(card, card._scene.layers[at].src));
+  }
+  function paintFace(card, host) {
+    const el = host.querySelector('[data-face]');
+    if (el) el.hidden = !faceState(card).cut;
   }
 
-  function textPanel(card) {
-    const form = card.querySelector('.gen-cc__text');
-    const fields = C().editableText(card._scene);
-    form.innerHTML = fields.map(f => `<label class="es-field gen-cc__field"><span>${G().esc(f.role.charAt(0).toUpperCase() + f.role.slice(1))}</span><input type="text" maxlength="160" data-index="${f.index}" value="${G().esc(f.text)}"></label>`).join('') || '<p class="gen-photos__hint">This composition has no editable text.</p>';
+  // The card's warning line: a missing image, words that do not fit, a cut face, locked copy that does not fit.
+  function paintWarn(card) {
+    const warn = card.querySelector('.gen-cc__warn');
+    const report = card._report || {};
+    const over = (E()?.copyFit(card._scene, report) || []).filter(f => f.status === 'over' || f.status === 'small');
+    const lines = [];
+    // No fit: the note sits on the dimmed design itself (the card keeps its height in the row).
+    const media = card.querySelector('.gen-cc__media');
+    let flag = media.querySelector('.gen-cc__nofit');
+    if (card._noFit && !flag) { flag = document.createElement('span'); flag.className = 'gen-cc__nofit'; flag.setAttribute('role', 'note'); media.append(flag); }
+    if (flag) { flag.hidden = !card._noFit; flag.innerHTML = card._noFit ? `${ICON.alert}<span>${esc(card._noFit)}</span>` : ''; }
+    if (card._noFit) { /* said on the design */ } else if (over.length) lines.push(`${roleLabel(over[0].role)} ${over[0].status === 'small' ? 'is under the smallest ES type size' : 'does not fit, so this design cannot be downloaded'}: shorten it or pick a roomier layout in Edit.`);
+    else if (report.heuristic?.blocked) lines.push('Some text does not fit its box, so this design cannot be downloaded: edit it or pick another layout.');
+    if (report.missing?.length) lines.push('An image did not load; swap the photo or try another composition.');
+    if (faceState(card).cut) lines.push('The face is cut off by the crop; fix it in Edit · Photo.');
+    warn.hidden = !lines.length;
+    warn.textContent = lines.join(' ');
+    card.classList.toggle('is-nofit', Boolean(card._noFit));
+    // gen-type (LANE 1) blocks a design whose text overflows; the card's downloads say so too.
+    const held = Boolean(card._noFit || report.heuristic?.blocked);
+    card.classList.toggle('is-blocked', held);
+    card.querySelectorAll('[data-cc="download"], [data-cc="jpeg"]').forEach(b => {
+      b.disabled = held;
+      if (card._noFit) b.dataset.tip = 'Shorten your copy first'; else if (held) b.dataset.tip = 'Text does not fit: edit it first'; else b.dataset.tip = b.dataset.cc === 'jpeg' ? 'Download JPEG (1080)' : 'Download PNG (1080)';
+    });
   }
 
+  // Locked copy, measured: the design must show the person's words whole.
+  // First check after the first render: when a layout cuts them, the next
+  // layout that holds them (measured) is used; none: the card says so and
+  // export is held. Later edits re-measure without swapping the layout.
+  // Not fitting = cut (over) or set under the ES minimum size (small).
+  const overOf = (scene, report) => (E()?.copyFit(scene, report || {}) || []).filter(f => (f.status === 'over' || f.status === 'small') && ['headline', 'kicker', 'body'].includes(f.role));
+  async function lockedFit(card) {
+    const copy = state.run?.plan?.copy;
+    if (!copy || !E()) return;
+    const held = E().copyHeld(card._scene, copy).ok;
+    if (card._copyChecked) {
+      card._noFit = held && overOf(card._scene, card._report).length ? 'Your copy does not fit this layout at the smallest ES type size. Pick another layout or shorten it; your words are never cut.' : '';
+      paintWarn(card);
+      return;
+    }
+    card._copyChecked = true;
+    // Measured here: the server's room check is only an estimate.
+    if (held && !overOf(card._scene, card._report).length) { card._noFit = ''; paintWarn(card); return; }
+    const input = inputFor(card);
+    const tried = new Set([card._scene.archetype]);
+    // Looks no other design in the set uses first (a repeat only when nothing else holds it).
+    const inSet = new Set(state.cards.filter(c => c !== card).map(c => c._scene.archetype));
+    const order = input ? C().fitting(input).filter(id => !tried.has(id)).sort((a, b) => Number(inSet.has(a)) - Number(inSet.has(b))) : [];
+    for (const id of order.slice(0, 12)) {
+      let next = null;
+      try { next = withEdits(card, C().build(id, input, 0)); } catch (error) { next = null; }
+      if (!next || !E().copyHeld(next, copy).ok) continue;
+      const checked = C().checkScene(next, { facts: factsFor(card) });
+      if (!checked.ok) continue;
+      let report = null;
+      try { report = (await small(checked.scene)).report; } catch (error) { continue; }
+      if (overOf(checked.scene, report).length) continue;
+      card._noFit = '';
+      // This is the AI version the person sees first: History starts here, so Reset comes back to it.
+      if (U()?.History) card._history = new (U().History)(checked.scene, `Original (${checked.scene.archetypeName || id}, holds your copy)`);
+      await commit(card, checked.scene, { record: false, source: 'edit' });
+      return;
+    }
+    card._noFit = card._dir.copyFit?.note || 'Your copy does not fit any layout for this design at the smallest ES type size. Shorten it to use this design; your words are never cut.';
+    paintWarn(card);
+  }
+
+  // Panel events (card and focus view share them).
   let typing = null;
   document.addEventListener('input', event => {
-    const input = event.target.closest?.('.gen-cc__text input');
+    const input = event.target.closest?.('.gen-edit [data-edit="text"]');
     if (!input) return;
-    const card = input.closest('.gen-cc');
+    const card = registry.get(input.closest('.gen-edit')?.dataset.designId);
+    if (!card) return;
     const err = digitError(card, input.value);
     input.setCustomValidity(err);
     input.reportValidity();
     if (err) return;
     clearTimeout(typing);
-    typing = setTimeout(() => {
-      const before = C().editableText(card._scene).find(f => f.index === Number(input.dataset.index))?.text || '';
-      commit(card, C().setText(card._scene, Number(input.dataset.index), input.value), { label: 'Edited text', source: 'text', coalesce: true });
+    typing = setTimeout(async () => {
+      const index = Number(input.dataset.index);
+      const before = C().editableText(card._scene).find(f => f.index === index)?.text || '';
+      let next = C().setText(card._scene, index, input.value);
+      // The highlight words that are still in the headline stay highlighted.
+      if (index === headIndex(card._scene) && E()) next = E().setHighlight(next, highlightOf(card._scene));
+      await checkedCommit(card, next, { label: 'Edited text', source: 'text', coalesce: true });
       // gen-brain learning signal: one 'edit' per typing burst.
       clearTimeout(card._editSignal);
       if (card._editBefore == null) card._editBefore = before;
@@ -956,8 +1226,68 @@
       }, 4000);
     }, 250);
   });
-  document.addEventListener('submit', event => {
-    if (event.target.closest?.('.gen-cc__text')) event.preventDefault();
+  const CELLS = [0.17, 0.5, 0.83];
+  document.addEventListener('click', async event => {
+    const b = event.target.closest?.('.gen-edit [data-edit]');
+    if (!b || b.disabled || b.dataset.edit === 'text') return;
+    const card = registry.get(b.closest('.gen-edit')?.dataset.designId);
+    if (!card) return;
+    const act = b.dataset.edit;
+    const scene = card._scene;
+    if (act === 'hi-word') {
+      const hl = highlightOf(scene);
+      const w = b.dataset.word;
+      const words = hl.words.includes(w) ? hl.words.filter(x => x !== w) : [...hl.words, w].slice(0, 3);
+      await checkedCommit(card, E().setHighlight(scene, { words, color: hl.color }), { label: `Highlight: ${words.join(' ') || 'none'}` });
+    } else if (act === 'hi-color') {
+      const hl = highlightOf(scene);
+      if (await checkedCommit(card, E().setHighlight(scene, { words: hl.words, color: b.dataset.color }), { label: `Highlight colour ${b.dataset.color}` })) card._hiColor = b.dataset.color;
+    } else if (act === 'swipe') {
+      const on = !scene.swipe;
+      let res = E().setSwipe(scene, on);
+      if (res.errors.length && on) {
+        // The corner cannot be cleared as the design is: rebuild this layout with the swipe button in its plan.
+        const input = inputFor(card);
+        let next = null;
+        try { next = input && C().fits(scene.archetype, { ...input, swipe: true }) ? C().build(scene.archetype, { ...input, swipe: true }, scene.variant || 0) : null; } catch (error) { next = null; }
+        res = next ? E().setSwipe(withEdits(card, next) || next, true) : res;
+      }
+      if (res.errors.length) { say(card, 'The swipe button would cover text on this layout. Pick another layout first.', 'bad'); return; }
+      await checkedCommit(card, res.scene, { label: on ? 'Swipe button on' : 'Swipe button off' });
+    } else if (act === 'photo') {
+      await design(card._designId)?.swapPhoto(Number(b.dataset.index));
+    } else if (act === 'crop' || act === 'crop-auto') {
+      const at = mainPhotoIndex(scene);
+      if (at < 0) return;
+      const next = JSON.parse(JSON.stringify(scene));
+      const layer = next.layers[at];
+      if (act === 'crop-auto') {
+        layer.focus = photoFocus(card, layer.src) || undefined;
+        delete layer.cropSet;
+      } else {
+        const [r, c] = b.dataset.cell.split('').map(Number);
+        layer.focus = { x: CELLS[c], y: CELLS[r] };
+        layer.cropSet = b.dataset.cell;
+      }
+      await checkedCommit(card, next, { label: act === 'crop-auto' ? 'Photo crop: auto' : 'Photo crop', source: 'photo' });
+    } else if (act === 'layout') {
+      const id = b.dataset.id;
+      if (id === scene.archetype) return;
+      const input = inputFor(card);
+      let next = null;
+      try { next = input ? withEdits(card, C().build(id, input, 0)) : null; } catch (error) { next = null; }
+      if (!next) { say(card, 'That layout could not be made from this design (or the swipe button would cover its text).', 'bad'); return; }
+      const copy = state.run?.plan?.copy;
+      if (copy && !E().copyHeld(next, copy).ok) { say(card, 'That layout would not show your copy word for word.', 'bad'); return; }
+      await checkedCommit(card, next, { label: `Layout: ${next.archetypeName || id}` });
+    } else if (act === 'layout-more') {
+      card._allLayouts = true;
+      refreshEditors(card, 'all');
+      (hosts.get(card._designId) || new Set()).forEach(h => h.querySelectorAll('[data-edit="layout"]')[8]?.focus({ preventScroll: true }));
+    } else if (act === 'reset') {
+      const first = card._history?.entries?.[0]?.scene;
+      if (first) await checkedCommit(card, JSON.parse(JSON.stringify(first)), { label: 'Reset to the AI version', source: 'restore' });
+    }
   });
 
   document.addEventListener('click', async event => {
@@ -980,21 +1310,18 @@
       // The next candidate (the art director ranked them); then the palette flip.
       const dir = card._dir;
       card._index = (card._index + 1) % (dir.candidates.length + 1);
-      const next = card._index < dir.candidates.length ? dir.candidates[card._index] : C().applyFix(dir.candidates[0], 'swap-palette');
-      await commit(card, next, { label: card._index < dir.candidates.length ? `Composition ${card._index + 1} of ${dir.candidates.length}` : 'Palette flip', source: 'another' });
+      const raw = card._index < dir.candidates.length ? dir.candidates[card._index] : C().applyFix(dir.candidates[0], 'swap-palette');
+      // gen-edit: the swipe button and a picked highlight colour stay on; the ES gate checks it.
+      const next = withEdits(card, JSON.parse(JSON.stringify(raw))) || raw;
+      await checkedCommit(card, next, { label: card._index < dir.candidates.length ? `Composition ${card._index + 1} of ${dir.candidates.length}` : 'Palette flip', source: 'another' });
       G().track('more_like_this', { runId: state.run?.plan?.runId, directionId: dir.id, payload: { look: 'creative', on: 'direction', candidate: card._scene.id || 'palette' } });
-    } else if (act === 'photos' || act === 'text') {
-      const panel = card.querySelector(act === 'photos' ? '.gen-cc__photos' : '.gen-cc__text');
+    } else if (act === 'edit') {
+      const panel = card.querySelector('.gen-cc__edit');
       const open = panel.hidden;
-      if (open) (act === 'photos' ? photosPanel : textPanel)(card);
       panel.hidden = !open;
+      if (open) mountEdit(card, panel);
       button.setAttribute('aria-expanded', String(open));
-      if (open) panel.querySelector('button, input')?.focus({ preventScroll: true });
-    } else if (act === 'pick') {
-      const index = Number(button.dataset.index);
-      await design(card._designId)?.swapPhoto(index);
-      photosPanel(card);
-      card.querySelector(`[data-cc="pick"][data-index="${index}"]`)?.focus({ preventScroll: true });
+      if (open) panel.querySelector('input, textarea, button:not(:disabled)')?.focus({ preventScroll: true });
     } else if (act === 'apply') {
       button.disabled = true;
       button.classList.add('is-busy');
@@ -1012,6 +1339,9 @@
     // The brief changed (who it names): repaint the cost + time estimate.
     paintEstimate: () => paintCount(),
     design, designs,
+    // gen-edit: the per-design Edit panel, mounted by the focus view's Edit tab.
+    mountEdit: (designId, host) => mountEdit(registry.get(designId), host),
+    yourCopy: () => yourCopy(),
     // gen4: design.review = { autoFixed, suggestions } for a design id.
     review: id => registry.get(id)?._review || null,
     track: (type, extra = {}) => G()?.track?.(type, { runId: state.run?.plan?.runId, ...extra }),

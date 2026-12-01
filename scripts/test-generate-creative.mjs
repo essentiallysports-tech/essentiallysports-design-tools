@@ -317,4 +317,133 @@ const post = body => gen.handler({ httpMethod: 'POST', headers: { authorization:
   assert.match(gw, /\['generate-creative', 'Creative designs'\]/);
 }
 
+// ── 8. gen-edit (2026-12-01): locked copy, swipe button, highlight, Edit panel ──
+{
+  const E = COMPOSE.edit;
+  const A = require(path.resolve('generate-assistant.js'));
+  const pal = COMPOSE.makePalette(['#552583', '#FDB927']);
+  const base = { palette: pal, teamColors: ['#552583', '#FDB927'], headline: 'Luka has the Lakers rolling into December', highlight: ['rolling'], kicker: 'Hot start', photo: { src: '/a.jpg' }, name: 'Luka Doncic', facts: [] };
+
+  // Swipe on: the official asset at exactly 200x56, 50px in from the bottom-right;
+  // the ES mark moves top-left; nothing with words sits in that corner.
+  const fitting = COMPOSE.fitting(base);
+  assert.ok(fitting.length >= 6);
+  let swiped = 0;
+  fitting.forEach(id => {
+    const res = E.setSwipe(COMPOSE.build(id, base, 0), true);
+    if (res.errors.length) return;
+    const checked = COMPOSE.checkScene(res.scene, {});
+    if (!checked.ok) return;
+    swiped += 1;
+    const sc = checked.scene;
+    assert.equal(sc.swipe, true);
+    const sw = sc.layers.filter(E.isSwipeLayer);
+    assert.equal(sw.length, 1, `${id}: one swipe button`);
+    assert.deepEqual([sw[0].type, sw[0].kind, sw[0].x, sw[0].y, sw[0].w, sw[0].h], ['logo', 'swipe', 1080 - 250, 1350 - 106, 200, 56], `${id}: 200x56 at (W-250, H-106)`);
+    assert.match(sw[0].src, /swipe-button-200x56\.webp$/, 'the ES swipe asset');
+    assert.equal(COMPOSE._test.logoZone(sc).x, 0, `${id}: the ES logo zone is top-left with swipe`);
+    assert.deepEqual(E.swipeClear(sc), [], `${id}: the 200x56 corner is clear`);
+    const off = E.setSwipe(sc, false).scene;
+    assert.ok(!off.layers.some(E.isSwipeLayer) && off.swipe === false && COMPOSE._test.logoZone(off).x > 500, `${id}: swipe off, logo back top-right`);
+  });
+  assert.ok(swiped >= fitting.length - 2, `swipe works on almost every layout (${swiped}/${fitting.length})`);
+  // A text box in the corner is narrowed or lifted, never left under the button.
+  const crowded = COMPOSE.build('cover-boxes', base, 0);
+  crowded.layers.push({ type: 'text', role: 'body', text: 'Corner words', x: 50, y: 1350 - 50 - 80, w: 980, h: 80, font: 'body', size: 30, minSize: 24, maxLines: 2, color: pal.ink });
+  const cleared = E.setSwipe(crowded, true);
+  assert.deepEqual(E.swipeClear(cleared.scene), []);
+  assert.ok(cleared.fixes.some(f => f.rule === 'swipe-clear'));
+  // The assistant: swipe op, local intent, the swipe is never a team logo.
+  const viaOp = A.applyOne(COMPOSE.build('cover-boxes', base, 0), { op: 'swipe', on: true }, { compose: COMPOSE });
+  assert.ok(!viaOp.error && viaOp.scene.swipe && viaOp.scene.layers.some(E.isSwipeLayer));
+  assert.equal(A.localIntent('add a swipe button', viaOp.scene, { compose: COMPOSE }).ops[0].op, 'swipe');
+  assert.equal(A.localIntent('remove the swipe button', viaOp.scene, { compose: COMPOSE }).ops[0].on, false);
+  assert.ok(!A.inputsFromScene(viaOp.scene).logos.some(l => /swipe/.test(l.src)), 'the swipe asset is not a team logo');
+  assert.equal(A.inputsFromScene(viaOp.scene).swipe, true);
+
+  // Highlight: team palette only, kept through rebuilds (layout and size).
+  let lit = E.setHighlight(COMPOSE.build('cover-boxes', base, 0), { words: ['rolling', 'notaword'], color: '#FDB927' });
+  const head = lit.layers.find(l => l.role === 'headline');
+  assert.deepEqual(head.highlight.words, ['ROLLING'], 'only words in the headline');
+  assert.ok(E.highlightColors(lit, base.teamColors).every(c => lit.palette.allowed.map(x => x.toUpperCase()).includes(c) || base.teamColors.includes(c)), 'team palette only');
+  lit = A.applyOne(lit, { op: 'swipe', on: true }, { compose: COMPOSE }).scene;
+  const other = fitting.find(id => id !== 'cover-boxes' && COMPOSE.build(id, base, 0).layers.some(l => l.role === 'headline' && l.highlight) && !E.setSwipe(COMPOSE.build(id, { ...base, swipe: true }, 0), true).errors.length);
+  const rebuilt = A.applyOne(lit, { op: 'archetype', id: other }, { compose: COMPOSE });
+  assert.ok(!rebuilt.error, rebuilt.error);
+  const head2 = rebuilt.scene.layers.find(l => l.role === 'headline');
+  assert.deepEqual(head2.highlight.words, ['ROLLING'], `${other}: the highlight word survives the rebuild`);
+  assert.equal(head2.highlight.color, '#FDB927', 'and its colour');
+  assert.ok(rebuilt.scene.swipe && rebuilt.scene.layers.some(E.isSwipeLayer), 'and the swipe button');
+  const sized = A.applyOne(lit, { op: 'size', size: 'square' }, { compose: COMPOSE });
+  assert.deepEqual(sized.scene.layers.find(l => l.role === 'headline').highlight.words, ['ROLLING'], 'a size change keeps the highlight');
+  // The assistant's set op: highlight words, team colours only.
+  const setHi = A.applyOne(lit, { op: 'set', target: { role: 'headline' }, props: { highlight: { words: ['LAKERS'], color: '#FDB927' } } }, { compose: COMPOSE });
+  assert.deepEqual(setHi.scene.layers.find(l => l.role === 'headline').highlight.words, ['LAKERS']);
+  assert.ok(A.applyOne(lit, { op: 'set', target: { role: 'headline' }, props: { highlight: { words: ['LAKERS'], color: '#7B2CBF' } } }, { compose: COMPOSE }).error, 'an off-palette highlight colour is refused');
+
+  // Fit meter and face check (from render reports).
+  const sc = COMPOSE.build('cover-boxes', base, 0);
+  const textLayers = sc.layers.filter(l => l.type === 'text' && l.text);
+  const report = { items: textLayers.map((l, k) => ({ type: 'text', role: l.role, size: k === 0 ? (l.minSize || 24) : l.size, overflow: k === 0, lines: 2 })) };
+  const fit = E.copyFit(sc, report);
+  assert.equal(fit[0].status, 'over', 'overflow reads "does not fit"');
+  const photo = { slot: { x: 0, y: 0, w: 1080, h: 700 }, crop: { sx: 0, sy: 600, sw: 1000, sh: 648, iw: 1000, ih: 1500 } };
+  assert.equal(E.faceCut(photo, { x: 0.3, y: 0.05, w: 0.4, h: 0.9, hx: 0.5, hy: 0.12 }).cut, true, 'a head above the crop is cut off');
+  assert.equal(E.faceCut({ ...photo, crop: { ...photo.crop, sy: 0 } }, { x: 0.3, y: 0.05, w: 0.4, h: 0.9, hx: 0.5, hy: 0.12 }).cut, false);
+  assert.equal(E.faceCut(photo, null).known, false, 'no framing data: no claim');
+
+  // Locked copy, server side: word for word on EVERY design, no 9-word cap.
+  C.PLAN_CACHE.clear();
+  gatewayReply = { directions: [{ story: 's1', archetype: 'record-badge', headline: 'Luka has them rolling', numberFact: 'f1', factIds: ['f1'], palette: 'team:Lakers', note: 'x' }] };
+  const copy = { headline: 'Luka Doncic and the Lakers are rolling into December with a twelve and two start', subhead: 'Hot start in LA', body: 'The schedule gets harder after Thanksgiving.' };
+  assert.ok(copy.headline.split(' ').length > 9);
+  const res = await post({ mode: 'creative', brief: NBA, copy });
+  assert.equal(res.status, 200);
+  assert.deepEqual({ ...res.body.copy, locked: undefined }, { ...copy, locked: undefined });
+  assert.ok(res.body.directions.length >= 2);
+  assert.ok(res.body.directions.some(d => d.copyFit?.ok), 'at least one look holds the copy');
+  res.body.directions.forEach(d => {
+    assert.ok(d.copyFit, `${d.id}: copyFit set`);
+    if (!d.copyFit.ok) { assert.equal(d.copyFit.note, C.NO_FIT_NOTE); return; }
+    d.candidates.forEach(scn => {
+      const held = E.copyHeld(scn, copy);
+      assert.ok(held.ok, `${d.id} ${d.archetype}: the copy word for word (${held.missing})`);
+      const words = scn.layers.filter(l => l.role === 'headline').map(l => l.text).join(' ');
+      assert.equal(words, copy.headline.toUpperCase(), 'character for character (in ES capitals)');
+    });
+    assert.equal(d.input.headline, copy.headline, 'a rebuild uses the same copy');
+  });
+  // Too long is refused, never cut.
+  const long = await post({ mode: 'creative', brief: NBA, copy: { headline: 'x'.repeat(201) } });
+  assert.equal(long.status, 400);
+  assert.match(long.body.error, /never cut/);
+  // No look can hold it: the card says so, and the words are still whole.
+  C.PLAN_CACHE.clear();
+  const huge = { headline: Array.from({ length: 30 }, (_, i) => `word${String.fromCharCode(97 + (i % 26))}`).join(' ') };
+  const none = await post({ mode: 'creative', brief: NBA, copy: huge });
+  assert.equal(none.status, 200);
+  none.body.directions.forEach(d => {
+    assert.equal(d.copyFit?.ok, false, `${d.id}: no fit`);
+    assert.equal(d.copyFit.note, C.NO_FIT_NOTE);
+    d.candidates.forEach(scn => scn.layers.filter(l => l.role === 'headline').forEach(l => assert.ok(!l.text || l.text === huge.headline.toUpperCase(), 'never cut')));
+  });
+  // Without copy nothing changes.
+  C.PLAN_CACHE.clear();
+  const plain = await post({ mode: 'creative', brief: NBA });
+  assert.equal(plain.body.copy, null);
+  assert.ok(plain.body.directions.every(d => !d.copyFit));
+
+  // Page wiring.
+  const html = fs.readFileSync('generate.html', 'utf8');
+  assert.match(html, /Your copy \(used word for word\)/);
+  ['gen-copy-headline', 'gen-copy-subhead', 'gen-copy-body'].forEach(id => assert.ok(html.includes(`id="${id}"`), id));
+  const js = fs.readFileSync('generate-creative.js', 'utf8');
+  ['mountEdit', 'checkedCommit', 'Swipe button', 'Reset to the AI version', 'Quick check', 'AI judge', 'lockedFit', 'yourCopy'].forEach(t => assert.ok(js.includes(t), `page has ${t}`));
+  assert.ok(!/openInEditor/.test(js), 'no dead openInEditor');
+  const focus = fs.readFileSync('generate-focus.js', 'utf8');
+  assert.ok(!/Open in editor<|data-fx="editor"/.test(focus), 'the dead "Open in editor" button is gone');
+  assert.match(focus, /data-tab="edit"/);
+  assert.ok(fs.existsSync('swipe-button-200x56.webp'), 'the ES swipe asset at 200x56');
+}
+
 console.log('generate creative checks passed');

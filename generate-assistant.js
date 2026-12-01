@@ -29,6 +29,7 @@
  *   { op:'fix',   name, src? }         FrameUpCompose.FIXES + macros
  *   { op:'photo', src, cutout? }       one of this design's ES photos
  *   { op:'palette', flip | colors }    { op:'archetype', id }  { op:'size', size }
+ *   { op:'swipe', on }                 the ES swipe button (SM-11); the ES mark moves top-left
  *   { op:'replace', scene }            a whole scene (server-built)
  * target: a layer index, or { index } / { role, type, nth }.
  */
@@ -42,7 +43,7 @@
   const VERSION = '2026-11-19';
   const SAFE = 50;
   const MAX_LAYERS = 28;
-  const OPS = ['set', 'text', 'fx', 'move', 'scale', 'remove', 'order', 'add', 'fix', 'photo', 'palette', 'archetype', 'size', 'replace'];
+  const OPS = ['set', 'text', 'fx', 'move', 'scale', 'remove', 'order', 'add', 'fix', 'photo', 'palette', 'archetype', 'size', 'replace', 'swipe'];
   const MACROS = ['brighten-photo', 'darken-photo', 'more-drama', 'add-logo', 'bigger-logo'];
   const NUM_PROPS = { x: [-1080, 2160], y: [-1350, 3300], w: [0, 2200], h: [0, 3900], size: [10, 700], minSize: [10, 700], maxLines: [1, 10], lineHeight: [0.7, 2], tracking: [-5, 20], radius: [0, 200], textureOpacity: [0, 1], labelSize: [10, 300], maxW: [40, 1080] };
   const ENUM_PROPS = { align: ['left', 'center', 'right'], valign: ['top', 'middle', 'bottom'], font: ['display', 'pill'], fit: ['cover', 'contain'], anchor: ['bottom', 'top', 'center'], texture: ['grain', 'halftone', 'rays', 'grid', 'lines', 'none'] };
@@ -98,10 +99,21 @@
       else if (COLOR_PROPS.includes(key) && isHex(value)) { layer[key] = String(value).toUpperCase(); changed += 1; }
       else if (key === 'duotone' && (value === null || (Array.isArray(value) && value.length === 2 && value.every(isHex)))) { layer.duotone = value; changed += 1; }
       else if (key === 'focus' && value && typeof value === 'object') { layer.focus = { x: clamp(Number(value.x) || 0.5, [0, 1]), y: clamp(Number(value.y) || 0.5, [0, 1]) }; changed += 1; }
+      // gen-edit: highlight words (only words of this layer, 3 at most) and a hex colour;
+      // the colour is checked against the team palette by the caller (applyOne).
+      else if (key === 'highlight' && value && typeof value === 'object' && layer.role === 'headline') {
+        const have = new Set(clean(layer.text).toUpperCase().split(' ').map(w => w.replace(/[^\w$%'-]/g, '')));
+        const list = (Array.isArray(value.words) ? value.words : []).map(w => clean(w, 40).toUpperCase().replace(/[^\w$%'-]/g, '')).filter(w => w && have.has(w));
+        layer.highlight = { words: [...new Set(list)].slice(0, 3), color: isHex(value.color) ? String(value.color).toUpperCase() : (layer.highlight?.color || '') };
+        changed += 1;
+      }
       else if (key === 'stops' && Array.isArray(value) && value.length <= 6 && value.every(s => Array.isArray(s) && s.length === 2)) { layer.stops = value.map(([at, a]) => [clamp(Number(at) || 0, [0, 1]), clamp(Number(a) || 0, [0, 1])]); changed += 1; }
     });
     return changed;
   }
+
+  // gen-edit: the ES swipe button is a logo layer of kind 'swipe' (never a team logo).
+  const isSwipe = l => Boolean(l) && ((l.type === 'logo' && l.kind === 'swipe') || ((l.type === 'pill' || l.type === 'text') && /^SWIPE\s*>>$/i.test(clean(l.text))));
 
   function photoLayers(scene) {
     return scene.layers.filter(l => l.type === 'photo' && l.role !== 'art' && !String(l.src || '').startsWith('proc:'));
@@ -144,7 +156,7 @@
       const spot = freeCorner(next, 130, 130);
       next.layers.push({ type: 'logo', kind: 'team', src, x: spot.x, y: spot.y, w: 130, h: 130 });
     } else if (name === 'bigger-logo') {
-      const logos = next.layers.filter(l => l.type === 'logo');
+      const logos = next.layers.filter(l => l.type === 'logo' && !isSwipe(l));
       if (!logos.length) return { scene: next, error: 'There is no logo on the design.' };
       logos.forEach(l => { l.w = Math.round((l.w || 110) * 1.2); l.h = Math.round((l.h || 110) * 1.2); });
     }
@@ -161,13 +173,18 @@
     const sizeKey = Object.keys(SIZE_KEYS).find(k => SIZE_KEYS[k].w === scene.size?.w && SIZE_KEYS[k].h === scene.size?.h) || 'portrait';
     const quote = textOf('quote');
     const unitChart = layers.find(l => l.type === 'chart' && l.chart === 'units');
+    // gen-edit: the headline's highlight words (those still in it) and the swipe button survive a rebuild.
+    const head = layers.find(l => l.role === 'headline' && (l.type === 'text' || l.type === 'pill'));
+    const headWords = new Set(clean(head?.text).toUpperCase().split(' ').map(w => w.replace(/[^\w$%'-]/g, '')));
+    const highlight = (head?.highlight?.words || []).map(w => clean(w, 40).toUpperCase()).filter(w => headWords.has(w.replace(/[^\w$%'-]/g, '')));
     return {
       size: sizeKey,
       sport: ctx.sport || scene.sport || '',
       palette: scene.palette,
       kicker: textOf('kicker'),
       headline: textOf('headline') || quote,
-      highlight: [],
+      highlight,
+      swipe: Boolean(scene.swipe),
       body: textOf('body'),
       name: textOf('name'),
       number: main ? { prefix: main.prefix || '', value: main.value, suffix: main.suffix || '', label: main.label || '', factId: main.factId || '' } : null,
@@ -176,7 +193,7 @@
       photos: photos.slice(1).map(p => ({ src: p.src })),
       cutout: layers.find(l => l.type === 'cutout') ? { src: layers.find(l => l.type === 'cutout').src } : (ctx.photos?.find(p => p.cutout) ? { src: ctx.photos.find(p => p.cutout).cutout } : null),
       art: layers.find(l => l.role === 'art') ? { src: layers.find(l => l.role === 'art').src } : null,
-      logos: [...layers.filter(l => l.type === 'logo').map(l => ({ src: l.src })), ...(ctx.logos || [])].filter((l, i, a) => l.src && a.findIndex(x => x.src === l.src) === i),
+      logos: [...layers.filter(l => l.type === 'logo' && !isSwipe(l)).map(l => ({ src: l.src })), ...(ctx.logos || [])].filter((l, i, a) => l.src && a.findIndex(x => x.src === l.src) === i),
       quote: quote ? { text: quote, by: textOf('name') } : null,
       unit: unitChart?.unit || 'dot',
       facts: scene.facts || [],
@@ -192,7 +209,19 @@
     const input = { ...inputsFromScene(scene, ctx), ...(sizeKey ? { size: sizeKey } : {}) };
     if (!C.fits(archetype, input)) return { error: `The ${C.BY_ID[archetype].name} composition needs things this design does not have.` };
     const variant = archetype === scene.archetype ? (scene.variant || 0) : 0;
-    const next = C.build(archetype, input, variant);
+    let next = C.build(archetype, input, variant);
+    // gen-edit: the chosen highlight colour and the swipe button come along.
+    const was = (scene.layers || []).find(l => l.role === 'headline' && l.highlight?.color);
+    if (C.edit?.setHighlight && input.highlight?.length) {
+      // The old colour only while it still reads on the new look; else the look's own.
+      const keep = was?.highlight?.color && C.edit.highlightColors(next, ctx.teamColors || []).includes(String(was.highlight.color).toUpperCase()) ? was.highlight.color : '';
+      next = C.edit.setHighlight(next, { words: input.highlight, color: keep });
+    }
+    if (C.edit?.setSwipe && input.swipe) {
+      const res = C.edit.setSwipe(next, true);
+      if (res.errors.length) return { error: 'The swipe button does not fit that layout.' };
+      next = res.scene;
+    }
     next.facts = scene.facts || next.facts;
     if (scene.id) next.id = scene.id;
     return { scene: next };
@@ -207,6 +236,9 @@
     if (needTarget && !idx.length) return { scene, error: 'That part of the design was not found.' };
     switch (op.op) {
       case 'set': {
+        // gen-edit: a highlight colour comes from the team palette only.
+        const hc = op.props?.highlight?.color;
+        if (hc && !(next.palette?.allowed || []).map(c => String(c).toUpperCase()).includes(String(hc).toUpperCase()) && !(ctx.teamColors || []).map(c => String(c).toUpperCase()).includes(String(hc).toUpperCase())) return { scene, error: 'Highlight colours come from the team palette.' };
         const n = idx.reduce((sum, i) => sum + setProps(next.layers[i], op.props), 0);
         if (!n) return { scene, error: 'Nothing to change.' };
         break;
@@ -331,6 +363,15 @@
         next = res.scene;
         break;
       }
+      case 'swipe': {
+        // gen-edit: the official ES swipe button on/off (SM-11); the ES mark moves
+        // top-left with it (SM-02). The logo itself is never moved or hidden.
+        if (!C?.edit?.setSwipe) return { scene, error: 'The composer is not loaded.' };
+        const res = C.edit.setSwipe(next, op.on !== false);
+        if (res.errors.length) return { scene, error: 'The swipe button would cover text on this layout. Try another layout.' };
+        next = res.scene;
+        break;
+      }
       case 'replace': {
         const s = op.scene;
         if (!s || typeof s !== 'object' || !Array.isArray(s.layers) || s.kind !== 'composed') return { scene, error: 'Not a design.' };
@@ -392,6 +433,9 @@
     if (/\b(?:less clutter|declutter|cleaner|simplify|simpler|calmer)\b/.test(t)) return one({ op: 'fix', name: 'less-clutter' }, 'Removed the extra pills and body copy.');
     if (/\b(?:swap|flip|invert|reverse)\b[^.]*\b(?:palette|colou?rs)\b/.test(t)) return one({ op: 'palette', flip: true }, 'Flipped the palette.');
     if (/\bmove (?:the )?headline up\b/.test(t)) return one({ op: 'fix', name: 'move-headline-up' }, 'Moved the headline up.');
+    // gen-edit: the swipe button (the ES mark moves top-left on its own, SM-02).
+    if (/\b(?:remove|hide|drop|no|without|turn off|take off)\b[^.]*\bswipe\b/.test(t)) return one({ op: 'swipe', on: false }, 'Removed the swipe button; the ES logo is back top-right.');
+    if (/\bswipe\b/.test(t) && /\b(?:add|show|put|include|turn on|give|need|with|carousel)\b/.test(t)) return one({ op: 'swipe', on: true }, 'Added the ES swipe button bottom-right; the ES logo moved top-left (SM-02).');
     if (/\bmore drama\b|\bmore dramatic\b|\bmake it pop\b/.test(t)) return one({ op: 'fix', name: 'more-drama' }, 'More drama: deeper mist, more contrast, bigger type, more grain.');
     if (/\b(?:add|show|put|include)\b[^.]*\blogo\b/.test(t)) {
       const logo = (ctx.logos || []).find(l => t.includes(String(l.name || '').toLowerCase()) && l.name) || (ctx.logos || [])[0];
