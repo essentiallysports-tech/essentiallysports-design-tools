@@ -29,6 +29,15 @@
 // groups: order of the panel's sections. Two or more named groups become collapsible
 // cards; short fields of one kind (maxLength ≤ 24, e.g. "Stat 1/2/3") sit side by side.
 // draft: true = localhost only.
+// Text blocks (not FIs, own size): menu: 'blocks' lists the template under
+// "Text blocks" instead of "Infographic FIs"; brandPicker: false hides the
+// Newsletter Brand picker (the template picks its own colours).
+//   swatches options: 'es-brand' = every ES brand colour (ES core colours from
+//                                  es-guidelines.js + every Newsletter brand colour),
+//                                  text white or black by contrast
+//   text panelOnly: true           a field only: drawn by the template's custom layer
+//   custom                         { draw(ctx, api) }: the template lays itself out;
+//                                  api = { scale, text(id), swatch(id), font(spec, size), color(token) }
 (function defineInfographicTemplates() {
   const DIR = 'assets/infographics/';
   // Collage lines and logo rings: white, 6 px in the exported image.
@@ -185,7 +194,213 @@
     return layers;
   };
 
+  // ── Quote of the Day (owner reference project-docs/refs/quote-of-the-day-ref.png),
+  // a 960 × 350 newsletter text block: a header pill in any ES brand colour, a
+  // 2px rule, the quote centred and an attribution under it. Every word is the
+  // person's own (never re-cased, never re-quoted); the quote's size fits the
+  // text (1-3 lines, 52 → 32 px) and nothing is ever cut: past 3 lines at the
+  // smallest size it keeps shrinking (to 16 px) rather than clip.
+  // Spacing on the 8 px grid: 32 px safe margin on every side, 64 px pill,
+  // 24 px pill → rule, 24 px rule (top edge) → text area.
+  // Colours: ES tokens (design-tokens.css) --es-ink #0E1014 quote,
+  // --es-ink-2 #3A3F48 rule, --es-ink-3 #565C67 attribution; the panel is
+  // white with the reference's thin warm border.
+  const QOTD = Object.freeze({
+    W: 960,
+    H: 350,
+    margin: 32,
+    border: 2,
+    pillTop: 32,
+    pillH: 64,
+    pillPadX: 12,
+    // Capitals fill 60% of the pill height, as in the reference (38 of 61 px).
+    pillCapShare: 0.6,
+    ruleY: 120,
+    ruleH: 2,
+    textTop: 144,
+    textBottom: 318,
+    // The quote sets on a 736 px column (the reference breaks after "train");
+    // it may use the full 896 px only when that keeps it larger.
+    quoteMeasure: 736,
+    quoteMax: 52,
+    quoteMin: 32,
+    floor: 16,
+    lineHeight: 1.15,
+    attrMax: 32,
+    attrMin: 20,
+    colors: { panel: '#FFFFFF', border: '#D4D9C2', rule: '#3A3F48', quote: '#0E1014', attribution: '#565C67' },
+    fonts: {
+      pill: { family: 'Acumin Post', weight: 700 },
+      quote: { family: 'Acumin Pro Condensed Local', weight: 700 },
+      attribution: { family: 'Acumin Pro Condensed Local', weight: 700 },
+    },
+  });
+
+  // Greedy wrap that keeps the person's own line breaks. Returns null when a
+  // single word is wider than the line (the caller then goes smaller).
+  const wrapWords = (text, maxWidth, width) => {
+    const lines = [];
+    for (const paragraph of String(text).split('\n')) {
+      const words = paragraph.split(/[ \t]+/).filter(Boolean);
+      if (!words.length) { if (lines.length) lines.push(''); continue; }
+      let line = '';
+      for (const word of words) {
+        if (width(word) > maxWidth) return null;
+        const next = line ? `${line} ${word}` : word;
+        if (!line || width(next) <= maxWidth) line = next;
+        else { lines.push(line); line = word; }
+      }
+      lines.push(line);
+    }
+    while (lines.length && lines[lines.length - 1] === '') lines.pop();
+    return lines;
+  };
+
+  // m = { width(fontSpec, size, text), ascent(fontSpec, size, text), descent(fontSpec, size, text) }
+  // (design px). Returns every box in design px; nothing here touches a canvas.
+  const layoutQuoteOfTheDay = (values, m) => {
+    const L = QOTD;
+    const F = L.fonts;
+    const inner = L.W - L.margin * 2;
+    const out = { pill: null, rule: { x: L.margin, y: L.ruleY, w: inner, h: L.ruleH }, quote: null, attribution: null };
+
+    const header = String(values.header ?? '').trim();
+    if (header) {
+      const capRatio = m.ascent(F.pill, 100, 'H') / 100 || 0.7;
+      let size = (L.pillH * L.pillCapShare) / capRatio;
+      const maxText = inner - L.pillPadX * 2;
+      while (size > L.floor && m.width(F.pill, size, header) > maxText) size = Math.max(L.floor, size - 0.5);
+      const textW = m.width(F.pill, size, header);
+      const w = textW + L.pillPadX * 2;
+      const cap = m.ascent(F.pill, size, 'H');
+      out.pill = { text: header, size, x: (L.W - w) / 2, y: L.pillTop, w, h: L.pillH, textX: (L.W - textW) / 2, textW, baseline: L.pillTop + (L.pillH + cap) / 2 };
+    }
+
+    const attrText = String(values.attribution ?? '').trim();
+    let attr = null;
+    if (attrText) {
+      let size = L.attrMax;
+      while (size > L.floor && m.width(F.attribution, size, attrText) > inner) size = Math.max(L.floor, size - 0.5);
+      attr = { text: attrText, size, cap: m.ascent(F.attribution, size, 'H'), desc: m.descent(F.attribution, size, attrText) };
+    }
+
+    const quoteText = String(values.quote ?? '').trim();
+    const avail = L.textBottom - L.textTop;
+    let quote = null;
+    if (quoteText) {
+      const fits = (size, maxLines, measure = L.quoteMeasure) => {
+        const lines = wrapWords(quoteText, measure, text => m.width(F.quote, size, text));
+        if (!lines || lines.length > maxLines) return null;
+        const cap = m.ascent(F.quote, size, 'H');
+        const step = size * L.lineHeight;
+        const lastDesc = Math.max(0, ...lines.map(line => m.descent(F.quote, size, line)));
+        const gap = Math.round(size * 0.64);
+        const span = cap + (lines.length - 1) * step + (attr ? gap + attr.cap : 0);
+        const below = attr ? attr.desc : lastDesc;
+        return span + below <= avail ? { size, lines, cap, step, gap, span, below, measure } : null;
+      };
+      for (let size = L.quoteMax; size >= L.quoteMin && !quote; size -= 1) quote = fits(size, 3) || fits(size, 3, inner);
+      // Never clip: past 3 lines at the smallest size, keep going smaller.
+      for (let size = L.quoteMin - 0.5; size >= L.floor && !quote; size -= 0.5) quote = fits(size, Infinity, inner);
+      if (!quote) quote = fits(L.floor, Infinity, inner) || { size: L.floor, lines: [quoteText], cap: m.ascent(F.quote, L.floor, 'H'), step: L.floor * L.lineHeight, gap: 10, span: m.ascent(F.quote, L.floor, 'H'), below: 0, overflow: true };
+      quote.belowMin = quote.size < L.quoteMin;
+    }
+
+    // Centre the block (first line's capitals → attribution baseline) in the text area.
+    const span = quote ? quote.span : attr ? attr.cap : 0;
+    const below = quote ? quote.below : attr ? attr.desc : 0;
+    let top = L.textTop + (avail - span) / 2;
+    top = Math.min(top, L.textBottom - below - span);
+    top = Math.max(top, L.textTop);
+    if (quote) {
+      const first = top + quote.cap;
+      out.quote = {
+        size: quote.size,
+        belowMin: quote.belowMin,
+        overflow: Boolean(quote.overflow),
+        lines: quote.lines.map((text, index) => {
+          const w = m.width(F.quote, quote.size, text);
+          const baseline = first + index * quote.step;
+          return { text, x: L.W / 2, baseline, left: (L.W - w) / 2, right: (L.W + w) / 2, top: baseline - m.ascent(F.quote, quote.size, text), bottom: baseline + m.descent(F.quote, quote.size, text) };
+        }),
+      };
+    }
+    if (attr) {
+      const baseline = quote ? top + quote.span : top + attr.cap;
+      const w = m.width(F.attribution, attr.size, attr.text);
+      out.attribution = { text: attr.text, size: attr.size, x: L.W / 2, baseline, left: (L.W - w) / 2, right: (L.W + w) / 2, top: baseline - m.ascent(F.attribution, attr.size, attr.text), bottom: baseline + attr.desc };
+    }
+    return out;
+  };
+
+  const drawQuoteOfTheDay = (ctx, api) => {
+    const s = api.scale;
+    const metrics = (spec, size, text) => {
+      ctx.font = api.font(spec, size);
+      return ctx.measureText(text);
+    };
+    const m = {
+      width: (spec, size, text) => metrics(spec, size, text).width,
+      ascent: (spec, size, text) => metrics(spec, size, text).actualBoundingBoxAscent || size * 0.7,
+      descent: (spec, size, text) => metrics(spec, size, text).actualBoundingBoxDescent || 0,
+    };
+    const layout = layoutQuoteOfTheDay({ header: api.text('header'), quote: api.text('quote'), attribution: api.text('attribution') }, m);
+    api.lastLayout = layout;
+    ctx.save();
+    ctx.textBaseline = 'alphabetic';
+    if (layout.pill) {
+      const p = layout.pill;
+      const swatch = api.swatch('headerColor') || { fill: '#0A7DFA', text: '#FFFFFF' };
+      ctx.fillStyle = swatch.fill;
+      ctx.fillRect(p.x * s, p.y * s, p.w * s, p.h * s);
+      // A near-white brand colour still shows its edge on the white panel.
+      if (swatch.outline) {
+        ctx.strokeStyle = QOTD.colors.border;
+        ctx.lineWidth = 2 * s;
+        ctx.strokeRect((p.x + 1) * s, (p.y + 1) * s, (p.w - 2) * s, (p.h - 2) * s);
+      }
+      ctx.fillStyle = swatch.text;
+      ctx.textAlign = 'left';
+      ctx.font = api.font(QOTD.fonts.pill, p.size * s);
+      ctx.fillText(p.text, p.textX * s, p.baseline * s);
+    }
+    ctx.textAlign = 'center';
+    if (layout.quote) {
+      ctx.fillStyle = QOTD.colors.quote;
+      ctx.font = api.font(QOTD.fonts.quote, layout.quote.size * s);
+      layout.quote.lines.forEach(line => ctx.fillText(line.text, line.x * s, line.baseline * s));
+    }
+    if (layout.attribution) {
+      const a = layout.attribution;
+      ctx.fillStyle = QOTD.colors.attribution;
+      ctx.font = api.font(QOTD.fonts.attribution, a.size * s);
+      ctx.fillText(a.text, a.x * s, a.baseline * s);
+    }
+    ctx.restore();
+  };
+
+  window.ES_INFOGRAPHIC_LAYOUTS = Object.freeze({ quoteOfTheDay: layoutQuoteOfTheDay, quoteOfTheDaySpec: QOTD });
+
   window.ES_INFOGRAPHIC_TEMPLATES = [
+    {
+      id: 'quote-of-the-day',
+      label: 'Quote of the Day',
+      menu: 'blocks',
+      brandPicker: false,
+      width: QOTD.W,
+      height: QOTD.H,
+      background: QOTD.colors.panel,
+      layers: [
+        // Thin border inside the edge (the stroke is centred on the path).
+        { type: 'rect', x: QOTD.border / 2, y: QOTD.border / 2, w: QOTD.W - QOTD.border, h: QOTD.H - QOTD.border, stroke: QOTD.colors.border, strokeWidth: QOTD.border },
+        { type: 'rect', x: QOTD.margin, y: QOTD.ruleY, w: QOTD.W - QOTD.margin * 2, h: QOTD.ruleH, fill: QOTD.colors.rule },
+        { type: 'text', id: 'header', label: 'Header', panelOnly: true, default: 'QUOTE OF THE DAY', maxLength: 40, font: QOTD.fonts.pill },
+        { type: 'swatches', id: 'headerColor', label: 'Header colour', options: 'es-brand', default: 'ES Blue' },
+        { type: 'text', id: 'quote', label: 'Quote', panelOnly: true, default: '"To be number one, you have to train like you\'re number two."', maxLines: 3, maxLength: 220, font: QOTD.fonts.quote },
+        { type: 'text', id: 'attribution', label: 'Attribution', panelOnly: true, default: '– Maurice Greene', maxLength: 80, font: QOTD.fonts.attribution },
+        { type: 'custom', draw: drawQuoteOfTheDay },
+      ],
+    },
     {
       id: 'three-player-slant',
       label: 'Three Player Slant FI',
