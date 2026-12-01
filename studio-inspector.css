@@ -468,6 +468,52 @@ html[data-theme="dark"][data-studio-shell="on"] body .panel .widget-pick-label {
   border-color: var(--es-brand, #0A7DFA);
   box-shadow: 0 0 0 2px var(--es-bg, #FFFFFF) inset;
 }
+/* ES brand colours (Quote of the Day header): a chip plus the brand name. */
+.ig-swatch-field .ig-swatches--named {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ig-swatch.ig-swatch--named {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  height: auto;
+  min-height: 40px;
+  padding: 4px 8px 4px 4px;
+  border: 1px solid var(--es-line);
+  background: var(--es-surface);
+  color: var(--es-ink);
+  box-shadow: none;
+  text-align: left;
+}
+.ig-swatch.ig-swatch--named:hover { transform: none; background: var(--es-hover); }
+.ig-swatch.ig-swatch--named.is-active {
+  border-color: var(--es-brand);
+  box-shadow: inset 0 0 0 1px var(--es-brand);
+}
+.ig-swatch-chip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: var(--swatch-fill);
+  color: var(--swatch-text);
+  font: 800 12px/1 var(--es-font-ui);
+  box-shadow: inset 0 0 0 1px var(--es-line);
+}
+.ig-swatch--named.is-light .ig-swatch-chip { box-shadow: inset 0 0 0 1px var(--es-ink-3); }
+.ig-swatch-label {
+  min-width: 0;
+  font: 500 12px/1.25 var(--es-font-ui);
+  overflow-wrap: anywhere;
+}
+html[data-theme="dark"] .ig-swatch.ig-swatch--named { background: transparent; color: var(--es-white); border-color: var(--es-slate-600); }
+html[data-theme="dark"] .ig-swatch.ig-swatch--named:hover { background: var(--es-slate-700); }
+html[data-theme="dark"] .ig-swatch.ig-swatch--named.is-active { border-color: var(--es-blue-400); box-shadow: inset 0 0 0 1px var(--es-blue-400); }
 .ig-swatch-name {
   display: block;
   margin-top: 6px;
