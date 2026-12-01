@@ -368,7 +368,8 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'reels-radar-find', tier: 'legacy', why: 'Not an AI call (radar clip fetch)' },
   { feature: 'reels-photo-verify', tier: 'vision', timeoutMs: 30000, why: 'Reels photo check' },
   { feature: 'reels-review', tier: 'reason', timeoutMs: 20000, why: 'The Reels review pass on sourced clips' },
-  { feature: 'reels-director', tier: 'reason', timeoutMs: 90000, why: 'The Reels director: the whole reel plan' },
+  // latencyMs caps Opus's slice (hotfix 2026-12-01) so Sonnet always keeps a real slice in the same call.
+  { feature: 'reels-director', tier: 'reason', timeoutMs: 135000, latencyMs: 75000, why: 'The Reels director: the whole reel plan' },
   { feature: 'reels-revise', tier: 'reason', timeoutMs: 60000, why: 'Reels AI edits' },
   { feature: 'reels-critique', tier: 'reason', timeoutMs: 40000, why: 'The Reels critic' },
   { feature: 'reels-script-draft', tier: 'reason', timeoutMs: 40000, why: 'The "Need a script?" helper' },
@@ -465,13 +466,17 @@ async function runChain({ chain, timeoutMs, latencyMs, needMs, attempt, onFailur
       const result = await attempt(step, Math.round(slice));
       return { result, step, failures, skipped };
     } catch (error) {
-      if (stopsChain(error) || isLast) throw error;
+      const record = { model: step.model, error: String(error?.message || error).slice(0, 160), ...(error && Number.isFinite(error.attemptMs) ? { ms: error.attemptMs } : {}), sliceMs: Math.round(slice) };
+      // Every attempt rides on the error the caller gets (per-model debug: model, ms, outcome).
+      if (stopsChain(error) || isLast) { try { if (error && typeof error === 'object') { error.attempts = [...failures, record]; error.skipped = skipped.slice(); } } catch { /* frozen */ } throw error; }
       lastError = error;
-      failures.push({ model: step.model, error: String(error?.message || error).slice(0, 160) });
+      failures.push(record);
       if (onFailure) await onFailure(step, error);
     }
   }
-  throw lastError || Object.assign(new Error('The AI ran out of time.'), { code: 'timeout' });
+  const out = lastError || Object.assign(new Error('The AI ran out of time.'), { code: 'timeout' });
+  try { out.attempts = failures.slice(); out.skipped = skipped.slice(); } catch { /* frozen */ }
+  throw out;
 }
 // What /api/ai-status may show about routing (no secrets).
 function routingSummary(env = process.env) {
@@ -1090,9 +1095,10 @@ async function aiText({ tier = 'light', system, messages, json = false, effort =
         cache_read_tokens: result.usage.cacheRead || 0, cache_write_tokens: result.usage.cacheWrite || 0,
         cost_usd: Number(cost.toFixed(6)), duration_ms: Date.now() - t0,
       });
-      return { text: result.text, model, cost, usage: result.usage, truncated: Boolean(result.truncated) };
+      return { text: result.text, model, cost, usage: result.usage, truncated: Boolean(result.truncated), ms: Date.now() - t0 };
     } catch (error) {
       await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, cost_usd: 0, duration_ms: Date.now() - t0, error: String(error.message || error).slice(0, 200) });
+      try { if (error && typeof error === 'object') error.attemptMs = Date.now() - t0; } catch { /* frozen error */ }
       throw error;
     }
   };

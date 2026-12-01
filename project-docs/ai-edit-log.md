@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-01 — Suhail (Claude, DIRECTOR hotfix 2): Opus ran but timed out; Sonnet now always gets a real slice (fix/director-timeout, uncommitted)
+- Live after 49a06fc: NBA plan 153 s, `error: timeout`, maxTokens 5100, no fallbacks (Opus timed out in its ~112 s slice, then Sonnet timed out in the 37.5 s left; the error path did not record attempts).
+- Measured: system prompt ~24k chars (~6.7k tokens), request ~5.6k chars (~1.5k tokens) with 4k of facts + 2 lessons: input is small, so the time is generation. Opus 5.5 always thinks (adaptive; cannot be disabled) and effort medium thinks freely; MODEL_SPEED Opus 2.5 s first token + 55 tok/s. No logged reels-director duration_ms is available locally (frameup_ai_usage is in Supabase).
+- Fix: DIRECTOR_CALL effort 'low', window 135 s; _ai-gateway.js reels-director route latencyMs 75000 (Opus slice <= 75 s, Sonnet gets ~60 s in the same call; route timeoutMs 135000). runChain now attaches every attempt (model, ms, slice) to the thrown error; aiText returns its attempt ms; askJson returns `attempts` (also on failure via error.askAttempts); plan debug.attempts = [{ call, model, ms, outcome: ok|skipped|timeout|... }].
+- Tests: test-reel-director-edits 33 (new: Opus slice <= 75 s and Sonnet >= 55 s via the real runChain; slow Opus + fast Sonnet through the real aiText/fetch path gives source director on Sonnet with both attempts in debug; all-fail lists both attempts), test-reel-director-v4 36 (effort/window assertion updated), eval 39, ai-routing, ai-guardrails, reel-maker-api 20, vercel adapters, npm test:reels exit 0, design + copy lint ok.
+- Not verified live: Opus latency at effort low; plan quality at low effort (critic still runs).
+
 ## 2026-12-01 — Suhail (Claude, DIRECTOR hotfix): the Reels director never ran on Opus (branch fix/director-timeout, uncommitted)
 - Live: Eagles plan came back on Sonnet ('director-repaired'), NBA plan took 123 s and fell to the code plan ('error', no detail).
 - Root cause: Gateway routing, not the new schema or validation. runChain skips a model whose expected time (firstMs + maxTokens x 0.4 / tps) does not fit the window minus the fallback's reserve. DIRECTOR_CALL maxTokens 16000 in a 120 s window -> Opus "needs" 119 s, gets 33 s -> always skipped; Sonnet ran every plan alone, with the full 120 s, and a slow one timed out (NBA). Same skip for the critic (10000 / 75 s) and the script helper (8000 / 60 s). Feeding messy model output through validateV4 + directEdits never threw (tested).

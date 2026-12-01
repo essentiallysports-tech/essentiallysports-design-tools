@@ -566,4 +566,55 @@ await test('runDirectorV4: messy JSON still makes an AI plan; a failure reports 
   assert.equal(weak.debug.weak, 'no-valid-json');
 });
 
+await test('hotfix 2: Opus gets at most 75 s and Sonnet always keeps a real slice (>= 55 s) in the same call', async () => {
+  const ch = gateway.modelChain({ feature: 'reels-director', legacyModel: 'anthropic/claude-opus-5.5' });
+  assert.equal(ch.routed.route.latencyMs, 75000);
+  const c = D4.directorCall(7);
+  assert.equal(c.effort, 'low', 'Opus 5.5 always thinks; low effort keeps a plan inside its slice');
+  let t = 0;
+  const slices = [];
+  const out = await gateway.runChain({
+    chain: ch.chain, timeoutMs: c.timeoutMs, latencyMs: ch.routed.route.latencyMs, needMs: step => gateway.expectedMs(step.model, c.maxTokens), now: () => t,
+    attempt: async (step, slice) => { slices.push([step.model, slice]); if (/opus/.test(step.model)) { t += slice; throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); } t += 20000; return { text: '{}' }; },
+  });
+  assert.equal(out.step.model, 'anthropic/claude-sonnet-5.5');
+  assert.ok(slices[0][1] <= 75000, `Opus slice ${slices[0][1]}`);
+  assert.ok(slices[1][1] >= 55000, `Sonnet slice ${slices[1][1]}`);
+  assert.ok(t <= 100000, `answered by ${t} ms`);
+});
+await test('hotfix 2: slow Opus (timeout) + fast Sonnet through the real Gateway call = a director plan, not the code plan; debug lists each attempt', async () => {
+  const segsN = D4.segmentScript(NBA);
+  const plan = { title: 'Thunder', team: 'Oklahoma City Thunder', treatment: { summary: 'A hot start told in parts.', recipe: 'breakdown', skin: 'clean', marker: 'numbered', pace: 'fast', format: 'hype' },
+    chapters: [{ headline: 'SGA DROPPED *40*', beats: [{ start: 0, media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander' } }, module: { type: 'statTiles', tiles: [{ value: '40', label: 'POINTS' }] } }] },
+      { label: 'THE RUN', headline: 'THE THUNDER ARE *18-2*', beats: segsN.slice(1).map((_, i) => ({ start: i + 1, media: { kind: 'clip', subject: { type: 'team', name: 'Oklahoma City Thunder' } }, edit: { camera: 'push' } })) }],
+    close: { options: [{ text: 'THIS IS THE YEAR' }, { text: 'NOT YET' }] } };
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    seen.push(body.model);
+    if (/opus/.test(body.model)) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(plan) }], stop_reason: 'end_turn', usage: { input_tokens: 8000, output_tokens: 1500 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const t0 = Date.now();
+  let out;
+  try { out = await D4.runDirectorV4({ script: NBA, auto: true, sport: 'nba', track: { email: 'qa@example.com', token: 't' } }); } finally { globalThis.fetch = realFetch; }
+  assert.ok(Date.now() - t0 < 5000);
+  assert.ok(['director', 'director-repaired'].includes(out.source), `${out.source} ${out.reason} ${JSON.stringify(out.debug)}`);
+  assert.match(out.model, /sonnet/);
+  assert.equal(seen[0], 'anthropic/claude-opus-5.5', 'Opus is tried first');
+  assert.ok(out.debug.attempts.some(a => /opus/.test(a.model) && a.outcome === 'timeout'), JSON.stringify(out.debug.attempts));
+  assert.ok(out.debug.attempts.some(a => /sonnet/.test(a.model) && a.outcome === 'ok'));
+  assert.equal(allVo(out.plan), D4.normScript(NBA));
+});
+await test('hotfix 2: when every model fails, debug still lists the attempts', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); };
+  let out;
+  try { out = await D4.runDirectorV4({ script: NBA, auto: true, sport: 'nba', track: { email: 'qa@example.com', token: 't' } }); } finally { globalThis.fetch = realFetch; }
+  assert.equal(out.source, 'code');
+  assert.equal(out.debug.error, 'timeout');
+  assert.deepEqual(out.debug.attempts.map(a => [a.model, a.outcome]), [['claude-opus-5.5', 'timeout'], ['claude-sonnet-5.5', 'timeout']]);
+});
+
 console.log(`\n${passed} DIRECTOR lane tests passed.`);

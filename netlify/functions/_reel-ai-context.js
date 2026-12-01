@@ -171,12 +171,27 @@ async function askJson({ api, tier, system, user, effort = 'medium', maxTokens =
   let cost = 0;
   let calls = 0;
   const fallbacks = [];
+  // Every model attempt, in order (debug): { call: 1 | 2 (repair), model, ms, outcome: ok | skipped | <error> }.
+  const attempts = [];
+  const note = (call, list, outcome) => (Array.isArray(list) ? list : []).forEach(f => attempts.push({ call, model: String((f && f.model) || f || ''), ...(f && Number.isFinite(f.ms) ? { ms: f.ms } : {}), outcome: outcome || String((f && f.error) || 'error').slice(0, 80) }));
   const send = async (messages, task) => {
     calls += 1;
-    const reply = await api.aiText({ tier, system, cacheSystem, json: true, effort, maxTokens, timeoutMs, messages, track: track ? { ...track, ...(task ? { task } : {}) } : undefined });
+    const call = calls;
+    let reply;
+    try {
+      reply = await api.aiText({ tier, system, cacheSystem, json: true, effort, maxTokens, timeoutMs, messages, track: track ? { ...track, ...(task ? { task } : {}) } : undefined });
+    } catch (error) {
+      note(call, error && error.skipped, 'skipped');
+      note(call, error && error.attempts);
+      try { if (error && typeof error === 'object') error.askAttempts = attempts.slice(); } catch { /* frozen */ }
+      throw error;
+    }
     cost += Number(reply.cost) || 0;
     if (Array.isArray(reply.fallbacks)) fallbacks.push(...reply.fallbacks); // models that failed before this one (debug)
     if (Array.isArray(reply.skipped)) reply.skipped.forEach(model => fallbacks.push({ model, error: 'skipped: not enough time' }));
+    note(call, reply.skipped, 'skipped');
+    note(call, reply.fallbacks);
+    attempts.push({ call, model: reply.model || '', ...(Number.isFinite(reply.ms) ? { ms: reply.ms } : Number.isFinite(reply.durationMs) ? { ms: reply.durationMs } : {}), outcome: 'ok' });
     return reply;
   };
   const read = reply => {
@@ -199,7 +214,7 @@ async function askJson({ api, tier, system, user, effort = 'medium', maxTokens =
       if ((again.value && !best.value) || (again.value && again.problems.length < best.problems.length)) best = again;
     } catch (error) { repairError = error; }
   }
-  return { value: best.value, parsed: best.parsed, problems: best.problems, model: best.model, cost, calls, repaired, repairUsed: best !== first, repairError, fallbacks };
+  return { value: best.value, parsed: best.parsed, problems: best.problems, model: best.model, cost, calls, repaired, repairUsed: best !== first, repairError, fallbacks, attempts };
 }
 
 module.exports.extractJson = extractJson;

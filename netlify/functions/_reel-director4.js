@@ -98,10 +98,22 @@ const REEL_MODEL_TIER = 'top'; // director, revise, critic, script draft
 // the whole plan (or ran out the clock: 'error'). The output budget is now
 // sized to the script (directorCall) and the window is 150 s, so Opus fits
 // (~40-68 s expected of a ~100-120 s slice) with Sonnet still behind it.
-const DIRECTOR_CALL = { effort: 'medium', maxTokens: 9000, minTokens: 5000, perSegment: 300, timeoutMs: 150000 };
+// Hotfix 2 (live 49a06fc: Opus ran but did not finish a 7-beat plan in its
+// ~112 s slice, and Sonnet's 37 s slice also timed out). The input is small
+// (~6.7k system + ~1.5k request tokens), so the time is the model's own
+// thinking: Opus 5.5 always thinks (adaptive; it cannot be turned off) and
+// effort 'medium' spends it freely. Now: effort 'low' (far less thinking; the
+// validator + one repair turn keep the plan honest), Opus's slice capped at
+// 75 s (route latencyMs) and a 135 s window, so Sonnet always gets ~60 s in
+// the same call. The code plan is the last resort only.
+const DIRECTOR_CALL = { effort: 'low', maxTokens: 9000, minTokens: 5000, perSegment: 300, timeoutMs: 135000 };
 function directorCall(segCount) {
   const maxTokens = Math.max(DIRECTOR_CALL.minTokens, Math.min(DIRECTOR_CALL.maxTokens, 3000 + Math.max(0, Number(segCount) || 0) * DIRECTOR_CALL.perSegment));
   return { effort: DIRECTOR_CALL.effort, maxTokens, timeoutMs: DIRECTOR_CALL.timeoutMs };
+}
+// Per-model attempts for the reply's debug: model, ms, outcome as a safe code.
+function debugAttempts(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 8).map(a => ({ call: a.call || 1, model: String(a.model || '').replace(/^anthropic\//, '').slice(0, 40), ...(Number.isFinite(a.ms) ? { ms: Math.round(a.ms) } : {}), outcome: a.outcome === 'ok' || a.outcome === 'skipped' ? a.outcome : errorCode({ message: a.outcome }) }));
 }
 // A safe, short code for why the director call failed (shown in the reply's
 // debug; never the raw message, which may echo prompt text).
@@ -2064,11 +2076,11 @@ async function runDirectorV4({ script = '', topic = '', trend = null, facts = ''
     result.repaired = out.repaired;
     result.escalated = out.repaired; // older callers read "escalated"
     checked = out.value;
-    Object.assign(result.debug, { ms: now() - t0, calls: out.calls, ...(out.fallbacks && out.fallbacks.length ? { fallbacks: out.fallbacks.map(f => `${f.model}:${/^skipped/.test(f.error) ? 'skipped' : errorCode({ message: f.error })}`) } : {}), ...(out.repairError ? { repairError: errorCode(out.repairError) } : {}) });
+    Object.assign(result.debug, { ms: now() - t0, calls: out.calls, attempts: debugAttempts(out.attempts), ...(out.fallbacks && out.fallbacks.length ? { fallbacks: out.fallbacks.map(f => `${f.model}:${/^skipped/.test(f.error) ? 'skipped' : errorCode({ message: f.error })}`) } : {}), ...(out.repairError ? { repairError: errorCode(out.repairError) } : {}) });
     if (out.repairError && api.isBudgetError && api.isBudgetError(out.repairError)) result.reason = 'budget';
   } catch (error) {
     const codeName = errorCode(error);
-    Object.assign(result.debug, { ms: now() - t0, error: codeName });
+    Object.assign(result.debug, { ms: now() - t0, error: codeName, attempts: debugAttempts(error && error.askAttempts) });
     try { console.warn(JSON.stringify({ event: 'reels-director-error', code: codeName, status: Number(error && error.status) || 0, ms: now() - t0, message: String((error && error.message) || error).slice(0, 200) })); } catch { /* logging only */ }
     return { ...result, plan: code(), reason: api.isBudgetError && api.isBudgetError(error) ? 'budget' : 'error' };
   }
