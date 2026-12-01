@@ -237,19 +237,35 @@ async function signalsFor({ token } = {}) {
 // row) so the next run picks different looks. Never throws; empty without a
 // token, without the table or when Supabase is slow.
 const ID_RE = /^[a-z0-9-]{2,40}$/;
-function deriveRecent(rows = [], { runs = 3, looks = 12 } = {}) {
+const STORY_RE = /^[a-z0-9]{2,24}$/;
+// gen-variety: a shown look with what varied inside it (photo, lead variant,
+// palette, headline box layout); older rows carry only archetype and tone.
+function cleanLook(l) {
+  const archetype = String(l?.archetype || '').toLowerCase();
+  if (!ID_RE.test(archetype)) return null;
+  const tone = String(l?.tone || '').toLowerCase();
+  const str = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  return {
+    archetype, tone: /^[a-z]{2,12}$/.test(tone) ? tone : '',
+    ...(l?.photo ? { photo: str(l.photo, 200) } : {}),
+    ...(Number.isInteger(l?.variant) && l.variant >= 0 && l.variant <= 2 ? { variant: l.variant } : {}),
+    ...(l?.palette ? { palette: str(l.palette, 40) } : {}),
+    ...(l?.box ? { box: str(l.box, 40) } : {}),
+  };
+}
+const cleanRun = list => (Array.isArray(list) ? list : []).slice(0, 8).map(cleanLook).filter(Boolean);
+function deriveRecent(rows = [], { runs = 3, looks = 12, story = '' } = {}) {
   const creativeRuns = [];
+  const storyRuns = [];
   const classic = [];
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!row || (row.type && row.type !== 'directions_shown')) continue;
     const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
     if (payload.look === 'creative' && Array.isArray(payload.looks)) {
-      if (creativeRuns.length >= runs) continue;
-      const set = payload.looks.slice(0, 8)
-        .map(l => ({ archetype: String(l?.archetype || '').toLowerCase(), tone: String(l?.tone || '').toLowerCase() }))
-        .filter(l => ID_RE.test(l.archetype))
-        .map(l => ({ archetype: l.archetype, tone: /^[a-z]{2,12}$/.test(l.tone) ? l.tone : '' }));
-      if (set.length) creativeRuns.push(set);
+      const set = cleanRun(payload.looks);
+      if (!set.length) continue;
+      if (story && payload.story === story && storyRuns.length < runs) storyRuns.push(set);
+      if (creativeRuns.length < runs) creativeRuns.push(set);
     } else if (Array.isArray(payload.directions) && classic.length < looks) {
       payload.directions.slice(0, 6).forEach(d => {
         const postType = String(d?.postType || '');
@@ -257,21 +273,90 @@ function deriveRecent(rows = [], { runs = 3, looks = 12 } = {}) {
       });
     }
   }
-  return { creative: creativeRuns.flat().slice(0, looks), creativeRuns, classic };
+  return { creative: creativeRuns.flat().slice(0, looks), creativeRuns, storyRuns, classic };
 }
-const EMPTY_RECENT = Object.freeze({ creative: [], creativeRuns: [], classic: [] });
+const EMPTY_RECENT = Object.freeze({ creative: [], creativeRuns: [], storyRuns: [], classic: [] });
 
-async function recentFor({ token, email, runs = 3, looks = 12, timeoutMs = 2000 } = {}) {
+async function recentFor({ token, email, runs = 3, looks = 12, timeoutMs = 2000, story = '' } = {}) {
   try {
     if (!token || !email || Date.now() < tableMissingUntil || typeof authConfig !== 'function') return EMPTY_RECENT;
     const who = encodeURIComponent(String(email).trim().toLowerCase());
-    const query = `select=created_at,type,payload&type=eq.directions_shown&user_email=eq.${who}&order=created_at.desc&limit=${Math.max(runs * 2, 8)}`;
+    // gen-variety: enough rows to find this story's last runs among other briefs.
+    const query = `select=created_at,type,payload&type=eq.directions_shown&user_email=eq.${who}&order=created_at.desc&limit=${story ? 24 : Math.max(runs * 2, 8)}`;
     const response = await fetch(`${authConfig().url}/rest/v1/${TABLE}?${query}`, { headers: headers(token), signal: AbortSignal.timeout(timeoutMs) });
     if (response.status === 404) tableMissingUntil = Date.now() + CACHE_MS;
     if (!response.ok) return EMPTY_RECENT;
-    return deriveRecent(await response.json(), { runs, looks });
+    return deriveRecent(await response.json(), { runs, looks, story });
   } catch {
     return EMPTY_RECENT;
+  }
+}
+
+// ─── gen-variety: history per person AND story (2026-12-01) ─────────────────
+// What Generate showed this person (layout, tone, photo, lead variant / crop,
+// palette, headline box layout), newest run first, per story and person-wide.
+// Three stores, read in order, merged, never blocking a run:
+//   1. the events table (directions_shown rows, payload.story; RLS, own rows);
+//   2. the shared AI cache table frameup_ai_cache (service role, already
+//      applied; key = sha256 of the email and story, never the raw email),
+//      for when the events table is missing or slow;
+//   3. this instance's memory (warm instances; tests).
+// The page's own localStorage list stays the browser fallback (es-generate
+// merges it). No new migration is needed.
+const HISTORY_FEATURE = 'gen-variety-history';
+const HISTORY_TTL_DAYS = 14;
+const HISTORY_RUNS = 3;
+const memoryHistory = new Map();
+let sharedCache = null;
+const shared = () => {
+  if (sharedCache === null) { try { sharedCache = require('./_ai-shared-cache.js'); } catch { sharedCache = false; } }
+  return sharedCache || null;
+};
+const whoKey = email => require('node:crypto').createHash('sha256').update(`gen-variety|${String(email || '').trim().toLowerCase()}`).digest('hex').slice(0, 32);
+const historyKeys = (email, story) => [['v1', whoKey(email), '*'], ['v1', whoKey(email), STORY_RE.test(String(story || '')) ? story : '-']];
+const sameRun = (a, b) => JSON.stringify((a || []).map(l => l.archetype)) === JSON.stringify((b || []).map(l => l.archetype));
+const mergeRuns = (...lists) => {
+  const out = [];
+  lists.flat().forEach(run => { const clean = cleanRun(run); if (clean.length && !out.some(r => sameRun(r, clean))) out.push(clean); });
+  return out.slice(0, HISTORY_RUNS);
+};
+async function historyFor({ token, email, story = '', timeoutMs = 2000 } = {}) {
+  const out = { runs: [], story: [], sources: [] };
+  if (!email) return out;
+  const keys = historyKeys(email, story);
+  const mem = keys.map(k => memoryHistory.get(JSON.stringify(k)) || null);
+  const [events, cached] = await Promise.all([
+    recentFor({ token, email, story, timeoutMs }).catch(() => EMPTY_RECENT),
+    (async () => { try { return shared() ? await shared().getMany(HISTORY_FEATURE, keys) : []; } catch { return []; } })(),
+  ]);
+  if (events.creativeRuns?.length) out.sources.push('events');
+  if ((cached || []).some(Boolean)) out.sources.push('shared-cache');
+  if (mem.some(Boolean)) out.sources.push('memory');
+  // Events first (they are per row and ordered by time), then the caches.
+  out.runs = mergeRuns(events.creativeRuns || [], cached?.[0]?.runs || [], mem[0]?.runs || []);
+  out.story = story ? mergeRuns(events.storyRuns || [], cached?.[1]?.runs || [], mem[1]?.runs || []) : [];
+  return out;
+}
+// Saves one run's looks to the shared cache and this instance's memory (the
+// events row is written by the caller, recordEvent). Never throws.
+async function rememberRun({ email, story = '', looks = [], prior = null } = {}) {
+  try {
+    const run = cleanRun(looks);
+    if (!email || !run.length) return false;
+    const keys = historyKeys(email, story);
+    const lists = [prior?.runs || [], story ? prior?.story || [] : []];
+    const entries = keys.map((k, i) => {
+      if (i === 1 && !story) return null;
+      const mem = memoryHistory.get(JSON.stringify(k));
+      const value = { runs: mergeRuns([run], mem?.runs || [], lists[i]), at: Date.now() };
+      memoryHistory.set(JSON.stringify(k), value);
+      return { keyParts: k, value };
+    }).filter(Boolean);
+    if (memoryHistory.size > 500) memoryHistory.delete(memoryHistory.keys().next().value);
+    if (shared()) await shared().setMany(HISTORY_FEATURE, entries, HISTORY_TTL_DAYS).catch(() => false);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -283,7 +368,10 @@ module.exports = {
   signalsFor,
   deriveRecent,
   recentFor,
+  historyFor,
+  rememberRun,
+  cleanLook,
   EMPTY_RECENT,
   EMPTY,
-  _test: { scrub, reset: () => { cache = { at: 0, ttl: 0, value: null }; tableMissingUntil = 0; } },
+  _test: { scrub, whoKey, memoryHistory, reset: () => { cache = { at: 0, ttl: 0, value: null }; tableMissingUntil = 0; memoryHistory.clear(); } },
 };

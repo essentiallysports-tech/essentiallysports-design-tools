@@ -100,7 +100,10 @@ assert.ok(C.fits('magazine-cover', { headline: 'x', photos: [{ url: '/p.jpg' }] 
 // ── 4. Every look: fits the shared input, 3 distinct variants, gate-clean, every tone, every size ──
 const STRICT = ['team-palette', 'safe-area', 'font-family', 'no-outlined-type', 'composed-effects', 'mist-opacity', 'logo-placement', 'type-hierarchy', 'logo-clear-space'];
 // A record story for the record alert (it only fits records).
-const inputFor = a => (a.id === 'record-alert' ? { ...shared, headline: 'Mahomes breaks the franchise record' } : shared);
+// gen-variety: the versus look needs a second named person's photo; the reaction card a short quoted word.
+const inputFor = a => (a.id === 'record-alert' ? { ...shared, headline: 'Mahomes breaks the franchise record' }
+  : a.id === 'versus-duo' ? { ...shared, photos: [...shared.photos, { url: '/p/allen-1.jpg', person: 'Josh Allen' }] }
+  : a.id === 'reaction-card' ? { ...shared, reaction: 'Unreal' } : shared);
 LOOKS.forEach(a => {
   const shared = inputFor(a);
   assert.ok(C.fits(a.id, shared), `${a.id} fits the shared input`);
