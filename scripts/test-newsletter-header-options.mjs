@@ -9,15 +9,18 @@ function assert(condition, message) {
 }
 
 assert(
-  /<option value="section-header">Header Option 1<\/option>[\s\S]*?<option value="section-header-2">Header Option 2<\/option>/.test(html),
-  'Newsletter asset menu must expose Header Option 1 and Header Option 2 in order.',
+  // Menu names since 2026-11-11 (313bef7, "Editor round 2", which renamed the
+  // labels): Section Header (Left) is Header Option 1, Section Header
+  // (Centred) is Option 2.
+  /<option value="section-header">Section Header \(Left\)<\/option>[\s\S]*?<option value="section-header-2">Section Header \(Centred\)<\/option>/.test(html),
+  'Newsletter asset menu must expose Section Header (Left) and Section Header (Centred) in order.',
 );
 assert(
-  /'section-header':\s*\{[\s\S]*?label:\s*'Header Option 1'[\s\S]*?width:\s*640,[\s\S]*?height:\s*47,/.test(html),
+  /'section-header':\s*\{[\s\S]*?label:\s*'Section Header \(Left\)'[\s\S]*?width:\s*640,[\s\S]*?height:\s*47,/.test(html),
   'Header Option 1 must retain the existing 640 × 47 workspace contract.',
 );
 assert(
-  /'section-header-2':\s*\{[\s\S]*?label:\s*'Header Option 2'[\s\S]*?width:\s*640,[\s\S]*?height:\s*47,[\s\S]*?exportScale:\s*1\.5,/.test(html),
+  /'section-header-2':\s*\{[\s\S]*?label:\s*'Section Header \(Centred\)'[\s\S]*?width:\s*640,[\s\S]*?height:\s*47,[\s\S]*?exportScale:\s*1\.5,/.test(html),
   'Header Option 2 must use the same 640 × 47 PNG export contract.',
 );
 assert(

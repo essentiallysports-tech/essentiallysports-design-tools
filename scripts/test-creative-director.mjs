@@ -14,9 +14,13 @@ const { readBrief, TEMPLATES, directorAllowed, DIRECTOR_START_BY_MS } = gen._tes
 const { validateConcepts, runDirector, conceptsBlock, DIRECTOR_SYSTEM, directorRequest, directorTier } = director;
 
 // ─── 1. readBrief ──────────────────────────────────────────────────────────
-// A quote brief: the quote, its stats, the team named in the brief.
+// A quote with a stat line: the quote, its stats, the team named in the brief.
+// Since the shared ask reader (frameup-brief-core readAsk, 2026-11-29) holds
+// the director's read, one quote + 3 stats reads as stats-led (the stat line
+// first, the quote still fits and is kept word for word), the same order the
+// Generate eval expects for its quote + stats briefs.
 let read = readBrief('Mahomes after the Chiefs win: "We are not done yet." 320 YDS, 3 TD, 1 INT', { tags: [], articles: [] }, []);
-assert.equal(read.kind, 'quote');
+assert.equal(read.kind, 'stats');
 assert.equal(read.quote, 'We are not done yet.');
 assert.equal(read.sport, 'NFL', 'the sport comes from the team named in the brief');
 assert.match(read.team, /chiefs/i);
@@ -63,9 +67,10 @@ assert.equal(read.sport, 'NBA');
 assert.match(read.team, /lakers/i);
 assert.equal(read.has.headline, true);
 
-// An instruction: its numbers come from the ES research.
+// An instruction: its numbers come from the ES research. The kind is held to
+// the ask ("a stats post" -> stats); read.instruction still marks it.
 read = readBrief("make a stats post on Mahomes' last game", { digest: 'Mahomes threw for 320 yards, 3 touchdowns and 1 interception.' }, []);
-assert.equal(read.kind, 'instruction');
+assert.equal(read.kind, 'stats');
 assert.equal(read.instruction, true);
 assert.deepEqual(read.stats.map(stat => `${stat.value} ${stat.label}`), ['320 YDS', '3 TD', '1 INT']);
 assert.equal(read.fits['stats-single-ent'], true);

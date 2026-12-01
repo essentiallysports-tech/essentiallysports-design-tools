@@ -127,6 +127,7 @@ const GUIDE = Object.freeze({
   'newsletter/tag-fi': { when: 'A newsletter feature image with a short corner label (sport, league or topic).', example: 'Feature image for the tennis story, label TENNIS' },
   'newsletter/ig-headline-photo': { when: 'A newsletter feature image with a two-line boxed headline.', example: 'Feature image: "Chiefs clinch / the AFC West"' },
   'newsletter/ig-player-quote': { when: 'A newsletter feature image with the player\'s own words.', example: 'Feature image with Kelce\'s "I\'m not done yet"' },
+  'newsletter/ig-quote-of-the-day': { when: 'A text block (no photo) with a QUOTE OF THE DAY header pill, the quote and who said it, every word as the brief types it.', example: 'Quote of the day: "Rest at the end, not in the middle." – Kobe Bryant' },
   'newsletter/archive-page-fi': { when: 'The archive page feature image with the Quick Read tag.', example: 'Archive image for today\'s quick read' },
   'newsletter/youtube-fi': { when: 'A photo with a play button linking to a video; only when the story is a video.', example: 'Link our new YouTube breakdown of the Rams defense' },
   'newsletter/section-header': { when: 'A left-aligned section title strip.', example: 'Section header: TRADE TALK' },

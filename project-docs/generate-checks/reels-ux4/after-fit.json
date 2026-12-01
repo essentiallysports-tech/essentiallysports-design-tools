@@ -1,0 +1,447 @@
+[
+ {
+  "size": "1440x900",
+  "state": "1-write-empty",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1440x900",
+  "state": "2-write-filled",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1440x900",
+  "state": "3-make",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1440x900",
+  "state": "3b-make-plan",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1440x900",
+  "state": "4-review",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1440x900",
+  "state": "5-review-ready-open",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1440x900",
+  "state": "6-review-tab-scene",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1440x900",
+  "state": "6-review-tab-plan",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1440x900",
+  "state": "6-review-tab-audio",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1440x900",
+  "state": "6-review-tab-more",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1440x900",
+  "state": "7-export",
+  "doc": 900,
+  "vh": 900,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "1-write-empty",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1280x800",
+  "state": "2-write-filled",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1280x800",
+  "state": "3-make",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1280x800",
+  "state": "3b-make-plan",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1280x800",
+  "state": "4-review",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "5-review-ready-open",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-lint",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "6-review-tab-scene",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "6-review-tab-plan",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "6-review-tab-audio",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "6-review-tab-more",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1280x800",
+  "state": "7-export",
+  "doc": 800,
+  "vh": 800,
+  "over": 0,
+  "hscroll": 0,
+  "inner": [
+   "#rm-sb-scroll"
+  ]
+ },
+ {
+  "size": "1024x768",
+  "state": "1-write-empty",
+  "doc": 982,
+  "vh": 768,
+  "over": 214,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1024x768",
+  "state": "2-write-filled",
+  "doc": 1038,
+  "vh": 768,
+  "over": 270,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1024x768",
+  "state": "3-make",
+  "doc": 768,
+  "vh": 768,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1024x768",
+  "state": "3b-make-plan",
+  "doc": 809,
+  "vh": 768,
+  "over": 41,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1024x768",
+  "state": "4-review",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": [
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1024x768",
+  "state": "5-review-ready-open",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": [
+   "#rm-lint",
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1024x768",
+  "state": "6-review-tab-scene",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": [
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1024x768",
+  "state": "6-review-tab-plan",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": [
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1024x768",
+  "state": "6-review-tab-audio",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": [
+   "#rm-itabs"
+  ]
+ },
+ {
+  "size": "1024x768",
+  "state": "6-review-tab-more",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "1024x768",
+  "state": "7-export",
+  "doc": 1070,
+  "vh": 768,
+  "over": 302,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "1-write-empty",
+  "doc": 1168,
+  "vh": 844,
+  "over": 324,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "2-write-filled",
+  "doc": 1400,
+  "vh": 844,
+  "over": 556,
+  "hscroll": 0,
+  "inner": [
+   "#rm-prompt"
+  ]
+ },
+ {
+  "size": "390x844",
+  "state": "3-make",
+  "doc": 844,
+  "vh": 844,
+  "over": 0,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "3b-make-plan",
+  "doc": 879,
+  "vh": 844,
+  "over": 35,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "4-review",
+  "doc": 2668,
+  "vh": 844,
+  "over": 1824,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "5-review-ready-open",
+  "doc": 3126,
+  "vh": 844,
+  "over": 2282,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "6-review-tab-scene",
+  "doc": 2668,
+  "vh": 844,
+  "over": 1824,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "6-review-tab-plan",
+  "doc": 1827,
+  "vh": 844,
+  "over": 983,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "6-review-tab-audio",
+  "doc": 1947,
+  "vh": 844,
+  "over": 1103,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "6-review-tab-more",
+  "doc": 1398,
+  "vh": 844,
+  "over": 554,
+  "hscroll": 0,
+  "inner": []
+ },
+ {
+  "size": "390x844",
+  "state": "7-export",
+  "doc": 1601,
+  "vh": 844,
+  "over": 757,
+  "hscroll": 0,
+  "inner": []
+ }
+]

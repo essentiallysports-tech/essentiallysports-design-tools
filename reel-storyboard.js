@@ -258,7 +258,24 @@
   //   voiceFailed  the voiceover was asked for and did not record
   //   reviewOpen   AI review findings not fixed yet (pictures, facts, words)
   //   flagged      clips the AI review says show the wrong subject (never counted as confirmed)
-  function readiness({ draft = false, beats = [], clipCount = 0, critic = null, critical = 0, warnings = 0, gated = true, aiBuilt = true, requireAi = false, voiceFailed = false, reviewOpen = 0, flagged = 0 } = {}) {
+  // DIRECTOR lane (2026-12-01): Ready needs real footage on screen: clip time
+  // >= CLIP_SHARE_READY of the reel, or an honest reason it cannot be
+  // (clipShareReason: no clip search for this sport, clips switched off).
+  // clipShare null (an old caller) = not checked.
+  const CLIP_SHARE_READY = 0.4;
+  function readiness({ draft = false, beats = [], clipCount = 0, critic = null, critical = 0, warnings = 0, gated = true, aiBuilt = true, requireAi = false, voiceFailed = false, reviewOpen = 0, flagged = 0, clipShare = null, clipShareReason = '' } = {}) {
+    const share = typeof clipShare === 'number' && Number.isFinite(clipShare) ? Math.max(0, Math.min(1, clipShare)) : null;
+    const pct = share == null ? 0 : Math.round(share * 100);
+    const shortClips = gated && share != null && clipCount >= 1 && share < CLIP_SHARE_READY && !clipShareReason;
+    const shareCheck = gated && share != null && clipCount >= 1 ? [{ id: 'clipshare', ok: !shortClips, label: share >= CLIP_SHARE_READY ? `Clip time ${pct}% of the reel` : (clipShareReason ? `Clip time ${pct}%: ${clipShareReason}` : `Clip time ${pct}%: real footage should carry at least ${Math.round(CLIP_SHARE_READY * 100)}% of the reel. Find clips for more scenes`), severity: shortClips ? 'warning' : 'info' }] : [];
+    const base = readinessCore({ draft, beats, clipCount, critic, critical, warnings, gated, aiBuilt, requireAi, voiceFailed, reviewOpen, flagged });
+    if (!shareCheck.length) return base;
+    const checks = [...base.checks, ...shareCheck];
+    if (base.state !== 'ready' || !shortClips) return { ...base, checks };
+    const actions = base.actions.includes('find-clips') ? base.actions : [...base.actions, 'find-clips'];
+    return { ...base, checks, state: 'clipshare', label: `Clip time ${pct}% · needs ${Math.round(CLIP_SHARE_READY * 100)}%`, tone: 'warn', ready: false, actions };
+  }
+  function readinessCore({ draft = false, beats = [], clipCount = 0, critic = null, critical = 0, warnings = 0, gated = true, aiBuilt = true, requireAi = false, voiceFailed = false, reviewOpen = 0, flagged = 0 } = {}) {
     const still = beats.filter(b => !b.ok).length;
     const criticRan = Boolean(critic && critic.aiChecked !== false);
     const criticOk = criticRan && critic.pass !== false;
@@ -554,6 +571,13 @@
         if (!box) return;
         const r = card.getBoundingClientRect();
         const b = box.getBoundingClientRect();
+        // UX4 (2026-12-01): on wide screens the strip is a vertical rail that scrolls up and down.
+        if (box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== 'visible') {
+          const gap = 8;
+          if (r.top < b.top + gap) box.scrollTop -= (b.top + gap) - r.top;
+          else if (r.bottom > b.bottom - gap) box.scrollTop += r.bottom - (b.bottom - gap);
+          return;
+        }
         const pad = 32;
         if (r.left < b.left + pad) box.scrollLeft -= (b.left + pad) - r.left;
         else if (r.right > b.right - pad) box.scrollLeft += r.right - (b.right - pad);
@@ -959,5 +983,5 @@
     else document.addEventListener('reelmaker:ready', event => start((event.detail && event.detail.ctx) || window.ReelMakerCtx), { once: true });
   }
 
-  return { COLORS, ROWS, endIndex, canMove, move, dropIndex, stampWord, dotsLine, markerText, chaptersOf, motionOf, readiness, MOTION_BLOCKS, relink, linkV4, ensureV4, isV4, keepsScript, looseWords, unspoken, bareBeat, bareBeats, figuresOf, headlineOf, shoreUp, scriptMeter, attach };
+  return { COLORS, ROWS, endIndex, canMove, move, dropIndex, stampWord, dotsLine, markerText, chaptersOf, motionOf, readiness, CLIP_SHARE_READY, MOTION_BLOCKS, relink, linkV4, ensureV4, isV4, keepsScript, looseWords, unspoken, bareBeat, bareBeats, figuresOf, headlineOf, shoreUp, scriptMeter, attach };
 }));

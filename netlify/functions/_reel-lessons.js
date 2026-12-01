@@ -20,6 +20,7 @@ const crypto = require('node:crypto');
 const { authConfig } = require('./_supabase-auth.js');
 const gateway = () => require('./_ai-gateway.js');
 const CTX = require('./_reel-ai-context.js');
+const PERF = require('./_reel-performance.js'); // DIRECTOR lane: performance joined into the lessons
 // ─── Model: the one place this file picks it (AI-CORE's tier table later) ─
 // A daily job on a small summary: the best model costs cents a day.
 const LESSONS_TIER = 'top'; // anthropic/claude-opus-5.5
@@ -143,6 +144,7 @@ const LESSONS_SYSTEM = [
   [
     'THE DATA: per style, what editors changed in AI-planned reels in the last 30 days (module swaps "before -> after", media swaps with the reason, text edits with samples, deleted beats, regenerations, Find clips clicks) and how many reels were exported and posted.',
     'HOW TO READ IT: a change editors keep making means the AI should do it from the start ("bars -> compare x9" => plan a compare for before/after claims). What survives into exported and posted reels is working; keep it. A swap with a reason (wrong player, static, off-topic) is a sourcing lesson for the media subject or kind. Ignore one-offs (fewer than 3 events).',
+    'PERFORMANCE (when the data has "performance"): reels that were posted, with how they did (reach = views, plays or impressions; completion where known) and their edit at posting (clip share, format, transitions, camera moves, re-hook, hook kind). With 3 or more reels with numbers, add lessons that separate what the best did from the weakest ("Open cold on a clip: the best posted reels all did."); with fewer, ignore it.',
     'WRITE: one imperative sentence per lesson (<= 160 characters), concrete and checkable, naming the module, media kind or element ("Use compare, not statTiles, when the words give a before and after."). No generic advice ("make it engaging"), never name a person, never quote a script, never invent numbers.',
     'Return ONE JSON object only: {"lessons":[{"style":"breakdown|casefile|outlier|hotseat|all","lesson":"...","evidence":12}]}. At most 6 lessons per style; evidence = how many events back it (from the data). No lessons the data does not support: an empty list is fine.',
   ].join('\n'),
@@ -191,6 +193,11 @@ async function runLessonsJob({ service = false, token = '', track = null, force 
   if (!rows) return { ok: false, reason: 'not-installed', error: 'The reel feedback table is not there yet (run the migration).' };
   if (rows.length < LIMITS.minRows) return { ok: true, skipped: 'not-enough-feedback', rows: rows.length, cost: 0 };
   const summary = summarize(rows);
+  // DIRECTOR lane (2026-12-01): what audiences watched, joined by reel id
+  // (posted events + post links + imported results; social stub). Soft, $0.
+  let perf = null;
+  try { perf = PERF.performanceSummary(await PERF.loadPerformance({ api, since, rows, fetchImpl })); } catch { perf = null; }
+  if (perf) summary.performance = perf;
   const hash = hashOf(summary);
   if (!force && hash === await lastHash({ api, fetchImpl })) return { ok: true, skipped: 'unchanged', rows: rows.length, cost: 0 };
   const ai = gateway();

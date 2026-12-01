@@ -736,7 +736,10 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   assert.match(read('generate.html'), /async function requestDirections\(options\) \{\s*try \{\s*return await requestDirectionsInner\(options\);\s*\} catch \(error\) \{[\s\S]{0,120}if \(busy\) setBusy\(false\);/);
   // Changed scripts load at the new key.
   const keys = { 'generate.html': ['generate-assistant.js'], 'reels.html': ['reels.js'], 'reel-maker.html': ['reel-maker.js', 'reel-voice-input.js', 'reel-radar.js'], 'video-ads.html': ['video-ads.js', 'video-ads-competitors.js'], 'merch.html': ['merch.js'], 'index.html': ['frameup-brief.js', 'frameup-layout-ai.js'] };
-  for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-busy1"`), `${page} ${file}`);
+  // (frameup-brief.js moved on to 20261201-qotdai1: Quote of the Day from the AI box.)
+  // (reel-maker.js moved on to 20261201-director1: the Reels DIRECTOR lane.)
+  const later = { 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2' };
+  for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-(?:busy1${later[file] || ''})"`), `${page} ${file}`);
 });
 
 test("the banner is lifted above the What's new card on mid-width screens", () => {

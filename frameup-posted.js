@@ -375,6 +375,8 @@
       input.value = '';
       showHint(saved.local ? saved.message : `Saved. Posted on ${detected.label}.`, saved.local ? '' : 'good');
       onSaved?.(saved);
+      // A page can learn its design was posted (Reels Studio: the 'posted' learning event).
+      try { window.dispatchEvent(new CustomEvent('frameup:posted', { detail: { taskId: info.taskId || '', source: info.source || '', platform: detected.platform, local: Boolean(saved.local) } })); } catch (error) { /* never blocks */ }
     });
     return {
       form,

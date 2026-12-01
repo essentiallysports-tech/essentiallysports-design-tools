@@ -147,8 +147,9 @@
   function statusLine({ critical = 0, warnings = 0, seconds = 0, usd = 0, money = v => `$${v.toFixed(2)}`, label = '', ready } = {}) {
     const notReady = ready === false || Boolean(label);
     const head = notReady ? (label || 'Not ready') : (critical ? `${critical} to fix` : 'Ready');
-    const checks = critical || notReady ? '' : (warnings ? ` · ${warnings} check${warnings > 1 ? 's' : ''}` : ' · all checks pass');
-    return `${head} · ${Math.round(seconds)} s · ${money(usd)}${checks}`;
+    const checks = critical || notReady ? '' : (warnings ? `${warnings} check${warnings > 1 ? 's' : ''}` : 'all checks pass');
+    // UX4: skip an empty part (people see no cost) so the line never reads "90 s · · 2 checks".
+    return [head, `${Math.round(seconds)} s`, money(usd), checks].filter(Boolean).join(' · ');
   }
 
   return { STEPS, STAGES, ALL_STEPS, ALL_STAGES, SOURCE_KINDS, FORMAT_FLOWS, CRITICAL, initial, reduce, progress, statusLine, stepsFor, stagesFor, sourceKindFor, sourceReady };

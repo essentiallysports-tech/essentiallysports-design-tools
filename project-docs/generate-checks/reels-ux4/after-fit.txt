@@ -1,0 +1,28 @@
+1440x900  1-write-empty            doc  900 / vh 900  over    0  h-scroll 0  inner: 
+1440x900  2-write-filled           doc  900 / vh 900  over    0  h-scroll 0  inner: 
+1440x900  3-make                   doc  900 / vh 900  over    0  h-scroll 0  inner: 
+1440x900  3b-make-plan             doc  900 / vh 900  over    0  h-scroll 0  inner: 
+1440x900  4-review                 doc  900 / vh 900  over    0  h-scroll 0  inner: #rm-sb-scroll #rm-itabs
+1440x900  5-review-ready-open      doc  900 / vh 900  over    0  h-scroll 0  inner: #rm-sb-scroll #rm-itabs
+1440x900  7-export                 doc  900 / vh 900  over    0  h-scroll 0  inner: #rm-sb-scroll
+1280x800  1-write-empty            doc  800 / vh 800  over    0  h-scroll 0  inner: 
+1280x800  2-write-filled           doc  800 / vh 800  over    0  h-scroll 0  inner: 
+1280x800  3-make                   doc  800 / vh 800  over    0  h-scroll 0  inner: 
+1280x800  3b-make-plan             doc  800 / vh 800  over    0  h-scroll 0  inner: 
+1280x800  4-review                 doc  800 / vh 800  over    0  h-scroll 0  inner: #rm-sb-scroll #rm-itabs
+1280x800  5-review-ready-open      doc  800 / vh 800  over    0  h-scroll 0  inner: #rm-sb-scroll #rm-lint #rm-itabs
+1280x800  7-export                 doc  800 / vh 800  over    0  h-scroll 0  inner: #rm-sb-scroll
+1024x768  1-write-empty            doc  982 / vh 768  over  214  h-scroll 0  inner: 
+1024x768  2-write-filled           doc 1038 / vh 768  over  270  h-scroll 0  inner: 
+1024x768  3-make                   doc  768 / vh 768  over    0  h-scroll 0  inner: 
+1024x768  3b-make-plan             doc  809 / vh 768  over   41  h-scroll 0  inner: 
+1024x768  4-review                 doc 1070 / vh 768  over  302  h-scroll 0  inner: #rm-itabs
+1024x768  5-review-ready-open      doc 1070 / vh 768  over  302  h-scroll 0  inner: #rm-lint #rm-itabs
+1024x768  7-export                 doc 1070 / vh 768  over  302  h-scroll 0  inner: 
+390x844   1-write-empty            doc 1168 / vh 844  over  324  h-scroll 0  inner: 
+390x844   2-write-filled           doc 1400 / vh 844  over  556  h-scroll 0  inner: #rm-prompt
+390x844   3-make                   doc  844 / vh 844  over    0  h-scroll 0  inner: 
+390x844   3b-make-plan             doc  879 / vh 844  over   35  h-scroll 0  inner: 
+390x844   4-review                 doc 2668 / vh 844  over 1824  h-scroll 0  inner: 
+390x844   5-review-ready-open      doc 3126 / vh 844  over 2282  h-scroll 0  inner: 
+390x844   7-export                 doc 1601 / vh 844  over  757  h-scroll 0  inner: 

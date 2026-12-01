@@ -1,0 +1,36 @@
+ok   modules are published on the page context
+ok   files added before the reel exists wait in the tray
+ok   make a script reel; the waiting file lands on a scene
+ok   multi-file add: the video goes to the hook, a matching name to its scene, with Undo
+ok   Undo puts the scenes back and keeps the files in the tray
+ok   keyboard move: the tray's scene select puts a file on a scene
+ok   drop on a scene chip puts the file on that scene; the overlay shows and hides
+ok   the per-beat Upload button is one caller of the tray
+ok   paste: an image file is added; an X post link uses the rights-checked clip path
+ok   caption files: SRT, VTT and transcript match the burned-in cards; the buttons download
+ok   voice upload: a generated WAV is aligned by the server and cut per scene from the original audio
+ok   nudge start: one scene moves by 0.1 s, focus stays on the button
+ok   an AI voice is never laid over your own recording
+ok   persistence: reopening the reel brings back the uploads and the voiceover from this browser
+ok   a file that is not on this device: "Re-add" prompt, then it goes back on its scene
+ok   a different reel keeps its own tray: another reel's files are not put on it
+ok   record: count-in, level meter, 90 s cap shown, stop, listen back, use the take
+ok   re-take and cancel release the microphone
+ok   the 90 s cap: a longer file is refused with a clear message, nothing is sent
+ok   a full 90 s take goes up in one request under the body cap
+ok   fallback: the on-device recogniser (stand-in worker) times the take when the server will not
+ok   fallback when free mode: on-device recogniser unavailable -> even split, clearly marked estimated
+ok   fallback when the call fails: on-device recogniser unavailable -> even split, clearly marked estimated
+ok   AI off: no server call at all, still works (estimated)
+ok   removing the voiceover clears it everywhere
+ok   no script: the transcript builds a locked-words reel from the take (ReelES.scriptToPlan)
+ok   a pasted script with no reel yet: the voiceover makes the reel from the script, word for word
+ok   375: tray, voice panel and dialog fit; touch targets are 44 px
+ok   375: the voiceover dialog sits inside the screen
+note auto-assign: stadium.png->b2; highlight.webm->b1; notes.png->b3
+note voice upload: 9 s take -> 4 scenes, 8.24 s of audio used, reel 16.4 s
+note persistence: 2 uploads + voiceover restored after reload (IndexedDB v2)
+note recording (fake microphone): 2.58s take, MediaRecorder -> decode -> 16 kHz WAV -> align -> 4 scenes
+note 90 s take: accepted in one request (235 ms in the browser, stubbed server)
+
+reels inputs ui: all 29 steps passed (1440 and 375, light and dark).
