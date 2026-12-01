@@ -4,6 +4,9 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-01 — Suhail (Claude, coordinator): Quote of the Day header colours show their brand names (branch fix/qotd-names)
+- Owner asked for brand names on the Header colour swatches. ES brand swatches (`options: 'es-brand'`, only Quote of the Day) now render as a 2-column list: colour chip ("Aa" in the pill's text colour) + the brand name (ES Blue, ES Navy, Black, then each newsletter brand). The single "chosen name" line under the row is hidden for these. Sport-variation swatches elsewhere are unchanged. Light and dark checked from headless screenshots; studio-inspector.css key 20261201-qotd2. check-nl-quote 47, test-nl-quote 269, panel hygiene, design and copy lint pass.
+
 ## 2026-12-01 — Suhail (Claude, USAGE-RETENTION lane): 1 week of usage history, draft migration only (branch fix/usage-retention)
 - Status: uncommitted on fix/usage-retention (off origin/main), NOT applied, not pushed. Only new file: supabase/migrations/20261201100000_frameup_usage_retention.sql. No app code, cache keys, env vars or Vercel changes; $0.
 - Owner decision 2026-12-01: keep 1 week of usage history. Draft keeps 8 days (UTC-midnight cutoff: today + 8 full days). The weekly AI caps read from Monday 00:00 UTC (never more than 7 days), so 8 leaves a day to spare; the cutoff helper refuses anything under 8 days.

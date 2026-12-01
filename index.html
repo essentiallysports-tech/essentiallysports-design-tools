@@ -8032,7 +8032,7 @@ body[data-current-page="faq"] .faq-cta-art img {
   }
 </style>
 <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
-<link rel="stylesheet" href="studio-inspector.css?v=20261128-ux2">
+<link rel="stylesheet" href="studio-inspector.css?v=20261201-qotd2">
 <link rel="stylesheet" href="theme.css?v=20261130-esselect">
 <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
 <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
@@ -21376,6 +21376,9 @@ function buildInfographicSwatchField(template, layer) {
   row.className = 'ig-swatches';
   row.setAttribute('role', 'radiogroup');
   row.setAttribute('aria-label', layer.label || 'Colour');
+  // ES brand colours are many and look alike, so each shows its brand name.
+  const named = layer.options === 'es-brand';
+  if (named) row.classList.add('ig-swatches--named');
   const buttons = getInfographicSwatchOptions(layer).map(option => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -21385,7 +21388,20 @@ function buildInfographicSwatchField(template, layer) {
     button.setAttribute('aria-label', option.key);
     button.style.setProperty('--swatch-fill', option.fill);
     button.style.setProperty('--swatch-text', option.text);
-    button.textContent = 'Aa';
+    if (named) {
+      button.classList.add('ig-swatch--named');
+      if (option.outline) button.classList.add('is-light');
+      const chip = document.createElement('span');
+      chip.className = 'ig-swatch-chip';
+      chip.setAttribute('aria-hidden', 'true');
+      chip.textContent = 'Aa';
+      const name = document.createElement('span');
+      name.className = 'ig-swatch-label';
+      name.textContent = option.key;
+      button.append(chip, name);
+    } else {
+      button.textContent = 'Aa';
+    }
     button.addEventListener('click', () => {
       setInfographicText(template, layer.id, option.key);
       render();
@@ -21414,7 +21430,8 @@ function buildInfographicSwatchField(template, layer) {
       button.classList.toggle('is-active', on);
       button.setAttribute('aria-checked', on ? 'true' : 'false');
     });
-    chosenName.textContent = current?.key || '';
+    chosenName.textContent = named ? '' : (current?.key || '');
+    chosenName.hidden = named;
   };
   infographicPanelSyncers.push(sync);
   field.append(label, row, chosenName);
