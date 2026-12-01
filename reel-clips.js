@@ -246,22 +246,63 @@
     if (!x || !y) return false;
     return x === y || x.endsWith(` ${y}`) || y.endsWith(` ${x}`);
   }
-  // Does the featured play belong to this scene? how: 'judge' | 'library' | 'team' | 'text'.
-  //  - a named player whose roster team (playerTeams) is not the subject's team never fits
-  //    (unless that player IS the subject);
-  //  - the team gate on a person's beat needs the judge to say the play is the team's (actionTeam);
-  //  - a team's own beat refuses a play the judge gives to another team.
-  function playFits(j, how, subject = {}, teamName = '') {
-    if (!j) return true;
+  // The player a clip's own title leads with ("Brayden Burries with the and-1
+  // bucket", "Day'Ron Sharpe elevates ...", "Shai Gilgeous-Alexander gets ..."):
+  // 2-3 capitalised words, then a lower-case word. '' when the title does not
+  // start that way (a team, a score line, "Highlights: ...").
+  const NAME_WORD = /^(?:[A-Z][a-z]*['’.]?[A-Z]?[a-z]+(?:-[A-Z][a-z]+)?|[A-Z]\.[A-Z]\.|[A-Z][a-z]+['’][A-Z][a-z]+)$/;
+  const NOT_NAME = new Set(['The', 'A', 'An', 'Watch', 'Highlights', 'Game', 'Final', 'Breaking', 'Live', 'Full', 'Top', 'Best', 'Every', 'All', 'How', 'Why', 'What', 'When', 'This', 'That', 'Look', 'Must', 'See', 'Wow', 'Week', 'Day', 'Night', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Jr.', 'Sr.']);
+  function featuredFromText(text = '') {
+    const words = String(text || '').replace(/^[^A-Za-z]+/, '').split(/\s+/).slice(0, 5);
+    const name = [];
+    for (const w of words) {
+      const clean = w.replace(/[,:;!?]+$/, '');
+      if (name.length < 3 && NAME_WORD.test(clean) && !NOT_NAME.has(clean)) { name.push(clean); if (clean !== w) break; continue; }
+      if (/^(?:Jr\.?|Sr\.?|II|III|IV)$/.test(clean) && name.length >= 2) { name.push(clean); continue; }
+      break;
+    }
+    const next = words[name.length] || '';
+    if (name.length < 2 || (next && /^[A-Z]/.test(next))) return '';
+    return name.join(' ');
+  }
+  // Same team? Full names, or a nickname against a full name ("Thunder" / "Oklahoma City Thunder").
+  function sameTeam(a, b) {
+    const x = norm(a);
+    const y = norm(b);
+    if (!x || !y) return false;
+    return x === y || x.endsWith(` ${y}`) || y.endsWith(` ${x}`);
+  }
+  // Whose play the clip shows, from the best evidence there is:
+  //   the judgement (actionTeam / actionPlayer + roster playerTeams), else the
+  //   library row's stored play, else the clip's own title (the server adds the
+  //   roster team of its leading name: clip.featured { name, team }).
+  function playOf(j, clip = {}) {
+    const stored = clip && clip.play && typeof clip.play === 'object' ? clip.play : null;
+    const src = j && (j.actionTeam || j.actionPlayer || j.playerTeams) ? j : stored;
+    const pt = { ...((stored && stored.playerTeams) || {}), ...((j && j.playerTeams) || {}) };
+    const actionTeam = (src && src.actionTeam) || '';
+    let player = (src && src.actionPlayer) || (j && (j.players || []).length === 1 ? j.players[0] : '');
+    let team = player ? (Object.entries(pt).find(([p]) => norm(p) === norm(player)) || [])[1] || '' : '';
+    const f = clip && clip.featured && clip.featured.name ? clip.featured : null;
+    if (!player && f) { player = f.name; team = f.team || ''; } else if (player && !team && f && norm(f.name) === norm(player)) team = f.team || '';
+    return { actionTeam, player, team };
+  }
+  // Does the featured play belong to this scene? Every gate asks (judge, a
+  // cached judgement, the confirmed library, the caption): 2026-12-01 live, an
+  // old library row put "Brayden Burries with the and-1 bucket" (a Bucks play)
+  // on a Shai Gilgeous-Alexander beat as THUNDER.
+  //  - the featured player on another team never fits (unless it IS the subject);
+  //  - a judge's actionTeam of another team never fits;
+  //  - the team gate needs positive evidence the play is the team's: actionTeam,
+  //    or a featured player of that team.
+  function playFits(j, how, subject = {}, teamName = '', clip = {}) {
     const own = subject.type === 'team' ? (subject.name || subject.team) : (subject.team || teamName);
     const subjName = norm(subject.name);
-    const pt = j.playerTeams || {};
-    // The featured player: the judge's actionPlayer, else the only player it named.
-    const name = j.actionPlayer || ((j.players || []).length === 1 ? j.players[0] : '');
-    const featured = name ? Object.entries(pt).find(([p]) => norm(p) === norm(name)) : null;
-    if (featured && featured[1] && own && !sameTeam(featured[1], own) && norm(featured[0]) !== subjName) return false;
-    if (j.actionTeam && own && !sameTeam(j.actionTeam, own)) return false;
-    if (how === 'team') return Boolean(j.actionTeam && sameTeam(j.actionTeam, teamName));
+    const p = playOf(j, clip);
+    const isSubject = p.player && norm(p.player) === subjName;
+    if (p.player && p.team && own && !sameTeam(p.team, own) && !isSubject) return false;
+    if (p.actionTeam && own && !sameTeam(p.actionTeam, own)) return false;
+    if (how === 'team') return Boolean((p.actionTeam && sameTeam(p.actionTeam, teamName)) || (p.player && p.team && sameTeam(p.team, teamName)));
     return true;
   }
   // May a scene take its team's footage (the team gate)? Only a person whose
@@ -604,7 +645,7 @@
         // 2026-12-01 live: a Thunder-Nets clip of a NETS player's block went on
         // a Chet Holmgren beat as "THUNDER". The featured play must be the
         // subject's own (or its team's): never another team's player's play.
-        if (pass && j && !playFits(j, how, subject, teamName)) { pass = false; if (!shared) judgedNo += 1; whyNo.add('other-team-play'); }
+        if (pass && !playFits(j, how, subject, teamName, clip)) { pass = false; if (!shared) judgedNo += 1; whyNo.add('other-team-play'); }
         if (!pass) return null;
         const sc = judgedScore(clip, subject, j);
         const reused = uses.get(clip.url) || 0;
@@ -1029,5 +1070,5 @@
     if (pick.gate === 'text') return { tone: 'warn', text: `Not checked by AI: its post names ${who}` };
     return { tone: 'warn', text: 'Not checked by AI' };
   }
-  return { sameTeam, playFits, teamGateOk, fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
+  return { featuredFromText, playOf, sameTeam, playFits, teamGateOk, fitWindow, leaveRoom, freeWindow, BROLL, brollTargets, namesPerson, REUSE, MOMENT_UNKNOWN, momentOf, overlapsAny, isConfirmedPick, clipStatus, JUDGE, GATE, PRICES, KINDS, KIND_FIT, SOURCE_FIT, STYLE_IDS, V3_STYLE_IDS, STYLE_MEDIA, MEDIA_BLOCKS, MEDIA_KINDS, KIND_WANTS, V4_MODULES, ANIMATED_BLOCKS, RUNGS, PRESSER_KINDS, PRESSER_WORDS, v4Of, beatsOf, hasAnimatedModule, kenBurnsFor, judgeSegment, segmentOut, olderWindowHours, ladderFor, motionFor, motionSummary, sourcingStats, styleOf, legacyStyle, subjectOfBeat, subjectKey, wantsFor, passesGate, textGate, judgeQueue, gatedPicks, fallbackBlock, subjectFor, heuristicScore, judgedScore, motionEnergy, bestSegment, preselect, assign, validateJudgement, withActionAt, judgeCost, reelJudgeEstimate, makeCache, sampleClip, norm };
 }));

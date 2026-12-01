@@ -107,10 +107,10 @@ await test('1. a real Thunder play still carries a Thunder player\'s beat as tea
 
 await test('2. the AI search plan reports a safe error code, retries a passing failure once, and says bad JSON', async () => {
   let n = 0;
-  const flaky = async () => { n += 1; if (n === 1) throw Object.assign(new Error('The AI ran out of time.'), { code: 'timeout' }); return { text: '{"subjects":[{"id":"s1","queries":["\\"Chet Holmgren\\" block"],"accounts":["okcthunder"]}]}', cost: 0.005, model: 'anthropic/claude-sonnet-5.5' }; };
+  const flaky = async () => { n += 1; if (n === 1) throw Object.assign(new Error('Gateway error'), { status: 503 }); return { text: '{"subjects":[{"id":"s1","queries":["\\"Chet Holmgren\\" block"],"accounts":["okcthunder"]}]}', cost: 0.005, model: 'anthropic/claude-sonnet-5.5' }; };
   const g = [{ id: 's1', name: 'Chet Holmgren', type: 'player', team: THUNDER, sport: 'nba', wants: 'clip' }];
   const ok = await SEARCH.planSearches(g, { sport: 'nba', deps: { aiCall: flaky, teams: TEAMS } });
-  assert.equal(n, 2, 'one retry after a timeout');
+  assert.equal(n, 2, 'one retry after a 5xx (never after a timeout: no time left in the wait)');
   assert.deepEqual(ok.plans.s1.queries, ['"Chet Holmgren" block']);
   const limited = await SEARCH.planSearches(g, { sport: 'nba', deps: { aiCall: async () => { throw Object.assign(new Error('Too many requests'), { status: 429 }); }, teams: TEAMS } });
   assert.equal(limited.errorCode, 'rate-limit');
@@ -136,7 +136,7 @@ await test('2. the AI search plan reports a safe error code, retries a passing f
 
 await test('3. speed: scene-media budget 60 s; judging starts while clips still load; at most 4 judge calls at once; the cap holds', async () => {
   assert.equal(SRC.LIMITS.budgetMs, 60000);
-  assert.ok(SRC.LIMITS.planMs <= 12000 && SRC.LIMITS.searchMs <= 25000);
+  assert.ok(SRC.LIMITS.planMs <= 26000 && SRC.LIMITS.searchMs <= 25000);
   assert.ok(RS._test.LIMIT_MS.sceneMedia <= 90000 && RS._test.LIMIT_MS.run <= 150000);
   // Pipeline: 12 clips, slow loads; the first judge call must start before the last clip loads.
   RS._test.reset();
@@ -202,6 +202,107 @@ await test('5. a press-conference beat with no presser anywhere takes the player
   // NBA team and league accounts are trusted for pressers (team accounts post postgame pressers).
   const TRUST = require('../netlify/functions/_clip-trust.js');
   ['okcthunder', 'NBA', 'NBATV', 'ESPNNBA'].forEach(h => assert.equal(TRUST.classify({ platform: 'x', handle: h, purpose: 'presser' }).trusted, true, h));
+});
+
+// ─── Follow-up 2 (live after 9b3cd1c): old cached / library judgements had no
+// actionTeam, so "Brayden Burries with the and-1 bucket" (a BUCKS play) went
+// on an SGA beat as OKLAHOMA CITY THUNDER. Every gate now checks the play.
+const BUCKS = 'Milwaukee Bucks';
+const BURRIES = espn('50670001', 'Brayden Burries with the and-1 bucket', [BUCKS, THUNDER]);
+const CLIFFORD = espn('50670002', 'Nique Clifford knocks down the corner 3', [THUNDER, BUCKS]);
+const roster2 = async name => ({ 'Brayden Burries': { team: BUCKS }, 'Nique Clifford': { team: THUNDER } }[name] || roster(name));
+const sga = { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER, teamVerified: true, key: 'shai gilgeous alexander' };
+
+await test('f2. the title names the featured player; the roster gives his team', async () => {
+  assert.equal(C.featuredFromText(BURRIES.text), 'Brayden Burries');
+  assert.equal(C.featuredFromText("Day'Ron Sharpe elevates for the big-time swat"), "Day'Ron Sharpe");
+  assert.equal(C.featuredFromText('Shai Gilgeous-Alexander gets the and-1 to fall'), 'Shai Gilgeous-Alexander');
+  assert.equal(C.featuredFromText('Thunder vs. Nets highlights'), '');
+  const clips = [{ ...BURRIES }, { ...CLIFFORD }, espn('50670003', 'Oklahoma City Thunder win again', [THUNDER])];
+  await SRC.annotateFeatured(clips, 'nba', { rosterTeam: roster2, clipTeams: TEAMS });
+  assert.deepEqual(clips[0].featured, { name: 'Brayden Burries', team: BUCKS });
+  assert.deepEqual(clips[1].featured, { name: 'Nique Clifford', team: THUNDER });
+  assert.equal(clips[2].featured.team, THUNDER, 'a team named first is its own team');
+});
+
+await test('f2. live Burries case, cached judgement with no actionTeam: refused on the SGA beat; a Clifford (OKC) clip still passes', async () => {
+  const clips = [{ ...BURRIES }, { ...CLIFFORD }];
+  await SRC.annotateFeatured(clips, 'nba', { rosterTeam: roster2, clipTeams: TEAMS });
+  const old = { kind: 'game-action', quality: 8, action: [7], relevance: { 'shai gilgeous alexander': 4, 'oklahoma city thunder': 8 } }; // an old judgement: no actionTeam
+  const judgements = Object.fromEntries(clips.map(c => [c.url, C.validateJudgement(old)]));
+  const one = C.gatedPicks([{ beatId: 'b2', subject: sga, wants: 'clip', clips: [clips[0]], durMs: 3000 }], { judgements });
+  assert.notEqual(one.b2.kind, 'clip', 'the Bucks play never carries an SGA beat');
+  assert.ok(one.b2.failures.includes('other-team-play'));
+  const both = C.gatedPicks([{ beatId: 'b2', subject: sga, wants: 'clip', clips, durMs: 3000 }], { judgements });
+  assert.equal(both.b2.clip.url, CLIFFORD.url);
+  assert.equal(both.b2.gate, 'team');
+  assert.equal(both.b2.label, 'OKLAHOMA CITY THUNDER');
+  // No featured player and no actionTeam: no team gate.
+  const vague = espn('50670004', 'What a finish in OKC', [THUNDER]);
+  assert.notEqual(C.gatedPicks([{ beatId: 'b2', subject: sga, wants: 'clip', clips: [vague], durMs: 3000 }], { judgements: { [vague.url]: C.validateJudgement(old) } }).b2.kind, 'clip');
+  // The subject's own play (his name leads the title) still passes on its own gate.
+  const own = espn('50670005', 'Shai Gilgeous-Alexander gets the and-1 to fall', [THUNDER, BUCKS]);
+  await SRC.annotateFeatured([own], 'nba', { rosterTeam: roster2, clipTeams: TEAMS });
+  const pj = C.validateJudgement({ ...old, relevance: { 'shai gilgeous alexander': 9 } });
+  assert.equal(C.gatedPicks([{ beatId: 'b2', subject: sga, wants: 'clip', clips: [own], durMs: 3000 }], { judgements: { [own.url]: pj } }).b2.gate, 'judge');
+});
+
+await test('f2. live Burries case through the confirmed library (team row, no judge call): refused; Clifford placed', async () => {
+  const rows = [BURRIES, CLIFFORD].map(c => ({ key: 'team:oklahoma city thunder', url: c.url, kind: 'clip', clip: { ...c }, relevance: 8, moment: null, segment: null, rank: 1 }));
+  const plan = { v: 4, sport: 'nba', team: { name: THUNDER }, esStyle: 'breakdown', chapters: [{ id: 'c1', beats: [
+    { id: 'b1', vo: 'Shai Gilgeous-Alexander is the MVP again.', media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER } } },
+    { id: 'b2', vo: 'He dropped 38.', media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER } } },
+  ] }] };
+  const d = { ...sceneDeps({}), rosterTeam: roster2, confirmed: { keysFor: LIB.keysFor, read: async keys => rows.filter(r => keys.includes(r.key)) } };
+  RS._test.reset();
+  let judgeCalls = 0;
+  const api = async body => {
+    if (body.mode === 'scene-media') return SRC.sceneMedia(body, { deps: d, aiAllowed: false });
+    if (body.mode === 'clip-judge') { judgeCalls += 1; return { ok: true, judgements: {}, cost: 0 }; }
+    return { ok: true };
+  };
+  const out = await RS.mediaFor(plan, 'breakdown', { api, loadVideo: async () => ({ duration: 18 }), sampleClip: async () => ({ frames: [], times: [], samples: [{ t: 1, motion: 0.5 }, { t: 17, motion: 0.5 }] }), ai: false });
+  assert.equal(judgeCalls, 0, 'no judge ran (as live)');
+  const placed = Object.values(out.beats).map(b => b.pick).filter(p => p.kind === 'clip');
+  assert.ok(!placed.some(p => p.clip.url === BURRIES.url), 'the Bucks play is never placed');
+  assert.ok(placed.some(p => p.clip.url === CLIFFORD.url && p.label === 'OKLAHOMA CITY THUNDER'), 'the Clifford clip is, as Thunder team footage');
+  // The server's own candidate view marks it too.
+  const res = await SRC.sceneMedia({ plan }, { deps: d, aiAllowed: false });
+  const bur = res.beats[0].clips.find(c => c.url === BURRIES.url);
+  assert.equal(bur.gate, '');
+  assert.equal(bur.otherTeamPlay, true);
+});
+
+await test('f2. whose play it is is stored with confirmed rows; the planner never blocks the ladder', async () => {
+  let written = null;
+  const store = { keysFor: LIB.keysFor, confirm: async entries => { written = entries; return { written: entries.length }; } };
+  const TRUST = require('../netlify/functions/_clip-trust.js');
+  const url = 'https://x.com/okcthunder/status/77';
+  const j = C.validateJudgement({ kind: 'game-action', quality: 8, action: [8], relevance: { 'oklahoma city thunder': 9 }, actionTeam: THUNDER, actionPlayer: 'Nique Clifford', playerTeams: { 'Nique Clifford': THUNDER } });
+  await SRC.confirmJudged({ clips: [{ url, handle: 'okcthunder', text: 'Nique Clifford corner 3', meta: { handle: 'okcthunder', platform: 'x', text: 'Nique Clifford corner 3', variants: [{ url: 'https://video.twimg.com/77.mp4', width: 1280, height: 720 }] } }], subjects: [{ key: 'oklahoma city thunder', label: THUNDER, type: 'team' }], judgements: { [url]: j }, sport: 'nba' }, { deps: { confirmed: store, trust: TRUST } });
+  assert.ok(written && written.length, 'confirmed');
+  assert.equal(written[0].clip.play.actionTeam, THUNDER);
+  assert.deepEqual(written[0].clip.play.playerTeams, { 'Nique Clifford': THUNDER });
+  const kept = require('../netlify/functions/_reel-clip-confirmed.js');
+  assert.ok(fs.readFileSync(new URL('../netlify/functions/_reel-clip-confirmed.js', import.meta.url), 'utf8').includes("'play'"), 'the row keeps it');
+  assert.ok(kept);
+  // Planner: a slow plan never holds the clip searches.
+  let release;
+  const slow = new Promise(r => { release = r; });
+  const calls = [];
+  const d = { ...sceneDeps({ aiCall: async () => { await slow; return { text: '{"subjects":[]}', cost: 0.005 }; } }), findClips: async body => { calls.push(Date.now()); return { ok: true, clips: [], cost: 0 }; } };
+  const t0 = Date.now();
+  const run = SRC.sceneMedia({ plan: PLAN }, { deps: d, aiAllowed: true });
+  await new Promise(r => setTimeout(r, 300));
+  assert.ok(calls.length >= 1 && calls[0] - t0 < 300, 'the code rungs started while the plan was still out');
+  release();
+  const res = await run;
+  assert.ok(res.ok);
+  assert.ok(SRC.LIMITS.planMs >= 20000, 'the plan may take longer now');
+  assert.ok(SEARCH.LIMITS.searchTimeoutMs < SRC.LIMITS.planMs);
+  const timedOut = await SRC.sceneMedia({ plan: PLAN }, { deps: sceneDeps({ aiCall: () => new Promise(() => {}) }), aiAllowed: true, budgetMs: 25000 });
+  assert.equal(timedOut.search.aiPlanSkipped, 'timeout');
+  assert.equal(timedOut.search.aiPlanError, 'timeout', 'the code is shown');
 });
 
 console.log(`\n${passed} Reels clips follow-up tests passed.`);

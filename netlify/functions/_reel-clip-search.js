@@ -35,7 +35,7 @@ const LIMITS = {
   queriesPerSubject: 2,
   accountsPerSubject: 6,
   searchMaxTokens: 1000, // the router needs the model's expected time to fit its slice: Sonnet ~6.8 s at 1000 tokens
-  searchTimeoutMs: 11000, // inside the 12 s wait (Sonnet answers in ~3-5 s; measured 3.2 s 2026-12-01)
+  searchTimeoutMs: 24000, // inside the 26 s wait (3.2 s locally, over 12 s live on 2026-12-01)
   prescreenPairs: 48,
   prescreenThumbs: 12, // 24 image fetches slowed the call past its wait (2026-12-01)
   prescreenMaxTokens: 900, // a short drop list; Sonnet ~6.3 s fits the 13 s call
@@ -144,7 +144,8 @@ async function planSearches(groups = [], { sport = '', track = null, aiAllowed =
   } catch (error) {
     // One retry for a passing failure (a timeout, a 5xx, a cut-off model chain), smaller.
     const code = errorCode(error);
-    if (!['timeout', 'http-5xx', 'rate-limit', 'other', 'empty'].includes(code)) return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: code };
+    // (Never after a timeout: no time is left for a second call inside the wait.)
+    if (!['http-5xx', 'rate-limit', 'other', 'empty'].includes(code)) return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: code };
     try { reply = await ask(Math.round(LIMITS.searchMaxTokens * 0.6)); } catch (error2) { return { plans: {}, cost: 0, model: '', skipped: 'error', errorCode: errorCode(error2), firstError: code }; }
   }
   if (!reply || !String(reply.text || '').trim()) return { plans: {}, cost: Number(reply && reply.cost) || 0, model: (reply && reply.model) || '', skipped: 'error', errorCode: 'empty' };

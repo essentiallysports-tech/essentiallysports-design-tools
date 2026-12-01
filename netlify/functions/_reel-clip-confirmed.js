@@ -69,13 +69,18 @@ function keysFor(subject = {}, { sport = '' } = {}) {
 }
 
 // The slim clip kept with a row (what the page needs to play it again).
-const CLIP_FIELDS = ['url', 'handle', 'text', 'variants', 'durationMs', 'source', 'sourceKind', 'platform', 'teams', 'players', 'postedAt', 'shortSide', 'trust', 'thumb'];
+const CLIP_FIELDS = ['url', 'handle', 'text', 'variants', 'durationMs', 'source', 'sourceKind', 'platform', 'teams', 'players', 'postedAt', 'shortSide', 'trust', 'thumb', 'play'];
 function slimClip(c = {}) {
   const out = {};
   CLIP_FIELDS.forEach(k => { if (c[k] !== undefined) out[k] = c[k]; });
   out.variants = (Array.isArray(out.variants) ? out.variants : []).filter(v => v && /^https:\/\//.test(String(v.url || ''))).slice(0, 4)
     .map(v => ({ url: String(v.url).slice(0, 400), width: Number(v.width) || 0, height: Number(v.height) || 0 }));
   if (out.text) out.text = String(out.text).slice(0, 280);
+  // Whose play the clip shows (judge actionTeam / actionPlayer + roster playerTeams), 2026-12-01.
+  if (out.play && typeof out.play === 'object') {
+    const pt = out.play.playerTeams && typeof out.play.playerTeams === 'object' ? Object.fromEntries(Object.entries(out.play.playerTeams).slice(0, 6).map(([k, v]) => [String(k).slice(0, 40), String(v || '').slice(0, 60)])) : {};
+    out.play = { actionTeam: String(out.play.actionTeam || '').slice(0, 60), actionPlayer: String(out.play.actionPlayer || '').slice(0, 40), playerTeams: pt };
+  } else delete out.play;
   return out;
 }
 function rowOf(e) {

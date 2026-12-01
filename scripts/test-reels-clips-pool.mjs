@@ -369,9 +369,12 @@ await test('(k) AI-led search: one plan of precise queries + trusted accounts pe
   const d = deps({ calls, bySubject: BY_SUBJECT, aiCall });
   const res = await SRC.sceneMedia({ plan: PLAN }, { deps: d, aiAllowed: true });
   const hurts = calls.find.filter(c => c.subject === 'Jalen Hurts');
-  assert.equal(hurts[0].query, '"Jalen Hurts" Cowboys Week 13 touchdown pass', 'the AI query is the first rung');
+  // 2026-12-01: the ladder no longer waits for the plan; its queries join as soon as it arrives.
+  const aiRung = hurts.find(c => c.query === '"Jalen Hurts" Cowboys Week 13 touchdown pass');
+  assert.ok(aiRung, 'the AI query is searched');
+  assert.ok(hurts.indexOf(aiRung) <= 2, `soon after the plan arrives (${hurts.map(c => c.query || c.team).join(' | ')})`);
   assert.ok(!hurts.some(c => c.query === '"Jalen" highlights'), 'a query without the full name is dropped');
-  assert.deepEqual(hurts[0].accounts, ['Eagles', 'NFL'], 'only trusted accounts ride along');
+  assert.deepEqual(aiRung.accounts, ['Eagles', 'NFL'], 'only trusted accounts ride along');
   assert.ok(res.costs.ai >= 0.03);
   assert.ok(res.search.aiPlan >= 1);
   // AI off: no planner call, today's ladder.
