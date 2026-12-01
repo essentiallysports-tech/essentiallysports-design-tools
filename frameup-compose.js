@@ -3874,6 +3874,8 @@
       out.push({ box: q.slot, what: 'inset photo', kind: 'photo', layer: q.layer });
     });
     out.push({ box: esMarkBox(W, scene.swipe), what: 'ES logo', kind: 'logo' });
+    // gen-edit: the ES swipe button (SM-11) covers what is under it too.
+    if (scene.swipe) out.push({ box: swipeBox(scene), what: 'swipe button', kind: 'logo' });
     (scene.layers || []).forEach((l, index) => {
       if (p.layer == null || index <= p.layer || l.type !== 'shape' || l.mist || l.blend || l.fx?.blend) return;
       if (l.shape === 'gradient') { const band = fadeBand(l); if (band && band.w > 1 && band.h > 1) out.push({ box: band, what: 'fade', kind: 'shape', layer: index }); return; }
@@ -5360,9 +5362,13 @@
     const errors = [];
     next.layers = (next.layers || []).filter(l => !isSwipeLayer(l));
     next.swipe = Boolean(on);
-    if (!on) return { scene: next, fixes, errors };
     const W = next.size?.w || 1080;
     const H = next.size?.h || 1350;
+    // gen-photo x gen-edit: the face-safe crop's keep-outs follow the ES mark
+    // (top-right <-> top-left) and the swipe corner, so the photo shifts round
+    // them at render (coverRect) instead of the toggle being refused.
+    swipeKeepOuts(next, W, H);
+    if (!on) return { scene: next, fixes, errors };
     const zone = swipeBox(next);
     swipeClear(next).forEach(i => {
       const l = next.layers[i];
@@ -5380,6 +5386,25 @@
     });
     next.layers.push(swipeLayer(W, H));
     return { scene: next, fixes, errors };
+  }
+
+  // Every framed photo's keepOut: both ES mark positions and the swipe corner
+  // out, then the current ones in (when they meet its slot). Unframed photos
+  // and blurred fields have no face rule and keep what they had.
+  function swipeKeepOuts(scene, W, H) {
+    const marks = [esMarkBox(W, false), esMarkBox(W, true), swipeBox(scene)];
+    const same = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+    (scene.layers || []).forEach(l => {
+      if (l.type !== 'photo' || l.unframed || isFieldPhoto(l) || !isFramed(l.focus)) return;
+      const slot = { x: l.x || 0, y: l.y || 0, w: l.w || 0, h: l.h || 0 };
+      const keep = (l.keepOut || []).filter(r => !marks.some(m => same(r, m)));
+      const now = [esMarkBox(W, scene.swipe), ...(scene.swipe ? [swipeBox(scene)] : [])].filter(m => rectsMeet(m, slot));
+      const next = [...keep, ...now];
+      if (next.length) l.keepOut = next; else delete l.keepOut;
+      // An earlier re-crop round the old mark no longer applies.
+      if (l._avoid) { l._avoid = l._avoid.filter(r => !marks.some(m => same(r, m))); if (!l._avoid.length) delete l._avoid; }
+    });
+    return scene;
   }
 
   // Highlight colours: the team palette (team colours and the look's accents),
@@ -5456,7 +5481,7 @@
     }
     return { known: true, cut, head: at.head, box: at.box };
   }
-  const editKit = { SWIPE, swipeBox, swipeLayer, swipeClear, setSwipe, isSwipeLayer, highlightColors, setHighlight, copyHeld, copyFit, faceCut, COPY_ROLES };
+  const editKit = { SWIPE, swipeBox, swipeLayer, swipeClear, setSwipe, swipeKeepOuts, isSwipeLayer, highlightColors, setHighlight, copyHeld, copyFit, faceCut, COPY_ROLES };
   // ─── end LANE 3 · gen-edit ──────────────────────────────────────────────
 
   return {

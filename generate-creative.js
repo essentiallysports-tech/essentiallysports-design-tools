@@ -1253,6 +1253,15 @@
         res = next ? E().setSwipe(withEdits(card, next) || next, true) : res;
       }
       if (res.errors.length) { say(card, 'The swipe button would cover text on this layout. Pick another layout first.', 'bad'); return; }
+      // gen-photo x gen-edit: the crop moves round the logo's new corner and the
+      // swipe button (setSwipe keep-outs); refused only when no crop keeps a face
+      // clear that was clear before (measured, the same face rules as the gate).
+      const hurt = p => p.face && !p.field && (p.faceCut || (p.faceCovered || []).length);
+      const before = new Set((card._report?.photos || []).filter(hurt).map(p => p.layer));
+      try {
+        const { report } = await small(res.scene);
+        if ((report.photos || []).some(p => hurt(p) && !before.has(p.layer))) { say(card, `Not applied: no crop keeps the face clear of the ${on ? 'swipe button and the logo' : 'logo'} on this layout. Try another layout or photo.`, 'bad'); return; }
+      } catch (error) { /* no measure: the gate still checks the scene */ }
       await checkedCommit(card, res.scene, { label: on ? 'Swipe button on' : 'Swipe button off' });
     } else if (act === 'photo') {
       await design(card._designId)?.swapPhoto(Number(b.dataset.index));

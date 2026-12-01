@@ -322,14 +322,19 @@ const post = body => gen.handler({ httpMethod: 'POST', headers: { authorization:
   const E = COMPOSE.edit;
   const A = require(path.resolve('generate-assistant.js'));
   const pal = COMPOSE.makePalette(['#552583', '#FDB927']);
-  const base = { palette: pal, teamColors: ['#552583', '#FDB927'], headline: 'Luka has the Lakers rolling into December', highlight: ['rolling'], kicker: 'Hot start', photo: { src: '/a.jpg' }, name: 'Luka Doncic', facts: [] };
+  const base = { palette: pal, teamColors: ['#552583', '#FDB927'], headline: 'Luka has the Lakers rolling into December', highlight: ['rolling'], kicker: 'Hot start', photo: { src: '/a.jpg', width: 1200, height: 1600, focus: { x: 0.3, y: 0.08, w: 0.4, h: 0.85, face: { x: 0.42, y: 0.1, w: 0.16, h: 0.12 } } }, name: 'Luka Doncic', facts: [] };
 
   // Swipe on: the official asset at exactly 200x56, 50px in from the bottom-right;
   // the ES mark moves top-left; nothing with words sits in that corner.
   const fitting = COMPOSE.fitting(base);
   assert.ok(fitting.length >= 6);
+  // (gen-photo: a photo needs framing data for partial slots, so the fixture
+  // photo has a face box; a look the gate refuses without swipe is not counted.)
   let swiped = 0;
+  let valid = 0;
   fitting.forEach(id => {
+    if (!COMPOSE.checkScene(COMPOSE.build(id, base, 0), {}).ok) return;
+    valid += 1;
     const res = E.setSwipe(COMPOSE.build(id, base, 0), true);
     if (res.errors.length) return;
     const checked = COMPOSE.checkScene(res.scene, {});
@@ -346,7 +351,46 @@ const post = body => gen.handler({ httpMethod: 'POST', headers: { authorization:
     const off = E.setSwipe(sc, false).scene;
     assert.ok(!off.layers.some(E.isSwipeLayer) && off.swipe === false && COMPOSE._test.logoZone(off).x > 500, `${id}: swipe off, logo back top-right`);
   });
-  assert.ok(swiped >= fitting.length - 2, `swipe works on almost every layout (${swiped}/${fitting.length})`);
+  assert.ok(valid >= fitting.length - 2, `the fixture builds on almost every layout (${valid}/${fitting.length})`);
+  assert.ok(swiped >= valid - 1, `swipe works on almost every valid layout (${swiped}/${valid})`);
+  // Swipe and the face-safe crop: the photo's keep-outs follow the ES mark to
+  // the top-left and add the swipe corner (the crop moves; the toggle is not refused).
+  const F = COMPOSE._framing;
+  fitting.forEach(id => {
+    const sc = COMPOSE.build(id, base, 0);
+    const on = E.setSwipe(sc, true).scene;
+    on.layers.forEach((l, i) => {
+      if (l.type !== 'photo' || !l.keepOut) return;
+      const slot = { x: l.x || 0, y: l.y || 0, w: l.w, h: l.h };
+      const meets = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      const right = { x: 1080 - 50 - 122, y: 50, w: 122, h: 104 };
+      const left = { x: 50, y: 50, w: 122, h: 104 };
+      const sw = E.swipeBox(on);
+      const has = b => l.keepOut.some(r => r.x === b.x && r.y === b.y && r.w === b.w && r.h === b.h);
+      assert.ok(!has(right), `${id} photo #${i + 1}: the old top-right mark is no longer kept out`);
+      if (meets(left, slot)) assert.ok(has(left), `${id} photo #${i + 1}: the top-left mark is kept out`);
+      if (meets(sw, slot)) assert.ok(has(sw), `${id} photo #${i + 1}: the swipe corner is kept out`);
+      const back = E.setSwipe(on, false).scene.layers[i];
+      if (meets(right, slot)) assert.ok((back.keepOut || []).some(r => r.x === right.x && r.y === right.y), `${id}: swipe off puts the top-right mark back`);
+    });
+  });
+  // The face-safe crop sees the new corners: a face the crop can move stays
+  // clear ('ok'); a face pinned to the image's top-left edge (no crop can move
+  // it) reads 'covered' with swipe on, so the page refuses the toggle there.
+  const cropFor = (scene, iw, ih) => {
+    const L = scene.layers.find(l => l.type === 'photo' && (l.w || 0) >= 1000 && (l.blur || 0) < 4 && !l.unframed);
+    const slot = { x: L.x || 0, y: L.y || 0, w: L.w, h: L.h };
+    const crop = F.coverRect(iw, ih, slot.w, slot.h, L.focus, L.zoom || 1, F.photoOpts(L, slot));
+    return { fit: crop.faceFit, face: F.framedOnCanvas(iw, ih, slot, crop, L.focus, Boolean(L.flip)).face };
+  };
+  const pinned = { ...base, photo: { src: '/b.jpg', width: 2400, height: 2000, focus: { x: 0.02, y: 0.08, w: 0.3, h: 0.9, face: { x: 0.07, y: 0.09, w: 0.08, h: 0.09 } } } };
+  const coverOff = cropFor(COMPOSE.build('cover-boxes', pinned, 0), 2400, 2000);
+  const coverOn = cropFor(E.setSwipe(COMPOSE.build('cover-boxes', pinned, 0), true).scene, 2400, 2000);
+  assert.equal(coverOff.fit, 'ok', 'logo top-right: the face is clear');
+  assert.equal(coverOn.fit, 'covered', 'swipe on: the top-left logo would cover a face no crop can move (refused on the page)');
+  const roomy = { ...base, photo: { src: '/c.jpg', width: 2400, height: 2000, focus: { x: 0.12, y: 0.08, w: 0.3, h: 0.9, hx: 0.2, hy: 0.13, face: { x: 0.16, y: 0.09, w: 0.08, h: 0.09 } } } };
+  const roomyOn = cropFor(E.setSwipe(COMPOSE.build('cover-boxes', roomy, 0), true).scene, 2400, 2000);
+  assert.ok(['ok', 'tight'].includes(roomyOn.fit), `a face the crop keeps clear stays allowed with swipe on (${roomyOn.fit})`);
   // A text box in the corner is narrowed or lifted, never left under the button.
   const crowded = COMPOSE.build('cover-boxes', base, 0);
   crowded.layers.push({ type: 'text', role: 'body', text: 'Corner words', x: 50, y: 1350 - 50 - 80, w: 980, h: 80, font: 'body', size: 30, minSize: 24, maxLines: 2, color: pal.ink });
