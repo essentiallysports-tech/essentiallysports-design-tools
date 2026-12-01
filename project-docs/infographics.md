@@ -76,6 +76,20 @@ Section 2188:941 (golf cards, 960 × 640): Player Season Stats FI, Weekend
 Winners FI, Tournament Fields FI, Defending Champion FI, Player Quote FI, Three
 Panel Collage FI, Two Up Collage FI.
 
+## Text blocks (Quote of the Day)
+
+Templates with `menu: 'blocks'` are listed under **Newsletter asset > Text
+blocks** instead of Infographic FIs and keep their own size (Quote of the Day:
+960 × 350, owner reference `project-docs/refs/quote-of-the-day-ref.png`).
+`brandPicker: false` hides the Newsletter Brand picker. A swatch field with
+`options: 'es-brand'` offers every ES brand colour (ES Blue, ES Navy, Black from
+`es-guidelines.js`, then every `NEWSLETTER_BRANDS` colour), text white when it
+reads at 3:1, else black. Text layers with `panelOnly: true` are fields only; a
+`custom` layer (`draw(ctx, api)`) lays the block out. Quote of the Day's layout
+(`ES_INFOGRAPHIC_LAYOUTS.quoteOfTheDay`) draws every word as typed, sizes the
+quote 52 → 32 px for 1-3 lines and never clips (it keeps shrinking instead of
+adding "…"). Tests: `scripts/test-nl-quote.mjs`, `scripts/check-nl-quote.mjs`.
+
 ## Brands
 
 Every infographic FI follows the **Newsletter Brand** picker (shown on all FIs).

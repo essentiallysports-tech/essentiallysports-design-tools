@@ -64,6 +64,13 @@ const norm = text => String(text ?? '').normalize('NFKC')
 // Words only (for slot checks that may split a line: "Age 19" -> 19 | AGE).
 const squash = text => ` ${norm(text).replace(/[^a-z0-9]+/g, ' ').trim()} `;
 const wordsOf = text => squash(text).trim().split(' ').filter(Boolean);
+// A NAME compared across spellings: accents folded ("Jokić" = "Jokic"). Live
+// zoo 2026-12-01 (versus-colon): the plan named "Nikola Jokić" while the brief
+// wrote "Jokic:"; squash cut the ć ("joki"), so the side label went unseen and
+// the side's name was dropped. Only for names: copy stays word for word.
+const unaccent = text => String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
+const nameKey = text => squash(unaccent(text));
+const nameWords = text => nameKey(text).trim().split(' ').filter(Boolean);
 
 function stringsIn(value, out = []) {
   if (typeof value === 'string') out.push(value);
@@ -185,7 +192,7 @@ function normalisePlan(parsed, brief) {
     const side = ['left', 'right'].includes(item?.side) ? item.side : '';
     const slide = Math.max(1, Math.min(MAX_SLIDES, Number(item?.slide) || 1));
     if (!name || !side || sides.some(x => x.slide === slide && x.side === side)) return;
-    if (!wordsOf(name).some(word => word.length > 1 && squash(brief).includes(` ${word} `))) return;
+    if (!nameWords(name).some(word => word.length > 1 && nameKey(brief).includes(` ${word} `))) return;
     sides.push({ slide, side, name, person: item?.person !== false });
   });
   const slides = (Array.isArray(parsed.slides) ? parsed.slides : []).slice(0, MAX_SLIDES).map((slide, i) => ({
@@ -313,7 +320,7 @@ function layoutInput(plan, n = 1) {
   // Who each side's photo search looks for: its photo directive, else the
   // side's name when the side is a person (never a state like "Before").
   // (A photo the plan gave without a side slot counts for the side it names: "Nikola Jokic" for side "Jokic".)
-  const last = text => squash(text).trim().split(' ').pop() || '';
+  const last = text => nameKey(text).trim().split(' ').pop() || '';
   const namedPhoto = name => (name ? plan.photos.find(p => p.slide === n && p.slot === 'main' && last(p.who) === last(name)) : null);
   const whoOf = (slot, i) => photoFor(slot)?.who || (sideOf(slot)?.person === false ? '' : (namedPhoto(nameOf(slot, i))?.who || nameOf(slot, i)));
   const sideWho = versus ? { left: whoOf('left', 0), right: whoOf('right', 1) } : null;
@@ -334,28 +341,45 @@ function layoutInput(plan, n = 1) {
 // Slide n is a comparison by the plan's reading: its structure / slide shape,
 // or two sides named.
 const isComparison = (plan, n = 1) => Boolean(plan && ((n === 1 && plan.structure === 'comparison') || /comparison|versus/.test((plan.slides || []).find(sl => sl.n === n)?.shape || '') || (plan.sides || []).filter(x => x.slide === n).length === 2));
-const sideNames = (plan, n) => [...(plan.sides || []).filter(x => x.slide === n).map(x => x.name), ...plan.photos.filter(p => p.slide === n).flatMap(p => [p.who, p.who.split(' ').slice(-1)[0]])].filter(name => name && name.length > 2);
+// The names a side label may carry: the plan's sides and photos (full name and
+// surname), and the two people the brief itself sets against
+// each other ("Jokic vs Embiid" + a "Name:" line each, readVersus). The brief's
+// own read matters when the plan named only one person (live versus-colon:
+// photos [Nikola Jokić] only, so "Embiid:" was never a name either).
+const sideNames = (plan, n, brief = '') => {
+  const v = brief ? CORE.readVersus(brief) : null;
+  const fromBrief = v && !v.a.state && !v.b.state ? [v.a.name, v.b.name] : [];
+  return [...(plan.sides || []).filter(x => x.slide === n).map(x => x.name), ...plan.photos.filter(p => p.slide === n).flatMap(p => [p.who, p.who.split(' ').slice(-1)[0]]), ...(n === 1 ? fromBrief : [])].filter(name => name && name.length > 2);
+};
 const escapeRe = text => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The label a copy line still starts with ("Player A: ", "Before - ", and in a
 // comparison a side's own name + ":" as in "Jokic: 26.4 PPG"), or ''.
-function labelLead(item, plan) {
+// Names match with accents folded ("Jokić" names the "Jokic:" line).
+function labelLead(item, plan, brief = '') {
   if (item.role === 'caption') return '';
   const m = item.text.match(LABEL_LEAD);
   if (m) return m[0];
   // A person's name + ":" leading a fact or quote line ("Jokic: 26.4 PPG");
   // a headline may use one as style ("Embiid: the MVP case").
   if (['headline', 'title', 'subhead'].includes(item.role)) return '';
-  const re = name => new RegExp(`^\\s*${escapeRe(name)}\\s*:\\s*(?=\\S)`, 'i');
-  const name = sideNames(plan, item.slide).find(nm => re(nm).test(item.text));
-  return name ? item.text.match(re(name))[0] : '';
+  const re = name => new RegExp(`^\\s*${escapeRe(unaccent(name))}\\s*:\\s*(?=\\S)`, 'i');
+  const plain = unaccent(item.text);
+  const name = sideNames(plan, item.slide, brief).find(nm => re(nm).test(plain));
+  if (!name) return '';
+  // The same span of the line as written (folding can change its length).
+  const want = plain.match(re(name))[0].length;
+  let at = 0;
+  for (let used = 0; at < item.text.length && used < want; at += 1) used += unaccent(item.text[at]).length;
+  return item.text.slice(0, at);
 }
 // -> [{ code, msg }]: copy that still carries a label, or a comparison whose
 // sides have no copy of their own (it would be designed as one list).
-function planProblems(plan) {
+// brief (optional): the brief, so the people it sets against each other count as side names.
+function planProblems(plan, brief = '') {
   if (!plan) return [];
   const problems = [];
   plan.copy.forEach(item => {
-    const lead = labelLead(item, plan);
+    const lead = labelLead(item, plan, brief);
     // A side's label ("Player A:", "Left side:", "Before -", "Jokic:"): the sides were not separated.
     if (lead) problems.push({ code: /^\s*(?:headline|subhead|sub-?head|title|cover|slide|post|bullets?|caption|kicker|photo|pic|image|quote|stats?|body|copy|dek|deck|note)\b/i.test(lead) ? 'label' : 'side-label', id: item.id, msg: `copy ${item.id} "${item.text}" starts with the label "${lead.trim()}": a label is an instruction, the copy is only the words after it` });
   });
@@ -378,10 +402,10 @@ function planRepairPrompt(plan, problems, brief) {
 }
 // Last resort when the repair did not come back clean: a copy line's leading
 // label is cut (what is left is still the person's words, verbatim).
-function stripLabels(plan) {
+function stripLabels(plan, brief = '') {
   if (!plan) return plan;
   const copy = plan.copy.map(item => {
-    const lead = labelLead(item, plan);
+    const lead = labelLead(item, plan, brief);
     const rest = lead ? CORE.clean(item.text.slice(lead.length)) : '';
     return rest ? { ...item, text: rest } : item;
   });
