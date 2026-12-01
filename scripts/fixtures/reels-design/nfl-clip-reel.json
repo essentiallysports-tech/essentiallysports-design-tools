@@ -1,0 +1,176 @@
+{
+  "about": "REELS-DESIGN 2026-12-01: an NFL clip reel for scripts/check-reels-design.mjs and render-reels-design-sheets.mjs (clip beats with no module, a scoreboard, a rank list and versus cards of real teams, a fan vote).",
+  "id": "nfl-clip-reel",
+  "plan": {
+    "v": 4,
+    "esStyle": "breakdown",
+    "skin": "clean",
+    "sport": "nfl",
+    "title": "Mahomes did it again",
+    "team": "Kansas City Chiefs",
+    "sourceLine": "Source: NFL Next Gen Stats",
+    "chapters": [
+      {
+        "id": "c1",
+        "headline": "MAHOMES DID IT *AGAIN*",
+        "tone": "blue",
+        "beats": [
+          {
+            "id": "n1",
+            "vo": "Down three with ninety seconds left, Mahomes went to work.",
+            "media": {
+              "kind": "clip",
+              "label": "CHIEFS BALL",
+              "subject": {
+                "type": "player",
+                "name": "Patrick Mahomes",
+                "team": "Kansas City Chiefs"
+              }
+            }
+          },
+          {
+            "id": "n2",
+            "vo": "Chiefs twenty seven, Bills twenty four. Again.",
+            "media": {
+              "kind": "clip",
+              "label": "FINAL"
+            },
+            "module": {
+              "type": "scoreboard",
+              "rows": [
+                {
+                  "team": "KANSAS CITY CHIEFS",
+                  "value": "27"
+                },
+                {
+                  "team": "BUFFALO BILLS",
+                  "value": "24"
+                }
+              ],
+              "tag": {
+                "text": "WALK-OFF FG",
+                "tone": "blue"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "c2",
+        "marker": "1 · THE DRIVE",
+        "headline": "THE *DRIVE* THAT WON IT",
+        "tone": "blue",
+        "beats": [
+          {
+            "id": "n3",
+            "vo": "Eleven plays, sixty eight yards, no timeouts.",
+            "media": {
+              "kind": "clip",
+              "label": "THE DRIVE"
+            },
+            "tag": {
+              "text": "68 YARDS",
+              "tone": "blue"
+            }
+          },
+          {
+            "id": "n4",
+            "vo": "And the throw on third and long changed everything.",
+            "media": {
+              "kind": "clip",
+              "label": "3RD AND 11"
+            },
+            "stamp": {
+              "text": "CLUTCH",
+              "tone": "blue",
+              "at": "media"
+            }
+          }
+        ]
+      },
+      {
+        "id": "c3",
+        "marker": "2 · THE RACE",
+        "headline": "AFC *POWER* RANKINGS",
+        "tone": "blue",
+        "beats": [
+          {
+            "id": "n5",
+            "vo": "Which leaves the AFC looking like this.",
+            "module": {
+              "type": "rankList",
+              "title": "AFC TOP 3",
+              "rows": [
+                {
+                  "rank": 1,
+                  "label": "CHIEFS",
+                  "value": "11-2"
+                },
+                {
+                  "rank": 2,
+                  "label": "BILLS",
+                  "value": "10-3"
+                },
+                {
+                  "rank": 3,
+                  "label": "RAVENS",
+                  "value": "9-4"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "c4",
+        "marker": "3 · THE REMATCH",
+        "headline": "CHIEFS VS *BILLS*",
+        "tone": "blue",
+        "beats": [
+          {
+            "id": "n6",
+            "vo": "Chiefs or Bills in January?",
+            "media": {
+              "kind": "cards",
+              "cards": [
+                {
+                  "name": "CHIEFS"
+                },
+                {
+                  "name": "BILLS"
+                }
+              ]
+            },
+            "module": {
+              "type": "compare",
+              "from": {
+                "value": "27",
+                "label": "CHIEFS"
+              },
+              "to": {
+                "value": "24",
+                "label": "BILLS"
+              },
+              "tone": "blue"
+            }
+          }
+        ]
+      }
+    ],
+    "close": {
+      "kind": "yourCall",
+      "prompt": "CHIEFS FANS: YOUR CALL",
+      "options": [
+        {
+          "text": "CHIEFS",
+          "tone": "red"
+        },
+        {
+          "text": "BILLS",
+          "tone": "blue"
+        }
+      ],
+      "comment": "COMMENT: WHO WINS IN JANUARY?"
+    }
+  }
+}

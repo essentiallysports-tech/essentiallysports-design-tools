@@ -54,9 +54,10 @@ export async function startServer({ api = null, extra = null } = {}) {
   return { server, base: `http://localhost:${server.address().port}` };
 }
 
-export async function startChrome(chromePath, { width = 1440, height = 1000 } = {}) {
+// args: extra Chrome flags (e.g. the clay smoke test's SwiftShader WebGL, or --disable-3d-apis).
+export async function startChrome(chromePath, { width = 1440, height = 1000, args = [] } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'fu-qa-'));
-  const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', `--window-size=${width},${height}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--hide-scrollbars', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', `--window-size=${width},${height}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--hide-scrollbars', ...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
     chrome.stderr.on('data', d => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) resolve(m[1]); });

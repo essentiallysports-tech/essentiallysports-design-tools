@@ -46,12 +46,19 @@
     if (!response.ok || !data || data.ok === false) throw Object.assign(new Error((data && data.error) || `Request failed (${response.status})`), { status: response.status, data });
     return data;
   }
-  // The variant to download: up to 720p on the short side, else the smallest.
-  function pickVariant(variants = []) {
-    const ok = variants.filter(v => v && v.url && /\.mp4(\?|$)/.test(v.url));
-    const list = ok.length ? ok : variants.filter(v => v && v.url);
-    const side = v => Math.min(v.width || 0, v.height || 0) || 0;
-    return [...list].sort((a, b) => (side(a) <= 720 ? 0 : 1) - (side(b) <= 720 ? 0 : 1) || side(b) - side(a))[0] || null;
+  // The variant to download. Small (sampling, a card window): up to 720p on
+  // the short side, else the smallest. Large (REELS-DESIGN 2026-12-01: a clip
+  // drawn edge to edge, 'full' 1080 x 880, would be ~1.45x a 720p source and
+  // look pixelated): up to 1080p on the short side when its estimated size
+  // fits the download limits (bitrate x seconds <= PROXY_MAX_BYTES), else 720p.
+  const side = v => Math.min(Number(v && v.width) || 0, Number(v && v.height) || 0) || 0;
+  function estBytes(v, seconds) { const br = Number(v && v.bitrate) || 0; return br > 0 ? (br * Math.max(1, seconds || 30)) / 8 : 0; }
+  function pickVariant(variants = [], { large = false, seconds = 0 } = {}) {
+    const ok = (variants || []).filter(v => v && v.url && /\.mp4(\?|$)/.test(v.url));
+    const list = ok.length ? ok : (variants || []).filter(v => v && v.url);
+    const cap = large ? 1080 : 720;
+    const fits = v => side(v) <= cap && (!large || side(v) <= 720 || estBytes(v, seconds) <= PROXY_MAX_BYTES);
+    return [...list].sort((a, b) => (fits(a) ? 0 : 1) - (fits(b) ? 0 : 1) || side(b) - side(a))[0] || null;
   }
   // v4: the clip file, direct first (trusted CDNs answer CORS *), then the
   // same-origin proxy (mode clip-proxy, <= 3 MB a call) when the direct
@@ -480,6 +487,7 @@
     styleOf: (plan, wanted) => { const c = C(); return c ? c.styleOf(plan || {}, wanted) : ''; },
     get last() { return state.last; },
     get spent() { return { ...state.spent }; },
+    pickVariant,
     _test: { state, LIMIT_MS, within, slimPlan, pickVariant, fetchClipFile, metaOf, reset() { state.runSeq = 0; state.last = null; state.partial = null; state.plan = null; state.api = null; state.spent = { judge: 0, media: 0, review: 0 }; state.judgeCache = null; videoCache.clear(); loadFailures.clear(); } },
   };
 }));
