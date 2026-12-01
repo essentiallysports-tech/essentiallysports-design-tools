@@ -307,6 +307,7 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'generate-director', tier: 'reason', timeoutMs: 45000, why: 'Creative director: picks the angles and templates' },
   { feature: 'generate-creative', tier: 'reason', timeoutMs: 45000, why: 'Creative designs' },
   { feature: 'generate-creative-director', tier: 'reason', timeoutMs: 45000, why: 'Art director: layouts from the read and assets' },
+  { feature: 'generate-creative-director-repair', tier: 'legacy', timeoutMs: 15000, why: 'gen-variety: one cheap repair turn on the caller\'s tier (Haiku) when the set checks fail, before any code swap' },
   { feature: 'generate-creative-judge', tier: 'vision', timeoutMs: 45000, why: 'Judges rendered designs (images)' },
   { feature: 'generate-creative-recheck', tier: 'vision', timeoutMs: 40000, why: 'Re-judges fixed designs (images)' },
   { feature: 'generate-photo-pick', tier: 'vision', timeoutMs: 30000, why: 'Picks / verifies the photo of the right person' },
@@ -318,6 +319,7 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'generate-assistant', tier: 'fast', timeoutMs: 25000, latencyMs: 20000, why: 'Design assistant chat in the editor' },
   { feature: 'generate-scene-image', tier: 'image', why: 'AI scene images (aiImage)' },
   { feature: 'generate-direction-events', tier: 'legacy', why: 'Not an AI call (direction feedback rows)' },
+  { feature: 'gen-variety-history', tier: 'legacy', why: 'Not an AI call (gen-variety: what Generate showed a person per story, kept in the shared cache)' },
   // Design from a brief (brief-design.js)
   { feature: 'brief-design', tier: 'reason', timeoutMs: 25000, latencyMs: 22000, why: 'Fills the shortlisted templates from the brief: picks the template' },
   { feature: 'brief-design-repair', tier: 'reason', timeoutMs: 15000, why: 'Repairs a fill that failed the checks' },

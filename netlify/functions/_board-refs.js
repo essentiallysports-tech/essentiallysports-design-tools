@@ -77,10 +77,19 @@ const REFS = {
 ]
 };
 // Up to `max` references for the families in a set, one per family first.
-function refsFor(families = [], max = 3) {
+// gen-variety: with a seed (the run's), which of a family's posts leads is the
+// seed's pick, so two runs of one brief do not show the director the same
+// three posts; no seed keeps the old fixed order (the judge, tests).
+const seedPick = (seed, key, n) => {
+  let h = 2166136261;
+  for (const ch of `${seed}|${key}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return (h >>> 0) % Math.max(1, n);
+};
+function refsFor(families = [], max = 3, { seed = '' } = {}) {
   const order = [...new Set(families.filter(f => REFS[f]))];
   const picked = [];
-  for (let round = 0; round < 2 && picked.length < max; round += 1) order.forEach(f => { if (picked.length < max && REFS[f][round]) picked.push({ family: f, ...REFS[f][round] }); });
+  const at = (f, round) => (seed ? (round + seedPick(seed, f, REFS[f].length)) % REFS[f].length : round);
+  for (let round = 0; round < 2 && picked.length < max; round += 1) order.forEach(f => { const ref = REFS[f][at(f, round)]; if (picked.length < max && ref && !picked.some(p => p.id === ref.id)) picked.push({ family: f, ...ref }); });
   return picked;
 }
 module.exports = { REFS, refsFor };

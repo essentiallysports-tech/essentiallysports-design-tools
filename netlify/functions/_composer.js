@@ -953,6 +953,7 @@ function inputsFor(direction, read, assets = {}) {
     input.compare = { title: direction.compareTitle || direction.headline, a: { label: `${left || 'A'} ${unit}`.trim(), value: compareFact.a, display: compareFact.a, factId: compareFact.id }, b: { label: `${right || 'B'} ${unit}`.trim(), value: compareFact.b, display: compareFact.b, factId: compareFact.id }, factId: compareFact.id };
   }
   if (direction.sides) input.sides = direction.sides;
+  if (direction.reaction) input.reaction = direction.reaction;
   // The pasted ranking's rows, as written (names and values), for the list looks.
   if (read.ranking?.rows?.length >= 3) {
     input.rows = read.ranking.rows.map(r => ({ rank: r.rank, name: r.name, value: r.value }));
@@ -980,6 +981,8 @@ const PRIORITY = {
   rank: ['stat-stack', 'cover-boxes', 'big-number'],
   none: ['cover-boxes', 'team-post', 'frame-break', 'split-panel', 'editorial-feature', 'typographic'],
   list: ['ranked-table', 'headshot-grid'],
+  // gen-variety: two named people compared ("X vs Y", "compared to", "than").
+  versus: ['versus-duo', 'photo-diptych', 'reaction-card', 'magazine-split'],
 };
 // gen-styles: every archetype lists the story kinds it serves; append the new
 // ones so code plans vary too (the hand-picked order above stays first).
@@ -1164,7 +1167,7 @@ function directionSkeleton(read, story, archetype, assets, used) {
   let headline = useHeadline ? text : codeHeadline(text, story, read, { fallback: story.people?.[0] || team?.name || '', long, turnMax: tierOf(archetype) === 1 ? 0 : 10 });
   // A vague ask with no research behind it: the subject's name, never the request.
   if (echoesInstruction(headline, read)) headline = story.people?.[0] || team?.name || read.people?.[0] || '';
-  return {
+  return lookExtras({
     usedHeadline: useHeadline,
     story: story.id,
     archetype,
@@ -1183,7 +1186,31 @@ function directionSkeleton(read, story, archetype, assets, used) {
     art,
     palette: '',
     note: '',
-  };
+  }, read, assets, used);
+}
+
+// gen-variety: what the new looks need beyond the skeleton. versus-duo: the
+// other named person's photo as the second side (photos[0], labelled with
+// their name); reaction-card: a short quoted word or phrase from the story
+// ("'nothing'"), as written. Never invents either: no second person with an
+// ES photo, or no quoted words, and the look does not fit.
+const QUOTED_WORDS = /(?:^|[\s(:])['"“‘]([^'"”’]{2,28})['"”’](?=[\s.,!?:;)]|$)/;
+function lookExtras(dir, read, assets = {}, used = {}) {
+  if (!dir) return dir;
+  const story = read.stories.find(s => s.id === dir.story) || read.stories[0] || {};
+  if (dir.archetype === 'versus-duo') {
+    const me = dir.photo?.person || dir.person || '';
+    const taken = used?.photos instanceof Set ? used.photos : new Set();
+    const other = [...(story.people || []), ...(read.people || [])].find(p => p && p !== me && (assets.photos?.[p] || []).length);
+    const list = other ? assets.photos[other] : [];
+    const pick = list.find(p => !taken.has(photoKey(p.src))) || list[0];
+    dir.photos = pick ? [{ ...pick, person: other, label: other }] : [];
+  }
+  if (dir.archetype === 'reaction-card') {
+    const m = clean(story.text || '').match(QUOTED_WORDS);
+    if (m && m[1].split(' ').length <= 4 && /[a-z]/i.test(m[1])) dir.reaction = clean(m[1]);
+  }
+  return dir;
 }
 
 // The hero number: the most meaningful stat of a story (weight 3+), never a
@@ -1199,6 +1226,7 @@ function heroFact(facts = [], archetype = '') {
   return list[0] || null;
 }
 
+const VERSUS_CUE = /\b(?:vs\.?|versus|compared (?:to|with)|than|against|rivalry|beef|feud|clash(?:es|ed)?|outdid|outplayed|head[- ]to[- ]head)\b/i;
 function storyKinds(read, story) {
   const kinds = read.facts.filter(f => f.story === story.id && isStat(f, 2)).map(f => f.kind);
   // A pasted ranking: the ES listicle (ranked table) leads.
@@ -1207,6 +1235,8 @@ function storyKinds(read, story) {
   if (read.facts.filter(f => f.story === story.id && isStat(f, 2) && ['count', 'pct', 'ratio'].includes(f.kind)).length >= 3) kinds.unshift('multi');
   if (read.quotes.some(q => q.story === story.id)) kinds.push('quote');
   if (story.people?.length) kinds.push('person');
+  // gen-variety: two named people set against each other open the versus looks.
+  if ((story.people || []).length >= 2 && VERSUS_CUE.test(story.text || '')) kinds.unshift('versus');
   if (!kinds.length) kinds.push('none');
   return [...new Set(kinds)];
 }
@@ -1226,6 +1256,8 @@ const TIER = {
   'quote-boxes': 1, 'quote-card': 1, 'quote-duo': 1, 'bar-race': 1, 'ranked-table': 1, 'headshot-grid': 1,
   scoreboard: 2, 'split-panel': 2, 'light-stat': 2, 'editorial-feature': 2, 'hero-number': 2, 'magazine-cover': 2, 'stat-sheet': 2,
   'pill-stack': 2, 'lower-third': 2, 'duotone-hero': 2, 'versus-split': 2, 'split-versus': 2, 'stat-bars': 2, 'post-card': 2,
+  // gen-variety (2026-12-01): ES-board looks for stories with no stat or quote, and a two-person versus.
+  'magazine-split': 2, 'photo-collage': 2, 'photo-diptych': 2, 'reaction-card': 2, 'versus-duo': 2,
 };
 const tierOf = id => TIER[id] || 3;
 
@@ -1261,20 +1293,179 @@ function normalizeRecent(list) {
   });
   return out;
 }
-function varietyFor({ seed = '', recent = [] } = {}) {
-  const looks = normalizeRecent(recent);
+// gen-variety (2026-12-01): runs = the person's last runs, newest first, each
+// [{ archetype, tone, photo, variant, palette, box }] (server history per
+// person and story, _direction-memory.js historyFor; else the page's own list
+// cut into runs). story = the same story's runs (photo / crop / palette / box
+// memory). exclude = the looks of the last run(s) that this run must not show
+// again; set by plan() once it knows how many looks fit (setExclusion).
+const normalizeRun = run => (Array.isArray(run) ? run : []).slice(0, 8).map(l => {
+  const [look] = normalizeRecent([l]);
+  if (!look) return null;
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  return { ...look, photo: str(l?.photo, 200), variant: Number.isInteger(l?.variant) ? l.variant : -1, palette: str(l?.palette, 40), box: str(l?.box, 40) };
+}).filter(Boolean);
+function varietyFor({ seed = '', recent = [], runs = [], story = [] } = {}) {
+  const cleanRuns = (Array.isArray(runs) ? runs : []).slice(0, 3).map(normalizeRun).filter(r => r.length);
+  // No run boundaries (the page's flat list): its first look group of 4 is the last run.
+  const flat = normalizeRecent(recent);
+  const lastRuns = cleanRuns.length ? cleanRuns : flat.length ? [flat.slice(0, 4), flat.slice(4, 8), flat.slice(8, 12)].filter(r => r.length) : [];
+  const looks = cleanRuns.length ? normalizeRecent([...cleanRuns.flat(), ...flat]) : flat;
+  const storyRuns = (Array.isArray(story) ? story : []).slice(0, 3).map(normalizeRun).filter(r => r.length);
   // Newest first: the first 4 looks are (about) the last run.
-  return { seed: String(seed || '').slice(0, 80), recent: new Set(looks.map(l => l.archetype)), lastTones: looks.slice(0, 4).map(l => l.tone).filter(Boolean), looks };
+  return {
+    seed: String(seed || '').slice(0, 80), recent: new Set(looks.map(l => l.archetype)), lastTones: (lastRuns[0] || looks.slice(0, 4)).map(l => l.tone).filter(Boolean), looks,
+    runs: lastRuns, story: storyRuns, exclude: new Set(),
+    // The same story's last photos / variants / palettes (vary inside a look).
+    usedPhotos: new Set((storyRuns[0] || []).map(l => l.photo).filter(Boolean)),
+    olderPhotos: new Set(storyRuns.slice(1).flat().map(l => l.photo).filter(Boolean)),
+  };
 }
 const varietyOf = read => (read && read.variety && read.variety.seed ? read.variety : null);
+const excluded = (read, id) => Boolean(varietyOf(read)?.exclude?.has(id));
 // A list of archetype ids in variety order: strong (tier 1-2) before tier 3,
-// not-just-shown before just-shown, then the seed's shuffle. Unchanged without a seed.
+// not shown last run (gen-variety: a hard exclusion; the passes that use this
+// order skip them first, so they only come back when nothing else fits), not-just-shown
+// before just-shown, then the seed's shuffle. Unchanged without a seed.
 function lookOrder(read, ids = []) {
   const v = varietyOf(read);
   if (!v) return ids;
-  return ids.map((id, i) => ({ id, i, key: [tierOf(id) <= 2 ? 0 : 1, v.recent.has(id) ? 1 : 0, seededRank(v.seed, id)] }))
-    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || a.i - b.i)
+  return ids.map((id, i) => ({ id, i, key: [tierOf(id) <= 2 ? 0 : 1, v.exclude.has(id) ? 1 : 0, v.recent.has(id) ? 1 : 0, seededRank(v.seed, id)] }))
+    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || a.key[3] - b.key[3] || a.i - b.i)
     .map(x => x.id);
+}
+
+// gen-variety: variety by LAYOUT STRUCTURE, not the strict ES family (owner:
+// "same 4 templates every time"). A look's structure is where its photo sits
+// (full bleed, a half, a band, several, a cut-out, none) and where its
+// headline sits (top / middle / bottom), measured once from a sample build.
+// Two covers with different structures (cover-boxes against split-panel) are
+// a varied set; two photo-top / headline-bottom looks are not.
+let STRUCT_CACHE = null;
+function structureOf(id) {
+  if (!STRUCT_CACHE) STRUCT_CACHE = new Map();
+  if (STRUCT_CACHE.has(id)) return STRUCT_CACHE.get(id);
+  const sample = {
+    headline: "Sample player makes 'history' in a night to remember", name: 'Sample Player', kicker: '', body: '',
+    number: { value: '30', label: 'POINTS', factId: 'f1' }, numbers: [{ value: '30', display: '30', label: 'POINTS', factId: 'f1' }, { value: '9', display: '9', label: 'ASSISTS', factId: 'f2' }, { value: '12', display: '12', label: 'REBOUNDS', factId: 'f3' }],
+    photo: { src: 'p.jpg' }, photos: [{ src: 'p2.jpg', person: 'Other Player', label: 'Other Player' }, { src: 'p3.jpg' }], cutout: { src: 'c.png', fromPhoto: 'p.jpg' }, cutouts: [{ src: 'c.png', fromPhoto: 'p.jpg' }],
+    quote: { text: 'We have to be better.', by: 'Sample Player' }, record: { value: '12-2', label: 'RECORD' }, score: { a: { name: 'A', value: '30' }, b: { name: 'B', value: '21' } },
+    rows: [{ rank: 1, name: 'A', value: '30' }, { rank: 2, name: 'B', value: '20' }, { rank: 3, name: 'C', value: '10' }], facts: [],
+  };
+  let key = 'other';
+  try {
+    const sc = COMPOSE.build(id, sample, 0);
+    const W = sc.size.w; const H = sc.size.h;
+    // A blurred own-photo field behind a cut-out is a backdrop, not the photo.
+    const imgs = (sc.layers || []).filter(l => (l.type === 'photo' && l.role !== 'art' && !String(l.src || '').startsWith('proc:') && (l.fx?.opacity ?? 1) >= 0.45 && !((l.blur || 0) >= 8)) || l.type === 'cutout')
+      .map(l => ({ cut: l.type === 'cutout', x: l.breakout?.frame?.x ?? l.x ?? 0, y: l.breakout?.frame?.y ?? l.y ?? 0, w: l.breakout?.frame?.w ?? l.w ?? 0, h: l.breakout?.frame?.h ?? l.h ?? 0 }))
+      .map(b => ({ ...b, a: (b.w * b.h) / (W * H) }));
+    const big = imgs.filter(b => b.a >= 0.1);
+    const main = [...imgs].sort((a, b) => b.a - a.a)[0];
+    let photo = 'none';
+    if (big.filter(b => !b.cut).length >= 2) photo = `multi${Math.min(3, big.filter(b => !b.cut).length)}`;
+    else if (main && main.a >= 0.8) photo = main.cut ? 'cut' : 'full';
+    else if (main) {
+      const cx = (main.x + main.w / 2) / W; const cy = (main.y + main.h / 2) / H;
+      photo = main.w >= W * 0.75 ? (cy < 0.5 ? 'top' : 'bottom') : main.h >= H * 0.75 ? (cx < 0.5 ? 'left' : 'right') : main.cut ? 'cut' : 'inset';
+    }
+    const head = (sc.layers || []).find(l => ['headline', 'quote'].includes(l.role) && (l.type === 'text' || l.type === 'pill'))
+      || (sc.layers || []).find(l => l.type === 'number');
+    const hy = head ? ((head.y || 0) + (head.h || 0) / 2) / H : 0.5;
+    // The focal extras: a cut-out over the field, a big number (stat posts).
+    const cut = (sc.layers || []).some(l => l.type === 'cutout') && photo !== 'cut' ? '+cut' : '';
+    const num = (sc.layers || []).some(l => l.type === 'number' && (l.h || 0) >= H * 0.12) ? '+num' : '';
+    key = `${photo}${cut}${num}/${hy < 0.4 ? 'top' : hy > 0.6 ? 'bottom' : 'mid'}`;
+  } catch (error) { key = `own:${id}`; }
+  STRUCT_CACHE.set(id, key);
+  return key;
+}
+
+// gen-variety: which looks this run may not show again. The last run's looks
+// are excluded whenever at least `want` other strong looks fit this brief;
+// the run before it too while that still leaves `want` (so three runs in a row
+// share at most one look when the catalogue allows). Fewer fit: the soft
+// recency order only.
+// fittingLooks: every strong look that fits the brief; .typeOnly = the ones
+// that show no photo while the named person has ES photos (a set takes one).
+function fittingLooks(read, assets = {}) {
+  const ids = new Set();
+  const typeOnlyIds = new Set();
+  const stories = read.stories.length ? read.stories : [{ id: 's1', text: read.brief, facts: [], people: [], teams: [] }];
+  const named = namedPhotos(read, assets);
+  stories.forEach(story => STRONG_LOOKS().forEach(id => {
+    if (ids.has(id)) return;
+    try {
+      const dir = directionSkeleton(read, story, id, assets, { archetypes: new Set(), focal: new Map(), photos: new Set(), families: new Map(), headline: false, repeatOk: true });
+      const input = inputsFor(dir, read, assets);
+      if (!COMPOSE.fits(id, input)) return;
+      if (named && !usesPhoto(sceneOf(dir, read, assets))) typeOnlyIds.add(id);
+      ids.add(id);
+    } catch (error) { /* not this brief */ }
+  }));
+  ids.typeOnly = typeOnlyIds;
+  return ids;
+}
+// gen-variety: the story a run is about (its people, then its key words), so
+// history is kept per person AND story: the same brief run again shows other
+// photos, crops and palettes even when a look has to repeat.
+function storyKeyOf(read = {}) {
+  const people = [...new Set(read.people || [])].map(p => squash(p).trim()).sort();
+  const first = read.stories?.[0]?.text || read.brief || '';
+  const names = new Set(people.flatMap(p => p.split(' ')));
+  const terms = keyTerms(first).filter(t => !names.has(t)).slice(0, 6).sort();
+  return `s${seedHash([...people, '|', ...terms].join(' ')).toString(36)}`;
+}
+// gen-variety: each person's photos with the ones this story just showed last,
+// the ones from older runs next (the asset service's quality order inside each
+// band), so a repeat run opens on another photo.
+function varyPhotos(read, assets = {}) {
+  const v = varietyOf(read);
+  if (!v || (!v.usedPhotos.size && !v.olderPhotos.size)) return;
+  Object.keys(assets.photos || {}).forEach(person => {
+    const list = assets.photos[person];
+    if (!Array.isArray(list) || list.length < 2) return;
+    // Uses in the last run (the lead design's photo counts double), then older runs, then the seed.
+    const lead = (v.story[0] || [])[0]?.photo || '';
+    const uses = p => (v.story[0] || []).filter(l => l.photo === photoKey(p.src)).length + (lead === photoKey(p.src) ? 1 : 0);
+    const older = p => v.story.slice(1).flat().filter(l => l.photo === photoKey(p.src)).length;
+    assets.photos[person] = list.map((p, i) => ({ p, i, key: [uses(p), older(p), seededRank(v.seed, `photo|${photoKey(p.src)}`)] }))
+      .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || a.i - b.i).map(x => x.p);
+  });
+}
+// The lead variant this story last showed for a look (-1 when none).
+function lastVariant(read, archetype) {
+  const v = varietyOf(read);
+  for (const run of v?.story || []) {
+    const hit = run.find(l => l.archetype === archetype && l.variant >= 0);
+    if (hit) return hit.variant;
+  }
+  return -1;
+}
+// What a design showed, for the next run's history: the look, its tone, the
+// photo, the lead variant (crop / box cascade / inset side), the palette and
+// the headline box layout.
+function shownLook(d) {
+  const sc = d.candidates?.[0] || {};
+  const head = (sc.layers || []).find(l => l.role === 'headline' && (l.type === 'text' || l.type === 'pill'));
+  const box = head ? [head.align || '', head.valign || '', head.box ? (head.box.cascade ? 'cascade' : head.box.stagger ? 'stagger' : 'flush') : 'type'].join('/') : '';
+  return { archetype: d.archetype, tone: d.tone || '', photo: d.photo?.src ? photoKey(d.photo.src).slice(0, 200) : '', variant: Number.isInteger(sc.variant) ? sc.variant : -1, palette: `${sc.tone || d.tone || ''}:${String(sc.palette?.name || d.palette || '').slice(0, 24)}`, box };
+}
+function setExclusion(read, assets = {}, want = 4) {
+  const v = varietyOf(read);
+  if (!v || !v.runs.length) return v ? v.exclude : new Set();
+  const fit = fittingLooks(read, assets);
+  const out = new Set();
+  // Looks left after an exclusion: photo-led ones, plus at most one type-only (the set rule).
+  const left = next => [...fit].filter(id => !next.has(id) && !fit.typeOnly.has(id)).length + Math.min(1, [...fit.typeOnly].filter(id => !next.has(id)).length);
+  for (const run of v.runs.slice(0, 2)) {
+    const next = new Set([...out, ...run.map(l => l.archetype)]);
+    if (left(next) < want) break;
+    next.forEach(id => out.add(id));
+  }
+  v.exclude = out;
+  v.fitting = fit.size;
+  return out;
 }
 // The learning hook's options for a variety run: the recency penalty beats a
 // prefer lesson (_creative-memory.js caps it), and tier 3 stays last.
@@ -1289,9 +1480,9 @@ const showsPerson = () => SHOWS_CACHE || (SHOWS_CACHE = (() => {
   const sample = {
     headline: 'Sample player makes history tonight', name: 'Sample Player', kicker: '', body: '',
     number: { value: '30', label: 'POINTS', factId: 'f1' }, numbers: [{ value: '30', display: '30', label: 'POINTS', factId: 'f1' }, { value: '9', display: '9', label: 'ASSISTS', factId: 'f2' }, { value: '12', display: '12', label: 'REBOUNDS', factId: 'f3' }],
-    photo: { src: 'p.jpg' }, photos: [{ src: 'p2.jpg' }, { src: 'p3.jpg' }], cutout: { src: 'c.png', fromPhoto: 'p.jpg' }, cutouts: [{ src: 'c.png', fromPhoto: 'p.jpg' }],
+    photo: { src: 'p.jpg' }, photos: [{ src: 'p2.jpg', person: 'Other Player', label: 'Other Player' }, { src: 'p3.jpg' }], cutout: { src: 'c.png', fromPhoto: 'p.jpg' }, cutouts: [{ src: 'c.png', fromPhoto: 'p.jpg' }],
     quote: { text: 'We have to be better.', by: 'Sample Player' }, record: { value: '12-2', label: 'RECORD' }, score: { a: { name: 'A', value: '30' }, b: { name: 'B', value: '21' } },
-    facts: [],
+    reaction: 'Nothing', facts: [],
   };
   const out = new Set();
   (COMPOSE.ARCHETYPES || []).forEach(a => {
@@ -1313,7 +1504,7 @@ function rankArchetypes(read, story, assets, preferred = []) {
   // then the story kind's own picks, then tier, then the seed's shuffle (the
   // kind's fixed order no longer decides which strong look leads).
   if (v) {
-    return pool.map((id, i) => ({ id, i, key: [hasPhotos && !showsPerson().has(id) ? 1 : 0, tierOf(id) <= 2 ? 0 : 1, v.recent.has(id) ? 1 : 0, at(id) < 99 ? 0 : 1, tierOf(id), seededRank(v.seed, id), i] }))
+    return pool.map((id, i) => ({ id, i, key: [v.exclude.has(id) ? 1 : 0, hasPhotos && !showsPerson().has(id) ? 1 : 0, tierOf(id) <= 2 ? 0 : 1, v.recent.has(id) ? 1 : 0, at(id) < 99 ? 0 : 1, tierOf(id), seededRank(v.seed, id), i] }))
       .sort((a, b) => a.key.reduce((d, k, j) => d || k - b.key[j], 0))
       .map(x => x.id);
   }
@@ -1339,7 +1530,7 @@ function planDeterministic(read, assets = {}, { want = 4 } = {}) {
   // Pass 1: one design per ES family (stats, cover, quote, grid...); pass 2
   // allows a second of a family only when the brief cannot fill the set otherwise.
   const run = (cap, keep = [], relax = false, anyLook = false) => {
-    used = { archetypes: new Set(keep.map(d => d.archetype)), focal: new Map(), photos: new Set(keep.filter(d => d.photo).map(d => photoKey(d.photo.src))), families: new Map(), headline: keep.some(d => d.usedHeadline) };
+    used = { archetypes: new Set(keep.map(d => d.archetype)), focal: new Map(), photos: new Set(keep.filter(d => d.photo).map(d => photoKey(d.photo.src))), families: new Map(), structures: new Set(keep.map(d => structureOf(d.archetype))), headline: keep.some(d => d.usedHeadline) };
     keep.forEach(d => {
       const focal = COMPOSE.BY_ID[d.archetype]?.focal;
       used.focal.set(focal, (used.focal.get(focal) || 0) + 1);
@@ -1353,6 +1544,10 @@ function planDeterministic(read, assets = {}, { want = 4 } = {}) {
       // gen4: the strict passes use the board-grade looks only (tier 1-2);
       // template-like posters (tier 3) only fill a set that cannot be filled.
       if (!relax && tierOf(archetype) > 2 && !liked.has(archetype)) return false;
+      // gen-variety: last run's looks only in the last-resort pass; strict
+      // passes never repeat a layout structure (photo + headline placement).
+      if (!anyLook && excluded(read, archetype)) return false;
+      if (!relax && used.structures.has(structureOf(archetype))) return false;
       // gen4: a named person with ES photos is shown on every design the strict
       // passes make (the board: a photo on almost every post); type-only and
       // art-led posters wait for the relaxed pass.
@@ -1376,6 +1571,7 @@ function planDeterministic(read, assets = {}, { want = 4 } = {}) {
       used.archetypes.add(archetype);
       used.focal.set(focal, (used.focal.get(focal) || 0) + 1);
       used.families.set(family, (used.families.get(family) || 0) + 1);
+      used.structures.add(structureOf(archetype));
       if (dir.photo) used.photos.add(photoKey(dir.photo.src));
       if (dir.usedHeadline) used.headline = true;
       out.push(dir);
@@ -1688,7 +1884,7 @@ function budgetFor(count) {
 
 // ─── 5. The art director (one AI call) ────────────────────────────────────
 function DIRECTOR_SYSTEM() {
-  const catalog = COMPOSE.ARCHETYPES.map(a => `- ${a.id} (${a.name}, ES ${familyOf(a.id)}, focal: ${a.focal}, tones: ${tonesOf(a.id).join('/')}): ${a.about} Needs: ${a.needs || COMPOSE.NEEDS?.[a.id] || NEEDS[a.id]}.`).join('\n');
+  const catalog = COMPOSE.ARCHETYPES.map(a => `- ${a.id} (${a.name}, ES ${familyOf(a.id)}, layout ${structureOf(a.id)}, focal: ${a.focal}, tones: ${tonesOf(a.id).join('/')}): ${a.about} Needs: ${a.needs || COMPOSE.NEEDS?.[a.id] || NEEDS[a.id]}.`).join('\n');
   return [
     'You are the senior art director of EssentiallySports (ES), a US sports media brand with a bold, editorial Instagram look.',
     'You plan COMPOSED designs (not template fills): each design is a composition archetype the ES composer draws, filled with your copy and the brief\'s real numbers.',
@@ -1723,7 +1919,7 @@ function DIRECTOR_SYSTEM() {
     '- The ES board (the bar): stats posts set ONE number huge under the ES mark with the player cut out over its foot, a white label box with a short hook ("RECORD ALERT!", "MVP CALLING?", "ON PACE FOR HISTORY") or the headline; covers stack the headline in team-colour boxes, one idea per box line ("PERFECT / TIMING / TO SACK / SANDERS!"); quotes set 3-8 words of the speaker in white boxes over a dark portrait.',
     `- Strong looks (rotate through ALL of them; there is no fixed first pick): ${STRONG_LOOKS().join(', ')}. Every other archetype (trading cards, collage strips, posters) only when no strong look fits the facts.`,
     '- If the request says what this person was just shown, choose different looks and different tones this time; reuse one only if nothing else fits the facts.',
-    '- A set of 4 uses at least 3 different ES families (stats, cover, quote, extra, bar-graph, listicle) when the brief allows; never three photo-top / headline-bottom covers.',
+    '- A set of 4 is varied by LAYOUT STRUCTURE (where the photo sits: full bleed, one half, a band, a grid, a cut-out; where the headline sits: top, middle, foot): never the same structure twice, never three photo-top / headline-bottom covers. Two looks of one ES family are fine when their structures differ; use at least 3 families when the brief allows.',
     '- headline cuts keep the point of the story: "LIV GOLF PAID PLAYERS MILLIONS AS UK SUPPLIERS WENT UNPAID", never "LIV GOLF PAID PLAYERS MILLIONS".',
     '- If team lessons are listed, follow them: they are mistakes editors already fixed.',
     ...RULES.VOICE.map(line => `- ${line}`),
@@ -1751,7 +1947,10 @@ function steerLines(steer = {}, avoid = []) {
 function recentLine(read) {
   const looks = read?.variety?.looks || [];
   if (!looks.length) return '';
-  return `This person was just shown (newest first): ${looks.map(l => (l.tone ? `${l.archetype} (${l.tone})` : l.archetype)).join(', ')}. Choose different looks and tones this time; reuse one only if nothing else fits the facts.`;
+  const ex = [...(read?.variety?.exclude || [])];
+  // gen-variety: last run's looks are off the menu when enough others fit (the code drops them).
+  const hard = ex.length ? ` Do NOT use these looks this run (shown last run; the code drops them): ${ex.join(', ')}.` : '';
+  return `This person was just shown (newest first): ${looks.map(l => (l.tone ? `${l.archetype} (${l.tone})` : l.archetype)).join(', ')}. Choose different looks and tones this time; reuse one only if nothing else fits the facts.${hard}`;
 }
 
 function directorRequest(read, assets, { steer = {}, want = 4, lessons = [], avoid = [] } = {}) {
@@ -1827,9 +2026,13 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
   const list = Array.isArray(parsed?.directions) ? parsed.directions.slice(0, 10) : [];
   const dropped = [];
   const kept = [];
-  const used = { archetypes: new Set(), photos: new Set(), focal: new Map(), families: new Map() };
-  // One design per ES family (stats, cover, quote...) in a set of 4; two in larger sets.
-  const familyCap = want <= 4 ? 1 : 2;
+  const used = { archetypes: new Set(), photos: new Set(), focal: new Map(), families: new Map(), structures: new Map() };
+  // gen-variety: variety is judged by layout structure (where the photo and the
+  // headline sit), not the strict ES family: two looks of a family are fine in
+  // a set of 4 when their structures differ (three in larger sets); the same
+  // structure twice is not (twice in sets of 5+).
+  const familyCap = want <= 4 ? 2 : 3;
+  const structureCap = want <= 4 ? 1 : 2;
   const photoById = new Map();
   Object.entries(assets.photos || {}).forEach(([person, photos]) => photos.forEach((p, i) => photoById.set(p.id || `${person}#${i + 1}`, { ...p, person })));
   const factDigits = id => digitsIn(read.facts.find(f => f.id === id)?.text);
@@ -1849,7 +2052,10 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
     if (!COMPOSE.BY_ID[archetype]) { why(`"${archetype}" is not a composition archetype`); continue; }
     if (used.archetypes.has(archetype)) { why('same archetype as another design'); continue; }
     const family = familyOf(archetype);
-    if ((used.families.get(family) || 0) >= familyCap) { why(`a second ${family} design (the set needs different ES families)`); continue; }
+    if ((used.families.get(family) || 0) >= familyCap) { why(`a ${ordinalOf(familyCap + 1)} ${family} design (the set needs different ES families)`); continue; }
+    const structure = structureOf(archetype);
+    if ((used.structures.get(structure) || 0) >= structureCap) { why(`a second ${family} design with the same layout structure (${structure}) as another design`); continue; }
+    if (excluded(read, archetype)) { why(`${archetype} was shown last run (fresh looks this run)`); continue; }
     // The hero number is a real stat: never a year, a date or our coverage counts.
     const wantedNumber = read.facts.find(f => f.id === String(raw.numberFact || ''));
     if (wantedNumber && !isStat(wantedNumber, 3) && (COMPOSE.BY_ID[archetype].focal === 'number' || ['hero-number', 'prize-poster', 'big-number', 'unit-grid', 'record-badge'].includes(archetype))) {
@@ -1912,15 +2118,18 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
       dir.sides = others.map(s => sideFor(read, s, assets, used.photos));
       dir.factIds = [...new Set([...dir.factIds, ...dir.sides.map(s => s.number.factId)])];
     }
-    if (['collage-strip', 'film-strip', 'photo-mosaic'].includes(archetype) && photo) {
+    // gen-variety: the grid looks (collage, diptych) take the person's other photos too.
+    if ((['collage-strip', 'film-strip', 'photo-mosaic'].includes(archetype) && photo) || (['photo-collage', 'photo-diptych'].includes(archetype) && photo)) {
       dir.photos = (assets.photos?.[photo.person] || []).filter(p => photoKey(p.src) !== photoKey(photo.src) && !used.photos.has(photoKey(p.src))).slice(0, 3);
     }
+    lookExtras(dir, read, assets, used);
     const input = inputsFor(dir, read, assets);
     if (!COMPOSE.fits(archetype, input)) { why(`${archetype} does not fit (needs ${COMPOSE.NEEDS?.[archetype] || NEEDS[archetype]})`); continue; }
     const repeated = repeatsNumber(dir, read, input);
     if (repeated) { why(repeated); continue; }
     used.archetypes.add(archetype);
     used.families.set(family, (used.families.get(family) || 0) + 1);
+    used.structures.set(structure, (used.structures.get(structure) || 0) + 1);
     if (photo) used.photos.add(photoKey(photo.src));
     dir.photos.forEach(p => used.photos.add(photoKey(p.src)));
     dir.at = list.indexOf(raw);
@@ -1966,9 +2175,25 @@ const directorEffort = (value = process.env.GENERATE_ART_DIRECTOR_EFFORT || '') 
 // switches the images off. ~175 input tokens an image (324x405 JPEGs).
 const directorRefsOn = () => String(process.env.GENERATE_DIRECTOR_REFS || '') !== '0';
 function directorRefs(read = {}) {
-  const fams = read.quotes?.length ? ['cover', 'quote', 'stats'] : (read.facts || []).some(f => isStat(f, 3)) ? ['stats', 'cover', 'extra'] : ['cover', 'extra', 'stats'];
-  const board = BOARD_REFS.refsFor(fams, 3).map(r => ({ id: r.id, about: `a real ES post (${r.about})`, data: r.data }));
-  const tpl = LAYOUT_REFS?.TEMPLATES?.['tpl-cover'];
+  let fams = read.quotes?.length ? ['cover', 'quote', 'stats'] : (read.facts || []).some(f => isStat(f, 3)) ? ['stats', 'cover', 'extra'] : ['cover', 'extra', 'stats'];
+  let tplId = 'tpl-cover';
+  // gen-variety: a variety run picks its references with the run's seed, the
+  // families this person was not just shown first (among the ones this brief
+  // can use), and one of our templates that suits the brief. The image count
+  // stays the same (3 board posts + 1 template), so no extra tokens.
+  const v = varietyOf(read);
+  if (v) {
+    const stats = (read.facts || []).some(f => isStat(f, 3));
+    const usable = ['cover', 'extra', ...(stats ? ['stats', 'data'] : []), ...(read.quotes?.length ? ['quote'] : [])];
+    const lastFams = new Set((v.runs[0] || []).map(l => REF_FAMILY[familyOf(l.archetype)] || familyOf(l.archetype)));
+    fams = usable.map(f => ({ f, key: [lastFams.has(f) ? 1 : 0, seededRank(v.seed, `ref|${f}`)] }))
+      .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1]).map(x => x.f);
+    const tpls = ['tpl-cover', ...(read.quotes?.length ? ['tpl-quote'] : []), ...(stats ? ['tpl-stat-line'] : []), ...((read.people || []).length >= 2 && stats ? ['tpl-head-to-head'] : [])]
+      .filter(id => LAYOUT_REFS?.TEMPLATES?.[id]?.data);
+    if (tpls.length) tplId = tpls[Math.floor(seededRank(v.seed, 'tpl') * tpls.length)];
+  }
+  const board = BOARD_REFS.refsFor(fams, 3, { seed: v?.seed || '' }).map(r => ({ id: r.id, about: `a real ES post (${r.about})`, data: r.data }));
+  const tpl = LAYOUT_REFS?.TEMPLATES?.[tplId];
   return [...board, ...(tpl?.data ? [{ id: tpl.id, about: tpl.about, data: tpl.data }] : [])].filter(r => r.data);
 }
 function directorRefContent(read) {
@@ -2246,6 +2471,146 @@ async function runArtDirector({ read, assets, steer = {}, want = 4, lessons = []
   return result;
 }
 
+// ─── gen-variety: one cheap director repair turn ──────────────────────────
+// Owner (2026-12-01): fresh sets every run. When the director's set fails a
+// set check (too few designs survived validation, a repeated layout
+// structure, no cut-out lead for a named star with a cut-out, nothing that
+// can be light), the director gets ONE short repair turn on the cheap tier
+// (Haiku, ~$0.003-0.006) with the exact failures, the looks still open (fit
+// the brief, not shown last run, structure not in the set) and asks for the
+// missing designs only. Validated like every director reply; the code's swaps
+// stay as the fallback. GENERATE_DIRECTOR_REPAIR=0 switches it off.
+const directorRepairOn = () => String(process.env.GENERATE_DIRECTOR_REPAIR || '') !== '0';
+function setProblems(directions, read, assets, want) {
+  const problems = [];
+  if (directions.length < want) problems.push(`only ${directions.length} of ${want} designs passed the checks`);
+  const structs = directions.map(d => structureOf(d.archetype));
+  if (new Set(structs).size < structs.length) problems.push('two designs share a layout structure');
+  const withCut = (read.people || []).find(p => (assets.photos?.[p] || []).some(ph => assets.cutouts?.[ph.src] && cutoutable(ph)));
+  if (withCut && directions.length && !directions.some(d => d.cutout && usesCutout(sceneOf(d, read, assets)))) problems.push(`no design leads with ${withCut}'s cut-out (a stats or cover look that draws it)`);
+  if (directions.length >= 2 && !directions.some(d => tonesOf(d.archetype).some(isLightTone))) problems.push('no design can take a light tone (light, paper or editorial)');
+  return problems;
+}
+// The looks the repair may use: strong, fit the brief, not last run's, not in the set.
+function openLooks(read, assets, directions) {
+  const fit = fittingLooks(read, assets);
+  const usedArch = new Set(directions.map(d => d.archetype));
+  // One type-only look a set when photos exist.
+  if (directions.some(d => fit.typeOnly.has(d.archetype))) fit.typeOnly.forEach(id => fit.delete(id));
+  const usedStruct = new Set(directions.map(d => structureOf(d.archetype)));
+  return lookOrder(read, [...fit]).filter(id => !usedArch.has(id) && !excluded(read, id)).map(id => ({ id, layout: structureOf(id), family: familyOf(id), tones: tonesOf(id), fresh: !usedStruct.has(structureOf(id)) }))
+    .sort((a, b) => Number(b.fresh) - Number(a.fresh)).slice(0, 12);
+}
+async function directorRepair({ read, assets, directions = [], want = 4, track = null, timeoutMs = 15000 } = {}) {
+  const out = { ran: false, added: 0, replaced: 0, cost: 0, problems: [], model: '', error: '' };
+  if (!directorRepairOn()) return out;
+  out.problems = setProblems(directions, read, assets, want);
+  if (!out.problems.length) return out;
+  const open = openLooks(read, assets, directions);
+  if (!open.length) return out;
+  // Missing designs are added; a set at full count replaces its last design.
+  const slots = Math.max(1, want - directions.length);
+  const replace = directions.length >= want ? directions[directions.length - 1] : null;
+  const keep = replace ? directions.filter(d => d !== replace) : directions;
+  const photoList = Object.entries(assets.photos || {}).flatMap(([person, list]) => list.map((p, i) => ({ id: p.id || `${person}#${i + 1}`, person, cutout: Boolean(assets.cutouts?.[p.src]) })));
+  const usedPhotos = new Set(keep.filter(d => d.photo).map(d => d.photo.id).filter(Boolean));
+  const system = [
+    'You repair one EssentiallySports (ES) Instagram design set. Reply with JSON only.',
+    'Each direction: {"story":"s1","archetype":"<one of the open looks>","name":"2-4 words","headline":"2-8 words from the story","kicker":"","highlight":[""],"numberFact":"","factIds":[],"label":"","tone":"<one of the look\'s tones>","photo":"<photo id>","note":""}',
+    'Rules: only the open looks listed; a layout structure the set does not have yet; a photo no other design uses; numbers only by fact id; never invent facts; no emojis or hashtags; headline never the brief cut off mid-clause.',
+  ].join('\n');
+  const request = [
+    `Brief: ${read.brief.slice(0, 600)}`,
+    `Stories: ${JSON.stringify(read.stories.map(s => ({ id: s.id, text: s.text.slice(0, 300), people: s.people })))}`,
+    read.facts.length ? `Facts: ${JSON.stringify(read.facts.filter(f => isStat(f, 2)).slice(0, 12).map(f => ({ id: f.id, story: f.story, kind: f.kind, text: f.text, label: f.label })))}` : '',
+    `Photos: ${JSON.stringify(photoList.filter(p => !usedPhotos.has(p.id)).slice(0, 10))}`,
+    `The set keeps: ${JSON.stringify(keep.map(d => ({ archetype: d.archetype, layout: structureOf(d.archetype), headline: d.headline, tone: d.tone || '' })))}`,
+    `What failed: ${out.problems.join('; ')}.`,
+    `Open looks: ${JSON.stringify(open)}`,
+    `Return {"directions":[...]} with exactly ${replace ? 1 : slots} new direction${(replace ? 1 : slots) === 1 ? '' : 's'} that fix what failed.`,
+  ].filter(Boolean).join('\n');
+  out.ran = true;
+  try {
+    const { aiText } = gateway();
+    const reply = await aiText({ tier: 'main', system, messages: [{ role: 'user', content: request }], maxTokens: 700, timeoutMs, track: track ? { ...track, feature: 'generate-creative-director-repair' } : undefined });
+    out.cost = Number(reply.cost) || 0;
+    out.model = reply.model || '';
+    const parsed = extractJson(reply.text);
+    const raw = (Array.isArray(parsed?.directions) ? parsed.directions : []).filter(r => !keep.some(d => d.archetype === r?.archetype) && !excluded(read, String(r?.archetype || '')));
+    // Validated with the kept set's looks, structures and photos already taken.
+    const { directions: fresh } = validateDirections({ directions: [...keep.map(d => ({ ...d, photo: d.photo?.id || '' })), ...raw] }, read, assets, { want: keep.length + (replace ? 1 : slots) });
+    const keepStructs = new Set(keep.map(d => structureOf(d.archetype)));
+    const novel = fresh.filter(d => !keep.some(k => k.archetype === d.archetype));
+    const added = (novel.some(d => !keepStructs.has(structureOf(d.archetype))) ? novel.filter(d => !keepStructs.has(structureOf(d.archetype))) : novel).map(d => ({ ...d, source: 'director', repaired: true }));
+    if (!added.length) return out;
+    if (replace) {
+      directions[directions.indexOf(replace)] = { ...added[0], id: replace.id };
+      out.replaced = 1;
+    } else {
+      added.slice(0, slots).forEach(d => directions.push({ ...d, id: `d${directions.length + 1}` }));
+      out.added = Math.min(slots, added.length);
+    }
+  } catch (error) {
+    out.error = String(error?.code || error?.message || error).slice(0, 80);
+  }
+  return out;
+}
+
+// ─── gen-variety: the Layout AI wildcard slot (GENERATE_WILDCARD) ────────
+// Off by default (minimal-cost rule). On: when the brief's open catalogue is
+// nearly used up (fewer than 2 strong looks left after the set and the
+// exclusion), or always with GENERATE_WILDCARD=always, Layout AI
+// (_layout-ai.js design, Opus) authors ONE new layout for this brief. It ships
+// only if it passes Layout AI's own validate / esLook (photo share, faces
+// clear, overlays, logo and swipe zones), the composer's checkScene, and the
+// Acumin-Black-only rule after every text layer is set in the pill face (then
+// validated again). It replaces the last code-planned design. Cost: one
+// design call ~$0.065 (Opus, ~5k in / 2.2k out), plus a repair ~$0.06 when the
+// first spec fails; $0 when off.
+const wildcardOn = (value = process.env.GENERATE_WILDCARD) => /^(1|on|true|yes|always)$/i.test(String(value || '').trim());
+async function layoutWildcard({ read, assets, directions = [], want = 4, track = null, deps = {} } = {}) {
+  const out = { ran: false, used: false, cost: 0, why: '' };
+  if (!wildcardOn()) return out;
+  const always = /^always$/i.test(String(process.env.GENERATE_WILDCARD || '').trim());
+  const left = openLooks(read, assets, directions).filter(l => l.fresh).length;
+  if (!always && left >= 2) { out.why = 'catalogue still open'; return out; }
+  let LAYOUT_AI = deps.layoutAi || null;
+  try { LAYOUT_AI = LAYOUT_AI || require('./_layout-ai.js'); } catch (error) { out.why = 'no layout ai'; return out; }
+  const aiCall = deps.aiCall || (args => require('./_ai-call.js').aiCall({ ...args, fallbackTier: 'best' }));
+  const person = (read.people || []).find(p => (assets.photos?.[p] || []).length) || read.people?.[0] || '';
+  const usedPhotos = new Set(directions.filter(d => d.photo).map(d => photoKey(d.photo.src)));
+  const photos = (assets.photos?.[person] || []).filter(p => !usedPhotos.has(photoKey(p.src))).concat(assets.photos?.[person] || []).slice(0, 4)
+    .map(p => ({ url: p.src, src: p.src, person, verified: p.verified !== false, ...framing(p), ...(p.width ? { width: p.width, height: p.height } : {}) }));
+  out.ran = true;
+  try {
+    const res = await LAYOUT_AI.design({ brief: read.brief, photos, subject: person, count: 1, track: { ...(track || {}), feature: LAYOUT_AI.FEATURE }, deps: { aiCall }, timeoutMs: 40000 });
+    out.cost = Number(res?.costUsd) || 0;
+    const layout = (res?.layouts || [])[0];
+    if (!layout?.scene) { out.why = 'no layout'; return out; }
+    const scene = JSON.parse(JSON.stringify(layout.scene));
+    // Acumin Black only: every text layer in the pill face, then Layout AI's checks again.
+    (scene.layers || []).forEach(l => { if (l.font) l.font = 'pill'; });
+    const LAYOUT = LAI || require('../../frameup-layout-ai-core.js');
+    const again = res.dataModel ? LAYOUT.validate(scene, res.dataModel) : { errors: [] };
+    if (again.errors?.length) { out.why = `layout check: ${again.errors[0]?.msg || again.errors[0]?.rule || 'failed'}`.slice(0, 120); return out; }
+    const checked = COMPOSE.checkScene(again.scene || scene, { facts: read.facts.map(f => ({ id: f.id, text: f.text })).concat([{ id: 'brief', text: read.brief }]) });
+    if (!checked.ok) { out.why = `checkScene: ${checked.errors[0]?.msg || 'failed'}`.slice(0, 120); return out; }
+    const target = [...directions].reverse().find(d => d.source === 'code' && !d.cutoutLed && !(isLightTone(d.tone) && directions.filter(x => isLightTone(x.tone)).length < 2));
+    if (!target) { out.why = 'no code design to replace'; return out; }
+    const id = target.id;
+    const sc = { ...checked.scene, id: `${id}c1`, archetype: 'layout-ai', archetypeName: `Layout AI: ${layout.name || layout.structure}` };
+    directions[directions.indexOf(target)] = {
+      ...target, archetype: 'layout-ai', archetypeName: sc.archetypeName, source: 'wildcard', structure: layout.structure, headline: res.data?.headline || target.headline,
+      candidates: [sc], input: null, note: layout.why || 'A layout FrameUp designed for this brief.', critique: { strengths: [], improvements: [], nextTime: '' },
+    };
+    out.used = true;
+    out.structure = layout.structure;
+  } catch (error) {
+    out.why = String(error?.message || error).slice(0, 120);
+  }
+  return out;
+}
+
 // ─── 5b. The set review (code, free) ──────────────────────────────────────
 // A person cut-out comes from an action or portrait shot (the asset service's
 // kind), never a crowd, venue or object photo.
@@ -2298,13 +2663,14 @@ function ensureCutoutLed(directions, read, assets) {
     const order = lookOrder(read, [...new Set([...PRIORITY.person, ...COMPOSE.ARCHETYPES.map(a => a.id)])]);
     const usedArch = new Set(directions.filter(d => d !== target).map(d => d.archetype));
     const otherFamilies = new Set(directions.filter(d => d !== target).map(d => familyOf(d.archetype)));
-    const tryArch = strict => order.find(id => {
-      if (usedArch.has(id) || (strict && otherFamilies.has(familyOf(id)))) return false;
+    // gen-variety: last run's looks only when no other cut-out look fits.
+    const tryArch = (strict, fresh = false) => order.find(id => {
+      if (usedArch.has(id) || (strict && otherFamilies.has(familyOf(id))) || (fresh && (excluded(read, id) || tierOf(id) > 2))) return false;
       const skel = withCut({ ...directionSkeleton(read, story, id, assets, { photos: new Set(), headline: true }), id: target?.id || 'd1', source: 'code' });
       const input = inputsFor(skel, read, assets);
       return COMPOSE.fits(id, input) && !repeatsNumber(skel, read, input) && usesCutout(sceneOf(skel, read, assets));
     });
-    const arch = tryArch(true) || tryArch(false);
+    const arch = tryArch(true, true) || tryArch(false, true) || tryArch(true) || tryArch(false);
     if (!arch) continue;
     const fresh = withCut({ ...directionSkeleton(read, story, arch, assets, { photos: new Set(), headline: true }), source: 'code', note: '' });
     fresh.cutoutLed = true;
@@ -2360,8 +2726,9 @@ function ensureImageLed(directions, read, assets) {
         const input = inputsFor(skel, read, assets);
         return COMPOSE.fits(id, input) && !repeatsNumber(skel, read, input) && usesPhoto(sceneOf(skel, read, assets)) ? skel : null;
       };
-      for (const strict of [true, false]) {
-        const id = order.find(a => !usedArch.has(a) && (!strict || !otherFamilies.has(familyOf(a))) && build(a));
+      // gen-variety: last run's looks only when nothing else shows the photo.
+      for (const [strict, fresh] of [[true, true], [false, true], [true, false], [false, false]]) {
+        const id = order.find(a => !usedArch.has(a) && (!strict || !otherFamilies.has(familyOf(a))) && (!fresh || (!excluded(read, a) && tierOf(a) <= 2)) && build(a));
         if (id) { swapped = build(id); break; }
       }
       if (swapped) break;
@@ -2547,24 +2914,39 @@ function designTimeFixes(directions, read, assets, review) {
 // dark, one swaps for a light board look that fits (light stat card, lifestyle
 // editorial, listicle, bars), keeping its story, photo and cut-out.
 const LIGHT_LOOKS = ['light-stat', 'editorial-feature', 'ranked-table', 'stat-bars', 'scoreboard', 'quote-card', 'bar-race'];
+// gen-variety (live: the fixed list chose editorial-feature every time): a
+// variety run orders its light candidates with the run's seed and recency
+// (lookOrder: last run's looks last), keeps the set's layout structures
+// different and picks the light tone with the seed. No seed: the old order.
 function ensureLight(directions, { read, assets, review, finish }) {
   if (directions.length < 2 || directions.some(d => isLightTone(d.tone))) return;
+  const v = varietyOf(read);
+  const lightTone = id => {
+    const list = tonesOf(id).filter(isLightTone);
+    if (!v || list.length < 2) return list[0];
+    return list[Math.floor(seededRank(v.seed, `light|${id}`) * list.length)];
+  };
   // A design that can simply take a light tone first.
-  const flip = [...directions].reverse().find(d => !d.cutoutLed && tonesOf(d.archetype).some(isLightTone));
-  if (flip) {
+  const flippable = directions.filter(d => !d.cutoutLed && tonesOf(d.archetype).some(isLightTone));
+  const flips = v ? [...flippable].sort((a, b) => seededRank(v.seed, `flip|${a.archetype}`) - seededRank(v.seed, `flip|${b.archetype}`)) : [...flippable].reverse().slice(0, 1);
+  for (const flip of flips) {
     const was = flip.tone;
-    flip.tone = tonesOf(flip.archetype).find(isLightTone);
+    flip.tone = lightTone(flip.archetype);
     finish(flip);
     if (flip.candidates.length) { review.fixed.push({ check: 'tone-variety', what: `${flip.id} ${was} -> ${flip.tone}` }); return; }
     flip.tone = was; finish(flip);
   }
   const used = new Set(directions.map(d => d.archetype));
-  for (const d of [...directions].reverse()) {
+  const pool = v ? lookOrder(read, STRONG_LOOKS().filter(id => tonesOf(id).some(isLightTone))) : LIGHT_LOOKS;
+  for (const strict of v ? [true, false] : [false]) for (const d of [...directions].reverse()) {
     if (d.cutoutLed && directions.filter(x => x.cutoutLed).length < 2) continue;
-    for (const id of LIGHT_LOOKS.filter(a => !used.has(a))) {
-      const tone = tonesOf(id).find(isLightTone);
+    const others = directions.filter(x => x !== d);
+    for (const id of pool.filter(a => !used.has(a))) {
+      // Strict: a look this set does not already have the structure of, never last run's.
+      if (strict && (excluded(read, id) || others.some(o => structureOf(o.archetype) === structureOf(id)))) continue;
+      const tone = lightTone(id);
       if (!tone) continue;
-      const next = { ...d, archetype: id, tone, note: '', critique: null };
+      const next = lookExtras({ ...d, archetype: id, tone, note: '', critique: null }, read, assets);
       delete next.candidates;
       if (!COMPOSE.fits(id, inputsFor(next, read, assets)) || repeatsNumber(next, read, inputsFor(next, read, assets))) continue;
       finish(next);
@@ -2722,7 +3104,10 @@ function setChecks(directions, read, assets) {
     labels: { ok: !badLabels.length, bad: badLabels },
     duplicates: { ok: !dupes.length, bad: dupes },
     tones: { ok: tones.length < 2 || (new Set(tones).size >= Math.min(tones.length, 2) && tones.some(isLightTone) && tones.some(t => !isLightTone(t))), list: tones },
-    families: { ok: new Set(families).size >= Math.min(directions.length, 3), list: families },
+    // gen-variety: variety by layout structure; families only need to be 2+ (two covers with different structures are a varied set).
+    families: { ok: new Set(families).size >= Math.min(directions.length, 2), list: families },
+    // Layout structures: 4 designs show 3+ different ones, 3 designs 2+ (one pair may share).
+    structures: (() => { const list = directions.map(d => structureOf(d.archetype)); return { ok: new Set(list).size >= Math.min(Math.max(1, list.length - 1), 3), list }; })(),
     cutoutLed: { ok: !named || directions.some(d => d.cutoutLed), needed: named },
     imageLed: { ok: !namedPhotos(read, assets) || (scenes.filter(usesPhoto).length >= Math.ceil(scenes.length / 2) && scenes.filter(sc => !usesPhoto(sc)).length <= 1), count: scenes.filter(usesPhoto).length, typeOnly: scenes.filter(sc => !usesPhoto(sc)).length },
     // One type-only design is allowed in a set with photos (the set rule); two fail.
@@ -2808,8 +3193,13 @@ function scenesFor(direction, read, assets, perDesign = 3) {
   const out = [];
   // Variety: which variants (and which leads) come from the run's seed.
   const v = varietyOf(read);
-  const offset = v ? Math.floor(seededRank(v.seed, `variant|${direction.archetype}`) * 3) : 0;
-  COMPOSE.candidates(direction.archetype, input, perDesign, offset).forEach((scene, i) => {
+  let offset = v ? Math.floor(seededRank(v.seed, `variant|${direction.archetype}`) * 3) : 0;
+  // gen-variety: a look this story showed last time leads with another variant
+  // (another crop, box cascade, inset side), and that variant is not rebuilt.
+  const last = v ? lastVariant(read, direction.archetype) : -1;
+  let count = perDesign;
+  if (last >= 0) { offset = (last + 1) % 3; count = Math.min(perDesign, 2); }
+  COMPOSE.candidates(direction.archetype, input, count, offset).forEach((scene, i) => {
     const checked = COMPOSE.checkScene(scene, { facts });
     if (!checked.ok) return;
     scene.id = `${direction.id}c${i + 1}`;
@@ -2831,7 +3221,7 @@ function scenesFor(direction, read, assets, perDesign = 3) {
 // nonce or the run id) shuffles ties between strong looks; recent ([{ archetype,
 // tone }], newest first) is what this person was just shown; avoid: lines the
 // editor already has. Research, photo and judge caches are unaffected.
-async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = null, localFind = null, pickPhoto = null, nameCandidates = null, director = true, cacheKey = '', lessons: lessonSource = null, fresh = false, seed = '', recent = [], avoid = [] } = {}) {
+async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = null, localFind = null, pickPhoto = null, nameCandidates = null, director = true, cacheKey = '', lessons: lessonSource = null, fresh = false, seed = '', recent = [], avoid = [], history = null } = {}) {
   const { want, perDesign } = budgetFor(wantRaw);
   const key = cacheKey || `${brief}|${JSON.stringify(steer)}|${want}`;
   const hit = fresh ? null : PLAN_CACHE.get(key);
@@ -2839,7 +3229,9 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   const started = now();
   const read = readCreative(brief, found, { nameCandidates });
   const runSeed = String(seed || '') || (fresh ? `fresh-${started}` : '');
-  if (runSeed) read.variety = varietyFor({ seed: runSeed, recent });
+  // gen-variety: history = { runs, story } from the server (per person, per story).
+  if (runSeed) read.variety = varietyFor({ seed: runSeed, recent, runs: history?.runs || [], story: history?.story || [] });
+  read.storyKey = storyKeyOf(read);
   // es-generate research: the Trends story the brief came from (optional).
   if (found.trend) {
     read.trend = { lines: (found.trendLines || []).slice(0, 7), ideas: found.trendIdeas || '', whyNow: found.trend.whyNow || '', team: found.trend.team || '' };
@@ -2852,6 +3244,9 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   const assets = { photos, cutouts, art: {}, headshots: extras.headshots, logos: extras.logos };
   // Vector art first so the director sees what fits; AI art only for the chosen directions.
   read.stories.forEach(story => { assets.art[story.id] = { src: `proc:${procArtFor(story.text, read.sport)}`, ai: false }; });
+  // gen-variety: photos this story just showed go last; last run's looks are
+  // excluded when enough other looks fit (both before the director plans).
+  if (read.variety) { varyPhotos(read, assets); setExclusion(read, assets, want); }
   // Team lessons for this sport (never blocks the run).
   let lessons = [];
   try {
@@ -2870,6 +3265,13 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     weakPicks = directions.filter(d => tierOf(d.archetype) > 2);
     directions = directions.filter(d => tierOf(d.archetype) <= 2).map((d, i) => ({ ...d, id: `d${i + 1}` }));
   }
+  // gen-variety: a set check fails after the director: ONE cheap repair turn
+  // to the director first (Haiku), the code fill / swaps below only after it.
+  // Variety runs only (Generate / Try again send a seed); internal re-calls keep the old path.
+  if (varietyOf(read) && ['director', 'sonnet-escalated'].includes(ai.source)) {
+    ai.repair = await directorRepair({ read, assets, directions, want, track });
+    if (ai.repair.ran) { ai.cost = Number((ai.cost + ai.repair.cost).toFixed(5)); ai.calls = (ai.calls || 0) + 1; }
+  }
   // Fill any gap with the code plan (different archetypes and photos).
   if (directions.length < want) {
     const base = planDeterministic(read, assets, { want: want + 4 });
@@ -2882,6 +3284,8 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     // Variety runs: strong looks in every pass before any tier 3, and within a
     // family cap the looks this person was not just shown first.
     const v = varietyOf(read);
+    const structures = new Map();
+    directions.forEach(d => structures.set(structureOf(d.archetype), (structures.get(structureOf(d.archetype)) || 0) + 1));
     const caps = [want <= 4 ? 1 : 2, 2, 9];
     const band = d => (tierOf(d.archetype) <= 2 ? 0 : 1) * 2 + (v?.recent.has(d.archetype) ? 1 : 0);
     const passes = v ? [...caps.flatMap(cap => [0, 1].map(b => ({ cap, b }))), ...caps.map(cap => ({ cap, b: 3 }))] : caps.map(cap => ({ cap, b: -1 }));
@@ -2890,7 +3294,10 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
       // The last pass may reuse a photo (gen4: the count is always honoured).
       if (directions.length >= want || usedArch.has(d.archetype) || (cap < 9 && d.photo && usedPhotos.has(photoKey(d.photo.src)))) return;
       if ((families.get(familyOf(d.archetype)) || 0) >= cap) return;
+      // gen-variety: last run's looks and a repeated layout structure only in the last pass.
+      if (cap < 9 && (excluded(read, d.archetype) || structures.get(structureOf(d.archetype)))) return;
       usedArch.add(d.archetype);
+      structures.set(structureOf(d.archetype), (structures.get(structureOf(d.archetype)) || 0) + 1);
       families.set(familyOf(d.archetype), (families.get(familyOf(d.archetype)) || 0) + 1);
       if (d.photo) usedPhotos.add(photoKey(d.photo.src));
       directions.push({ ...d, id: `d${directions.length + 1}` });
@@ -2932,15 +3339,23 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
       .map(id => ({ ...directionSkeleton(read, st, id, assets, { photos: new Set(), headline: true }), source: 'code' })));
     // The replaced design's photo carries over (same story); photo-led options
     // first when the set still needs photography.
-    const carry = b => (b.story === d.story && d.photo ? { ...b, person: d.person, photo: d.photo, photos: d.photos || b.photos, cutout: d.cutout } : b);
+    // gen-variety: a look that needs its own supporting photos (a grid, the versus partner) keeps them.
+    const carry = b => (b.story === d.story && d.photo ? lookExtras({ ...b, person: d.person, photo: d.photo, photos: d.photos?.length ? d.photos : b.photos, cutout: d.cutout }, read, assets) : b);
     const showsPhoto = b => usesPhoto(sceneOf(carry(b), read, assets));
     const needPhoto = read.people.some(p => (assets.photos?.[p] || []).length) && usesPhoto(d.candidates?.[0]);
     const ranked = needPhoto ? [...pool.filter(showsPhoto), ...pool.filter(b => !showsPhoto(b))] : pool;
     // gen4: photo-led first (when the person has photos), board-grade (tier) next, then family variety.
     const byFamily = list => [...list.filter(b => b.story === d.story && !families.has(familyOf(b.archetype))), ...list.filter(b => !families.has(familyOf(b.archetype))), ...list];
-    const tiered = list => { const at = lookOrder(read, list.map(b => b.archetype)); return [...list].sort((a, b) => tierOf(a.archetype) - tierOf(b.archetype) || at.indexOf(a.archetype) - at.indexOf(b.archetype)); };
+    // gen-variety: last run's looks after every other one.
+    const tiered = list => { const at = lookOrder(read, list.map(b => b.archetype)); const strong = id => (tierOf(id) <= 2 ? 0 : 1); return [...list].sort((a, b) => strong(a.archetype) - strong(b.archetype) || Number(excluded(read, a.archetype)) - Number(excluded(read, b.archetype)) || tierOf(a.archetype) - tierOf(b.archetype) || at.indexOf(a.archetype) - at.indexOf(b.archetype)); };
     const photoFirst = needPhoto ? [...byFamily(tiered(pool.filter(showsPhoto))), ...byFamily(tiered(pool.filter(b => !showsPhoto(b))))] : byFamily(tiered(ranked));
-    const ordered = [...new Set(photoFirst)].map(carry);
+    let ordered = [...new Set(photoFirst)].map(carry);
+    // gen-variety: strong looks before tier 3 whatever their family (a repeated
+    // strong look beats a trading card), photo-led first when photos are needed.
+    if (varietyOf(read)) {
+      const band = b => (needPhoto && !showsPhoto(b) ? 2 : 0) + (tierOf(b.archetype) <= 2 ? 0 : 1);
+      ordered = ordered.map((b, k) => ({ b, k })).sort((x, y) => band(x.b) - band(y.b) || x.k - y.k).map(x => x.b);
+    }
     // The set's only cut-out-led design is replaced by another cut-out-led one when one fits.
     const needCut = d.cutoutLed && !others.some(x => x.cutoutLed);
     const tries = needCut ? [...ordered.map(b => ({ b, cut: true })), ...ordered.map(b => ({ b, cut: false }))] : ordered.map(b => ({ b, cut: false }));
@@ -2999,12 +3414,15 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   }
   review.short = directions.length < want ? { asked: want, made: directions.length, note: shortNote(directions.length, want) } : null;
   designTimeFixes(directions, read, assets, review);
+  // gen-variety: the Layout AI wildcard slot (GENERATE_WILDCARD, off by default).
+  const wildcard = director ? await layoutWildcard({ read, assets, directions, want, track }) : null;
+  if (wildcard?.used) review.fixed.push({ check: 'wildcard', what: `Layout AI designed ${wildcard.structure} for this brief` });
   setCritique(directions, read, assets, review);
   review.checks = setChecks(directions, read, assets);
   // Near-repeat headlines on different looks (code-only runs, no director lines left): logged, not a failed check.
   review.headlineRepeats = directions.filter((d, i) => directions.slice(0, i).some(o => nearSame(o.headline, d.headline))).map(d => `${d.id}: ${d.headline}`);
-  const cost = { director: ai.cost, assets: Number((cutCost + artRes.cost + (extras.cost || 0)).toFixed(5)), photos: extras.cost || 0, judge: 0 };
-  cost.total = Number((cost.director + cost.assets).toFixed(5));
+  const cost = { director: ai.cost, assets: Number((cutCost + artRes.cost + (extras.cost || 0)).toFixed(5)), photos: extras.cost || 0, judge: 0, wildcard: Number(wildcard?.cost || 0) };
+  cost.total = Number((cost.director + cost.assets + cost.wildcard).toFixed(5));
   const value = {
     kind: 'creative',
     read: { sport: read.sport, stories: read.stories.map(({ id, text, subject }) => ({ id, text, subject })), facts: read.facts.map(({ id, story, kind, text, display, label }) => ({ id, story, kind, text, display, label })), quotes: read.quotes, people: read.people, teams: read.teams.map(({ name, kind, logo }) => ({ name, kind, logo })) },
@@ -3021,8 +3439,9 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     imagery: { cutoutPlan },
     cost,
     // What this run showed (the next run's history) and what it avoided.
-    looks: directions.map(d => ({ archetype: d.archetype, tone: d.tone || '' })),
-    variety: { fresh: Boolean(fresh), seeded: Boolean(runSeed), avoided: read.variety ? read.variety.looks.length : 0 },
+    looks: directions.map(shownLook),
+    story: read.storyKey,
+    variety: { fresh: Boolean(fresh), seeded: Boolean(runSeed), avoided: read.variety ? read.variety.looks.length : 0, excluded: read.variety ? [...read.variety.exclude] : [], fitting: read.variety?.fitting || 0, storyRuns: read.variety?.story?.length || 0, repair: ai.repair || null, wildcard: wildcard || null },
     ms: now() - started,
   };
   if (PLAN_CACHE.size > 60) PLAN_CACHE.delete(PLAN_CACHE.keys().next().value);
@@ -3351,7 +3770,9 @@ module.exports = {
   designTimeFixes, isCreativeIdea, repairFor, topUp,
   TIER, tierOf, showsPerson, rankArchetypes,
   // Variety (rotate the strong looks).
-  normalizeRecent, varietyFor, lookOrder, seededRank, STRONG_LOOKS, directorEffort, cardTitle, judgeTierFor, judgeEstimate, RUN_CAP_USD, artDirectorTier,
+  normalizeRecent, varietyFor, lookOrder, seededRank, STRONG_LOOKS,
+  // gen-variety: structure, exclusion, per-story history, the repair turn, the wildcard.
+  structureOf, fittingLooks, setExclusion, storyKeyOf, varyPhotos, shownLook, lookExtras, directorRepair, layoutWildcard, wildcardOn, ensureLight, directorEffort, cardTitle, judgeTierFor, judgeEstimate, RUN_CAP_USD, artDirectorTier,
   unquote,
   editorialKicker,
   readCreative, addTrendTeam, splitStories, factsIn, properNames, planDeterministic, validateDirections, runArtDirector, DIRECTOR_SYSTEM, directorRequest,

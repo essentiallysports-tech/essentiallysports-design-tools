@@ -193,9 +193,10 @@ const plans = {};
   assert.match(dup.dropped[0].why, /repeats 50/, 'number and headline say it once');
   const fam = C.validateDirections({ directions: [
     { story: 's1', archetype: 'magazine-cover', headline: 'Gilgeous-Alexander scores again', photo: 'p1a', tone: 'dark' },
-    { story: 's1', archetype: 'duotone-hero', headline: 'Shai scores, again and again', photo: 'p1b', tone: 'duotone' },
+    { story: 's1', archetype: 'pill-stack', headline: 'Shai scores, again and again', photo: 'p1b', tone: 'duotone' },
   ] }, sga, { photos: { 'Shai Gilgeous-Alexander': [{ src: '/s1.jpg', id: 'p1a', person: 'Shai Gilgeous-Alexander' }, { src: '/s2.jpg', id: 'p1b', person: 'Shai Gilgeous-Alexander' }] }, cutouts: {}, art: {} }, { want: 4 });
-  assert.match(fam.dropped.map(d => d.why).join(' '), /second cover design/, 'one design per ES family in a set of 4');
+  // gen-variety: variety by layout structure: two photo / headline-at-the-foot covers are one structure.
+  assert.match(fam.dropped.map(d => d.why).join(' '), /second cover design with the same layout structure/, 'one design per layout structure in a set of 4');
 
   // Through plan(), in auto mode (GENERATE_ART_DIRECTOR_MODEL=auto; gen4 made Sonnet the
   // default): Haiku first; the plan is thin, so Sonnet once; the set is repaired in code.

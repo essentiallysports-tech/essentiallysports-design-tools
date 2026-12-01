@@ -920,8 +920,12 @@
         const right = v === 1;
         const two = v === 2;
         // The editor's Cover pill: the brand-kit pair (one colour, no second-colour words).
-        const pillBg = p.pillBg || p.accent;
-        const pillText = p.pillInk || p.onAccent;
+        // gen-variety (owner review: navy pills on a navy mist): the pair must read and stand off the mist.
+        // The team's brand-kit pill (its highlight pair) when it has one, else ES blue, else white;
+        // never a tone pulled from the photo / field.
+        const kit = cleanPair(p.pair);
+        const { bg: pillBg, ink: pillText } = kit ? pillOn(p, p.mist, [kit.background])
+          : { bg: '#FFFFFF', ink: [p.accent, p.deep, ES.navy, '#000000'].map(normHex).filter(Boolean).find(c => sat(c) > 0.35 && contrast(c, '#FFFFFF') >= 4.5) || ES.navy };
         return [
           { type: 'background', fill: { kind: 'solid', colors: [p.bg] } },
           { type: 'photo', src: input.photo.src, focus: input.photo.focus, x: 0, y: 0, w: W, h: H, mask: 'rect', flip: right, vignette: 0.25 },
@@ -2300,6 +2304,259 @@
   const isRecordStory = i => /\b(?:record|records|milestone|all-time|history|historic|first ever|most ever|career-high)\b/i.test(`${i.kicker || ''} ${i.headline || ''}`) || /\b(?:all-time|career|most ever|record)\b/i.test(i.number?.label && !/^record$/i.test(clean(i.number.label)) ? i.number.label : '');
 
   ARCHETYPES.push(...LOOKS);
+
+  // ─── gen-variety (2026-12-01, owner: "i dont wanna see same 4 templates
+  // everytime"): five more ES-board looks for stories with no stat and no
+  // quote, and a two-person versus. Append-only. Every word on them is Acumin
+  // Pro Condensed Black (font 'pill': boxed headlines, name tags, the
+  // reaction); the canvas, 50px safe area, ES mark top-right and team palette
+  // are the composer's own. Face rule: text and boxes sit on colour bands or
+  // at the very foot of a photo slot (its lowest ~12%), never across the upper
+  // part where a head is; photos are framed by their own focus box (photo
+  // verify / Lane 2 face boxes) through coverRect.
+  // The person's second photo (another person): versus-duo's right side.
+  const otherPerson = i => allPhotos(i).slice(1).find(p => clean(p.person) && squashed(p.person) !== squashed(i.name) && p.src !== i.photo?.src) || null;
+  // A reaction: a short quoted word or phrase ("'NOTHING'"), from input.reaction,
+  // the headline's own quoted words, or a quote of 5 words or fewer.
+  const QUOTED = /(?:^|[\s(:])['"“‘]([^'"”’]{2,28})['"”’](?=[\s.,!?:;)]|$)/;
+  function reactionOf(i) {
+    const own = clean(i.reaction);
+    if (own && words(own).length <= 4) return own;
+    const m = clean(i.headline).match(QUOTED);
+    if (m && words(m[1]).length <= 4 && /[a-z]/i.test(m[1])) return clean(m[1]);
+    if (clean(i.quote?.text) && words(i.quote.text).length <= 5) return clean(i.quote.text);
+    return '';
+  }
+  // One clean photo slot (no tilt, no border): framed by its focus box.
+  // A narrow slot under the ES mark's corner starts below the mark and its clear
+  // space (204px), so the mark never sits on a head (top-left with a swipe).
+  const slot = (p, box, pal, extra = {}, input = {}) => {
+    const W = 1080;
+    const zone = input.swipe ? { x0: 0, x1: SAFE + LOGO.w + SAFE } : { x0: W - SAFE - LOGO.w - SAFE, x1: W };
+    const under = box.y < SAFE + LOGO.h + SAFE && box.w < W * 0.75 && box.x < zone.x1 && box.x + box.w > zone.x0;
+    const b = under ? { ...box, y: SAFE + LOGO.h + SAFE, h: box.h - (SAFE + LOGO.h + SAFE - box.y) } : box;
+    return { type: 'photo', src: p.src, focus: p.focus, ...(p.focal ? { focal: p.focal } : {}), ...(p.box ? { box: p.box } : {}), ...b, mask: 'rect', levels: true, ...treatFor(pal), ...extra };
+  };
+  const surnameOf = name => upper(words(name).slice(-1)[0] || '');
+  const fieldOf = (pal, bc) => (darkTone(pal) ? bc.field : pal.bg);
+  // A box colour that is never its container's (SM-06): the team box, else white, else black.
+  const boxOn = (bc, container) => {
+    const far = c => Math.sqrt(colorDist(normHex(c), normHex(container))) > 60 && contrast(c, container) >= 1.4;
+    if (far(bc.box)) return { bg: bc.box, ink: bc.boxInk };
+    if (far('#FFFFFF')) return { bg: '#FFFFFF', ink: readable(bc.labelInk, '#FFFFFF', 4.5) };
+    return { bg: '#000000', ink: '#FFFFFF' };
+  };
+  // A pill pair that reads (text >= 4.5:1 on the box) and stands off what is
+  // behind it (box >= 1.5:1 against the mist / field): the preferred box, the
+  // palette's pill, the team accent, ES blue, white. Never the photo's dark tone.
+  function pillOn(p, behind, prefer = []) {
+    const boxes = [...prefer, p.pillBg, p.accent, ES.blue, '#FFFFFF'].map(normHex).filter(Boolean);
+    for (const bg of boxes) {
+      if (behind && contrast(bg, behind) < 1.5) continue;
+      const ink = [p.pillInk, p.onAccent, '#FFFFFF', '#000000'].map(normHex).filter(Boolean).find(c => contrast(c, bg) >= 4.5);
+      if (ink) return { bg, ink };
+    }
+    return { bg: '#FFFFFF', ink: '#000000' };
+  }
+  const LOOKS_GENVAR = [
+    {
+      id: 'magazine-split', name: 'Magazine split (boxed)', focal: 'athlete', family: 'lifestyle', looks: true,
+      about: 'A magazine page: the photo fills one side of the top 60%, the name set big in Acumin Black beside it, the headline stacked in ES boxes across the foot.',
+      needs: 'a named person with an ES photo + a headline',
+      kinds: ['person', 'none', 'quote', 'versus'],
+      tones: ['paper', 'light', 'editorial', 'vivid', 'dark'],
+      fits: i => has.photo(i) && has.headline(i) && words(i.name).length >= 2 && words(i.headline).length >= 3,
+      build(input, v) {
+        const { W, H } = frame(input);
+        const pal = input.palette;
+        const bc = boardColors(pal, input);
+        const right = v === 1;
+        const pw = Math.round(W * 0.58);
+        const ph = Math.round(H * (H <= 1100 ? 0.52 : 0.6));
+        const px = right ? W - pw : 0;
+        const colX = right ? SAFE : pw + 34;
+        const colW = W - pw - 34 - SAFE;
+        const colTop = right ? (input.swipe ? 214 : SAFE + 10) : SAFE + LOGO.h + SAFE + 2;
+        const field = fieldOf(pal, bc);
+        const nameInk = darkTone(pal) ? bestInk(field, ['#FFFFFF', bc.second || '#FFFFFF']) : readable(bc.field, field, 4.5);
+        const headY = ph + 34;
+        return [
+          darkTone(pal) ? { type: 'background', fill: { kind: 'solid', colors: [field] } } : paperBg(pal),
+          grit(darkTone(pal) ? 0.12 : 0.16),
+          slot(input.photo, { x: px, y: 0, w: pw, h: ph }, pal, {}, input),
+          { type: 'shape', shape: 'rect', x: right ? px - 10 : pw, y: 0, w: 10, h: ph, color: bc.field === field ? bc.second || '#FFFFFF' : bc.field },
+          { type: 'text', role: 'name', text: words(input.name).flatMap(w => upper(w).split(/(?<=-)/)).join(' '), x: colX, y: colTop, w: colW, h: ph - colTop - 20, font: 'pill', size: 150, minSize: 60, maxLines: 4, lineHeight: 0.86, color: nameInk, align: right ? 'left' : 'left', valign: v === 2 ? 'bottom' : 'top', keep: [] },
+          esHead(input.headline, pal, { x: SAFE, y: headY, w: W - SAFE * 2, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, {
+            size: 140, minSize: 70, maxLines: 4, valign: 'top', words: input.highlight, bg: boxOn(bc, field).bg, ink: boxOn(bc, field).ink, hi: boxOn(bc, field).ink, board: true, cascade: CASCADES[(v + 1) % 3], keep: keepOf(input),
+          }),
+          swipePill(input, pal, W, H),
+        ];
+      },
+    },
+    {
+      id: 'photo-collage', name: 'Photo grid collage', focal: 'athlete', family: 'grid', looks: true,
+      about: 'An ES grid: one big photo and two smaller ones in a clean 3-up grid with thin gutters, the headline stacked in ES boxes on the colour band below.',
+      needs: '3 ES photos + a headline',
+      kinds: ['person', 'none', 'score', 'record'],
+      tones: ['paper', 'light', 'dark', 'esblue'],
+      fits: i => allPhotos(i).length >= 3 && has.headline(i) && words(i.headline).length >= 3,
+      build(input, v) {
+        const { W, H } = frame(input);
+        const pal = input.palette;
+        const bc = boardColors(pal, input);
+        const shots = allPhotos(input).slice(0, 3);
+        const g = 10;
+        const gridH = Math.round(H * (H <= 1100 ? 0.56 : 0.62));
+        const field = fieldOf(pal, bc);
+        let boxes;
+        if (v === 2) {
+          // Three tall columns (never a wide band that would crop a standing figure's head).
+          const cw = Math.round((W - g * 2) / 3);
+          boxes = [0, 1, 2].map(k => ({ x: k * (cw + g), y: 0, w: k === 2 ? W - 2 * (cw + g) : cw, h: gridH }));
+        } else {
+          const bigW = Math.round(W * 0.6);
+          const bigX = v === 1 ? W - bigW : 0;
+          const sx = v === 1 ? 0 : bigW + g;
+          const sw = W - bigW - g;
+          const sh = Math.round((gridH - g) / 2);
+          boxes = [{ x: bigX, y: 0, w: bigW, h: gridH }, { x: sx, y: 0, w: sw, h: sh }, { x: sx, y: sh + g, w: sw, h: gridH - sh - g }];
+        }
+        const headY = gridH + 40;
+        return [
+          darkTone(pal) ? { type: 'background', fill: { kind: 'solid', colors: [field] } } : paperBg(pal),
+          ...shots.map((p, k) => slot(p, boxes[k], pal, {}, input)),
+          { type: 'shape', shape: 'rect', x: 0, y: gridH, w: W, h: 10, color: bc.field === field ? bc.second || '#FFFFFF' : bc.field },
+          esHead(input.headline, pal, { x: SAFE, y: headY, w: W - SAFE * 2, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, {
+            size: 124, minSize: 70, maxLines: 4, valign: 'top', align: v === 1 ? 'right' : 'left', words: input.highlight, bg: boxOn(bc, field).bg, ink: boxOn(bc, field).ink, hi: boxOn(bc, field).ink, board: true, cascade: CASCADES[v % 3], keep: keepOf(input),
+          }),
+          swipePill(input, pal, W, H),
+          grit(0.1),
+        ];
+      },
+    },
+    {
+      id: 'photo-diptych', name: 'Two-photo diptych', focal: 'athlete', family: 'grid', looks: true,
+      about: 'Two ES photos side by side under or over a team-colour seam, the headline in ES boxes on its own band (above or below the photos).',
+      needs: '2 ES photos + a headline',
+      kinds: ['person', 'none', 'versus', 'score'],
+      tones: ['dark', 'light', 'esblue', 'paper'],
+      fits: i => allPhotos(i).length >= 2 && has.headline(i) && words(i.headline).length >= 3,
+      build(input, v) {
+        const { W, H } = frame(input);
+        const pal = input.palette;
+        const bc = boardColors(pal, input);
+        const [a, b] = allPhotos(input);
+        const field = fieldOf(pal, bc);
+        const seam = bc.field === field ? bc.second || '#FFFFFF' : bc.field;
+        const ink = boxOn(bc, field);
+        if (v === 1) {
+          // The headline band on top (clear of the ES mark), the two photos side by side below it.
+          const top = Math.round(H * (H <= 1100 ? 0.4 : 0.34));
+          const half = Math.round((W - 12) / 2);
+          return [
+            { type: 'background', fill: { kind: 'solid', colors: [field] } },
+            esHead(input.headline, pal, { x: topX(input), y: SAFE + 10, w: topW(input, W) - 40, h: top - SAFE - 40 }, { size: 116, minSize: 64, maxLines: 3, valign: 'top', align: 'left', words: input.highlight, bg: ink.bg, ink: ink.ink, hi: ink.ink, board: true, keep: keepOf(input) }),
+            slot(a, { x: 0, y: top, w: half, h: H - top }, pal, {}, input),
+            slot(b, { x: W - half, y: top, w: half, h: H - top }, pal, {}, input),
+            { type: 'shape', shape: 'rect', x: half, y: top, w: W - half * 2, h: H - top, color: seam },
+            { type: 'shape', shape: 'rect', x: 0, y: top - 12, w: W, h: 12, color: seam },
+            swipePill(input, pal, W, H),
+            grit(0.1),
+          ];
+        }
+        const ph = Math.round(H * (H <= 1100 ? 0.56 : 0.64));
+        const half = Math.round((W - 12) / 2);
+        const headY = ph + 40;
+        return [
+          darkTone(pal) ? { type: 'background', fill: { kind: 'solid', colors: [field] } } : paperBg(pal),
+          slot(a, { x: 0, y: 0, w: half, h: ph }, pal, {}, input),
+          slot(b, { x: W - half, y: 0, w: half, h: ph }, pal, {}, input),
+          { type: 'shape', shape: 'rect', x: half, y: 0, w: W - half * 2, h: ph, color: seam },
+          { type: 'shape', shape: 'rect', x: 0, y: ph, w: W, h: 12, color: seam },
+          esHead(input.headline, pal, { x: SAFE, y: headY, w: W - SAFE * 2, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, { size: 124, minSize: 70, maxLines: 4, valign: 'top', align: v === 2 ? 'center' : 'left', words: input.highlight, bg: ink.bg, ink: ink.ink, hi: ink.ink, board: true, cascade: v === 2 ? null : CASCADES[0], keep: keepOf(input) }),
+          swipePill(input, pal, W, H),
+          grit(0.1),
+        ];
+      },
+    },
+    {
+      id: 'reaction-card', name: 'Reaction card', focal: 'type', family: 'extra', looks: true,
+      about: 'A reaction post: the photo across the top, one short quoted word or phrase from the story ("NOTHING") huge in a white ES box on the seam, the headline in team boxes below.',
+      needs: 'an ES photo + a headline with a short quoted word or phrase (or a quote of 5 words or fewer)',
+      kinds: ['person', 'none', 'quote', 'versus'],
+      tones: ['vivid', 'dark', 'light', 'esblue'],
+      fits: i => has.photo(i) && has.headline(i) && Boolean(reactionOf(i)),
+      build(input, v) {
+        const { W, H } = frame(input);
+        const pal = input.palette;
+        const bc = boardColors(pal, input);
+        const field = fieldOf(pal, bc);
+        const said = reactionOf(input);
+        const side = v === 1;
+        const ph = Math.round(H * (H <= 1100 ? 0.5 : 0.56));
+        const rH = H <= 1100 ? 170 : 210;
+        const rY = side ? Math.round(H * 0.3) : ph - Math.round(rH * 0.42);
+        const photoBox = side ? { x: Math.round(W * 0.46), y: 0, w: W - Math.round(W * 0.46), h: H } : { x: 0, y: 0, w: W, h: ph };
+        const textW = side ? Math.round(W * 0.46) - SAFE - 24 : W - SAFE * 2;
+        const headY = side ? rY + rH + 40 : ph + Math.round(rH * 0.58) + 30;
+        const rb = boxOn({ ...bc, box: '#FFFFFF', boxInk: readable(bc.labelInk, '#FFFFFF', 4.5) }, field);
+        return [
+          { type: 'background', fill: { kind: 'solid', colors: [field] } },
+          grit(0.14),
+          slot(input.photo, photoBox, pal, {}, input),
+          ...(side ? [] : [{ type: 'shape', shape: 'gradient', mist: true, x: 0, y: ph - 180, w: W, h: 180, color: field, stops: [[0, 0], [0.6, 0.6], [1, 0.9]] }]),
+          esHead(said, pal, { x: SAFE, y: rY, w: side ? textW : W - SAFE * 2, h: rH }, { role: 'quote', size: side ? 150 : 190, minSize: 84, maxLines: 2, valign: 'middle', align: side ? 'left' : 'center', bg: rb.bg, ink: rb.ink, hi: rb.ink, board: true, quoteMarks: true }),
+          esHead(input.headline, pal, { x: SAFE, y: headY, w: textW, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, {
+            size: side ? 96 : 110, minSize: 64, maxLines: side ? 6 : 4, valign: 'top', align: side ? 'left' : 'center', words: [], bg: boxOn(bc, field).bg, ink: boxOn(bc, field).ink, hi: boxOn(bc, field).ink, board: true, cascade: v === 2 ? CASCADES[2] : null, keep: keepOf(input),
+          }),
+          swipePill(input, pal, W, H),
+        ];
+      },
+    },
+    {
+      id: 'versus-duo', name: 'Two-person versus', focal: 'contrast', family: 'extra', looks: true,
+      about: 'Two named people face off: each one\'s photo on a half, a team-colour seam with a VS box, surname tags at the foot of each half, the headline in ES boxes below. For "X vs Y" and "compared to" stories.',
+      needs: 'two named people, each with an ES photo + a headline',
+      kinds: ['versus'],
+      tones: ['dark', 'vivid', 'esblue'],
+      fits: i => has.photo(i) && has.headline(i) && words(i.name).length >= 1 && Boolean(otherPerson(i)) && words(i.headline).length >= 3,
+      build(input, v) {
+        const { W, H } = frame(input);
+        const pal = input.palette;
+        const bc = boardColors(pal, input);
+        const b = otherPerson(input);
+        // Photos at the foot (v2) only where the canvas is tall enough for the tags to sit low.
+        const low = v === 2 && H > 1100;
+        const [L, R] = v === 1 ? [{ p: b, name: b.person }, { p: input.photo, name: input.name }] : [{ p: input.photo, name: input.name }, { p: b, name: b.person }];
+        const top = low ? Math.round(H * 0.34) : 0;
+        const ph = low ? H - top : Math.round(H * (H <= 1100 ? 0.58 : 0.66));
+        const half = Math.round((W - 14) / 2);
+        const seam = bc.second && contrast(bc.second, bc.field) >= 2 ? bc.second : '#FFFFFF';
+        const tagH = H <= 1100 ? 56 : 70;
+        const tagY = Math.min(top + ph - (H <= 1100 ? 6 : 20) - tagH, H - SAFE - tagH - (input.swipe ? 70 : 0));
+        const vs = boxOn(bc, seam);
+        const vsY = tagY;
+        const headBox = low
+          ? { x: topX(input), y: SAFE + 10, w: topW(input, W) - 40, h: top - SAFE - 30 }
+          : { x: SAFE, y: ph + 34, w: W - SAFE * 2, h: H - SAFE - ph - 34 - (input.swipe ? 56 : 0) };
+        return [
+          { type: 'background', fill: { kind: 'solid', colors: [bc.deep] } },
+          slot(L.p, { x: 0, y: top, w: half, h: ph }, pal, {}, input),
+          slot(R.p, { x: W - half, y: top, w: half, h: ph }, pal, {}, input),
+          { type: 'shape', shape: 'gradient', mist: true, x: 0, y: top + ph - 200, w: W, h: 200, color: bc.deep, stops: [[0, 0], [0.6, 0.6], [1, 0.9]] },
+          { type: 'shape', shape: 'rect', x: half, y: top, w: W - half * 2, h: ph, color: seam },
+          { type: 'pill', role: 'label', text: 'VS', x: Math.round(W / 2 - 60), y: vsY, h: tagH, maxW: 120, align: 'center', color: vs.ink, bg: vs.bg },
+          { type: 'pill', role: 'name', text: surnameOf(L.name), x: SAFE, y: tagY, h: tagH, maxW: half - SAFE - 80, align: 'left', color: '#000000', bg: '#FFFFFF' },
+          { type: 'pill', role: 'name', text: surnameOf(R.name), x: W - SAFE - (half - SAFE - 80), y: tagY, h: tagH, maxW: half - SAFE - 80, align: 'right', color: '#000000', bg: '#FFFFFF' },
+          esHead(input.headline, pal, headBox, { size: 116, minSize: 64, maxLines: low ? 3 : 4, valign: 'top', align: 'left', words: input.highlight, bg: '#FFFFFF', ink: bc.labelInk, hi: bc.labelInk, board: true, cascade: low ? null : CASCADES[v === 2 ? 0 : 2], keep: keepOf(input) }),
+          swipePill(input, pal, W, H),
+          grit(0.1),
+        ];
+      },
+    },
+  ];
+  LOOKS.push(...LOOKS_GENVAR);
+  ARCHETYPES.push(...LOOKS_GENVAR);
   // Every archetype names its ES board category and the tones it draws. The
   // v1/v2 archetypes build their own team palette (dark field; variant 2 or the
   // swap-palette fix flips it light) and do not read input.tone.
@@ -2570,6 +2827,7 @@
       }
     });
     checkBusyText(scene, fixes);
+    pillGate(scene, errors, fixes);
     // Text vs rules: trim a box off a rule at its edge; a rule through the words fails.
     const ruled = clearOfRules(scene);
     fixes.push(...ruled.fixed);
@@ -2577,6 +2835,64 @@
     return { ok: !errors.length, errors, fixes, scene };
   }
 
+  // gen-variety gate (owner review 2026-12-01): every pill (a pill layer or a
+  // boxed text line) reads, >= 4.5:1 text on its box, and stands off what is
+  // drawn under it (the last solid field, rect or mist below the pill, >= 1.5:1;
+  // a bare photo is not measured here, the renderer's contrast guard is).
+  // The new looks also keep their top pills clear of the ES mark and its 50px
+  // clear space (the box's own right padding counted).
+  const GENVAR_LOOKS = new Set(['magazine-split', 'photo-collage', 'photo-diptych', 'reaction-card', 'versus-duo']);
+  function pillGate(scene, errors, fixes = []) {
+    const layers = scene.layers || [];
+    const pal = scene.palette || {};
+    const W = scene.size?.w || 1080;
+    const zone = logoZone(scene);
+    const pills = layers.map((l, i) => ({ l, i })).filter(({ l }) => (l.type === 'pill' && l.bg) || (l.type === 'text' && l.box?.color));
+    pills.forEach(({ l, i }) => {
+      const tag = `${l.type}${l.role ? `:${l.role}` : ''} #${i + 1}`;
+      let box = normHex(l.type === 'pill' ? l.bg : l.box.color);
+      let ink = normHex(l.color);
+      const area = { x: l.x || 0, y: l.y || 0, w: l.w || l.maxW || 0, h: l.h || 0 };
+      const under = layers.slice(0, i).filter(u => {
+        if (u.type === 'background') return true;
+        if (u.type === 'photo' || u.type === 'cutout') return overlaps(area, { x: u.x || 0, y: u.y || 0, w: u.w || 0, h: u.h || 0 });
+        return u.type === 'shape' && ['rect', 'gradient'].includes(u.shape) && (u.w || 0) > 0 && overlaps(area, { x: u.x || 0, y: u.y || 0, w: u.w, h: u.h || 0 });
+      });
+      const top = under[under.length - 1];
+      const behind = !top ? '' : top.type === 'background' ? normHex(top.fill?.colors?.[0]) : top.type === 'shape' ? normHex(top.color) : '';
+      // Classic ES pairs are kept as designed (coordinator review: never lose
+      // the white-on-ES-blue cover box or a team's own box / type pair, e.g.
+      // Lakers purple / gold): ES blue / navy / white / black with each other,
+      // the brand-kit pair, or a team-colour box with team-colour, white or
+      // black type. They need 3:1 (large display type) and may sit on their
+      // own team fade (the board's cover). Every other pill: 4.5:1 and >= 1.5:1
+      // against what is under it, else recoloured.
+      const team = new Set([...teamColors(pal), ...(Array.isArray(pal.colors) ? pal.colors : [])].map(normHex).filter(Boolean));
+      const kit = cleanPair(pal.pair);
+      const esSet = new Set([ES.blue, ES.navy, '#FFFFFF', '#000000'].map(normHex));
+      const classic = box && ink && ((esSet.has(box) && esSet.has(ink)) || (kit && normHex(kit.background) === box && [normHex(kit.foreground), normHex(pal.pillInk)].includes(ink))
+        || (team.has(box) && (team.has(ink) || ink === '#FFFFFF' || ink === '#000000')));
+      const readsAt = classic ? 3 : 4.5;
+      if (box && ink && (contrast(box, ink) < readsAt || (!classic && behind && contrast(box, behind) < 1.5))) {
+        const next = pillOn(pal, behind, behind && contrast(box, behind) < 1.5 ? [] : [box]);
+        const was = `${ink} on ${box}`;
+        if (l.type === 'pill') l.bg = next.bg; else l.box = { ...l.box, color: next.bg };
+        l.color = next.ink;
+        box = next.bg; ink = next.ink;
+        fixes.push({ rule: 'pill-contrast', what: `${tag}: pill ${was} -> ${ink} on ${box} (reads 4.5:1, stands off ${behind || 'the field'})` });
+      }
+      const kept = classic && contrast(box, ink) >= readsAt;
+      if (box && ink && !kept && contrast(box, ink) < 4.5) errors.push({ rule: 'pill-contrast', msg: `${tag}: pill text ${ink} on ${box} reads ${contrast(box, ink).toFixed(2)}:1 (needs 4.5:1)` });
+      if (box && behind && !kept && contrast(box, behind) < 1.5) errors.push({ rule: 'pill-contrast', msg: `${tag}: the pill ${box} does not stand off ${behind} behind it (${contrast(box, behind).toFixed(2)}:1)` });
+      if (GENVAR_LOOKS.has(scene.archetype) && area.y < zone.y + zone.h) {
+        const pad = (l.size || 0) * (PILL.padRightRatio || 0);
+        const left = scene.swipe ? zone.x + zone.w : 0;
+        const right = scene.swipe ? W : zone.x;
+        if (!scene.swipe && area.x + area.w + pad > right + 0.5) errors.push({ rule: 'logo-clear-space', msg: `${tag}: runs into the ES mark's 50px clear space` });
+        if (scene.swipe && area.x - pad < left - 0.5) errors.push({ rule: 'logo-clear-space', msg: `${tag}: runs into the ES mark's 50px clear space` });
+      }
+    });
+  }
   // Effects stay inside the ES finish: the subject sharp, type never blurred or
   // over-glowed, textures quiet, tilts subtle, mist at exactly 90%.
   function checkEffects(layer, tag, fixes) {

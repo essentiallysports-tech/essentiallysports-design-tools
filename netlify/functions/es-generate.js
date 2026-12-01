@@ -2378,11 +2378,17 @@ async function creative({ brief, steer = {}, token, email, count = 4, trend = nu
   // Rodgers situation" -> "Aaron Rodgers"), never the instruction words.
   let esQuery = '';
   try { esQuery = INTENT.readIntent(brief, { now: new Date(clock.now()) }).esQuery || ''; } catch (error) { esQuery = ''; }
-  const [found, logged] = await Promise.all([
+  // gen-variety (2026-12-01): history per person AND story (layout, photo,
+  // crop / variant, palette, headline box): the events table, the shared AI
+  // cache and this instance's memory (_direction-memory.js historyFor); the
+  // page's own list is the browser fallback.
+  let storyKey = '';
+  try { storyKey = composer.storyKeyOf(composer.readCreative(brief, {})); } catch (error) { storyKey = ''; }
+  const [found, hist] = await Promise.all([
     research(brief, mcp, tools, notes, trend, esQuery),
-    directionMemory.recentFor({ token, email }).catch(() => directionMemory.EMPTY_RECENT),
+    directionMemory.historyFor({ token, email, story: storyKey }).catch(() => ({ runs: [], story: [], sources: [] })),
   ]);
-  const history = mergeRecent(recentFromBody(recent), logged?.creative || []);
+  const history = mergeRecent(recentFromBody(recent), (hist.runs || []).flat());
   // ES photos of one person: MCP image search, then ES story images that name them.
   const localFind = async person => {
     const surname = squash(String(person).split(' ').pop());
@@ -2399,13 +2405,18 @@ async function creative({ brief, steer = {}, token, email, count = 4, trend = nu
   const cacheKey = found.trend ? `${brief}|${JSON.stringify(steer)}|${want}|trend:${found.trend.id || found.trend.title}` : '';
   const avoidLines = (Array.isArray(avoid) ? avoid : []).map(line => clean(line).slice(0, 120)).filter(Boolean).slice(0, 12);
   const seed = /^[\w-]{1,64}$/.test(String(nonce || '')) ? String(nonce) : runId;
-  const result = await composer.plan({ brief, found, steer, want, track: { email, token, runId }, localFind, pickPhoto, nameCandidates, lessons, cacheKey, fresh: fresh === true, seed, recent: history, avoid: avoidLines });
-  // This person's history for the next run (their own row; RLS checks it).
+  const result = await composer.plan({ brief, found, steer, want, track: { email, token, runId }, localFind, pickPhoto, nameCandidates, lessons, cacheKey, fresh: fresh === true, seed, recent: history, avoid: avoidLines, history: { runs: hist.runs || [], story: hist.story || [] } });
+  // This person's history for the next run (their own row; RLS checks it), and
+  // the shared cache / memory copy per person and story.
   if (!result.cached && result.looks?.length) {
-    await directionMemory.recordEvent({ token, email, event: { type: 'directions_shown', runId, sport: result.read?.sport || '', payload: { look: 'creative', looks: result.looks.slice(0, 8) } } }).catch(() => false);
+    await Promise.all([
+      directionMemory.recordEvent({ token, email, event: { type: 'directions_shown', runId, sport: result.read?.sport || '', payload: { look: 'creative', story: storyKey, looks: result.looks.slice(0, 8) } } }).catch(() => false),
+      directionMemory.rememberRun({ email, story: storyKey, looks: result.looks, prior: hist }).catch(() => false),
+    ]);
   }
   return {
     ...result,
+    ...(result.variety ? { variety: { ...result.variety, history: hist.sources || [] } } : {}),
     runId,
     research: { articles: (found.articles || []).map(({ title, url, date }) => ({ title, url, date })), ...trendOut(found) },
     notes,
