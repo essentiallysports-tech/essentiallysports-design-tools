@@ -210,7 +210,8 @@ try {
   // gen4-quality (2026-11-21): 86 / 59 / 490 -> 75 / 55 / 452 (typographic poster, light stat card,
   // big-number with cut-out, split panel without a tag).
   // render1 (2026-11-30): text reflows / sets smaller before it overflows, 1:1 photo mosaic band: cut off 33 -> 23.
-  const CEILING = { 'text collision': 69, 'cut off': 23, 'empty area': 418 }; // gen5 merge: +1 split-panel label overlap, -4 empty areas
+  // gen-type (2026-12-01): sticker-collage 1:1 headline band fixed: cut off 23 -> 1 (overflow now blocks a design at run time).
+  const CEILING = { 'text collision': 69, 'cut off': 1, 'empty area': 418 }; // gen5 merge: +1 split-panel label overlap, -4 empty areas
   const over = Object.entries(CEILING).filter(([k, max]) => (byKind[k] || 0) > max);
   over.forEach(([k, max]) => console.log(`FAIL ${k}: ${byKind[k]} designs, more than the known ${max} (run with QA_DESIGNS_VERBOSE=1)`));
   if (fatal.length || over.length) exitCode = 1;

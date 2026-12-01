@@ -109,7 +109,7 @@ function SYSTEM() {
     '',
     'ES rules (a change that breaks them is rejected):',
     '- Canvas 1080 wide; keep text 50px inside every edge and clear of the ES logo (top-right 122x104, 50px in). Never add or move the ES logo.',
-    '- ES fonts only (display / condensed / body). No outlined or stroked text. Colours from the design\'s palette only. No purple.',
+    '- Acumin Pro Condensed Black only (font: display or pill); every role is the same Black face. No outlined or stroked text. Colours from the design\'s palette only. No purple.',
     '- NEVER add, change or invent a number. Digits may only come from the facts listed. Do not invent names, results or quotes.',
     '- Keep one focal point; small, purposeful changes. Prefer 1-4 ops.',
     ...RULES.VOICE.map(line => `- ${line}`),

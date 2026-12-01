@@ -1,0 +1,166 @@
+[
+  {
+    "sheet": "rams-clean.png",
+    "frames": 17,
+    "maxClipScale": 0.509,
+    "accent": {
+      "fill": "#003594",
+      "ink": "#FFFFFF",
+      "em": "#003594",
+      "name": "Los Angeles Rams"
+    },
+    "layouts": "c1b1:module c1b2:both c2b1:both c2b2:both c2b3:data c2b4:data c3b1:both c3b2:both c4b1:both c4b2:both close:"
+  },
+  {
+    "sheet": "dallas-clean.png",
+    "frames": 16,
+    "maxClipScale": 0.509,
+    "accent": {
+      "fill": "#002A5C",
+      "ink": "#FFFFFF",
+      "em": "#002A5C",
+      "name": "Dallas Cowboys"
+    },
+    "layouts": "c1b1:both c1b2:both c2b1:data c2b2:both c3b1:data c3b2:data c3b3:module c4b1:data c4b2:data close:"
+  },
+  {
+    "sheet": "kittle-clean.png",
+    "frames": 19,
+    "maxClipScale": 0.509,
+    "accent": {
+      "fill": "#930000",
+      "ink": "#E9CB94",
+      "em": "#930000",
+      "name": "San Francisco 49ers",
+      "redLike": true
+    },
+    "layouts": "c1b1:both c2b1:module c2b2:module c2b3:module c3b1:media c3b2:both c3b3:both c3b4:both c4b1:data c4b2:data c4b3:both c5b1:module close:"
+  },
+  {
+    "sheet": "rodgers-clean.png",
+    "frames": 16,
+    "maxClipScale": 0.288,
+    "accent": null,
+    "layouts": "c1b1:both c1b2:both c1b3:media c2b1:both c2b2:data c3b1:data c4b1:both c4b2:both c5b1:module close:"
+  },
+  {
+    "sheet": "chiefs-clean.png",
+    "frames": 14,
+    "maxClipScale": 0.288,
+    "accent": {
+      "fill": "#E31837",
+      "ink": "#FFFFFF",
+      "em": "#E31837",
+      "name": "Kansas City Chiefs",
+      "redLike": true
+    },
+    "layouts": "c1b1:both c2b1:module c3b1:data c4b1:data c5b1:data c6b1:module c6b2:data close:"
+  },
+  {
+    "sheet": "ravens-clean.png",
+    "frames": 15,
+    "maxClipScale": 0.847,
+    "accent": {
+      "fill": "#29126F",
+      "ink": "#FFFFFF",
+      "em": "#29126F",
+      "name": "Baltimore Ravens"
+    },
+    "layouts": "c1b1:full c1b2:both c2b1:full c2b2:full c3b1:both c3b2:both c4b1:both c4b2:both close:"
+  },
+  {
+    "sheet": "nfl-clean.png",
+    "frames": 13,
+    "maxClipScale": 0.847,
+    "accent": {
+      "fill": "#E31837",
+      "ink": "#FFFFFF",
+      "em": "#E31837",
+      "name": "Kansas City Chiefs",
+      "redLike": true,
+      "ownOption": 0
+    },
+    "layouts": "n1:full n2:both n3:full n4:full n5:module n6:both close:"
+  },
+  {
+    "sheet": "nfl-clean-720.png",
+    "frames": 13,
+    "maxClipScale": 0.878,
+    "accent": {
+      "fill": "#E31837",
+      "ink": "#FFFFFF",
+      "em": "#E31837",
+      "name": "Kansas City Chiefs",
+      "redLike": true,
+      "ownOption": 0
+    },
+    "layouts": "n1:wide n2:both n3:wide n4:wide n5:module n6:both close:"
+  },
+  {
+    "sheet": "nfl-captions-off.png",
+    "frames": 13,
+    "maxClipScale": 0.847,
+    "accent": {
+      "fill": "#E31837",
+      "ink": "#FFFFFF",
+      "em": "#E31837",
+      "name": "Kansas City Chiefs",
+      "redLike": true,
+      "ownOption": 0
+    },
+    "layouts": "n1:full n2:both n3:full n4:full n5:module n6:both close:"
+  },
+  {
+    "sheet": "nfl-directed.png",
+    "frames": 15,
+    "maxClipScale": 0.847,
+    "accent": {
+      "fill": "#E31837",
+      "ink": "#FFFFFF",
+      "em": "#E31837",
+      "name": "Kansas City Chiefs",
+      "redLike": true,
+      "ownOption": 0
+    },
+    "layouts": "n1:full n2:both n3:full n4:full n5:module n6:both close:"
+  },
+  {
+    "sheet": "nfl-clay.png",
+    "frames": 13,
+    "maxClipScale": 0.79,
+    "accent": {
+      "fill": "#E31837",
+      "ink": "#FFFFFF",
+      "em": "#E31837",
+      "name": "Kansas City Chiefs",
+      "redLike": true,
+      "ownOption": 0
+    },
+    "layouts": "n1:full n2:both n3:full n4:full n5:module n6:both close:"
+  },
+  {
+    "sheet": "kittle-clay.png",
+    "frames": 19,
+    "maxClipScale": 0.488,
+    "accent": {
+      "fill": "#930000",
+      "ink": "#E9CB94",
+      "em": "#930000",
+      "name": "San Francisco 49ers",
+      "redLike": true
+    },
+    "layouts": "c1b1:both c2b1:module c2b2:module c2b3:module c3b1:media c3b2:both c3b3:both c3b4:both c4b1:data c4b2:data c4b3:both c5b1:module close:"
+  },
+  {
+    "sheet": "ravens-clay.png",
+    "frames": 15,
+    "maxClipScale": 0.79,
+    "accent": {
+      "fill": "#29126F",
+      "ink": "#FFFFFF",
+      "em": "#29126F",
+      "name": "Baltimore Ravens"
+    },
+    "layouts": "c1b1:full c1b2:both c2b1:full c2b2:full c3b1:both c3b2:both c4b1:both c4b2:both close:"
+  }
+]

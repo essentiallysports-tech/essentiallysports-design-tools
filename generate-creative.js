@@ -637,12 +637,24 @@
       const heuristics = {};
       for (const dir of plan.directions) {
         const items = [];
+        // gen-type (LANE 1): a candidate whose text does not fit its box is
+        // held back (scoreReport.blocked); no line is ever dropped to make it fit.
+        const kept = [];
         for (const scene of dir.candidates) {
           const { dataUrl, report } = await small(scene);
+          if (report.heuristic?.blocked) continue;
+          kept.push(scene);
           heuristics[scene.id] = { score: report.heuristic.score, fix: report.heuristic.fix };
           items.push({ id: scene.id, image: dataUrl });
         }
-        sets.push({ direction: dir.id, archetype: dir.archetype, headline: dir.headline || '', items });
+        dir.candidates = kept;
+        if (items.length) sets.push({ direction: dir.id, archetype: dir.archetype, headline: dir.headline || '', items });
+      }
+      plan.directions = plan.directions.filter(dir => dir.candidates.length);
+      if (!plan.directions.length) {
+        progress.stop();
+        els.grid.replaceChildren();
+        return 'fallback';
       }
       let judged = { directions: [], cost: 0, source: 'heuristic' };
       try {
@@ -870,7 +882,12 @@
     const scene = card._scene;
     const canvas = document.createElement('canvas');
     const started = performance.now();
-    await C().render(scene, canvas, { scale: 1 });
+    const rendered = await C().render(scene, canvas, { scale: 1 });
+    // gen-type (LANE 1): text that does not fit blocks the download (never a cut-off line).
+    if (rendered?.heuristic?.blocked) {
+      G().setNotice('Download blocked', ` ${(rendered.heuristic.errors || []).map(e => e.what).join('; ') || 'Some text does not fit its box.'} Shorten the text or try another layout.`);
+      return;
+    }
     const blob = await new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Export failed.'))), type, type === 'image/jpeg' ? 0.92 : undefined));
     const slug = String(card._dir.name || scene.archetype).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'frameup';
     const filename = `frameup-${slug}-${scene.size.w}x${scene.size.h}.${type === 'image/jpeg' ? 'jpg' : 'png'}`;

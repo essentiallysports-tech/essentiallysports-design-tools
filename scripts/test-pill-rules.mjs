@@ -98,7 +98,7 @@ const gen = fs.readFileSync(path.join(ROOT, 'generate.html'), 'utf8');
 const rulesTag = gen.indexOf('<script src="frameup-rules.js');
 const composeTag = gen.indexOf('<script src="frameup-compose.js');
 assert.ok(rulesTag > 0 && rulesTag < composeTag, 'generate.html loads the rulebook before the composer');
-assert.ok(/new FontFace\(family, `url\(\$\{SCRIPT_BASE\}\$\{file\}\)/.test(fs.readFileSync(path.join(ROOT, 'frameup-compose.js'), 'utf8')), 'ensureFonts registers the pill face next to the script');
+assert.ok(/new FontFace\(ARTWORK_FONT\.family, `url\(\$\{SCRIPT_BASE\}\$\{ARTWORK_FONT\.file\}\)/.test(fs.readFileSync(path.join(ROOT, 'frameup-compose.js'), 'utf8')), 'ensureFonts registers the pill (artwork) face next to the script');
 
 // ── 5. Merch pills step like the editor (merch5) ─────────────────────────
 // Same-colour rows advance by pillMetrics().step (overlapping the box under
