@@ -642,11 +642,13 @@
         if (web?.items?.length || web?.facts?.length) body.research = { items: web.items || [], sources: web.sources || [], facts: web.facts || [], quote: web.quote || null };
         const rows = rowsFrom(reply);
         if (rows) body.rows = rows;
-        if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null }));
+        // Each photo says who is in it (person): the server puts it on that
+        // person's side instead of guessing from the caption.
+        if (reply.photos?.length) body.photos = reply.photos.map(p => ({ url: p.url, title: p.title, verified: p.verified !== false, focus: p.focus || null, person: reply.subject || '' }));
         // A two-sided brief: the right-hand person's verified photo is the second slot (subject.1).
         const side = reply.sidePhotos?.[0]?.photos?.[0];
         // No left photo: the left slot stays empty ({ missing }), never the right photo moved left.
-        if (side) body.photos = [body.photos?.[0] || { missing: true }, { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null }];
+        if (side) body.photos = [body.photos?.[0] || { missing: true }, { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null, person: reply.sidePhotos[0].who || '', side: 1 }];
         if (reply.subject) body.subject = reply.subject;
       }
       setStep('design');
