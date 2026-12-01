@@ -61,8 +61,14 @@
   async function loadData() {
     const client = await getClient();
     const since = new Date(Date.now() - 120 * DAY).toISOString();
-    const ready = { tasks: false, events: false, usage: false, links: false, results: false };
-    const out = { tasks: [], requests: [], events: [], usage: [], links: [], results: [], ready };
+    // AI calls older than 8 days live in frameup_ai_usage_daily (one row a day
+    // x feature x model x person). Only days before the cutoff day (UTC
+    // midnight today - 8, the purge's own cutoff) are read from it.
+    const today = new Date();
+    const cutoffDay = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - 8 * DAY).toISOString().slice(0, 10);
+    const sinceDay = new Date(Date.now() - 121 * DAY).toISOString().slice(0, 10);
+    const ready = { tasks: false, events: false, usage: false, links: false, results: false, aiDaily: false };
+    const out = { tasks: [], requests: [], events: [], usage: [], aiDaily: [], links: [], results: [], ready };
     if (!client) return out;
 
     const safe = async (key, run) => {
@@ -72,7 +78,7 @@
       }
     };
 
-    const [tasks, requests, events, usage, links, results] = await Promise.all([
+    const [tasks, requests, events, usage, aiDaily, links, results] = await Promise.all([
       safe('tasks', () => pageAll(() => client.from('es_designer_tasks')
         .select('id,creator_email,creator_name,workspace,workspace_variant,team_or_league,created_at,meta_exported_at:metadata->>exportedAt,meta_duration_ms:metadata->>durationMs,meta_gen:metadata->generated->>postType')
         .eq('task_type', 'exported_design')
@@ -93,6 +99,14 @@
         if (!result?.ready) throw new Error('frameup_ai_usage does not exist');
         return result.rows;
       }),
+      // Cost only (the run grouping needs each call's time, which a day lacks).
+      // Missing table: [] and the raw rows alone, as before.
+      safe('aiDaily', async () => (await pageAll(() => client.from('frameup_ai_usage_daily')
+        .select('day,cost_usd')
+        .gte('day', sinceDay)
+        .lt('day', cutoffDay)
+        .order('day', { ascending: false }).order('feature').order('model').order('user_email')))
+        .map(row => ({ at: `${String(row.day).slice(0, 10)}T12:00:00Z`, cost_usd: Number(row.cost_usd) || 0, rollup: true }))),
       safe('links', () => pageAll(() => client.from('frameup_post_links')
         .select('id,created_at,user_email,task_id,source,platform,url,external_id,brand,style,angle,size,ad_name,posted_at,design_ref')
         .order('created_at', { ascending: false }))),
@@ -100,7 +114,7 @@
         .select('id,imported_at,source,row_key,task_id,post_link_id,match_method,title,url,ad_name,metrics,period_start,period_end')
         .order('imported_at', { ascending: false }))),
     ]);
-    Object.assign(out, { tasks, requests, events, usage, links, results });
+    Object.assign(out, { tasks, requests, events, usage, aiDaily, links, results });
     return out;
   }
 
@@ -161,7 +175,9 @@
       posted: I.postedRate({ exports, links: data.links }, since),
       leaderboard: I.templateLeaderboard({ exports, links: data.links, results: data.results }, since),
       generate: I.generateRunToExport({ events: data.events.map(e => ({ ...e, at: e.created_at })), usage: data.usage, exports }, since),
-      cost: I.aiCostPerExport({ usage: data.usage, exports }, since),
+      // Spend: raw calls plus the daily rollup (days before the cutoff day).
+      // Generate runs stay on raw calls (the fallback groups calls by time).
+      cost: I.aiCostPerExport({ usage: [...data.usage, ...(data.aiDaily || [])], exports }, since),
       requests: I.requestOnTimeRate(data.requests.map(r => ({ dueAt: r.design_due_at, completedAt: r.completed_at, createdAt: r.created_at, status: r.status })), since, Infinity, now),
       resultsCount: data.results.length,
       matchedResults: data.results.filter(row => row.task_id).length,

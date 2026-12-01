@@ -7,6 +7,9 @@
 // the first time the section is shown (and on Refresh). The maths lives in
 // frameup-usage.js. Every source is optional: before the usage-events
 // migration runs, the view shows exports from the older tables and says so.
+// Usage events older than 8 days are read from the daily rollup
+// (frameup_usage_daily, days before the cutoff day only); before that table
+// exists the view reads raw rows only, as before, with no notice.
 (() => {
   'use strict';
 
@@ -16,6 +19,7 @@
   const DAY = 86400000;
   const LOAD_DAYS = 90;
   const RANGES = [7, 30, 90];
+  const FEED_LENGTH = 40;
   const MIGRATION = 'supabase/migrations/20261125120000_frameup_usage_events.sql';
   const ICONS = {
     export: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
@@ -68,20 +72,27 @@
     return rows;
   }
 
+  // Rollup reads: only the columns the Usage maths uses, ordered by the whole
+  // primary key so paging never skips or repeats a row.
+  const DAILY_COLUMNS = 'day,tool,category,action,user_email,exported,dest,format,n,files';
+  const DAILY_KEY = ['day', 'tool', 'category', 'action', 'user_email', 'exported', 'dest', 'format', 'template', 'asset', 'brand', 'ws'];
+  const byDailyKey = query => DAILY_KEY.reduce((q, column) => q.order(column, { ascending: column !== 'day' }), query);
+
   // ── Data ──────────────────────────────────────────────────────────────────
   async function loadData() {
     const client = await getClient();
-    const ready = { events: false, tasks: false, impact: false };
-    const out = { events: [], tasks: [], impactEvents: [], names: {}, firstEventAt: null, ready };
+    const ready = { events: false, tasks: false, impact: false, daily: false };
+    const out = { events: [], daily: [], tasks: [], impactEvents: [], names: {}, firstEventAt: null, firstDailyDay: null, cutoffDay: U.rollupCutoffDay(), ready };
     if (!client) return out;
     const since = new Date(Date.now() - LOAD_DAYS * DAY).toISOString();
+    const sinceDay = U.utcDay(Date.now() - (LOAD_DAYS + 1) * DAY);
     const safe = async (key, run) => {
       try { const rows = await run(); if (key) ready[key] = true; return rows; } catch (error) {
         if (!isMissing(error)) console.warn(`[usage] ${key || 'names'} failed:`, error?.message || error);
         return null;
       }
     };
-    const [events, first, tasks, impactEvents, profiles] = await Promise.all([
+    const [events, first, daily, firstDaily, tasks, impactEvents, profiles] = await Promise.all([
       safe('events', () => pageAll(() => client.from('frameup_usage_events')
         .select('id,created_at,user_email,category,tool,action,label,meta')
         .gte('created_at', since)
@@ -90,6 +101,15 @@
         const { data, error } = await client.from('frameup_usage_events').select('created_at').order('created_at', { ascending: true }).limit(1);
         if (error) throw error;
         return data?.[0]?.created_at || null;
+      }),
+      safe('daily', () => pageAll(() => byDailyKey(client.from('frameup_usage_daily')
+        .select(DAILY_COLUMNS)
+        .gte('day', sinceDay)
+        .lt('day', out.cutoffDay)))),
+      safe('', async () => {
+        const { data, error } = await client.from('frameup_usage_daily').select('day').lt('day', out.cutoffDay).order('day', { ascending: true }).limit(1);
+        if (error) throw error;
+        return data?.[0]?.day || null;
       }),
       safe('tasks', () => pageAll(() => client.from('es_designer_tasks')
         .select('id,title,creator_email,creator_name,workspace,workspace_variant,created_at,meta_exported_at:metadata->>exportedAt,meta_gen:metadata->generated->>source')
@@ -108,7 +128,7 @@
       }),
     ]);
     (profiles || []).forEach(p => { if (p?.email && p.name) out.names[String(p.email).toLowerCase()] = p.name; });
-    Object.assign(out, { events: events || [], firstEventAt: first || null, tasks: tasks || [], impactEvents: impactEvents || [] });
+    Object.assign(out, { events: events || [], firstEventAt: first || null, daily: daily || [], firstDailyDay: firstDaily || null, tasks: tasks || [], impactEvents: impactEvents || [] });
     return out;
   }
 
@@ -134,7 +154,7 @@
     const combined = U.combine(data);
     const range = U.rangeFor(state.range);
     const rows = U.applyFilters(combined.rows, { ...state.filters, from: range.from, to: range.to });
-    const summary = U.summarize(rows, { from: range.from, to: range.to, names: data.names });
+    const summary = U.summarize(rows, { from: range.from, to: range.to, names: data.names, recent: FEED_LENGTH, cutoffDay: combined.cutoffDay });
     const options = U.filterOptions(U.applyFilters(combined.rows, { from: range.from, to: range.to }), data.names);
     return { combined, range, rows, summary, options };
   }
@@ -173,7 +193,7 @@
     if (!data.ready.events) {
       out.push(`<p class="usage-notice" role="status"><strong>Detailed tracking is waiting for a database update.</strong> Until <code>${esc(MIGRATION.split('/').pop())}</code> runs, this page shows exports only. Downloads, copies and links are kept on each person’s device and sent once it runs.</p>`);
     } else if (m?.combined.trackingSince && m.combined.trackingSince > m.range.from) {
-      out.push(`<p class="usage-notice" role="status">Downloads, copies, links and hand-offs are counted from ${esc(dateLabel(m.combined.trackingSince))}. Before that, only exports were tracked.</p>`);
+      out.push(`<p class="usage-notice" role="status">Downloads, copies, links and hand-offs are counted from ${esc(dateLabel(m.combined.trackingLabelAt || m.combined.trackingSince))}. Before that, only exports were tracked.</p>`);
     }
     return out.join('');
   }
@@ -251,8 +271,15 @@
       </li>`).join('')}</ul>`;
   }
 
+  // The feed lists raw rows (the last 8 days); say so when older days in the
+  // range are only counted and the list ran out before the feed's length.
+  function windowNote(m) {
+    return m.summary.rolled && m.summary.recent.length >= m.summary.listable && m.summary.recent.length < FEED_LENGTH
+      ? `<p class="dov-note usage-window-note">${esc(U.WINDOW_NOTE)}</p>` : '';
+  }
+
   function feed(m) {
-    if (!m.summary.recent.length) return emptyState();
+    if (!m.summary.recent.length) return m.summary.rolled ? windowNote(m) : emptyState();
     return `<ul class="dov-feed usage-feed">${m.summary.recent.map(row => `
       <li class="dov-feed-item">
         <span class="dov-feed-icon usage-feed-icon" data-cat="${row.category}" aria-hidden="true">${icon(ICONS[row.category] || ICONS.export)}</span>
@@ -261,7 +288,7 @@
           <span class="dov-cell-meta">${[row.actionLabel, row.toolLabel, row.label].filter(Boolean).map(esc).join(' · ')}</span>
         </span>
         <time class="dov-cell-meta usage-feed-time" datetime="${new Date(row.at).toISOString()}">${esc(ago(row.at))}</time>
-      </li>`).join('')}</ul>`;
+      </li>`).join('')}</ul>${windowNote(m)}`;
   }
 
   function emptyState() {

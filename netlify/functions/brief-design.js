@@ -184,7 +184,34 @@ const deps = {
   // ES tags for a first name or nickname: [{ name, count }] (null unreachable).
   esTags: name => (IMAGERY?.esTagFetch ? IMAGERY.esTagFetch(name) : null),
   usageRows: async since => REST.request(`frameup_usage_events?select=action,meta&category=eq.generate&action=in.(brief-design,brief-export)&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`, { service: true }),
+  // The same rows older than the 8-day keep window, as daily counts
+  // (frameup_usage_daily: template, ws, n, kept), days before the cutoff only.
+  usageDaily: async (sinceDay, cutoffDay) => REST.request(`frameup_usage_daily?select=day,action,template,ws,n,kept&category=eq.generate&action=in.(brief-design,brief-export)&day=gte.${encodeURIComponent(sinceDay)}&day=lt.${encodeURIComponent(cutoffDay)}&order=day.desc&limit=5000`, { service: true }),
 };
+
+// Usage rows older than this many full UTC days are in frameup_usage_daily
+// (public.frameup_usage_retention_cutoff: UTC midnight today - 8 days).
+const USAGE_KEEP_DAYS = 8;
+function usageCutoffDay(now = clock.now()) {
+  const d = new Date(now);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - USAGE_KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+}
+
+// Daily rollup rows -> rows statsFromRows reads, so one rule keys both: a
+// brief-design day of n opens is n rows; a brief-export day is n rows, kept
+// of them with meta.kept. Days on or after the cutoff day are skipped (their
+// rows are still raw). Capped like the raw read.
+function rowsFromDaily(daily = [], cutoffDay = '') {
+  const out = [];
+  (Array.isArray(daily) ? daily : []).forEach(row => {
+    if (!row || (cutoffDay && row.day && String(row.day).slice(0, 10) >= cutoffDay)) return;
+    const n = Math.min(Math.max(0, Math.round(Number(row.n)) || 0), 5000);
+    const kept = Math.min(Math.max(0, Math.round(Number(row.kept)) || 0), n);
+    const meta = { template: String(row.template || ''), ...(row.ws ? { ws: String(row.ws) } : {}) };
+    for (let i = 0; i < n && out.length < 50000; i += 1) out.push({ action: row.action, meta: row.action === 'brief-export' ? { ...meta, kept: i < kept } : meta });
+  });
+  return out;
+}
 
 async function gatherFacts(brief, links, query = '') {
   const words = CORE.withoutLinks(brief);
@@ -214,9 +241,21 @@ async function teamStats() {
   let value = {};
   let ttl = 10 * 60 * 1000;
   if (REST.serviceRoleKey()) {
-    const since = new Date(clock.now() - 90 * 86400000).toISOString();
-    const rows = await timebox(deps.usageRows(since), LIMITS.statsMs, null);
-    if (Array.isArray(rows)) { value = CORE.statsFromRows(rows); ttl = 6 * 60 * 60 * 1000; }
+    // From UTC midnight 90 days back: the rollup only knows whole UTC days, so
+    // raw rows start on the same day boundary and the window counts the same
+    // rows before and after the purge.
+    const since = `${new Date(clock.now() - 90 * 86400000).toISOString().slice(0, 10)}T00:00:00.000Z`;
+    const cutoffDay = usageCutoffDay();
+    // Days before the cutoff come from the rollup; a missing table gives raw
+    // rows only, as before; any other failed rollup read is retried in 10 min.
+    const [rows, daily] = await Promise.all([
+      timebox(deps.usageRows(since), LIMITS.statsMs, null),
+      deps.usageDaily ? timebox(Promise.resolve().then(() => deps.usageDaily(since.slice(0, 10), cutoffDay)).catch(error => (error?.code === 'not_installed' ? [] : null)), LIMITS.statsMs, null) : [],
+    ]);
+    if (Array.isArray(rows)) {
+      value = CORE.statsFromRows([...rows, ...rowsFromDaily(Array.isArray(daily) ? daily : [], cutoffDay)]);
+      ttl = Array.isArray(daily) ? 6 * 60 * 60 * 1000 : 10 * 60 * 1000;
+    }
   }
   Object.assign(STATS, { at: clock.now(), ttl, value });
   return value;
@@ -1542,4 +1581,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

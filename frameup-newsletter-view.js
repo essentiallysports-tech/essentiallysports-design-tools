@@ -7,6 +7,9 @@
 //
 // Mounted by dashboard.html into <section id="newsletter-view">. The maths
 // lives in frameup-newsletter-stats.js. Nothing here writes anywhere.
+// Copies and links older than 8 days come from the daily rollup
+// (frameup_usage_daily, days before the cutoff day): counted everywhere,
+// never listed. Before that table exists only raw rows are read, as before.
 (() => {
   'use strict';
 
@@ -21,7 +24,7 @@
     days: 30,
     filters: { person: '', asset: '', brand: '', search: '' },
     limit: PAGE,
-    events: { rows: [], ready: false, loading: false, loaded: false, error: '' },
+    events: { rows: [], daily: [], cutoffDay: '', ready: false, loading: false, loaded: false, error: '' },
     model: null,
   };
   let root = null;
@@ -47,6 +50,37 @@
     return 'ready';
   }
 
+  // Rollup rows for the Newsletter copies / links: the columns fromDaily uses,
+  // ordered by the whole primary key so paging never skips or repeats a row.
+  // A missing table (or any failure) gives [] and the raw rows alone.
+  const DAILY_KEY = ['day', 'tool', 'category', 'action', 'user_email', 'exported', 'dest', 'format', 'template', 'asset', 'brand', 'ws'];
+  async function loadDaily(cutoffDay) {
+    try {
+      const auth = window.ESAuth;
+      if (!auth || (auth.ensureSupabaseReady && !(await auth.ensureSupabaseReady()))) return [];
+      const client = auth.getSupabaseClient?.();
+      if (!client) return [];
+      const sinceDay = new Date(Date.now() - (EVENTS_DAYS + 1) * 86400000).toISOString().slice(0, 10);
+      const rows = [];
+      for (let from = 0; from < 20000; from += 1000) {
+        const query = DAILY_KEY.reduce((q, column) => q.order(column, { ascending: column !== 'day' }), client.from('frameup_usage_daily')
+          .select('day,tool,category,action,user_email,format,template,asset,brand,n')
+          .eq('tool', 'newsletter')
+          .in('category', ['copy', 'share'])
+          .gte('day', sinceDay)
+          .lt('day', cutoffDay));
+        const { data, error } = await query.range(from, from + 999);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+      return rows;
+    } catch (error) {
+      if (!/does not exist|could not find|schema cache|PGRST20[0-9]|42P01|42883/i.test(`${error?.code || ''} ${error?.message || ''}`)) console.warn('[newsletter] daily counts failed:', error?.message || error);
+      return [];
+    }
+  }
+
   async function loadEvents({ force = false } = {}) {
     const fetcher = window.ESDashboardData?.fetchUsageEvents;
     if (!fetcher || state.events.loading || (state.events.loaded && !force)) return;
@@ -54,8 +88,14 @@
     render();
     try {
       const since = new Date(Date.now() - EVENTS_DAYS * 86400000).toISOString();
-      const result = await fetcher({ sinceIso: since, tool: 'newsletter', categories: ['copy', 'share'] });
+      const cutoffDay = S.rollupCutoffDay();
+      const [result, daily] = await Promise.all([
+        fetcher({ sinceIso: since, tool: 'newsletter', categories: ['copy', 'share'] }),
+        loadDaily(cutoffDay),
+      ]);
       state.events.rows = result?.rows || [];
+      state.events.daily = daily || [];
+      state.events.cutoffDay = cutoffDay;
       state.events.ready = Boolean(result?.ready);
       state.events.error = result?.ready ? '' : String(result?.error || '');
     } catch (error) {
@@ -78,11 +118,12 @@
       const name = String(person?.name || '').trim();
       if (email && name && !/@/.test(name) && name.toLowerCase() !== email.split('@')[0]) names[email] = name;
     });
-    const all = S.combine({ tasks: dash?.tasks || [], events: state.events.rows, names });
+    const all = S.combine({ tasks: dash?.tasks || [], events: state.events.rows, daily: state.events.daily, cutoffDay: state.events.cutoffDay, names });
     const f = state.filters;
     const scoped = S.applyFilters(all, { person: f.person, asset: f.asset, brand: f.brand, search: f.search });
-    const summary = S.summarize(scoped, { days: state.days });
-    const rows = scoped.filter(row => row.at >= summary.range.from && row.at <= summary.range.to);
+    const summary = S.summarize(scoped, { days: state.days, cutoffDay: state.events.cutoffDay });
+    // The table lists items; rollup days are counts only.
+    const rows = scoped.filter(row => !row.rollup && row.at >= summary.range.from && row.at <= summary.range.to);
     const options = S.filterOptions(all);
     const legacyInRange = rows.filter(row => row.kind === 'image' && !row.detailed).length;
     return { phase, all, rows, summary, options, legacyInRange };
@@ -280,9 +321,16 @@
     return `${bars(s.byBrand, { filterKey: 'brand', total: s.total })}${s.brandMissing ? `<p class="dov-note">${plural(s.brandMissing, 'export')} without a recorded newsletter.</p>` : ''}`;
   }
 
+  // Copies and links older than 8 days are counted, not listed. Said once the
+  // table has shown every item it has.
+  function windowNote(m, shown = 0) {
+    return m.summary.rolled && shown >= m.rows.length
+      ? '<p class="dov-note nl-window-note">Items from the last 8 days. Older days show as daily totals.</p>' : '';
+  }
+
   function table(m) {
     const rows = m.rows;
-    if (!rows.length) return noneInRange();
+    if (!rows.length) return m.summary.rolled ? windowNote(m) : noneInRange();
     const shown = rows.slice(0, state.limit);
     return `<div class="nl-table-wrap"><table class="dov-table is-exports nl-table">
       <caption class="sr-only">Recent newsletter exports, newest first</caption>
@@ -317,7 +365,7 @@
     <div class="nl-table-foot">
       <p class="dov-card-meta" role="status">Showing ${fmt(shown.length)} of ${fmt(rows.length)}</p>
       ${rows.length > shown.length ? '<button class="es-btn es-btn--sm es-btn--secondary" type="button" data-nl-more>Show more</button>' : ''}
-    </div>`;
+    </div>${windowNote(m, shown.length)}`;
   }
 
   function card(title, meta, body, { flush = false, id = '' } = {}) {
@@ -360,7 +408,7 @@
         </section>
         <section class="dov-section" aria-labelledby="nl-recent-title">
           <h2 class="dov-section-title es-type-section" id="nl-recent-title">Recent exports</h2>
-          ${card('Every newsletter export', loading ? 'Loading…' : `${plural(m.rows.length, 'export')} in ${range} · newest first`, loading ? skeleton(6) : table(m), { flush: true, id: 'nl-recent-card' })}
+          ${card('Every newsletter export', loading ? 'Loading…' : `${plural(s.total, 'export')} in ${range} · newest first`, loading ? skeleton(6) : table(m), { flush: true, id: 'nl-recent-card' })}
         </section>`;
     }
     root.innerHTML = `

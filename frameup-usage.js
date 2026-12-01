@@ -7,6 +7,12 @@
 //                         20261125120000 migration has run.
 //   es_designer_tasks     editor exports (task_type 'exported_design').
 //   frameup_events        export_done from Generate / Video Ads / Reels.
+//   frameup_usage_daily   daily counts of usage events older than the 8-day
+//                         keep window (20261201100000_frameup_usage_retention).
+//                         One rollup row stands for n raw rows (weight n), so
+//                         every count, chart and total is the same after the
+//                         purge. They carry no label / thumb / size, so lists
+//                         of items stay raw-only.
 // The two older sources only count exports. They are used for the time before
 // the first usage event, so nothing is counted twice.
 (function (root, factory) {
@@ -17,6 +23,9 @@
   'use strict';
 
   const DAY = 86400000;
+  // Usage events older than this many full UTC days go to frameup_usage_daily
+  // (public.frameup_usage_retention_cutoff: UTC midnight today - 8 days).
+  const KEEP_DAYS = 8;
 
   const CATEGORY_LABELS = {
     export: 'Exports',
@@ -75,6 +84,88 @@
     return local ? local.split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ') : 'Someone';
   };
 
+  // ── Rollup days ───────────────────────────────────────────────────────────
+  // The first UTC day the raw table still holds in full ('YYYY-MM-DD'). Rollup
+  // rows are read only for days strictly before it, so the boundary day is
+  // never taken from both tables.
+  function rollupCutoffDay(now = Date.now()) {
+    const d = new Date(now);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - KEEP_DAYS * DAY).toISOString().slice(0, 10);
+  }
+  const utcDay = ms => new Date(ms).toISOString().slice(0, 10);
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  // A rollup day at noon local time on that calendar date: only for showing
+  // the date ("counted from"), never for range or chart maths.
+  function dayNoon(day) {
+    const [y, m, d] = String(day).split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0, 0).getTime();
+  }
+  // A rollup day's time: noon UTC, inside its own UTC day in every time zone,
+  // so a range that starts at a UTC midnight (rangeFor) counts it exactly when
+  // it would have counted that day's raw rows.
+  const utcNoon = day => Date.parse(`${day}T12:00:00Z`);
+  // The day a row counts on in charts. Days before the cutoff are UTC days
+  // (all a rollup row knows), for raw rows too, so a chart is the same before
+  // and after the purge; days from the cutoff on are local days, as before.
+  function chartDay(row, cutoffDay) {
+    if (row.rollup && row.day) return row.day;
+    const day = utcDay(row.at);
+    return day < cutoffDay ? day : dayKey(row.at);
+  }
+  // The local calendar days a range covers, oldest first. A range start at a
+  // UTC midnight (rangeFor over rollup days) begins on that UTC date.
+  function rangeDays(from, to) {
+    const first = from % DAY === 0 ? utcDay(from) : dayKey(from);
+    const [y, m, d] = first.split('-').map(Number);
+    const cursor = new Date(y, m - 1, d, 0, 0, 0, 0);
+    const out = [];
+    for (let guard = 0; cursor.getTime() <= to && guard < 400; guard += 1) {
+      out.push({ key: dayKey(cursor.getTime()), at: cursor.getTime() });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return out;
+  }
+  // How many raw rows a row stands for (1 for a raw row) and its files.
+  const weightOf = row => (row && row.rollup && row.n > 0 ? row.n : 1);
+  const filesOf = (row = {}) => (row.rollup ? row.files : Math.max(1, Math.round(Number(row.meta?.count) || 1)));
+
+  // A frameup_usage_daily row in the same shape as fromEvent, weighted by n.
+  // Same keys as the raw classification: category / tool / action lowercased
+  // (fromEvent does the same), meta.out from exported, meta.dest / format as
+  // stored (the SQL lowercases them), files = sum of meta.count (min 1 a row).
+  function fromDaily(row = {}, { cutoffDay = '' } = {}) {
+    const day = String(row.day || '').slice(0, 10);
+    if (!DAY_RE.test(day)) return null;
+    if (cutoffDay && day >= cutoffDay) return null;
+    const n = Math.round(Number(row.n));
+    if (!(n > 0)) return null;
+    const category = lower(row.category);
+    if (!CATEGORY_LABELS[category]) return null;
+    const files = Math.round(Number(row.files));
+    const tool = lower(row.tool) || 'other';
+    const action = lower(row.action);
+    const email = lower(row.user_email);
+    const meta = { out: row.exported === true || row.exported === 'true' };
+    ['dest', 'format', 'template', 'asset', 'brand', 'ws'].forEach(key => { if (row[key]) meta[key] = String(row[key]); });
+    return {
+      id: `day-${day}-${tool}-${category}-${action}-${email}-${meta.out ? 1 : 0}-${meta.dest || ''}-${meta.format || ''}-${meta.template || ''}-${meta.asset || ''}-${meta.brand || ''}-${meta.ws || ''}`,
+      at: utcNoon(day),
+      day,
+      email,
+      name: '',
+      category,
+      tool,
+      action,
+      label: '',
+      meta,
+      n,
+      files: files >= n ? files : n,
+      kept: Math.max(0, Math.round(Number(row.kept)) || 0),
+      legacy: false,
+      rollup: true,
+    };
+  }
+
   // ── Rows in one shape ─────────────────────────────────────────────────────
   function fromEvent(row = {}) {
     const at = Date.parse(row.created_at);
@@ -130,16 +221,40 @@
     };
   }
 
-  // Usage events, plus older export rows from before the first usage event.
-  // firstEventAt: the oldest usage event ever (the loaded range may start later).
-  function combine({ events = [], tasks = [], impactEvents = [], firstEventAt = null } = {}) {
+  // Usage events (raw rows, plus rollup days before the cutoff day), plus
+  // older export rows from before the first usage event.
+  // firstEventAt: the oldest raw usage event ever (the loaded range may start
+  // later). firstDailyDay: the oldest rollup day ever ('YYYY-MM-DD'). Tracking
+  // started at the older of the two (a rollup day counts from its UTC midnight,
+  // so a pre-tracking export is never counted on top of a tracked one).
+  // daily: frameup_usage_daily rows; [] (or a missing table) = raw-only.
+  // A raw row is never also in the rollup (the purge moves rows in one
+  // statement), so raw rows of any day are kept; rollup rows on or after the
+  // cutoff day are dropped.
+  function combine({ events = [], daily = [], tasks = [], impactEvents = [], firstEventAt = null, firstDailyDay = null, cutoffDay = '', now = Date.now() } = {}) {
     const fresh = events.map(fromEvent).filter(Boolean);
+    const cut = DAY_RE.test(String(cutoffDay || '')) ? cutoffDay : rollupCutoffDay(now);
+    const rolled = (Array.isArray(daily) ? daily : []).map(row => fromDaily(row, { cutoffDay: cut })).filter(Boolean);
+    const starts = [];
     const first = Date.parse(firstEventAt);
-    const cutoff = Number.isFinite(first) ? first : fresh.length ? Math.min(...fresh.map(row => row.at)) : Infinity;
+    if (Number.isFinite(first)) starts.push(first);
+    else if (fresh.length) starts.push(Math.min(...fresh.map(row => row.at)));
+    const oldestDay = [String(firstDailyDay || '').slice(0, 10), ...rolled.map(row => row.day)].filter(day => DAY_RE.test(day) && day < cut).sort()[0];
+    if (oldestDay) starts.push(Date.parse(`${oldestDay}T00:00:00Z`));
+    const cutoff = starts.length ? Math.min(...starts) : Infinity;
     const legacy = [...tasks.map(fromTask), ...impactEvents.map(fromImpactEvent)]
       .filter(row => row && row.at < cutoff);
-    const rows = [...fresh, ...legacy].sort((a, b) => b.at - a.at);
-    return { rows, trackingSince: Number.isFinite(cutoff) ? cutoff : null, legacyCount: legacy.length };
+    const rows = [...fresh, ...rolled, ...legacy].sort((a, b) => b.at - a.at);
+    // The date shown in "counted from": the rollup day's own calendar date.
+    const fromDailyStart = Boolean(oldestDay) && cutoff === Date.parse(`${oldestDay}T00:00:00Z`);
+    return {
+      rows,
+      trackingSince: Number.isFinite(cutoff) ? cutoff : null,
+      trackingLabelAt: Number.isFinite(cutoff) ? (fromDailyStart ? dayNoon(oldestDay) : cutoff) : null,
+      legacyCount: legacy.length,
+      rolledCount: rolled.reduce((n, row) => n + row.n, 0),
+      cutoffDay: cut,
+    };
   }
 
   // ── Exports: everything that left FrameUp ────────────────────────────────
@@ -172,19 +287,19 @@
 
   // Exports view: per tool (with formats and destinations), per person, per
   // day, and the newest rows with what the list needs to draw them.
-  function exportSummary(rows = [], { from, to, names = {}, recent = 60 } = {}) {
+  function exportSummary(rows = [], { from, to, names = {}, recent = 60, cutoffDay = '', now = Date.now() } = {}) {
     const list = rows.filter(isExport);
-    const base = summarize(list, { from, to, names, recent: 0 });
+    const base = summarize(list, { from, to, names, recent: 0, cutoffDay, now });
     const tools = new Map();
     list.forEach(row => {
       const entry = tools.get(row.tool) || { key: row.tool, label: toolLabel(row.tool), count: 0, files: 0, formats: {}, dests: {}, people: new Set(), lastAt: 0 };
-      const n = Math.max(1, Math.round(Number(row.meta?.count) || 1));
-      entry.count += 1;
-      entry.files += n;
+      const w = weightOf(row);
+      entry.count += w;
+      entry.files += filesOf(row);
       const f = formatOf(row);
-      entry.formats[f] = (entry.formats[f] || 0) + 1;
+      entry.formats[f] = (entry.formats[f] || 0) + w;
       const d = destOf(row);
-      entry.dests[d] = (entry.dests[d] || 0) + 1;
+      entry.dests[d] = (entry.dests[d] || 0) + w;
       if (row.email) entry.people.add(row.email);
       entry.lastAt = Math.max(entry.lastAt, row.at);
       tools.set(row.tool, entry);
@@ -193,9 +308,11 @@
       .map(entry => ({ ...entry, people: entry.people.size, formatList: Object.entries(entry.formats).sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, label: formatLabel(key), count })) }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
     const dests = {};
-    list.forEach(row => { const d = destOf(row); dests[d] = (dests[d] || 0) + 1; });
-    const files = list.reduce((n, row) => n + Math.max(1, Math.round(Number(row.meta?.count) || 1)), 0);
-    const feed = list.slice().sort((a, b) => b.at - a.at).slice(0, recent).map(row => ({
+    list.forEach(row => { const d = destOf(row); dests[d] = (dests[d] || 0) + weightOf(row); });
+    const files = list.reduce((n, row) => n + filesOf(row), 0);
+    // Items to list: raw rows only (rollup days have no label, size or thumb).
+    const items = list.filter(row => !row.rollup);
+    const feed = items.slice().sort((a, b) => b.at - a.at).slice(0, recent).map(row => ({
       ...row,
       name: names[row.email] || row.name || nameFromEmail(row.email),
       toolLabel: toolLabel(row.tool),
@@ -207,17 +324,25 @@
       template: String(row.meta?.template || ''),
       taskId: String(row.meta?.task || ''),
     }));
-    return { total: list.length, files, people: base.people, byTool, topPeople: base.topPeople, series: base.series, dests, recent: feed };
+    return { total: base.total, files, people: base.people, byTool, topPeople: base.topPeople, series: base.series, dests, recent: feed, listable: items.length, rolled: base.rolled };
   }
 
   // ── Filters ───────────────────────────────────────────────────────────────
+  // Rolling days including today, local time. A range that reaches back to
+  // the rollup (its first day on or before the cutoff day) starts at UTC
+  // midnight of its first date instead of local midnight: a rollup row only
+  // knows its UTC day, so this is the one start that counts the same rows
+  // before and after the purge (off by the viewer's UTC offset, e.g. 5 h 30 m
+  // in IST, against a local-midnight start, on the first day only).
   function rangeFor(days, now = Date.now()) {
     const n = Math.max(1, Number(days) || 30);
     const end = new Date(now);
     end.setHours(23, 59, 59, 999);
     const start = new Date(end.getTime() - n * DAY + 1);
     start.setHours(0, 0, 0, 0);
-    return { from: start.getTime(), to: end.getTime(), days: n };
+    const first = dayKey(start.getTime());
+    const from = first <= rollupCutoffDay(now) ? Date.parse(`${first}T00:00:00Z`) : start.getTime();
+    return { from, to: end.getTime(), days: n };
   }
 
   function applyFilters(rows = [], { tool = '', category = '', person = '', from = -Infinity, to = Infinity } = {}) {
@@ -236,12 +361,16 @@
 
   function countBy(rows, key) {
     const map = new Map();
-    rows.forEach(row => map.set(row[key], (map.get(row[key]) || 0) + 1));
+    rows.forEach(row => map.set(row[key], (map.get(row[key]) || 0) + weightOf(row)));
     return map;
   }
 
-  function summarize(rows = [], { from, to, names = {}, recent = 40 } = {}) {
-    const total = rows.length;
+  // cutoffDay: the rollup cutoff ('YYYY-MM-DD'; combine() returns it), for
+  // which chart days are UTC days.
+  function summarize(rows = [], { from, to, names = {}, recent = 40, cutoffDay = '', now = Date.now() } = {}) {
+    const cut = DAY_RE.test(String(cutoffDay || '')) ? cutoffDay : rollupCutoffDay(now);
+    const total = rows.reduce((n, row) => n + weightOf(row), 0);
+    const rolled = rows.reduce((n, row) => n + (row.rollup ? weightOf(row) : 0), 0);
     const people = new Set(rows.map(row => row.email).filter(Boolean));
 
     const catCounts = countBy(rows, 'category');
@@ -250,9 +379,10 @@
     const toolMap = new Map();
     rows.forEach(row => {
       const entry = toolMap.get(row.tool) || { key: row.tool, label: toolLabel(row.tool), count: 0, categories: {}, actions: {} };
-      entry.count += 1;
-      entry.categories[row.category] = (entry.categories[row.category] || 0) + 1;
-      if (row.action) entry.actions[row.action] = (entry.actions[row.action] || 0) + 1;
+      const w = weightOf(row);
+      entry.count += w;
+      entry.categories[row.category] = (entry.categories[row.category] || 0) + w;
+      if (row.action) entry.actions[row.action] = (entry.actions[row.action] || 0) + w;
       toolMap.set(row.tool, entry);
     });
     const byTool = [...toolMap.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
@@ -261,9 +391,10 @@
     rows.forEach(row => {
       if (!row.email) return;
       const entry = personMap.get(row.email) || { email: row.email, name: '', count: 0, tools: {}, categories: {}, lastAt: 0 };
-      entry.count += 1;
-      entry.tools[row.tool] = (entry.tools[row.tool] || 0) + 1;
-      entry.categories[row.category] = (entry.categories[row.category] || 0) + 1;
+      const w = weightOf(row);
+      entry.count += w;
+      entry.tools[row.tool] = (entry.tools[row.tool] || 0) + w;
+      entry.categories[row.category] = (entry.categories[row.category] || 0) + w;
       entry.lastAt = Math.max(entry.lastAt, row.at);
       if (!entry.name && row.name) entry.name = row.name;
       personMap.set(row.email, entry);
@@ -279,24 +410,23 @@
     const series = [];
     if (Number.isFinite(from) && Number.isFinite(to) && to >= from) {
       const index = new Map();
-      const cursor = new Date(from);
-      cursor.setHours(0, 0, 0, 0);
-      for (let guard = 0; cursor.getTime() <= to && guard < 400; guard += 1) {
-        const key = dayKey(cursor.getTime());
-        const bucket = { day: key, at: cursor.getTime(), total: 0, categories: {} };
+      rangeDays(from, to).forEach(({ key, at }) => {
+        const bucket = { day: key, at, total: 0, categories: {} };
         index.set(key, bucket);
         series.push(bucket);
-        cursor.setDate(cursor.getDate() + 1);
-      }
+      });
       rows.forEach(row => {
-        const bucket = index.get(dayKey(row.at));
+        const bucket = index.get(chartDay(row, cut));
         if (!bucket) return;
-        bucket.total += 1;
-        bucket.categories[row.category] = (bucket.categories[row.category] || 0) + 1;
+        const w = weightOf(row);
+        bucket.total += w;
+        bucket.categories[row.category] = (bucket.categories[row.category] || 0) + w;
       });
     }
 
-    const feed = rows.slice().sort((a, b) => b.at - a.at).slice(0, Math.max(0, recent)).map(row => ({
+    // The feed lists raw rows only (a rollup day is a count, not an item).
+    const items = rows.filter(row => !row.rollup);
+    const feed = items.slice().sort((a, b) => b.at - a.at).slice(0, Math.max(0, recent)).map(row => ({
       ...row,
       name: names[row.email] || row.name || nameFromEmail(row.email),
       toolLabel: toolLabel(row.tool),
@@ -304,7 +434,7 @@
       actionLabel: actionLabel(row.action),
     }));
 
-    return { total, people: people.size, byCategory, byTool, topPeople, series, recent: feed };
+    return { total, people: people.size, byCategory, byTool, topPeople, series, recent: feed, listable: items.length, rolled };
   }
 
   // Options for the filter menus, from what is in the data plus the known lists.
@@ -319,10 +449,14 @@
     };
   }
 
+  // Short note for a list cut by the keep window (lists hold raw rows only).
+  const WINDOW_NOTE = `Items from the last ${KEEP_DAYS} days. Older days show as daily totals.`;
+
   return {
-    CATEGORY_LABELS, CATEGORY_ORDER, TOOL_LABELS, ACTION_LABELS, DEST_LABELS,
+    CATEGORY_LABELS, CATEGORY_ORDER, TOOL_LABELS, ACTION_LABELS, DEST_LABELS, KEEP_DAYS, WINDOW_NOTE,
     toolLabel, categoryLabel, actionLabel, nameFromEmail,
     isExport, destOf, destLabel, formatOf, formatLabel, exportSummary,
-    fromEvent, fromTask, fromImpactEvent, combine, rangeFor, applyFilters, summarize, filterOptions, dayKey,
+    fromEvent, fromDaily, fromTask, fromImpactEvent, combine, rangeFor, applyFilters, summarize, filterOptions, dayKey,
+    rollupCutoffDay, utcDay, dayNoon, utcNoon, chartDay, rangeDays, weightOf, filesOf,
   };
 }));

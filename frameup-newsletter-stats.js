@@ -15,6 +15,11 @@
 //                         widget HTML (Trivia, Ticker, lists, Desktop News
 //                         Layout) and image links. Usage 'export' rows are the
 //                         same exports as the task rows, so they are skipped.
+//   frameup_usage_daily   the same copy / share rows older than the 8-day keep
+//                         window, as daily counts (day x asset x brand x
+//                         template x person, weight n). They count in every
+//                         total, chart and breakdown; the recent list shows
+//                         raw rows only (a rollup day has no title or size).
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -24,6 +29,15 @@
 
   const DAY = 86400000;
   const WORKSPACE = 'newsletter';
+  const KEEP_DAYS = 8; // frameup-usage.js KEEP_DAYS (public.frameup_usage_retention_cutoff)
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  // First UTC day the raw table still holds in full; rollup rows only before it.
+  function rollupCutoffDay(now = Date.now()) {
+    const d = new Date(now);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - KEEP_DAYS * DAY).toISOString().slice(0, 10);
+  }
+  const weightOf = row => (row && row.rollup && row.n > 0 ? row.n : 1);
+  const utcDay = ms => new Date(ms).toISOString().slice(0, 10);
 
   // index.html NEWSLETTER_ASSET_TYPES (id -> label). The test keeps them in step.
   const ASSETS = {
@@ -180,14 +194,66 @@
     };
   }
 
-  function combine({ tasks = [], events = [], names = {} } = {}) {
-    const rows = [...tasks.map(fromTask), ...events.map(fromEvent)].filter(Boolean);
+  // A frameup_usage_daily row (tool newsletter, copy / share): the same
+  // classification as fromEvent from the keys the rollup keeps (asset, brand,
+  // template). Not kept by the rollup: the label, so an old widget copy that
+  // logged its asset only as the label counts as Desktop News Layout, and
+  // meta.brandLabel, so an unknown brand id shows a label made from the id.
+  function fromDaily(row = {}, { cutoffDay = '' } = {}) {
+    if (lower(row.tool) !== WORKSPACE) return null;
+    const day = String(row.day || '').slice(0, 10);
+    if (!DAY_RE.test(day) || (cutoffDay && day >= cutoffDay)) return null;
+    const n = Math.round(Number(row.n));
+    if (!(n > 0)) return null;
+    const category = lower(row.category);
+    const action = lower(row.action);
+    const kind = category === 'copy' ? 'html' : category === 'share' ? 'link' : '';
+    if (!kind) return null;
+    // Noon UTC: inside its own UTC day in every time zone (see rangeFor).
+    const at = Date.parse(`${day}T12:00:00Z`);
+    const recordedAsset = assetId(row.asset);
+    const asset = recordedAsset || (action === 'widget-html' ? 'widgets' : 'other');
+    const brand = lower(row.brand);
+    return {
+      id: `day-${day}-${category}-${action}-${lower(row.user_email)}-${clean(row.asset)}-${brand}-${clean(row.template)}`,
+      taskId: '',
+      at,
+      day,
+      email: lower(row.user_email),
+      name: '',
+      kind,
+      asset,
+      assetLabel: assetLabel(asset, row.template),
+      brand,
+      brandLabel: brand ? brandLabel(brand) : '',
+      brandRecorded: Boolean(brand),
+      title: '',
+      filename: '',
+      size: '',
+      format: kind === 'html' ? 'HTML' : formatFrom('', '', row.format) || 'Link',
+      hasPreview: false,
+      detailed: Boolean(recordedAsset),
+      n,
+      rollup: true,
+    };
+  }
+
+  // daily: frameup_usage_daily rows ([] or a missing table = raw rows only).
+  // Rollup rows on or after the cutoff day are dropped, so a day is never
+  // counted from both tables (the purge moves a raw row in one statement).
+  function combine({ tasks = [], events = [], daily = [], names = {}, cutoffDay = '', now = Date.now() } = {}) {
+    const cut = DAY_RE.test(String(cutoffDay || '')) ? cutoffDay : rollupCutoffDay(now);
+    const rows = [...tasks.map(fromTask), ...events.map(fromEvent), ...(Array.isArray(daily) ? daily : []).map(row => fromDaily(row, { cutoffDay: cut }))].filter(Boolean);
     rows.forEach(row => { row.name = names[row.email] || row.name || nameFromEmail(row.email); });
     return rows.sort((a, b) => b.at - a.at);
   }
 
   // ── Time windows ──────────────────────────────────────────────────────────
   // Rolling days including today (local time), like the other dashboard tabs.
+  // A range that reaches back to the rollup (first day on or before the cutoff
+  // day) starts at UTC midnight of its first date, as frameup-usage.js
+  // rangeFor: a rollup row only knows its UTC day, so this start counts the
+  // same rows before and after the purge.
   function rangeFor(days, now = Date.now()) {
     const n = Math.max(1, Number(days) || 30);
     const end = new Date(now);
@@ -195,7 +261,9 @@
     const start = new Date(end);
     start.setDate(start.getDate() - (n - 1));
     start.setHours(0, 0, 0, 0);
-    return { from: start.getTime(), to: end.getTime(), days: n };
+    const first = dayKey(start.getTime());
+    const from = first <= rollupCutoffDay(now) ? Date.parse(`${first}T00:00:00Z`) : start.getTime();
+    return { from, to: end.getTime(), days: n };
   }
   // This week: Monday 00:00 local to now.
   function weekStart(now = Date.now()) {
@@ -234,7 +302,7 @@
       const key = keyOf(row);
       if (!key) return;
       const entry = map.get(key) || { key, label: labelOf(row), count: 0, lastAt: 0 };
-      entry.count += 1;
+      entry.count += weightOf(row);
       entry.lastAt = Math.max(entry.lastAt, row.at);
       map.set(key, entry);
     });
@@ -243,19 +311,28 @@
 
   // Daily buckets from..to (oldest first); weekly (7-day buckets ending on the
   // last day) when the range is longer than 30 days, like "Exports over time".
-  function series(rows = [], from, to) {
+  // Days before the cutoff day are UTC days (all a rollup row knows), for raw
+  // rows too, so the chart is the same before and after the purge; later days
+  // are local days. A range start at a UTC midnight begins on that UTC date.
+  function series(rows = [], from, to, cutoffDay = '') {
     if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return { weekly: false, buckets: [] };
+    const cut = DAY_RE.test(String(cutoffDay || '')) ? cutoffDay : rollupCutoffDay();
     const days = [];
     const index = new Map();
-    const cursor = new Date(from);
-    cursor.setHours(0, 0, 0, 0);
+    const [y, m, d] = (from % DAY === 0 ? utcDay(from) : dayKey(from)).split('-').map(Number);
+    const cursor = new Date(y, m - 1, d, 0, 0, 0, 0);
     for (let guard = 0; cursor.getTime() <= to && guard < 400; guard += 1) {
       const bucket = { key: dayKey(cursor.getTime()), at: cursor.getTime(), count: 0 };
       index.set(bucket.key, bucket);
       days.push(bucket);
       cursor.setDate(cursor.getDate() + 1);
     }
-    rows.forEach(row => { const b = index.get(dayKey(row.at)); if (b) b.count += 1; });
+    const chartDay = row => {
+      if (row.rollup && row.day) return row.day;
+      const day = utcDay(row.at);
+      return day < cut ? day : dayKey(row.at);
+    };
+    rows.forEach(row => { const b = index.get(chartDay(row)); if (b) b.count += weightOf(row); });
     if (days.length <= 30) return { weekly: false, buckets: days };
     const weeks = [];
     for (let end = days.length; end > 0; end -= 7) {
@@ -266,22 +343,25 @@
   }
 
   // rows: already filtered by person / asset / brand / search (not by date).
-  function summarize(rows = [], { days = 30, now = Date.now() } = {}) {
-    const count = since => rows.filter(row => row.at >= since).length;
+  function summarize(rows = [], { days = 30, now = Date.now(), cutoffDay = '' } = {}) {
+    const cut = DAY_RE.test(String(cutoffDay || '')) ? cutoffDay : rollupCutoffDay(now);
+    const sum = list => list.reduce((n, row) => n + weightOf(row), 0);
+    const count = since => sum(rows.filter(row => row.at >= since));
     const range = rangeFor(days, now);
     const inRange = rows.filter(row => row.at >= range.from && row.at <= range.to);
     const byAsset = tally(inRange, row => row.asset, row => row.assetLabel);
     const byPerson = tally(inRange, row => row.email, row => row.name);
     const byBrand = tally(inRange.filter(row => row.brandRecorded), row => row.brand, row => row.brandLabel);
     const byKind = tally(inRange, row => row.kind, row => KINDS[row.kind] || row.kind);
-    const brandMissing = inRange.filter(row => !row.brandRecorded).length;
+    const brandMissing = sum(inRange.filter(row => !row.brandRecorded));
     return {
       thisWeek: count(weekStart(now)),
       last7: count(rangeFor(7, now).from),
       last30: count(rangeFor(30, now).from),
       last90: count(rangeFor(90, now).from),
       range,
-      total: inRange.length,
+      total: sum(inRange),
+      rolled: sum(inRange.filter(row => row.rollup)),
       people: byPerson.length,
       topAsset: byAsset[0] || null,
       topPerson: byPerson[0] || null,
@@ -290,7 +370,7 @@
       byBrand,
       byKind,
       brandMissing,
-      series: series(inRange, range.from, range.to),
+      series: series(inRange, range.from, range.to, cut),
     };
   }
 
@@ -309,9 +389,9 @@
   }
 
   return {
-    ASSETS, BRANDS, KINDS,
+    ASSETS, BRANDS, KINDS, KEEP_DAYS,
     assetId, assetLabel, brandLabel, nameFromEmail, normSize, formatFrom,
-    isNewsletterTask, fromTask, fromEvent, combine,
+    isNewsletterTask, fromTask, fromEvent, fromDaily, combine, rollupCutoffDay, weightOf,
     rangeFor, weekStart, applyFilters, matchesSearch, series, summarize, filterOptions, dayKey,
   };
 }));

@@ -9,7 +9,10 @@
 // FrameUpUsage.exportSummary (frameup-usage.js); rows come from
 // frameup_usage_events (frameup-track.js exported()), plus older editor
 // exports (es_designer_tasks) and export_done events from before the first
-// usage event, so nothing is counted twice.
+// usage event, so nothing is counted twice. Usage events older than 8 days
+// are counted from the daily rollup (frameup_usage_daily, days before the
+// cutoff day); the list of exports holds the last 8 days only. Before that
+// table exists the view reads raw rows only, as before.
 //
 // Thumbnails: editor exports use their stored preview (the dashboard's own
 // on-screen loader, data-preview-task); every other row loads its small
@@ -94,20 +97,27 @@
     return rows;
   }
 
+  // Rollup reads: the columns exportSummary uses, ordered by the whole primary
+  // key so paging never skips or repeats a row.
+  const DAILY_COLUMNS = 'day,tool,category,action,user_email,exported,dest,format,n,files';
+  const DAILY_KEY = ['day', 'tool', 'category', 'action', 'user_email', 'exported', 'dest', 'format', 'template', 'asset', 'brand', 'ws'];
+  const byDailyKey = query => DAILY_KEY.reduce((q, column) => q.order(column, { ascending: column !== 'day' }), query);
+
   // ── Data ──────────────────────────────────────────────────────────────────
   async function loadData() {
     client = await getClient();
-    const ready = { events: false, tasks: false, impact: false };
-    const out = { events: [], tasks: [], impactEvents: [], names: {}, firstEventAt: null, ready };
+    const ready = { events: false, tasks: false, impact: false, daily: false };
+    const out = { events: [], daily: [], tasks: [], impactEvents: [], names: {}, firstEventAt: null, firstDailyDay: null, cutoffDay: U.rollupCutoffDay(), ready };
     if (!client) return out;
     const since = new Date(Date.now() - LOAD_DAYS * DAY).toISOString();
+    const sinceDay = U.utcDay(Date.now() - (LOAD_DAYS + 1) * DAY);
     const safe = async (key, run) => {
       try { const rows = await run(); if (key) ready[key] = true; return rows; } catch (error) {
         if (!isMissing(error)) console.warn(`[exports] ${key || 'lookup'} failed:`, error?.message || error);
         return null;
       }
     };
-    const [events, first, tasks, impactEvents, profiles] = await Promise.all([
+    const [events, first, daily, firstDaily, tasks, impactEvents, profiles] = await Promise.all([
       // Copies and links only count when exported() marked them (meta.out).
       safe('events', () => pageAll(() => client.from('frameup_usage_events')
         .select('id,created_at,user_email,category,tool,action,label,meta')
@@ -118,6 +128,16 @@
         const { data, error } = await client.from('frameup_usage_events').select('created_at').order('created_at', { ascending: true }).limit(1);
         if (error) throw error;
         return data?.[0]?.created_at || null;
+      }),
+      safe('daily', () => pageAll(() => byDailyKey(client.from('frameup_usage_daily')
+        .select(DAILY_COLUMNS)
+        .in('category', ['export', 'download', 'copy', 'share'])
+        .gte('day', sinceDay)
+        .lt('day', out.cutoffDay)))),
+      safe('', async () => {
+        const { data, error } = await client.from('frameup_usage_daily').select('day').lt('day', out.cutoffDay).order('day', { ascending: true }).limit(1);
+        if (error) throw error;
+        return data?.[0]?.day || null;
       }),
       safe('tasks', () => pageAll(() => client.from('es_designer_tasks')
         .select('id,title,creator_email,creator_name,workspace,workspace_variant,created_at,meta_exported_at:metadata->>exportedAt,meta_gen:metadata->generated->>source')
@@ -136,7 +156,7 @@
       }),
     ]);
     (profiles || []).forEach(p => { if (p?.email && p.name) out.names[String(p.email).toLowerCase()] = p.name; });
-    Object.assign(out, { events: events || [], firstEventAt: first || null, tasks: tasks || [], impactEvents: impactEvents || [] });
+    Object.assign(out, { events: events || [], firstEventAt: first || null, daily: daily || [], firstDailyDay: firstDaily || null, tasks: tasks || [], impactEvents: impactEvents || [] });
     return out;
   }
 
@@ -218,7 +238,7 @@
     const inRange = U.applyFilters(combined.rows, { from: range.from, to: range.to }).filter(U.isExport);
     const rows = U.applyFilters(inRange, { tool: state.filters.tool, person: state.filters.person })
       .filter(row => !state.filters.dest || U.destOf(row) === state.filters.dest);
-    const summary = U.exportSummary(rows, { from: range.from, to: range.to, names: data.names, recent: state.shown });
+    const summary = U.exportSummary(rows, { from: range.from, to: range.to, names: data.names, recent: state.shown, cutoffDay: combined.cutoffDay });
     const options = U.filterOptions(inRange, data.names);
     const toolsWithData = new Set(inRange.map(row => row.tool));
     options.tools = options.tools.filter(t => toolsWithData.has(t.key) || ['social', 'youtube', 'newsletter', 'generate', 'video-ads', 'reels', 'reels-studio', 'merch'].includes(t.key));
@@ -262,7 +282,7 @@
     }
     const out = [];
     if (m?.combined.trackingSince && m.combined.trackingSince > m.range.from) {
-      out.push(`Every tool is counted from ${esc(dateLabel(m.combined.trackingSince))}. Before that, only editor and video exports were tracked.`);
+      out.push(`Every tool is counted from ${esc(dateLabel(m.combined.trackingLabelAt || m.combined.trackingSince))}. Before that, only editor and video exports were tracked.`);
     }
     if (state.thumbsMissing) out.push(`Thumbnails for non-editor exports appear once <code>${esc(THUMB_MIGRATION)}</code> runs.`);
     return out.length ? `<p class="usage-notice" role="status">${out.join(' ')}</p>` : '';
@@ -315,10 +335,17 @@
     return `<span class="dov-thumb xv-thumb is-static${known ? ' has-img' : ''}"${legacy ? '' : ` data-xv-thumb="${esc(row.id)}"`}>${known ? `<img src="${esc(known)}" alt="" loading="lazy" decoding="async">` : `<span class="xv-thumb__icon">${svg(iconFor(row))}</span>`}</span>`;
   }
 
+  // The list holds the last 8 days (raw rows); older days in the range are
+  // only counted. Said once the list has shown every item it has.
+  function windowNote(m) {
+    return m.summary.rolled && m.summary.recent.length >= m.summary.listable
+      ? `<p class="dov-note xv-window-note">${esc(U.WINDOW_NOTE)}</p>` : '';
+  }
+
   function list(m) {
     const rows = m.summary.recent;
-    if (!rows.length) return emptyState();
-    const more = m.summary.total > rows.length;
+    if (!rows.length) return m.summary.rolled ? windowNote(m) : emptyState();
+    const more = m.summary.listable > rows.length;
     return `<ul class="xv-list" aria-label="Recent exports">${rows.map(row => {
       const sub = [row.template && row.template !== row.label ? row.template : '', row.meta?.file || ''].filter(Boolean).join(' · ');
       const spec = [row.formatLabel, sizeText(row.size), row.meta?.count > 1 ? `${fmt(row.meta.count)} files` : '', row.meta?.sec ? `${row.meta.sec}s` : '', row.meta?.kb ? (row.meta.kb >= 1024 ? `${(row.meta.kb / 1024).toFixed(1)} MB` : `${fmt(row.meta.kb)} KB`) : ''].filter(Boolean).join(' · ');
@@ -332,7 +359,7 @@
         <time class="dov-cell-meta xv-when" datetime="${new Date(row.at).toISOString()}" title="${esc(timeLabel(row.at))}">${esc(ago(row.at))}</time>
       </li>`;
     }).join('')}</ul>
-    ${more ? `<div class="xv-more"><button class="es-btn es-btn--sm es-btn--secondary" type="button" data-xv-more>Show more (${fmt(m.summary.total - rows.length)} older)</button></div>` : ''}`;
+    ${more ? `<div class="xv-more"><button class="es-btn es-btn--sm es-btn--secondary" type="button" data-xv-more>Show more (${fmt(m.summary.listable - rows.length)} older)</button></div>` : windowNote(m)}`;
   }
 
   function emptyState() {
