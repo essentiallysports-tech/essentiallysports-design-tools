@@ -4,6 +4,14 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-01 — Suhail (Claude, REELS-UI lane): Reels Studio UI refinement pass 3 (branch feat/reels-ui3)
+- Status: uncommitted on feat/reels-ui3 (off origin/main), not pushed, not merged. No JS, no element ids or data attributes changed, no Supabase or Vercel changes, no AI calls, $0.
+- reel-maker.css: literal colours moved to ES tokens (#16181C -> var(--es-black), #0A62C7 / #0A55AD -> var(--es-blue-700), #f0f2f5 -> var(--es-sunk), #000 -> var(--es-black)); gaps of 6 px and 10 px moved to the 8 / 12 px grid, and 10 px padding to 12 px. Hex literals in the file went from 20 to 9.
+- reel-maker.html: cache key reel-maker.css ?v=20261201-ui3 (only page loading it). reel-b-panels.css, reel-inputs.css and reels.css unchanged.
+- Checks (before -> after): check-reels-ui 0 problems / 0 behaviour failures at 1440 and 1024 (108 states); off-grid spacing notes 584 -> 201. check-reels-panels-ui clean (84 states); check-reels-inputs-ui 29 steps passed; test-reels-story-ui 20 passed; test-reels-gallery-ui 22/22; check-design-lint ok (colour count down; baseline not re-locked); check-copy-lint ok.
+- Screenshots: before sweep at 1440 / 1024 / 375, light and dark, in project-docs/generate-checks/reels-ui3/before (156 states). No after set saved.
+- Not done: reel-b-panels.css, reel-inputs.css, reels.css (Reel Captions page) left as they were; the remaining off-grid values; a disabled-primary review of Make my reel (it correctly reads as disabled with an empty script).
+
 ## 2026-12-01 — Suhail (Claude, coordinator): usage history kept 8 days, then daily totals (owner: "yes go ahead")
 - Applied in production (SQL editor): supabase/migrations/20261201100000_frameup_usage_retention.sql (rollup tables, purge functions, preview). Dry run at apply: frameup_usage_events 4 of 65 rows older than the 8-day cutoff (2026-11-23), frameup_ai_usage 393 of 1426, 0 thumb files; tables 152 kB / 984 kB. pg_cron is NOT installed, so the schedule file was not run.
 - Deletion is switched on in code: `_usage-retention.js` is now ON by default (FRAMEUP_USAGE_RETENTION=off pauses it), riding the daily /api/ai-budget-watch cron (13:00 UTC, 5 batches of 20k per table). Needs SUPABASE_SERVICE_ROLE_KEY in the Vercel project; without it the cron logs `no_service_key` and deletes nothing.
