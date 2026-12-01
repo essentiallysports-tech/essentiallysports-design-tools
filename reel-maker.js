@@ -2033,6 +2033,19 @@
     if (out && (out.notes || []).length) state.sourcingNotes = out.notes.slice(0, 3);
     const bits = [n.clip ? `${n.clip} clip${n.clip > 1 ? 's' : ''}` : '', n.photo ? `${n.photo} photo${n.photo > 1 ? 's' : ''}` : '', n.none ? `${n.none} infographic${n.none > 1 ? 's' : ''}` : ''].filter(Boolean);
     const confirmedN = clipCount();
+    // The reel's stats from what is REALLY on each beat now (2026-12-01 live:
+    // shares said clip 0 with 5 clips placed; they were the server's pre-judge
+    // numbers). A clip that did not load is counted as what replaced it.
+    try {
+      const actual = {};
+      Object.entries(rows).forEach(([id, row]) => {
+        const p = row && row.pick ? row.pick : { kind: 'none' };
+        const isClip = p.kind === 'clip' || p.kind === 'presser';
+        actual[id] = isClip && state.visualSrc[id] !== 'x-clip' ? { kind: (state.photos[id] || []).length ? 'photo' : 'none', photo: (state.photos[id] || []).length ? { verified: true } : null } : p;
+      });
+      const mc = SRC() && typeof SRC().motionCheck === 'function' ? SRC().motionCheck(plan, actual) : null;
+      if (mc && state.sourcing) state.sourcing = { ...state.sourcing, clipCount: mc.clipCount, needsClips: Boolean(mc.needsClips), motionOk: mc.motionOk !== false, stats: mc.stats || state.sourcing.stats };
+    } catch { /* stats only */ }
     autoBroll(plan, rows);
     return { note: bits.length ? `${bits.join(' · ')}${n.clip ? ` · ${confirmedN} confirmed by the AI` : ''}` : 'Nothing new needed', share: clipShare().share };
   }

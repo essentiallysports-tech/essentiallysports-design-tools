@@ -94,6 +94,7 @@ const withTimeout = (promise, ms, fallback) => {
 function defaultDeps() {
   return {
     findClips: (body, track) => require('./video-ads.js').findClipsFor(body, track),
+    rosterTeam: rosterTeamDefault,
     clipSearch: require('./_reel-clip-search.js'),
     clipTeams: require('./_clip-teams.js'),
     sources: require('../../video-ads-sources.js'),
@@ -291,6 +292,48 @@ async function clipsForSubject(sub, wants, { deps, sport, track, exclude, claimL
   return { clips: [...pool.values()], cost, rungs: tried, reason, dropped };
 }
 
+// ─── A player's OWN team, verified (2026-12-01 live bug) ─────────────────
+// A code plan gave every player the first team its script named (the
+// opponent): 5 Thunder beats got a Rockets-Lakers game labelled "LOS ANGELES
+// LAKERS". A player's team now comes from the roster index (_headshots.js:
+// frameup_headshots, else ESPN's public player search, by league) and only
+// when the name matches. No verified team = no team gate, no team search, no
+// team photo for that player: their own clips, else their photo.
+//   -> { team, source } | null
+async function rosterTeamDefault(name, sport, { token = '' } = {}) {
+  const H = require('./_headshots.js');
+  const r = await H.findHeadshot(name, { league: sport, token });
+  if (!r || !r.ok || !r.best || !r.best.team) return null;
+  const a = H.norm(name);
+  const b = H.norm(r.best.name || '');
+  if (!a || !b || (a !== b && H.jaroWinkler(a, b) < 0.94)) return null;
+  return { team: r.best.team, source: r.source || 'roster' };
+}
+const ROSTER_MS = 5000;
+async function verifyPlayerTeams(scenes, { sport, deps, track, plan }) {
+  const people = scenes.filter(s => isPerson(s.subject));
+  const names = [...new Set(people.map(s => s.subject.name).filter(Boolean))].slice(0, 12);
+  const found = new Map();
+  if (sport && deps.rosterTeam) {
+    await Promise.all(names.map(async n => {
+      const r = await withTimeout(Promise.resolve().then(() => deps.rosterTeam(n, sport, { token: track && track.token })), ROSTER_MS, null);
+      if (r && r.team) {
+        const t = deps.clipTeams ? deps.clipTeams.findTeam(r.team, sport) : null;
+        found.set(n, t ? t.name : clean(r.team, 60));
+      }
+    }));
+  }
+  people.forEach(s => {
+    const sub = s.subject;
+    const team = found.get(sub.name);
+    if (sub.team && sub.team !== team) sub.scriptTeam = sub.team;
+    if (team) { sub.team = team; sub.teamVerified = true; } else { delete sub.team; sub.teamVerified = false; }
+    sub.key = sub.key || C.subjectKey(sub);
+  });
+  // Game / moment scenes: a team only when it is the script's own team (never an opponent), never verified for the team gate.
+  return { verified: found.size, asked: names.length };
+}
+
 // The clip sport of a plan without one: its team, then its words.
 function sportOfPlan(plan, beats = []) {
   try {
@@ -336,6 +379,17 @@ async function sceneMedia(body = {}, ctx = {}) {
       durMs: Number(b.durMs) || 0, clips: [], photos: [], teamPhotos: [], cards, noClipReason: '',
     };
   });
+  // The reel's own team: the one its words are about (never the opponent the
+  // script names first); then every player's own team from the roster.
+  const planText = allBeats.map(b => b.vo || b.text || '').join(' ');
+  let reelTeam = clean(plan.team && plan.team.name, 60);
+  try {
+    const st = require('./_reel-sport.js').scriptTeam(planText, sport);
+    if (st.team) reelTeam = st.team.name;
+    else if (reelTeam && st.opponents.some(t => t.name === reelTeam)) reelTeam = '';
+    scenes.forEach(s => { if (!isPerson(s.subject) && s.subject.type !== 'team' && s.subject.team && st.opponents.some(t => t.name === s.subject.team)) delete s.subject.team; });
+  } catch { /* keep the plan's team */ }
+  const roster = await verifyPlayerTeams(scenes, { sport, deps, track, plan });
   // Moments (2026-12-01, live: the Eagles beat's moment never reached the
   // judge): every distinct moment of a subject key gets its own momentKey
   // (the first one the key itself, later ones "<key>#2" ...), so the judge
@@ -384,7 +438,9 @@ async function sceneMedia(body = {}, ctx = {}) {
   // A plan call that ran past our wait is still billed: its usual price is counted (estimated).
   if (searchPlan.skipped === 'timeout') { costs.ai += searchMod.LIMITS.estPlanUsd || 0; costs.aiEstimated = true; }
   const clipWork = live0.map(async (g, i) => {
-    const res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt, now, broad, need: 1 + g.beats, plan: searchPlan.plans[`s${i + 1}`] || null });
+    // The ladder stops early enough to leave the pre-screen its time (live 2026-12-01:
+    // the searches ran to the deadline, so the pre-screen always timed out).
+    const res = await clipsForSubject(g.sub, g.wants, { deps, sport, track, exclude, claimLive, refundLive, claimGrok, deadlineAt: deadlineAt - (searchMod && aiAllowed ? LIMITS.prescreenMs + 3000 : 0), now, broad, need: 1 + g.beats, plan: searchPlan.plans[`s${i + 1}`] || null });
     costs.clips += res.cost;
     dropped.otherTeams += res.dropped || 0;
     ladders[g.key] = res.rungs;
@@ -429,7 +485,7 @@ async function sceneMedia(body = {}, ctx = {}) {
   scenes.filter(s => s.kind === 'cards').forEach(s => s.cards.forEach(c => addPhoto(C.subjectOfBeat({ subject: { type: 'player', name: c.name } }, plan), 'card')));
   scenes.filter(needsMotion).forEach(s => addPhoto(s.subject, 'motion'));
   clipScenes.forEach(s => addPhoto(s.subject, 'fallback'));
-  const teamNames = [...new Set([plan.team && plan.team.name, ...scenes.map(s => s.subject.team)].map(t => clean(t, 60)).filter(Boolean))].slice(0, 2);
+  const teamNames = [...new Set([reelTeam, ...scenes.map(s => s.subject.team)].map(t => clean(t, 60)).filter(Boolean))].slice(0, 2);
   teamNames.forEach(t => addPhoto({ type: 'team', name: t, team: t, key: C.subjectKey({ name: t }) }, 'team'));
   const photoSubjects = wantPhoto.slice(0, LIMITS.photoSubjects);
   if (wantPhoto.length > LIMITS.photoSubjects) capped.photos = true;
@@ -463,7 +519,8 @@ async function sceneMedia(body = {}, ctx = {}) {
   const photosOf = sub => photosByKey.get(`x|${sub.key}`) || (sub.type === 'team' ? photosByKey.get(`team|${sub.key}`) : null) || [];
   scenes.forEach(s => {
     s.photos = photosOf(s.subject);
-    const team = clean(s.subject.team || (plan.team && plan.team.name), 60);
+    // A player's team photo only from their verified team (never the reel's team as a guess).
+    const team = clean(s.subject.team || (isPerson(s.subject) ? '' : reelTeam), 60);
     s.teamPhotos = team ? photosByKey.get(`team|${C.subjectKey({ name: team })}`) || [] : [];
     s.cards.forEach(c => { c.photos = photosByKey.get(`x|${C.subjectKey({ name: c.name })}`) || []; });
   });
@@ -487,7 +544,7 @@ async function sceneMedia(body = {}, ctx = {}) {
   const confirmsSubject = (s, c) => Boolean(c.confirmed) && !(isPerson(s.subject) && c.confirmed.key && !/^(?:player|person):/.test(String(c.confirmed.key)));
   const confirmedUrls = new Set(scenes.flatMap(s => s.clips.filter(c => confirmsSubject(s, c)).map(c => c.url)));
   // A person's clip is judged for their team too (the team gate): a verdict without the team key is judged again.
-  const teamKeyOf = new Map(clipScenes.filter(s => s.subject.type !== 'team' && s.subject.team).map(s => [s.subject.key, C.subjectKey({ name: s.subject.team })]));
+  const teamKeyOf = new Map(clipScenes.filter(s => C.teamGateOk(s.subject)).map(s => [s.subject.key, C.subjectKey({ name: s.subject.team })]));
   const judgeQueue = judgeAvailable ? C.judgeQueue(clipScenes, { judged: (url, key) => confirmedUrls.has(url) || (judgedFor(url, key) && (!teamKeyOf.has(key) || judgedFor(url, teamKeyOf.get(key)))) }) : [];
 
   // The judge's subject list: one row per key (its first moment, if any),
@@ -509,7 +566,7 @@ async function sceneMedia(body = {}, ctx = {}) {
   // team clips only against the player, 5-6 of 10, and the gate refused every one).
   clipScenes.forEach(s => {
     const team = clean(s.subject.team, 60);
-    if (s.subject.type === 'team' || !team) return;
+    if (!C.teamGateOk(s.subject) || !team) return;
     const key = C.subjectKey({ name: team });
     if (!has(key)) teamRows.push({ key, label: team, type: 'team', team, wants: s.wants === 'presser' ? 'presser' : 'clip' });
   });
@@ -530,7 +587,7 @@ async function sceneMedia(body = {}, ctx = {}) {
         const mom = C.momentOf(jj, s.subject);
         const want = s.wants === 'presser' ? 'presser' : 'clip';
         const pass = jj && jj.relevance && s.subject.key in jj.relevance ? C.passesGate(jj, s.subject, C.GATE, want) : (confirmsSubject(s, c) ? true : (!judgeAvailable && C.textGate(c, s.subject, want)));
-        const teamKey = s.subject.type !== 'team' && s.subject.team ? C.subjectKey({ name: s.subject.team }) : '';
+        const teamKey = C.teamGateOk(s.subject) ? C.subjectKey({ name: s.subject.team }) : '';
         const teamPass = !pass && teamKey && jj && jj.relevance && teamKey in jj.relevance && C.passesGate(jj, { type: 'team', name: s.subject.team, key: teamKey }, C.GATE, want);
         const teamLib = !pass && !teamPass && teamKey && c.confirmed && !confirmsSubject(s, c);
         return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: pass ? (jj ? 'judge' : confirmsSubject(s, c) ? 'library' : 'text') : (teamPass || teamLib) ? 'team' : '', aiChecked: Boolean((pass && (jj || confirmsSubject(s, c))) || teamPass || teamLib), score: C.judgedScore(c, C.subjectFor({ subject: s.subject }, plan), jj || null).score };
@@ -556,11 +613,12 @@ async function sceneMedia(body = {}, ctx = {}) {
   const cost = costs.clips + costs.photos + costs.ai;
   const ms = now() - started;
   if (deps.log) {
-    try { deps.log(`reels-sourcing ${JSON.stringify({ style, sport: sport || 'none', planSport: plan.sport || '', broad, beats: stats.beats, clip: stats.clip, photo: stats.photo, module: stats.module, none: stats.none, failures: stats.failures, rungs: stats.rungs, cost: money(cost), aiCost: money(costs.ai), ms, liveSearches: live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, aiPlanSkipped: searchPlan.skipped || '', prescreen: prescreenInfo, dropped })}`); } catch { /* logging never breaks sourcing */ }
+    // stage 'server': the picks before the browser's judge (the final shares are the page's).
+    try { deps.log(`reels-sourcing ${JSON.stringify({ stage: 'server', roster, sport: sport || 'none', planSport: plan.sport || '', broad, beats: stats.beats, clip: stats.clip, photo: stats.photo, module: stats.module, none: stats.none, failures: stats.failures, rungs: stats.rungs, cost: money(cost), aiCost: money(costs.ai), ms, liveSearches: live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, aiPlanSkipped: searchPlan.skipped || '', prescreen: prescreenInfo, dropped })}`); } catch { /* logging never breaks sourcing */ }
   }
   return {
     ok: true, v: 4, esStyle: style, sport, broad, beats, judgeQueue, subjects, photoDrops,
-    clipCount: summary.clipCount, needsClips: summary.needsClips, motionOk: summary.motionOk, actions: summary.actions, stats, ms,
+    clipCount: summary.clipCount, needsClips: summary.needsClips, motionOk: summary.motionOk, actions: summary.actions, stats: { ...stats, stage: 'server' }, roster, reelTeam, ms,
     judge: { ready: judgeAvailable, maxClips: C.JUDGE.maxClips, perCall: C.JUDGE.perCall, maxUsdPerReel: C.JUDGE.maxUsdPerReel, threshold: { relevance: C.GATE.relevance, moment: C.GATE.moment } },
     cost: money(cost), costs: { clips: money(costs.clips), photos: money(costs.photos), ai: money(costs.ai), ...(costs.aiEstimated ? { aiEstimated: true } : {}) }, capped,
     search: { live, grok: grokN, aiPlan: Object.keys(searchPlan.plans || {}).length, ...(searchPlan.skipped ? { aiPlanSkipped: searchPlan.skipped } : {}), prescreen: prescreenInfo, dropped },

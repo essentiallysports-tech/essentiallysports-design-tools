@@ -55,6 +55,58 @@ function teamsNamed(text) {
   return hits;
 }
 
+// ─── Which team a script is ABOUT (2026-12-01 live bug) ──────────────────
+// An NBA script about the Thunder named the Lakers first ("38 points on the
+// Lakers"), so the Lakers became the reel's team and every player's team.
+// scriptTeam scores each team the text names: +1 a mention (full name,
+// nickname, or its city when no other team of the sport shares it:
+// "Oklahoma City"), +5 for the "<X> fans" close, -1.5 for a mention right
+// after "against / on / vs / beat / over / to / at ..." (an opponent).
+//   -> { team, opponents: [team], scores: { name: n } }   team null when nothing scores > 0
+const OPP_BEFORE = /(?:^|[^A-Za-z])(?:against|on|vs\.?|versus|beat|beats|beating|over|past|at|to|from|edged|edges|topped|tops|routed|routs|swept|sweep|stunned|upset|upsets|host|hosts|hosting|visit|visits|visiting|facing|faces|face|lost to|fell to)\s+(?:the\s+)?$/i;
+const cityOf = t => (t && t.short && t.name.endsWith(` ${t.short}`) ? t.name.slice(0, t.name.length - t.short.length - 1) : '');
+function uniqueCity(t, pool) {
+  const c = cityOf(t);
+  return c && c.length >= 4 && pool.filter(x => cityOf(x) === c || x.short === c).length === 1 ? c : '';
+}
+// A team from one mention: its full name, nickname, or unique city (in the sport when given).
+function teamByMention(name, sport = '') {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  const pool = TEAMS.TEAMS.filter(t => !sport || t.sport === sport);
+  const lc = n.toLowerCase();
+  return pool.find(t => t.name.toLowerCase() === lc) || pool.find(t => t.short === n || t.short.toLowerCase() === lc) || pool.find(t => uniqueCity(t, pool).toLowerCase() === lc) || null;
+}
+function scriptTeam(text = '', sport = '') {
+  const src = ` ${String(text || '').replace(/\s+/g, ' ')} `;
+  const pool = TEAMS.TEAMS.filter(t => !sport || t.sport === sport);
+  const scores = {};
+  const oppHits = {};
+  pool.forEach(t => {
+    const forms = [[t.name, 'i'], [t.short, ''], [uniqueCity(t, pool), '']].filter(f => f[0]);
+    const seen = new Set();
+    let score = 0;
+    let opp = 0;
+    forms.forEach(([form, flags]) => {
+      const re = new RegExp(`(^|[^A-Za-z0-9])${esc(form)}(?:['’]s?)?(?=$|[^A-Za-z0-9])`, `g${flags}`);
+      let m;
+      while ((m = re.exec(src))) {
+        const at = m.index + m[1].length;
+        // A nickname inside the full name ("Oklahoma City Thunder") counts once.
+        if ([...seen].some(p => at >= p[0] && at < p[1])) continue;
+        seen.add([at, at + form.length]);
+        score += 1;
+        if (OPP_BEFORE.test(src.slice(Math.max(0, at - 24), at))) { score -= 2.5; opp += 1; }
+        if (/^(?:['’]s?)?\s+fans\b/i.test(src.slice(at + form.length, at + form.length + 8))) score += 5;
+      }
+    });
+    if (score || opp) { scores[t.name] = score; if (opp) oppHits[t.name] = t; }
+  });
+  const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+  const best = ranked.length && ranked[0][1] > 0 && (ranked.length === 1 || ranked[0][1] > ranked[1][1]) ? pool.find(t => t.name === ranked[0][0]) : null;
+  return { team: best, opponents: Object.values(oppHits).filter(t => t !== best), scores };
+}
+
 // The sports ES covers most, first: a team-only script with a nickname two
 // leagues share ("The Panthers won in overtime") falls back to the bigger ES
 // sport instead of nothing (2026-12-01 review; owner: video-first everywhere).
@@ -99,4 +151,4 @@ function teamIn(text = '', sport = '') {
   return hit ? hit.team : null;
 }
 
-module.exports = { ES_PRIORITY, inferSport, teamIn, teamsNamed, CLIP_SPORTS, WORDS };
+module.exports = { scriptTeam, teamByMention, cityOf, ES_PRIORITY, inferSport, teamIn, teamsNamed, CLIP_SPORTS, WORDS };

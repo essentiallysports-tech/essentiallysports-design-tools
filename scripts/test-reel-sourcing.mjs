@@ -50,6 +50,7 @@ function mockDeps({ clipsByKey = {}, photosBy = {}, calls = {} } = {}) {
   return {
     teams: require('../video-ads-teams.js'),
     judgeCache: new Map(),
+    rosterTeam: require('./_reel-roster-mock.cjs').rosterTeam, // players' own teams (no network)
     confirmed: { keysFor: () => [], read: async () => [] },
     log: () => {},
     gateway: { gatewayConfigured: () => true, featureDisabled: () => false, aiText: async args => { calls.verifyGateways.push(args.track && args.track.feature); return { text: '{}', cost: 0.01 }; } },
