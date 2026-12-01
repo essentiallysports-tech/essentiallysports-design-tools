@@ -451,14 +451,17 @@ const { batches, maxUsd } = C.settings({});
 assert.equal(batches, 12);
 assert.equal(maxUsd, 0.75, 'default daily AI cap');
 assert.equal(C.settings({ CLIPS_PREFETCH_MAX_USD: '0' }).maxUsd, 0, 'a cap of 0 means no AI');
-// One daily cron starts batch 1 and each batch chains the next (Hobby allows 2 crons).
+// One daily cron starts batch 1 and each batch chains the next (Hobby crons run once a day).
 assert.equal(crons.length, 1, 'one daily cron that chains the batches');
 assert.equal(crons[0].path, '/api/clips-prefetch?batch=1&chain=1');
 {
   const [min, hour, dom, mon, dow] = crons[0].schedule.split(' ');
   assert.ok(/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === '*' && mon === '*' && dow === '*', `${crons[0].schedule} runs once a day (Hobby-safe)`);
 }
-assert.ok(vercel.crons.length <= 2, 'Hobby plan allows 2 crons');
+// Vercel's documented limit (vercel.com/docs/cron-jobs/usage-and-pricing,
+// checked 2026-12-01): 100 cron jobs a project on every plan, Hobby once a
+// day each. (The old bound here was Hobby's former 2.)
+assert.ok(vercel.crons.length <= 100, 'Vercel allows 100 crons a project');
 assert.equal(crons[0].schedule, '0 10 * * *');
 assert.equal(vercel.functions['api/clips-prefetch.js'].maxDuration, 60);
 assert.ok(fs.existsSync('api/clips-prefetch.js'));

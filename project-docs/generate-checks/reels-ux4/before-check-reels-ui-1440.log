@@ -1,0 +1,2 @@
+FAIL 1440/dark/export-done: log: Failed to load resource: the server responded with a status of 400 () https://xtdusejokbhtjlmijdca.supabase.co/storage/v1/object/frameup-usage-thumbs/00000000-0000-0000-0000-000000000001/e92040e4-d7cd
+reels ui: 60 states swept (1440 × light/dark), 1 with problems, 0 behaviour failures, 110 off-grid spacing notes, 108 s

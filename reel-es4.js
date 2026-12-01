@@ -140,6 +140,69 @@
   ease.spring = q => springAt(q, DUR.m);
   function curveAt(name, q, d) { return name === 'spring' ? springAt(q, d) : (ease[name] || ease.inOut)(q); }
 
+  // ─── Director edits (2026-12-01, DIRECTOR lane) ─────────────────────────
+  // The director picks, per beat, how the picture arrives (transition), how
+  // the camera moves on it (camera) and the frame (layout), and per chapter
+  // the pace. All of it stays on the motion system: every transition is a
+  // step of the duration scale, every move an ES curve, and every frame is a
+  // pure function of t (preview and export draw the same pixels).
+  //   transitions (a chapter's first beat: the move between chapters; any
+  //   other beat: a 400 ms accent on the morph, never a cover):
+  //     slab 640    the blue diagonal slab (the house wipe)
+  //     cut 160     a hard cut on the beat (the layers swap at its midpoint)
+  //     whip 400    the frame whips out left, the next one in from the right
+  //     match 400   the zones hold their place, the picture dissolves inside
+  //     zoomPunch 400  a punch in to a white flash, the next frame lands
+  //     clayPop 400    the frame shrinks into paper, the next one springs in
+  //   camera (on the beat's picture, on the ambient clock, eased; at a beat
+  //   change the move blends from where the last one ended over 400 ms):
+  //     push / pull (Ken Burns in / out), panToFace (from the centre to the
+  //     face), punchIn (a 400 ms spring in on the stat, then a slow drift),
+  //     speedRamp (a clip slows to 0.35x through its middle, then back)
+  //   pace (per chapter): fast / steady / calm sets the beat floors and tails.
+  // Old plans (no transition / camera on any beat) draw exactly as before.
+  const TRANSITIONS = Object.freeze({ slab: 640, cut: 160, whip: 400, match: 400, zoomPunch: 400, clayPop: 400 });
+  const TRANSITION_KINDS = Object.freeze(Object.keys(TRANSITIONS));
+  const CAMERAS = Object.freeze(['push', 'pull', 'panToFace', 'punchIn', 'speedRamp']);
+  const PACES = Object.freeze(['fast', 'steady', 'calm']);
+  // Beat floors (ms) and the last beat's tail per pace; steady = the style's own.
+  const PACE_TIMING = Object.freeze({ fast: { hook: 2400, first: 2400, beat: 1800, tail: 160 }, calm: { hook: 3200, first: 3200, beat: 2800, tail: 400 } });
+  const ACCENT_MS = DUR.m;
+  const BLEND_MS = DUR.m;
+  // Camera ranges: photos 1-1.08 (the house Ken Burns), clips 1-1.04; a punch-in adds 0.1.
+  const CAM_RANGE = Object.freeze({ photo: [1, 1.08], clip: [1, 1.04], punch: 0.1 });
+  // The speed ramp's rate over its beat (u 0-1), linear between the points.
+  const RAMP = Object.freeze([[0, 1], [0.2, 1], [0.35, 0.35], [0.65, 0.35], [0.8, 1], [1, 1]]);
+  function rampRate(u) {
+    const x = Math.max(0, Math.min(1, Number(u) || 0));
+    for (let i = 1; i < RAMP.length; i += 1) {
+      const [u0, r0] = RAMP[i - 1]; const [u1, r1] = RAMP[i];
+      if (x <= u1) return r0 + ((r1 - r0) * (x - u0)) / Math.max(1e-9, u1 - u0);
+    }
+    return 1;
+  }
+  // Source ms a ramp of T ms has not played by x ms into it: the integral of
+  // (1 - rate), exact (the rate is linear between points).
+  function rampLoss(x, T) {
+    if (!(T > 0) || !(x > 0)) return 0;
+    const end = Math.min(x, T) / T;
+    let lost = 0;
+    for (let i = 1; i < RAMP.length; i += 1) {
+      const [u0] = RAMP[i - 1]; const [u1] = RAMP[i];
+      if (u0 >= end) break;
+      const b = Math.min(u1, end);
+      lost += ((1 - rampRate(u0)) + (1 - rampRate(b))) / 2 * (b - u0);
+    }
+    return lost * T;
+  }
+  // An accent's shape over its 400 ms: up on out (160 ms), back on inOut (240 ms).
+  function accentBump(q) {
+    if (q <= 0 || q >= 1) return 0;
+    const k = DUR.xs / ACCENT_MS;
+    return q < k ? ease.out(q / k) : 1 - ease.inOut((q - k) / (1 - k));
+  }
+  const transitionMs = kind => TRANSITIONS[kind] || WIPE.ms;
+
   // ─── Colours and mixing ─────────────────────────────────────────────────
   const HEX = /^#[0-9a-f]{6}$/i;
   const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -344,6 +407,7 @@
       pace: ['fast', 'steady', 'calm'].includes(t.pace) ? t.pace : 'steady', lengthSec: Math.max(0, Math.min(600, Math.round(Number(t.lengthSec) || 0))),
       recipe: TH.STYLE_IDS.includes(t.recipe) ? t.recipe : 'breakdown', marker: ['numbered', 'countdown', 'progress'].includes(t.marker) ? t.marker : 'numbered',
       variant: Math.max(0, Math.min(9, Math.round(Number(t.variant) || 0))), source: t.source === 'director' ? 'director' : 'code',
+      ...(['hype', 'news', 'breakdown'].includes(t.format) ? { format: t.format } : {}), // director: the reel's format (length band)
     };
   }
   const isV4 = plan => Boolean(plan && (plan.v === 4 || Array.isArray(plan.chapters)));
@@ -357,6 +421,7 @@
       marker: cleanMarker(c && c.marker),
       headline: clean(c && c.headline, 80),
       tone: c && c.tone === 'red' ? 'red' : 'blue',
+      ...(c && PACES.includes(c.pace) ? { pace: c.pace } : {}), // director: per-chapter pace
       beats: (c && Array.isArray(c.beats) ? c.beats : []).slice(0, 6).map(b => {
         n += 1;
         const media = cleanMedia(b && b.media);
@@ -370,6 +435,10 @@
           ...(b && b.tag && b.tag.text ? { tag: { text: up(b.tag.text, 28), tone: tone(b.tag.tone, 'red') } } : {}),
           ...(b && b.layout ? { layout: clean(b.layout, 10) } : {}),
           ...(b && b.captionLed === true ? { captionLed: true } : {}),
+          // director: per-beat edit choices (whitelisted; anything else is dropped)
+          ...(b && TRANSITION_KINDS.includes(b.transition) ? { transition: b.transition } : {}),
+          ...(b && CAMERAS.includes(b.camera) ? { camera: b.camera } : {}),
+          ...(b && b.rehook === true ? { rehook: true } : {}),
         };
       }).filter(b => b.vo || b.module || b.media),
     })).filter(c => c.beats.length);
@@ -436,6 +505,8 @@
   const ZONE = Object.freeze({ left: 60, right: 1020, width: 960, markerY: 330, headY: 404, headW: 840, mark: { x: 940, y: 330, size: 80 }, safeTop: 300, safeBottom: 1640, sourceY: 1600 });
   const LAYOUTS = Object.freeze({
     both: { media: { x: 60, y: 616, w: 960, h: 540 }, cap: 1222, module: { x: 60, y: 1296, w: 960, h: 328 } },
+    // split (director): media and module share the frame more evenly (the module gets 392).
+    split: { media: { x: 60, y: 616, w: 960, h: 480 }, cap: 1160, module: { x: 60, y: 1232, w: 960, h: 392 } },
     data: { module: { x: 60, y: 616, w: 960, h: 560 }, cap: 1238, media: { x: 256, y: 1320, w: 568, h: 320 } },
     media: { media: { x: 60, y: 616, w: 960, h: 540 }, cap: 1288 },
     // caption: a clip beat with no module (director captionLed): the same window,
@@ -939,6 +1010,8 @@
   // ─── Build ──────────────────────────────────────────────────────────────
   // helpers (from reel-render): { F, estimateWordTimes, captionCards, duckPoints, MUSIC, sourceLineFrom, parseVoEmphasis }
   function chooseLayout(b, hasMedia) {
+    // director: a split needs media and a module that fits its data zone (else the usual choice).
+    if (b.layout === 'split' && !(hasMedia && b.module && moduleNeed(b.module) <= LAYOUTS.split.module.h)) b = { ...b, layout: '' };
     if (b.layout && LAYOUTS[b.layout]) return b.layout;
     const mod = b.module;
     if (hasMedia && mod) return ['cards', 'cutout'].includes(b.media.kind) || moduleNeed(mod) <= LAYOUTS.both.module.h ? 'both' : 'data';
@@ -1096,10 +1169,25 @@
     if (!z || !extra) return z;
     if (which === 'media' && layout === 'both') { const h = z.h - extra; const w = Math.round((h * 16) / 9 / 8) * 8; return { x: Math.round((W - w) / 2), y: z.y + extra, w, h }; }
     if (which === 'media' && (layout === 'media' || layout === 'caption')) return { ...z, y: z.y + extra };
+    if (which === 'media' && layout === 'split') return { ...z, y: z.y + extra, h: z.h - extra };
     if (which === 'module' && (layout === 'data' || layout === 'module')) return { ...z, y: z.y + extra, h: z.h - extra };
     return z;
   }
 
+  // director: the edit choices of a plan. on = the director chose any (old
+  // plans: off, and the reel draws exactly as before). into(ci): the
+  // transition that opens chapter ci (the close always opens on the slab).
+  function directedOf(plan) {
+    const chs = plan.chapters || [];
+    const on = chs.some(c => PACES.includes(c.pace) || c.beats.some(b => TRANSITION_KINDS.includes(b.transition) || CAMERAS.includes(b.camera)));
+    const tPace = plan.treatment && PACES.includes(plan.treatment.pace) ? plan.treatment.pace : 'steady';
+    return {
+      on,
+      into: ci => (on && ci > 0 && ci < chs.length && chs[ci].beats[0] && TRANSITION_KINDS.includes(chs[ci].beats[0].transition) ? chs[ci].beats[0].transition : 'slab'),
+      paceOf: ch => (on ? (PACES.includes(ch.pace) ? ch.pace : tPace) : 'steady'),
+      cameraOf: b => (CAMERAS.includes(b.camera) ? b.camera : 'push'),
+    };
+  }
   function buildTimeline(plan0, opts = {}, helpers = {}) {
     const plan = toV4(plan0);
     const F = helpers.F;
@@ -1130,10 +1218,16 @@
       timed.forEach((w, k) => words.push({ ...w, beat: id, ...(timed.length === emph.flags.length && emph.flags[k] ? { em: true } : {}) }));
       if (v && v.asset) audio.push({ id: `vo-${id}`, kind: 'vo', beat: id, asset: v.asset, inMs: start, durMs: span, gainDb: 0 });
     };
-    // Timing: chapters back to back; a wipe centred on each chapter start.
+    // Timing: chapters back to back; a transition centred on each chapter start
+    // (the slab, or the director's choice: directed.into(ci)), its half before
+    // and after; the pace (directed.paceOf(ch)) sets the beat floors and tails.
+    const directed = directedOf(plan);
     plan.chapters.forEach((ch, ci) => {
       const cIn = t;
-      if (ci > 0) wipes.push({ at: t, ms: WIPE.ms, to: ci });
+      const halfIn = ci > 0 ? transitionMs(directed.into(ci)) / 2 : 0;
+      if (ci > 0) wipes.push({ at: t, ms: transitionMs(directed.into(ci)), to: ci, ...(directed.on ? { kind: directed.into(ci) } : {}) });
+      const halfOut = transitionMs(directed.into(ci + 1)) / 2;
+      const pt = PACE_TIMING[directed.paceOf(ch)] || null;
       ch.beats.forEach((b, bi) => {
         const first = bi === 0;
         const last = bi === ch.beats.length - 1;
@@ -1141,20 +1235,21 @@
         const v = voice[b.id] || null;
         if (b.vo && !(v && v.durationMs > 0)) estimated += 1;
         const voMs = v && v.durationMs > 0 ? Math.round(v.durationMs) : Math.round(estVo(emph.text) * voScale);
-        const lead = ci === 0 && first ? 100 : first ? WIPE.half + DUR.xs : DUR.xs;
-        const tail = last ? WIPE.half + DUR.s : pace.tailMs || DUR.s;
-        const min = ci === 0 && first ? Math.max(pace.hookMs || 3000, 2400) : Math.max(pace.beatMinMs || 2400, first ? 2800 : 2200);
+        const lead = ci === 0 && first ? 100 : first ? halfIn + DUR.xs : DUR.xs;
+        const tail = last ? halfOut + DUR.s : (pt ? pt.tail : pace.tailMs || DUR.s);
+        const min = pt ? (ci === 0 && first ? pt.hook : first ? pt.first : pt.beat)
+          : (ci === 0 && first ? Math.max(pace.hookMs || 3000, 2400) : Math.max(pace.beatMinMs || 2400, first ? 2800 : 2200));
         const dur = Math.max(min, lead + voMs + tail);
-        beats.push({ id: b.id, chapter: ch.id, ci, bi, inMs: t, outMs: t + dur, vo: b.vo, kind: ci === 0 && first ? 'hook' : 'point', voStart: t + lead, src: b });
+        beats.push({ id: b.id, chapter: ch.id, ci, bi, inMs: t, outMs: t + dur, vo: b.vo, kind: ci === 0 && first ? 'hook' : 'point', voStart: t + lead, src: b, ...(directed.on ? { cam: directed.cameraOf(b), transition: first ? (ci > 0 ? directed.into(ci) : '') : (b.transition || '') } : {}) });
         if (b.vo) addWords(b.vo, b.id, t + lead, voMs, v);
         t += dur;
       });
-      chapters.push({ id: ch.id, i: ci, inMs: cIn, outMs: t, headline: ch.headline, tone: ch.tone, marker: ch.marker });
+      chapters.push({ id: ch.id, i: ci, inMs: cIn, outMs: t, headline: ch.headline, tone: ch.tone, marker: ch.marker, ...(directed.on ? { pace: directed.paceOf(ch) } : {}) });
     });
-    // The close: its own layer after a wipe.
+    // The close: its own layer after a wipe (always the slab).
     const close = plan.close;
     const closeId = 'close';
-    if (plan.chapters.length) wipes.push({ at: t, ms: WIPE.ms, to: plan.chapters.length });
+    if (plan.chapters.length) wipes.push({ at: t, ms: WIPE.ms, to: plan.chapters.length, ...(directed.on ? { kind: 'slab' } : {}) });
     const closeIn = t;
     const closeVoMs = close.vo ? estVo(close.vo) : 0;
     const closeDur = close.kind === 'endcard' ? 3000 : Math.max(close.kind === 'checklist' ? 5200 : 4600, WIPE.half + DUR.xs + closeVoMs + 600);
@@ -1175,7 +1270,7 @@
       const L = newLayer(ci, ci === 0 ? 0 : ch0.inMs);
       L.end = ch0.outMs;
       layers.push(L);
-      const reveal = ci === 0 ? DUR.s : ch0.inMs + WIPE.half;
+      const reveal = ci === 0 ? DUR.s : ch0.inMs + transitionMs(directed.into(ci)) / 2;
       const cardMemo = {};
       const fit = headFit(ch.headline, measure);
       ch.beats.forEach((b, bi) => {
@@ -1215,7 +1310,7 @@
           const shh = CAP * ssz + 52;
           const key = String(b.stamp.text).split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
           const w = words.find(x => x.beat === b.id && x.w.toLowerCase().replace(/[^a-z0-9]/g, '') === key);
-          const at = Math.max(beat.inMs + (bi === 0 ? WIPE.half + DUR.m : DUR.l), Math.min(beat.outMs - 900, w ? w.s : beat.inMs + 1400));
+          const at = Math.max(beat.inMs + (bi === 0 ? (ci === 0 ? WIPE.half : transitionMs(directed.into(ci)) / 2) + DUR.m : DUR.l), Math.min(beat.outMs - 900, w ? w.s : beat.inMs + 1400));
           // On a media window: over its top-right corner (it covers picture, not data).
           // On a module: astride the card's top edge, right side (clear of the data),
           // left of the beat's tag when there is one.
@@ -1317,8 +1412,10 @@
       limits: { maxSeconds: 120, targetSeconds: [80, 100] },
       team: opts.team && opts.team.name ? { name: clean(opts.team.name, 80), colors: (opts.team.colors || []).filter(c => HEX.test(String(c))).slice(0, 2), logo: opts.team.logo || '' } : null,
       captionStyle: 'es4', highlight: BLUE, voice: { mode: ['elevenlabs', 'gateway'].includes(opts.voiceMode) ? opts.voiceMode : 'off' },
-      beats: beats.map(b => ({ id: b.id, kind: b.kind, chapter: b.chapter, inMs: b.inMs, outMs: b.outMs, vo: b.vo, ...motionOf(b), text: beatText(b.src, plan.chapters[b.ci]), module: b.src && b.src.module ? b.src.module.type : '', media: b.src && b.src.media ? b.src.media.kind : '' })),
+      beats: beats.map(b => ({ id: b.id, kind: b.kind, chapter: b.chapter, inMs: b.inMs, outMs: b.outMs, vo: b.vo, ...motionOf(b), text: beatText(b.src, plan.chapters[b.ci]), module: b.src && b.src.module ? b.src.module.type : '', media: b.src && b.src.media ? b.src.media.kind : '', ...(b.cam ? { cam: b.cam, transition: b.transition || '' } : {}) })),
       chapters, wipes, layers: [...layers].map(L => ({ i: L.i, start: L.start, end: L.end })), els,
+      // director: on when the plan carries edit choices; accents = in-chapter transitions (400 ms, frame-level).
+      directed: directed.on, accents: directed.on ? beats.filter(b => b.bi > 0 && ['whip', 'zoomPunch', 'clayPop'].includes(b.transition)).map(b => ({ at: b.inMs, kind: b.transition, ms: ACCENT_MS, beat: b.id })) : [],
       tracks: { video: shots, graphics, captions: { style: 'es4', words, cards }, audio },
       assets, clipCount, needsClips: clipCount === 0,
       sources: (opts.sources || []).slice(0, 20), corpus: String(opts.corpus || '').slice(0, 12000), sourceLine,
@@ -1393,8 +1490,8 @@
     return w ? { ...w, p: (t - (w.at - w.ms / 2)) / w.ms } : null;
   }
   // Everything visible at t, with resolved props (absolute x / y for children).
-  function visibleAt(tl, t) {
-    const L = layerAt(tl, t);
+  function visibleAt(tl, t, layerIndex = null) {
+    const L = layerIndex != null && tl.layers[layerIndex] ? tl.layers[layerIndex] : layerAt(tl, t);
     const byId = new Map();
     const list = [];
     tl.els.forEach(el => { if (el.layer === L.i) { const s = stateAt(el, t); byId.set(el.id, s); list.push({ el, s }); } });
@@ -1409,15 +1506,39 @@
   }
   const capAt = (tl, t) => { const el = tl.els.find(e => e.layer === 'g' && e.id === 'cap'); return el ? stateAt(el, t).y : 1200; };
   // A clip plays on the ambient clock (it holds under a chapter wipe).
+  // director: a speedRamp beat plays its stretch of the clip slower through
+  // its middle (rampLoss: the source ms not played yet), on the same clock.
+  function rampWindows(tl, shot) {
+    if (!tl || !tl.directed || !Array.isArray(tl.beats)) return [];
+    return tl.beats.filter(b => b.cam === 'speedRamp' && b.outMs > shot.inMs && b.inMs < shot.outMs)
+      .map(b => { const a = ambClock(tl, Math.max(b.inMs, shot.inMs)); return { a, T: Math.max(1, ambClock(tl, Math.min(b.outMs, shot.outMs)) - a) }; });
+  }
   function clipTime(shot, t, tl) {
     if (!shot || !shot.clip) return 0;
     const span = Math.max(0.5, shot.clip.durSec - shot.clip.inSec);
-    const run = tl ? ambClock(tl, t) - ambClock(tl, shot.inMs) : t - shot.inMs;
+    let run = tl ? ambClock(tl, t) - ambClock(tl, shot.inMs) : t - shot.inMs;
+    if (tl && tl.directed) { const at = ambClock(tl, t); rampWindows(tl, shot).forEach(w => { run -= rampLoss(at - w.a, w.T); }); }
     return shot.clip.inSec + ((Math.max(0, run) / 1000) % span);
+  }
+  // The playback rate a clip runs at at t (1, or the speed ramp's): the
+  // preview sets it on the video so a playing clip keeps to clipTime.
+  function clipRate(shot, t, tl) {
+    if (!shot || !shot.clip || !tl || !tl.directed) return 1;
+    const at = ambClock(tl, t);
+    const w = rampWindows(tl, shot).find(x => at >= x.a && at < x.a + x.T);
+    return w ? Math.round(rampRate((at - w.a) / w.T) * 1000) / 1000 : 1;
   }
   function clipTimes(tl, t) {
     const L = layerAt(tl, t);
-    return tl.tracks.video.filter(s => s.clip && s.asset && s.layer === L.i && t >= s.inMs && t < s.outMs + DUR.s).map(s => ({ asset: s.asset, time: clipTime(s, t, tl) }));
+    const out = tl.tracks.video.filter(s => s.clip && s.asset && s.layer === L.i && t >= s.inMs && t < s.outMs + DUR.s).map(s => ({ asset: s.asset, time: clipTime(s, t, tl), ...(tl.directed ? { rate: clipRate(s, t, tl) } : {}) }));
+    // A match dissolve draws both chapters: the other one's clips hold their frame.
+    const w = tl.directed ? wipeAt(tl, t) : null;
+    if (w && w.kind === 'match') {
+      const other = tl.layers[t < w.at ? w.to : w.to - 1];
+      const seen = new Set(out.map(x => x.asset));
+      tl.tracks.video.filter(s => other && s.clip && s.asset && s.layer === other.i && !seen.has(s.asset)).forEach(s => { seen.add(s.asset); out.push({ asset: s.asset, time: clipTime(s, Math.max(s.inMs, Math.min(s.outMs, t)), tl), rate: 1 }); });
+    }
+    return out;
   }
   // frameAt (the page reads beat / caption from it like v3's).
   function frameAt(tl, tMs) {
@@ -1691,6 +1812,44 @@
     });
     return lay;
   }
+  // director: the camera on a picture at t -> { z: zoom, f: 0 centre .. 1 on
+  // the face }. Per beat of the shot, on the ambient clock (held under the
+  // transitions); at each beat change the move blends from where the last
+  // one ended (inOut 400), so a picture never jumps.
+  function cameraShape(cam, u, isClip) {
+    const [z0, z1] = isClip ? CAM_RANGE.clip : CAM_RANGE.photo;
+    const q = clamp01(u);
+    switch (cam) {
+      case 'pull': return { z: z1 - (z1 - z0) * ease.inOut(q), f: 1 };
+      case 'panToFace': return { z: (z0 + z1) / 2 + 0.02, f: ease.inOut(q) };
+      case 'punchIn': return { z: z0 + CAM_RANGE.punch * 0.8 + (z1 - z0) * 0.25 * ease.inOut(q), f: 1 };
+      case 'speedRamp': case 'push': default: return { z: z0 + (z1 - z0) * ease.inOut(q), f: 1 };
+    }
+  }
+  function directedCamera(tl, shot, isClip, t, hasFace) {
+    const parts = tl.beats.filter(b => b.outMs > shot.inMs && b.inMs < shot.outMs && b.kind !== 'cta');
+    let k = parts.findIndex(b => t >= b.inMs && t < b.outMs);
+    if (k < 0) k = t < (parts[0] ? parts[0].inMs : 0) ? 0 : parts.length - 1;
+    const b = parts[k];
+    if (!b) return { z: 1, f: 1 };
+    const span = x => { const a = ambClock(tl, Math.max(x.inMs, shot.inMs)); return { a, T: Math.max(1, ambClock(tl, Math.min(x.outMs, shot.outMs)) - a) }; };
+    const at = ambClock(tl, t);
+    const cur = span(b);
+    const local = at - cur.a;
+    const camOf = x => (x.cam === 'panToFace' && !hasFace ? 'push' : x.cam || 'push');
+    let v = cameraShape(camOf(b), local / cur.T, isClip);
+    // punchIn: the first 400 ms spring in to the punch (on the scale), then the drift.
+    if (camOf(b) === 'punchIn' && local < DUR.m) {
+      const z0 = (isClip ? CAM_RANGE.clip : CAM_RANGE.photo)[0];
+      v = { z: z0 + (v.z - z0) * springAt(clamp01(local / DUR.m), DUR.m), f: 1 };
+    }
+    if (k > 0 && local < BLEND_MS) {
+      const prev = cameraShape(camOf(parts[k - 1]), 1, isClip);
+      const e = ease.inOut(clamp01(local / BLEND_MS));
+      v = { z: prev.z + (v.z - prev.z) * e, f: prev.f + (v.f - prev.f) * e };
+    }
+    return v;
+  }
   function drawMediaInto(ctx, rect, s, shot, tl, env, t) {
     const asset = s.asset ? tl.assets[s.asset] : null;
     const vid = asset && asset.kind === 'clip' && env.videos ? env.videos[s.asset] : null;
@@ -1718,6 +1877,19 @@
       return;
     }
     const isClip = asset && asset.kind === 'clip';
+    // director: the beat's camera move (directed plans only).
+    if (tl.directed && shot) {
+      const face = ES.faceBox(size, null, asset);
+      const cam = directedCamera(tl, shot, isClip, t, Boolean(face));
+      const share = isClip ? 0.22 : 0.42;
+      const c1 = face ? ES.focusCrop(size, rect, face, cam.z, share) : null;
+      const c0 = !face || cam.f < 1 ? ES.focusCrop(size, rect, null, cam.z, share) : null;
+      const f = clamp01(cam.f);
+      const c = !c1 ? c0 : !c0 ? c1 : { sx: c0.sx + (c1.sx - c0.sx) * f, sy: c0.sy + (c1.sy - c0.sy) * f, sw: c0.sw + (c1.sw - c0.sw) * f, sh: c0.sh + (c1.sh - c0.sh) * f };
+      ctx.drawImage(media, c.sx, c.sy, c.sw, c.sh, rect.x, rect.y, rect.w, rect.h);
+      ctx.restore();
+      return;
+    }
     // Ken Burns on the ambient clock (held under the wipes).
     const a0 = shot ? ambClock(tl, shot.inMs) : 0;
     const span = shot ? Math.max(1, ambClock(tl, shot.outMs) - a0) : 1;
@@ -2218,6 +2390,58 @@
     if (helpers && helpers.drawBrand) helpers.drawBrand(ctx, 'mark', x, y + (size - h) / 2, size, h, v, env);
     ctx.restore();
   }
+  // director: the frame-level shape of a transition at p (0-1, the layers
+  // swap at 0.5 under a cover) or of an accent at q (0-1, no swap).
+  //   { dx, sc, cover: { color, a }, streak } around the frame centre.
+  // The spring, eased onto exactly 1 at its end (no snap on the last frame).
+  function settledSpring(x) { const q = clamp01(x); const v = springAt(q, DUR.m); return v + (1 - v) * ease.inOut(q); }
+  function plateau(p, hold) { return clamp01(1 - (Math.abs(p - 0.5) - hold) / 0.16); }
+  function transitionFx(kind, p) {
+    const q = clamp01(p);
+    switch (kind) {
+      case 'whip': return { dx: q < 0.5 ? -W * 1.1 * ease.in(q * 2) : W * 1.1 * (1 - ease.out(q * 2 - 1)), sc: 1, streak: Math.sin(Math.PI * q), cover: null };
+      case 'zoomPunch': return { dx: 0, sc: q < 0.5 ? 1 + 0.25 * ease.in(q * 2) : 1.12 - 0.12 * ease.out(q * 2 - 1), cover: { color: WHITE, a: plateau(q, 0.1) } };
+      case 'clayPop': return { dx: 0, sc: q < 0.5 ? 1 - 0.12 * ease.in(q * 2) : 0.88 + 0.12 * settledSpring(q * 2 - 1), cover: { color: PAPER, a: plateau(q, 0.08) } };
+      case 'cut': case 'match': default: return { dx: 0, sc: 1, cover: null };
+    }
+  }
+  function accentFx(kind, q) {
+    const k = accentBump(clamp01(q));
+    switch (kind) {
+      case 'whip': return { dx: -40 * k, sc: 1, streak: k * 0.6, cover: null };
+      case 'zoomPunch': return { dx: 0, sc: 1 + 0.04 * k, cover: null };
+      case 'clayPop': return { dx: 0, sc: 1 - 0.03 * k, cover: null }; // starts at 1, dips 3%, back to 1
+      default: return { dx: 0, sc: 1, cover: null };
+    }
+  }
+  function applyFx(ctx, fx) {
+    const sc = Number.isFinite(fx.sc) ? fx.sc : 1;
+    const dx = Number.isFinite(fx.dx) ? fx.dx : 0;
+    ctx.translate(W / 2 + dx, H / 2);
+    if (sc !== 1) ctx.scale(sc, sc);
+    ctx.translate(-W / 2, -H / 2);
+  }
+  function drawFxCover(ctx, fx, cw, ch) {
+    if (fx.streak > 0.02) {
+      // Speed lines: ES blue, deterministic rows.
+      ctx.save();
+      ctx.fillStyle = BLUE;
+      for (let i = 0; i < 9; i += 1) {
+        const y = Math.round(160 + i * 196 + hash(`whip${i}`) * 80);
+        const w = Math.round(cw * (0.3 + hash(`whipw${i}`) * 0.5));
+        ctx.globalAlpha = 0.16 * fx.streak;
+        ctx.fillRect(Math.round((cw - w) * hash(`whipx${i}`)), y, w, 10);
+      }
+      ctx.restore();
+    }
+    if (fx.cover && fx.cover.a > 0.001) {
+      ctx.save();
+      ctx.globalAlpha = clamp01(fx.cover.a);
+      ctx.fillStyle = fx.cover.color;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+    }
+  }
   // drawFrame(ctx, timeline, tMs, env, helpers): one frame. A 4:5 timeline
   // draws the 9:16 design fitted into 1080 x 1350 (the words y 280-1660 band
   // scaled to fit), the ES mark at full size top-right.
@@ -2239,7 +2463,7 @@
     AMB = at;
     const cam = cameraAt(at);
     drawGroundLayer(ctx, tl, env, cam, at);
-    vis.list.forEach(x => {
+    const drawList = list => list.forEach(x => {
       if (x.el.kind === 'anchor') return;
       const fixed = NO_CAMERA.test(x.el.id);
       const depth = x.el.depth != null ? x.el.depth : /^media/.test(x.el.id) ? PARALLAX.media : PARALLAX.module;
@@ -2247,11 +2471,27 @@
       drawEl(ctx, x, tl, env, t, M, helpers);
       if (!fixed) ctx.restore();
     });
+    // director: a non-slab transition or an in-chapter accent shapes the whole
+    // frame (the ES mark stays put); the slab is drawn below as before.
+    const wipe = wipeAt(tl, t);
+    const dirKind = tl.directed && wipe && wipe.kind && wipe.kind !== 'slab' ? wipe.kind : '';
+    const accent = tl.directed && !wipe ? (tl.accents || []).find(a => t >= a.at && t < a.at + a.ms) : null;
+    const fx = dirKind ? transitionFx(dirKind, wipe.p) : accent ? accentFx(accent.kind, (t - accent.at) / accent.ms) : null;
+    ctx.save();
+    if (fx) applyFx(ctx, fx);
+    if (dirKind === 'match') {
+      // Both chapters: the incoming fades in over the first half, the outgoing out over the second.
+      const inc = visibleAt(tl, t, wipe.to);
+      const outg = visibleAt(tl, t, wipe.to - 1);
+      ctx.save(); ctx.globalAlpha *= 1 - ease.inOut(clamp01(wipe.p * 2 - 1)); drawList(outg.list); ctx.restore();
+      ctx.save(); ctx.globalAlpha *= ease.inOut(clamp01(wipe.p * 2)); drawList(inc.list); ctx.restore();
+    } else drawList(vis.list);
     drawCaptions(ctx, tl, t, M);
     ctx.restore();
-    const wipe = wipeAt(tl, t);
+    ctx.restore();
+    if (fx) drawFxCover(ctx, fx, cw, ch);
     let slab = null;
-    if (wipe) {
+    if (wipe && !dirKind) {
       slab = slabPoly(wipe.p, cw, ch);
       ctx.save();
       ctx.fillStyle = BLUE;
@@ -2307,7 +2547,8 @@
     if (offScale) out.push(issue('motion-scale', 'critical', `${offScale} animation${offScale > 1 ? 's are' : ' is'} off the duration scale (160 / 240 / 400 / 640 ms).`, 'Use a step of the motion scale.'));
     if (linear) out.push(issue('motion-linear', 'critical', `${linear} animation${linear > 1 ? 's use' : ' uses'} linear or unnamed easing.`, 'Use ES out, inOut, in (exits) or the spring.'));
     if (bareSet) out.push(issue('motion-cut', 'critical', `${bareSet} element${bareSet > 1 ? 's jump' : ' jumps'} while on screen.`, 'Morph it, or change it under the wipe.'));
-    (tl.wipes || []).forEach(w => { if (w.ms !== WIPE.ms) out.push(issue('motion-scale', 'critical', 'A chapter wipe is not 640 ms.', 'Use the slab wipe.')); });
+    (tl.wipes || []).forEach(w => { if (w.ms !== transitionMs(w.kind || 'slab') || (w.kind && !TRANSITION_KINDS.includes(w.kind))) out.push(issue('motion-scale', 'critical', `A chapter transition (${w.kind || 'slab'}) is not on the scale.`, 'Use the slab wipe or a director transition at its step.')); });
+    (tl.accents || []).forEach(a => { if (!DURATIONS.includes(a.ms)) out.push(issue('motion-scale', 'critical', 'An accent is off the duration scale.', 'Use 400 ms.', a.beat)); });
     // 2. Every beat moves (timeline beats carry idleMs / camera / moves, see motionOf):
     //    nothing on screen to move -> critical; only the camera drift for > 1.2 s -> warning.
     tl.beats.forEach((b, i) => {
@@ -2364,6 +2605,8 @@
     MODULE_TYPES, MEDIA_KINDS, CLOSE_KINDS, LAYOUTS, ZONE, PALETTE, TONE,
     cleanModule, moduleProblems, moduleStrings, moduleNeed, normalize, toV4, isV4, STRUCTURAL,
     buildTimeline, stateAt, visibleAt, layerAt, wipeAt, frameAt, clipTimes, clipTime, capAt,
+    // director (2026-12-01): edit choices and their motion primitives
+    TRANSITIONS, TRANSITION_KINDS, CAMERAS, PACES, PACE_TIMING, CAM_RANGE, RAMP, rampRate, rampLoss, accentBump, transitionMs, clipRate, directedOf, cameraShape, directedCamera, transitionFx, accentFx,
     drawFrame, slabPoly, inPoly, textBoxes, checks, approxMeasure, keyWord, countable, fmtCount, mixVal,
   };
 }));

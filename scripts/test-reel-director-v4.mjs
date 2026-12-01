@@ -198,7 +198,9 @@ await test('validateV4: modules shaped and number-checked, quotes verbatim, one 
   assert.equal(out.plan.close.prompt, 'COWBOYS FANS: YOUR CALL');
   assert.equal(out.plan.team.name, 'Dallas Cowboys');
   assert.equal(allVo(out.plan), SCRIPT);
-  assert.deepEqual(out.scriptNotes, ['Consider naming the score in the hook.']);
+  // The model's notes first; code may add a length / US English note after them (DIRECTOR lane, 2026-12-01).
+  assert.equal(out.scriptNotes[0], 'Consider naming the score in the hook.');
+  assert.ok(out.scriptNotes.slice(1).every(n => /lands best at|US (?:spelling|term)/.test(n)), JSON.stringify(out.scriptNotes));
   assert.equal(out.weak, false);
 });
 
@@ -318,7 +320,7 @@ await test('critiqueV4: scores, safe fixes applied, unsafe ones become suggestio
   const plan = D.validateV4(goodReply(), { script: SCRIPT, read, esStyle: 'breakdown' }).plan;
   const before = JSON.stringify(plan);
   const calls = mockAi([{
-    scores: { hook: 4, oneIdea: 4, mediaWords: 3, moduleClaim: 4, pacing: 4, close: 4 },
+    scores: { hook: 4, rehook: 4, oneIdea: 4, mediaWords: 3, moduleClaim: 4, pacing: 4, videoShare: 4, motionVariety: 4, close: 4 },
     fixes: [
       { op: 'headline', chapter: 'c2', value: 'THE RUN *VANISHED*', why: 'sharper' },
       { op: 'stamp', beat: 'b1', value: { text: 'BLOWN', tone: 'red' } },
@@ -357,7 +359,7 @@ await test('critiqueV4: scores, safe fixes applied, unsafe ones become suggestio
 await test('critiqueV4: low scores fail Ready to post; AI paused = code checks only ($0); a static beat is a blocker', async () => {
   const plan = D.validateV4(goodReply(), { script: SCRIPT, read, esStyle: 'breakdown' }).plan;
   plan.chapters[0].headline = 'DALLAS *LOST*';
-  mockAi([{ scores: { hook: 2, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, close: 4 }, fixes: [] }]);
+  mockAi([{ scores: { hook: 2, rehook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, videoShare: 4, motionVariety: 4, close: 4 }, fixes: [] }]);
   const low = await D.critiqueV4({ plan, aiAllowed: true });
   restore();
   assert.equal(low.pass, false);
@@ -430,7 +432,7 @@ await test('critiqueV4: a "module" fix sets a better module when its numbers are
   const beat = plan.chapters[2].beats[1];
   const calls = mockAi([
     { verdict: 'missing scores' },
-    { scores: { hook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 3, pacing: 4, close: 4 }, verdict: 'Solid; the swing needs a number line.', fixes: [
+    { scores: { hook: 4, rehook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 3, pacing: 4, videoShare: 4, motionVariety: 4, close: 4 }, verdict: 'Solid; the swing needs a number line.', fixes: [
       { op: 'module', beat: beat.id, value: { type: 'numberLine', min: 0, max: 100, marks: [{ label: 'DALLAS', value: 47, tone: 'red' }, { label: 'PHILLY', value: 57, tone: 'blue' }] }, why: 'shows the swing' },
       { op: 'module', beat: plan.chapters[1].beats[0].id, value: { type: 'statTiles', tiles: [{ value: '88', label: 'YARDS' }] } },
     ] },
@@ -506,7 +508,7 @@ await test('code path: the Rodgers script -> hook + payoff + close; whole-phrase
   assert.equal(plan.chapters[0].beats[0].media.kind, 'clip');
   assert.equal(plan.chapters[0].beats[0].media.subject.name, 'Aaron Rodgers');
   assert.deepEqual(plan.close.options.map(o => o.text), ['STILL HAS NO TWIN', 'NOT BUYING IT']);
-  assert.equal(plan.close.prompt, 'YOUR CALL');
+  assert.equal(plan.close.prompt, 'FANS: YOUR CALL'); // no team: still the fans' call (DIRECTOR lane, 2026-12-01)
   // Spoken on request: the credit stays in the vo, never a headline or a beat of its own.
   const spokenToo = D.scriptToV4(RODGERS, { length: 'short', speakSources: true });
   assert.equal(allVo(spokenToo), RODGERS);
@@ -780,10 +782,24 @@ await test('Gateway: the new Reels features have readable names (caps: owner pol
   assert.match(gateway.featureOffMessage('reels-script-draft'), /^The Reels script helper/);
   assert.equal(gateway.POLICY.userWeeklyUsd, 50);
   assert.equal(gateway.POLICY.teamWeeklyUsd, 300);
-  // The daily lessons job rides the ai-budget-watch cron (the project keeps to two crons).
+  // The daily lessons job rides the ai-budget-watch cron: it never adds a cron
+  // of its own. The old "at most 2 crons" bound was Vercel's old Hobby limit;
+  // it broke when the Supabase usage watch added /api/supabase-usage on
+  // 2026-11-30 (473148f, on purpose). Vercel's documented limit now
+  // (vercel.com/docs/cron-jobs/usage-and-pricing, checked 2026-12-01): 100
+  // cron jobs a project on every plan; Hobby (the copy) runs each at most
+  // once a day.
+  const VERCEL_CRON_LIMIT = 100;
   const fs = require('node:fs');
   assert.match(fs.readFileSync('netlify/functions/ai-budget-watch.js', 'utf8'), /require\('\.\/_reel-lessons\.js'\)\.runLessonsJob\(\{ service: true \}\)/);
-  assert.ok(JSON.parse(fs.readFileSync('vercel.json', 'utf8')).crons.length <= 2);
+  const crons = JSON.parse(fs.readFileSync('vercel.json', 'utf8')).crons;
+  assert.ok(crons.length <= VERCEL_CRON_LIMIT, `at most ${VERCEL_CRON_LIMIT} crons (Vercel plan limit)`);
+  assert.ok(crons.some(c => c.path === '/api/ai-budget-watch'), 'the lessons job\'s host cron is scheduled');
+  assert.ok(!crons.some(c => /lesson|reel/i.test(c.path)), 'no cron of its own for the lessons job');
+  for (const c of crons) {
+    const [min, hour, dom, mon, dow] = c.schedule.split(' ');
+    assert.ok(/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === '*' && mon === '*' && dow === '*', `${c.path}: once a day (Hobby-safe)`);
+  }
 });
 
 // ─── reel-maker modes ────────────────────────────────────────────────────
@@ -867,7 +883,7 @@ await test('revise v4 and critique modes through reel-maker keep the vo; lessons
   const rev = await T.reviseV4({ plan, instruction: 'visual', corpus: TOPIC }, track, noLessons);
   assert.equal(rev.ok, true);
   assert.equal(allVo(rev.plan), SCRIPT);
-  mockAi([{ scores: { hook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, close: 4 }, fixes: [{ op: 'headline', chapter: 'c1', value: 'DALLAS *FOLDED*' }] }]);
+  mockAi([{ scores: { hook: 4, rehook: 4, oneIdea: 4, mediaWords: 4, moduleClaim: 4, pacing: 4, videoShare: 4, motionVariety: 4, close: 4 }, fixes: [{ op: 'headline', chapter: 'c1', value: 'DALLAS *FOLDED*' }] }]);
   D.CRITIQUE_CACHE.clear();
   const cr = await T.critique({ plan, corpus: TOPIC }, { track, aiAllowed: true }, noLessons);
   restore();

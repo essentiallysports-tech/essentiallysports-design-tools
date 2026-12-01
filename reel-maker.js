@@ -207,6 +207,41 @@
     } catch { /* the reel never waits on feedback */ }
   }
 
+  // ── DIRECTOR lane (2026-12-01): the 'posted' learning event ──
+  // After an export the "Posted it?" card (frameup-posted.js) offers to save
+  // the link; once saved, the reel's edit (clip time, format, transitions,
+  // camera moves, re-hook) goes up as a 'posted' event with the reel id, so
+  // the daily lessons job can join it with how the post did.
+  function postedFeatures() {
+    const plan = state.plan;
+    const tl = state.timeline;
+    const beats = plan && v4(plan) ? plan.chapters.flatMap(c => c.beats || []) : [];
+    const count = key => beats.reduce((o, b) => { if (b[key]) o[b[key]] = (o[b[key]] || 0) + 1; return o; }, {});
+    return {
+      seconds: tl ? Math.round(tl.durationMs / 1000) : 0, clipShare: Math.round(clipShare().share * 100) / 100, clips: clipCount(),
+      format: (plan && plan.treatment && plan.treatment.format) || '', recipe: (plan && plan.treatment && plan.treatment.recipe) || curStyle(),
+      transitions: count('transition'), cameras: count('camera'), rehook: beats.some(b => b.rehook),
+      hook: beats[0] ? [(beats[0].media && beats[0].media.kind) || 'none', beats[0].module ? beats[0].module.type : ''].filter(Boolean).join('+') : '',
+    };
+  }
+  function offerPosted(name) {
+    try {
+      if (!window.FrameUpPosted || typeof window.FrameUpPosted.exported !== 'function' || !state.projectId) return;
+      state.postTaskId = `reel-${state.projectId}`;
+      // The reel's edit as exported, kept by task id (a later post of this export
+      // reports these features even if another project is open by then).
+      state.postedSnap = state.postedSnap || {};
+      state.postedSnap[state.postTaskId] = { reelId: state.projectId, style: curStyle(), features: postedFeatures() };
+      window.FrameUpPosted.exported({ source: 'reels', taskId: state.postTaskId, title: name, template: 'Reels Studio', style: curStyle(), brand: 'essentiallysports', filename: name });
+    } catch { /* the export never waits on this */ }
+  }
+  window.addEventListener('frameup:posted', event => {
+    const d = (event && event.detail) || {};
+    const snap = d.taskId && state.postedSnap ? state.postedSnap[d.taskId] : null;
+    if (!snap) return;
+    try { window.ReelFeedback?.log?.({ event: 'posted', reelId: snap.reelId, style: snap.style, after: { platform: String(d.platform || '').slice(0, 20), ...snap.features } }); } catch { /* fire and forget */ }
+  });
+
   // ─── Small helpers ───────────────────────────────────────────────────────
   // Side by side (wide screens) the toasts sit over the top of the reel frame, in its empty
   // safe band (the ES frame keeps words below y 300), anchored to the page so they scroll with
@@ -1366,6 +1401,51 @@
     const open = new Map(((state.review && state.review.issues) || []).filter(i => i && !i.fixed && i.kind === 'media' && i.beatId).map(i => [i.beatId, i.message || i.problem || 'The AI review says this picture does not match the words.']));
     state.plan.beats.forEach(b => { const a = clipAsset(b); if (a) a.reviewFlag = open.get(b.id) || ''; });
   }
+  // ── DIRECTOR lane (2026-12-01): the critic sees frames ──
+  // Up to 6 key frames drawn by the real engine (the hook at ~1.5 s, each
+  // chapter's start once its transition has revealed it, the close), each
+  // clip seeked to its exact frame first (as the export does). Small JPEGs
+  // (360 px wide, <= 56K characters), sent with the plan. Skipped while the
+  // reel plays or exports, or when a picture blocks reading the canvas.
+  const CRITIC_FRAME = { w: 360, maxChars: 56000, max: 6 };
+  function keyFrameTimes(tl) {
+    if (!tl || !tl.durationMs) return [];
+    const half = w => (w ? w.ms / 2 : 0);
+    const hookBeat = tl.beats[0];
+    const out = [{ t: Math.min(1500, Math.max(0, (hookBeat ? hookBeat.outMs : 1600) - 100)), label: 'hook' }];
+    const chs = (tl.chapters || []).slice(1);
+    const pick = chs.length <= CRITIC_FRAME.max - 2 ? chs : Array.from({ length: CRITIC_FRAME.max - 2 }, (_, i) => chs[Math.round((i * (chs.length - 1)) / (CRITIC_FRAME.max - 3))]);
+    pick.forEach(c => { const w = (tl.wipes || []).find(x => x.to === c.i); out.push({ t: Math.min(c.outMs - 1, c.inMs + half(w) + 900), label: `chapter ${c.i + 1}` }); });
+    const close = tl.beats[tl.beats.length - 1];
+    if (close && close.kind === 'cta') out.push({ t: Math.min(tl.durationMs - 1, close.inMs + 1500), label: 'close' });
+    return out.slice(0, CRITIC_FRAME.max);
+  }
+  async function criticFrames() {
+    const tl = state.timeline;
+    if (!tl || state.playing || state.exporting || typeof document === 'undefined') return [];
+    const [W0, H0] = tl.size || [1080, 1920];
+    const big = document.createElement('canvas');
+    big.width = W0; big.height = H0;
+    const small = document.createElement('canvas');
+    small.width = CRITIC_FRAME.w; small.height = Math.round((CRITIC_FRAME.w * H0) / W0);
+    const g = big.getContext('2d');
+    const sg = small.getContext('2d');
+    if (!g || !sg) return [];
+    const out = [];
+    try {
+      for (const f of keyFrameTimes(tl)) {
+        if (state.playing || state.exporting || state.timeline !== tl) break;
+        await seekClipsExact(f.t);
+        R.drawFrame(g, tl, f.t, env);
+        sg.drawImage(big, 0, 0, small.width, small.height);
+        let url = '';
+        for (let q = 0.72; q >= 0.3; q -= 0.14) { url = small.toDataURL('image/jpeg', q); if (url.length <= CRITIC_FRAME.maxChars) break; }
+        if (url.length <= CRITIC_FRAME.maxChars) out.push({ t: Math.round(f.t), label: f.label, data: url });
+      }
+    } catch { return []; } // a cross-site picture taints the canvas: the critic reads the plan alone
+    finally { if (!state.playing && !state.exporting) { syncClips(state.t, false); draw(); } }
+    return out;
+  }
   // The critic (AI lane, mode 'critique', Opus): hook, one idea per chapter,
   // media ↔ words, module ↔ claim, pacing, close. Safe fixes come back as a
   // plan and are applied only when every word of the script is unchanged.
@@ -1377,7 +1457,9 @@
     const sent = new Map((sentPlan && sentPlan.beats ? sentPlan.beats : []).map(b => [b.id, snapCopy(b)]));
     const sentHeads = new Map((sentPlan && sentPlan.chapters ? sentPlan.chapters : []).map(c => [c.id, c.headline]));
     try {
-      const out = await api({ mode: 'critique', plan, esStyle: curStyle(), length: plan.length || undefined, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n') });
+      const frames = await criticFrames().catch(() => []);
+      if (state.plan !== plan) return { skipped: true, note: '' };
+      const out = await api({ mode: 'critique', plan, esStyle: curStyle(), length: plan.length || undefined, corpus: [state.corpus, els.extraSource.value].filter(Boolean).join('\n'), ...(frames.length ? { frames } : {}) });
       if (state.plan !== plan || !out || typeof out.pass !== 'boolean') return { skipped: true, note: '' };
       // aiChecked false: AI paused / capped, only the code checks ran. That is
       // not a pass: Ready to post waits for the AI critic (2026-11-30 live:
@@ -2332,12 +2414,20 @@
   const CODE_SOURCES = ['code', 'script', 'draft', 'free'];
   const aiBuilt = () => !CODE_SOURCES.includes(String(state.planSource || ''));
   const voiceFailed = () => Boolean(state.voiceOn && state.config.voice && state.config.voice.ready && state.voiceError);
+  // DIRECTOR lane: why a reel may honestly run under 40% clip time ('' = no reason: find more clips).
+  function clipShareReason() {
+    const plan = state.plan;
+    if (!plan) return '';
+    if (!CLIP_SPORTS.includes(plan.sport)) return plan.sport ? `no clip search for ${String(plan.sport).toUpperCase()} yet` : 'no sport found for clip search';
+    if (!state.useClips || state.config.offline) return 'clips are switched off';
+    return '';
+  }
   function readyNow(critical, warnings) {
     const SB = window.ReelStoryboardCore;
     const gated = esOn() && Boolean(SB);
     if (!SB) return null;
     const rvOpen = state.review ? (state.review.issues || []).filter(i => i && !i.fixed).length : 0;
-    return SB.readiness({ draft: state.planSource === 'draft', beats: (state.plan ? state.plan.beats : []).map(b => ({ id: b.id, ...beatMotion(b) })), clipCount: clipCount(), flagged: flaggedCount(), critic: state.critic || null, critical, warnings, gated, aiBuilt: aiBuilt(), requireAi: Boolean(aiOn() && !state.config.offline), voiceFailed: voiceFailed(), reviewOpen: rvOpen });
+    return SB.readiness({ draft: state.planSource === 'draft', beats: (state.plan ? state.plan.beats : []).map(b => ({ id: b.id, ...beatMotion(b) })), clipCount: clipCount(), flagged: flaggedCount(), critic: state.critic || null, critical, warnings, gated, aiBuilt: aiBuilt(), requireAi: Boolean(aiOn() && !state.config.offline), voiceFailed: voiceFailed(), reviewOpen: rvOpen, clipShare: esOn() && v4() ? clipShare().share : null, clipShareReason: clipShareReason() });
   }
   // The sourcing's next steps under the checklist: Find clips (the broader ladder),
   // Swap media for a static scene, and AI b-roll with its price (offered, never run by itself).
@@ -3282,9 +3372,12 @@
     const want = state.timeline ? R.clipTimes(state.timeline, t) : [];
     const active = new Set(want.map(w => w.asset));
     Object.entries(state.videos).forEach(([id, v]) => { if (!active.has(id) && !v.paused) v.pause(); });
-    want.forEach(({ asset, time }) => {
+    want.forEach(({ asset, time, rate }) => {
       const v = state.videos[asset];
       if (!v) return;
+      // DIRECTOR lane: a speed-ramp beat plays its clip slower (clipTime follows the same ramp).
+      const r = playing && rate > 0 ? rate : 1;
+      if (Math.abs((v.playbackRate || 1) - r) > 0.01) { try { v.playbackRate = r; } catch { /* not settable */ } }
       if (playing) {
         if (v.paused) { try { v.currentTime = time; } catch { /* not ready */ } v.play().catch(() => {}); } else if (Math.abs(v.currentTime - time) > 0.35) v.currentTime = time;
       } else if (Math.abs(v.currentTime - time) > 0.04) {
@@ -3676,6 +3769,7 @@
       const name = exportName(tl, result.ext);
       saveFile(fileUrl, name);
       feedback('export', { after: { format: result.ext, seconds: Math.round(tl.durationMs / 1000), clips: clipCount() } });
+      offerPosted(name);
       rankKept();
       window.FrameUpTrack?.exported?.({ tool: 'reels-studio', format: result.ext, dest: 'download', label: name, width: (tl.size || [1080, 1920])[0], height: (tl.size || [1080, 1920])[1], bytes: result.blob.size, seconds: Math.round(tl.durationMs / 1000), template: state.plan.format, thumb: els.canvas, meta: { audio: Boolean(result.hasAudio), esStyle: curStyle() } });
       els.files.hidden = false;
