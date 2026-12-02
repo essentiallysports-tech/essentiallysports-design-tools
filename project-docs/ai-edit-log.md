@@ -4,6 +4,11 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-02 — Suhail (Claude, CLIPS label fix): another player's play on a person's beat is always labelled team footage (fix/clips-label, uncommitted)
+- Live recheck on 01c5480 (NBA Thunder/SGA): no wrong-team clips; but "Alex Caruso skies for big dunk" sat on an SGA beat with no label (library-confirmed under SGA's key).
+- `reel-clips.js` gatedPicks: when a pick's featured player (`playOf`: the judge's actionPlayer, the stored play, or the title's lead name) is not the beat's person, it becomes gate 'team' with the team label, whatever gate passed it (judge, library, pool, caption); it must also pass the team's play check, and with no verified team it is not used. The subject's own play, or a clip naming no one, keeps its own gate and no label. `_reel-sourcing.js`: the server candidate view does the same.
+- Cache key reel-clips.js 20261202-clips8. Tests: 2 label cases in scripts/test-reels-clips-followup.mjs (16 total; both fail on 01c5480).
+
 ## 2026-12-01 — Suhail (Claude, Generate LANE 2): faces never cut or covered (feat/gen-photos, uncommitted, on 3670af4)
 - Owner (2026-12-01): "images are correctly placed and not misplaced like 3rd image": card 3 (Lifestyle editorial) cropped Serena's face out of a trophy lift and the inset covered it. Cause: no framing -> top-8% crop; box-only framing guessed the head at the box top (the trophy); nothing checked photo layers against insets / text / fades.
 - Vision check (same call, `_photo-verify.js`): each row also returns `face` [x,y,w,h] and `overhead` (arms / trophy raised); validated (`faceOf`); maxTokens 1600 -> 2000 (~30 tokens a photo; small output-cost increase). Prompt version changes, so the shared photo-verify cache re-verifies once; the in-memory key now includes the prompt version.

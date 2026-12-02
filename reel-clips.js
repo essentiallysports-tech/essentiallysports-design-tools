@@ -656,9 +656,20 @@
         // subject's own (or its team's): never another team's player's play.
         if (pass && !playFits(j, how, subject, teamName, clip)) { pass = false; if (!shared) judgedNo += 1; whyNo.add('other-team-play'); }
         if (!pass) return null;
+        // 2026-12-02 live: "Alex Caruso skies for big dunk" carried an SGA beat with no
+        // label. A clip whose featured player is someone else is TEAM footage on a
+        // person's beat, whatever gate passed it: labelled with the team.
+        if (how !== 'team' && (subject.type === 'player' || subject.type === 'person')) {
+          const fp = playOf(j, clip).player;
+          if (fp && norm(fp) !== norm(subject.name)) {
+            if (!teamName) return null; // no verified team to name it by: never unlabelled
+            if (!playFits(j, 'team', subject, teamName, clip)) return null; // and it must be that team's play
+            how = 'team';
+          }
+        }
         const sc = judgedScore(clip, subject, j);
         const reused = uses.get(clip.url) || 0;
-        const rel = how === 'team' ? (confTeamOnly && !(j && relOf(j, teamSub.key) != null) ? Number(conf.relevance) : relOf(j, teamSub.key)) : judged ? relOf(j, subject.key) : conf ? Number(conf.relevance) : null;
+        const rel = how === 'team' ? (confTeamOnly && !(j && relOf(j, teamSub.key) != null) ? Number(conf.relevance) : (relOf(j, teamSub.key) ?? (conf ? Number(conf.relevance) : null))) : judged ? relOf(j, subject.key) : conf ? Number(conf.relevance) : null;
         const rank = conf ? Number(conf.rank) || 0 : 0;
         return { clip, score: sc.score - reused * REUSE.penalty + (how === 'library' ? 8 + rank * 3 : 0) - (how === 'team' ? 40 : 0) - (shared ? 2 : 0), reused, shared, relevance: rel, moment: how === 'team' ? null : judged ? momentOf(j, subject) : conf && Number.isFinite(conf.moment) ? conf.moment : null, gate: how, aiChecked, segment0: conf && conf.segment ? conf.segment : (j && j.segment) || null };
       }).filter(Boolean).sort((a, b) => b.score - a.score);
