@@ -729,7 +729,11 @@ async function sceneMedia(body = {}, ctx = {}) {
         const fits = C.playFits(jj || null, (teamPass || teamLib0) ? 'team' : 'judge', s.subject, s.subject.team || '', c);
         const teamLib = teamLib0 && fits;
         if (!fits) return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: '', otherTeamPlay: true, aiChecked: Boolean(jj), score: 0 };
-        return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: pass ? (jj ? 'judge' : confirmsSubject(s, c) ? 'library' : 'text') : (teamPass || teamLib) ? 'team' : '', aiChecked: Boolean((pass && (jj || confirmsSubject(s, c))) || teamPass || teamLib), score: C.judgedScore(c, C.subjectFor({ subject: s.subject }, plan), jj || null).score };
+        // Another player's play on a person's beat is team footage, whatever passed it (2026-12-02).
+        const fp = pass && isPerson(s.subject) ? C.playOf(jj || null, c).player : '';
+        const asTeam = Boolean(fp && C.norm(fp) !== C.norm(s.subject.name));
+        if (asTeam && !(teamKey && C.playFits(jj || null, 'team', s.subject, s.subject.team || '', c))) return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: '', otherPlayer: true, aiChecked: Boolean(jj), score: 0 };
+        return { ...c, relevance: rel, moment: mom, judged: Boolean(jj), gate: asTeam ? 'team' : pass ? (jj ? 'judge' : confirmsSubject(s, c) ? 'library' : 'text') : (teamPass || teamLib) ? 'team' : '', aiChecked: Boolean((pass && (jj || confirmsSubject(s, c))) || teamPass || teamLib), score: C.judgedScore(c, C.subjectFor({ subject: s.subject }, plan), jj || null).score };
       }),
       photos: s.photos, teamPhotos: s.teamPhotos, ...(s.cards.length ? { cards: s.cards } : {}),
       pick: {

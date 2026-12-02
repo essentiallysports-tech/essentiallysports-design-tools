@@ -390,4 +390,70 @@ await test('f3. planner: the live error was a cut-off reply (8 subjects did not 
   assert.equal(cp.s1.accounts[0], 'okcthunder');
 });
 
+// ─── Label (live recheck on 01c5480): "Alex Caruso skies for big dunk" on an SGA
+// beat with NO label. Another player's play on a person's beat is always team
+// footage, labelled with the team, whatever gate passed it.
+const CARUSO = espn('50690001', 'Alex Caruso skies for big dunk', [THUNDER, BUCKS]);
+const OWN = espn('50690002', 'Shai Gilgeous-Alexander gets the and-1 to fall', [THUNDER, BUCKS]);
+const VAGUE = espn('50690003', 'What a finish in OKC', [THUNDER]);
+const roster4 = async name => ({ 'Alex Caruso': { team: THUNDER }, 'Shai Gilgeous-Alexander': { team: THUNDER } }[name] || roster(name));
+const sgaSub = { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER, teamVerified: true, key: 'shai gilgeous alexander' };
+const annotated = async list => { const out = list.map(c => ({ ...c })); SRC.ROSTER_CACHE.clear(); await SRC.annotateFeatured(out, 'nba', { rosterTeam: roster4, clipTeams: TEAMS }); return out; };
+
+await test('label: another player\'s play on a person\'s beat is labelled with the team through every gate (library, judge, pool)', async () => {
+  const [caruso, own, vague] = await annotated([CARUSO, OWN, VAGUE]);
+  const beat = clips => [{ beatId: 'b2', subject: sgaSub, wants: 'clip', clips, durMs: 3000 }];
+  const check = (p, what) => { assert.equal(p.kind, 'clip', what); assert.equal(p.gate, 'team', what); assert.equal(p.label, 'OKLAHOMA CITY THUNDER', what); assert.equal(C.isConfirmedPick(p), false, `${what}: never counted as a clip of SGA`); };
+  // 1. Library row confirmed under SGA's own key (the live path), no judge call.
+  const lib = { ...caruso, confirmed: { relevance: 8, moment: null, rank: 1, kind: 'clip', key: 'player:shai gilgeous alexander' } };
+  check(C.gatedPicks(beat([lib]), { judgements: {} }).b2, 'library');
+  // 2. A judgement that rated SGA 8 on a Caruso dunk.
+  const j = { [caruso.url]: C.validateJudgement({ kind: 'game-action', quality: 8, action: [8], relevance: { 'shai gilgeous alexander': 8, 'oklahoma city thunder': 9 } }) };
+  check(C.gatedPicks(beat([caruso]), { judgements: j }).b2, 'judge');
+  // 3. The reel-wide pool (found for another beat).
+  const other = { beatId: 'b4', subject: { type: 'team', name: THUNDER, team: THUNDER, key: 'oklahoma city thunder' }, wants: 'clip', clips: [caruso], durMs: 3000 };
+  const pool = C.gatedPicks([{ beatId: 'b2', subject: sgaSub, wants: 'clip', clips: [], durMs: 3000 }, other], { judgements: j });
+  if (pool.b2.kind === 'clip') check(pool.b2, 'pool');
+  // 4. The caption gate (judge down): a trusted post naming SGA in full, led by Caruso.
+  const cap = C.gatedPicks(beat([{ ...caruso, source: 'official', text: 'Alex Caruso skies for big dunk off a Shai Gilgeous-Alexander feed' }]), { judgements: {}, judgeAvailable: true, judgeFailed: true }).b2;
+  if (cap.kind === 'clip') check(cap, 'text');
+  // His own clip, and a clip that names no one but was confirmed for him: no label.
+  const ownPick = C.gatedPicks(beat([{ ...own, confirmed: { relevance: 8, rank: 1, kind: 'clip', key: 'player:shai gilgeous alexander' } }]), { judgements: {} }).b2;
+  assert.equal(ownPick.gate, 'library');
+  assert.equal(ownPick.label, undefined, 'his own play carries no team label');
+  const vaguePick = C.gatedPicks(beat([{ ...vague, confirmed: { relevance: 8, rank: 1, kind: 'clip', key: 'player:shai gilgeous alexander' } }]), { judgements: {} }).b2;
+  assert.equal(vaguePick.gate, 'library', 'no identifiable featured player: the subject\'s own clip');
+  // No verified team to name it by: another player's clip is never placed unlabelled.
+  const unverified = { ...sgaSub, teamVerified: false };
+  const p5 = C.gatedPicks([{ beatId: 'b2', subject: unverified, wants: 'clip', clips: [lib], durMs: 3000 }], { judgements: {} }).b2;
+  assert.notEqual(p5.kind, 'clip');
+});
+
+await test('label: live end to end (library only, no judge): the Caruso dunk on the SGA beat is THUNDER team footage; the server view agrees', async () => {
+  const rows = [CARUSO, OWN].map(c => ({ key: 'player:shai gilgeous-alexander', url: c.url, kind: 'clip', clip: { ...c }, relevance: 8, moment: null, segment: null, rank: 1 }));
+  const plan = { v: 4, sport: 'nba', team: { name: THUNDER }, esStyle: 'breakdown', chapters: [{ id: 'c1', beats: [
+    { id: 'b1', vo: 'Shai Gilgeous-Alexander is the MVP again.', media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER } } },
+    { id: 'b2', vo: 'He dropped 38.', media: { kind: 'clip', subject: { type: 'player', name: 'Shai Gilgeous-Alexander', team: THUNDER } } },
+  ] }] };
+  SRC.ROSTER_CACHE.clear();
+  const d = { ...sceneDeps({}), rosterTeam: roster4, confirmed: { keysFor: LIB.keysFor, read: async keys => rows.filter(r => keys.includes(r.key)) } };
+  RS._test.reset();
+  const api = async body => (body.mode === 'scene-media' ? SRC.sceneMedia(body, { deps: d, aiAllowed: false }) : { ok: true });
+  const out = await RS.mediaFor(plan, 'breakdown', { api, durations: { b1: 3000, b2: 3000 }, loadVideo: async () => ({ duration: 18 }), sampleClip: async () => ({ frames: [], times: [], samples: [{ t: 1, motion: 0.5 }, { t: 17, motion: 0.5 }] }), ai: false });
+  Object.entries(out.beats).forEach(([id, b]) => {
+    const p = b.pick;
+    if (p.kind !== 'clip') return;
+    if (p.clip.url === CARUSO.url) { assert.equal(p.gate, 'team', id); assert.equal(p.label, 'OKLAHOMA CITY THUNDER', id); }
+    if (p.clip.url === OWN.url) assert.ok(!p.label, `${id}: his own clip, no label`);
+  });
+  assert.ok(Object.values(out.beats).some(b => b.pick.kind === 'clip' && b.pick.clip.url === OWN.url), `his own clip is used: ${JSON.stringify(Object.values(out.beats).map(b => [b.pick.kind, b.pick.gate, b.pick.clip && b.pick.clip.text, b.failures, (b.clips||[]).map(c => c.text + '|' + JSON.stringify(c.featured) + '|' + JSON.stringify(c.confirmed))]))}`);
+  const res = await SRC.sceneMedia({ plan }, { deps: d, aiAllowed: false });
+  const view = res.beats[0].clips.find(c => c.url === CARUSO.url);
+  assert.equal(view.gate, 'team', 'the server candidate view labels it team footage too');
+  // The page labels any team-gate pick with the team (teamFootage).
+  const page = fs.readFileSync(new URL('../reel-maker.js', import.meta.url), 'utf8');
+  assert.match(page, /const teamName = pick\.gate === 'team' \? \(pick\.team \|\| \(subject && subject\.team\) \|\| ''\) : '';/);
+  assert.match(page, /teamFootage: Boolean\(teamName\)/);
+});
+
 console.log(`\n${passed} Reels clips follow-up tests passed.`);

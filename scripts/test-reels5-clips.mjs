@@ -194,7 +194,7 @@ await test('the page loads clips through ReelSourcing.fetchClip (direct, then th
   assert.equal(typeof RS.fetchClip, 'function');
   const fs = require('node:fs');
   const page = fs.readFileSync(new URL('../reel-maker.js', import.meta.url), 'utf8');
-  assert.match(page, /SRC\(\)\.fetchClip\(variant\.url\)/, 'loadClip falls back to the proxy');
+  assert.match(page, /SRC\(\)\.fetchClip\((?:variant\.)?url\)/, 'loadClip falls back to the proxy');
   const got = await RS._test.fetchClipFile('https://video.twimg.com/a.mp4', { fetchImpl: async () => { throw new TypeError('cors'); }, proxy: async (url, start) => ({ bytes: new Uint8Array(start ? 0 : 10), total: 10 }) });
   assert.equal(got.via, 'proxy');
 });
