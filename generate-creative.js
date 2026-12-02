@@ -685,7 +685,7 @@
         // words, and when none does the card says so (download refused).
         if (!kept.length && blocked.length && plan.copy) { kept.push(blocked[0]); dir.copyBlocked = true; heuristics[blocked[0].id] = { score: 1, fix: '' }; }
         dir.candidates = kept;
-        if (items.length) sets.push({ direction: dir.id, archetype: dir.archetype, headline: dir.headline || '', items });
+        if (items.length) sets.push({ direction: dir.id, archetype: dir.archetype, headline: dir.headline || '', pictured: picturedOf(dir), items });
       }
       plan.directions = plan.directions.filter(dir => dir.candidates.length);
       if (!plan.directions.length) {
@@ -695,7 +695,7 @@
       }
       let judged = { directions: [], cost: 0, source: 'heuristic' };
       try {
-        judged = await g.callApi('/api/es-generate', { mode: 'creative-judge', brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics, spent: plan.cost?.total || 0 });
+        judged = await g.callApi('/api/es-generate', { mode: 'creative-judge', brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics, spent: plan.cost?.total || 0, people: (plan.read?.people || []).slice(0, 8) });
       } catch (error) { /* the heuristic picks below */ }
       state.run = { brief, plan, judged };
       registry.clear();
@@ -703,10 +703,19 @@
       // in free mode, the quick check's fix) are applied here in code before
       // anyone sees the design, then the repaired picks get ONE second look.
       const repaired = await repairPicks({ plan, judged, heuristics, brief, started: runStarted });
+      // gen-final (2026-12-02): fewer than asked passed the bar (live: 2 of 4):
+      // ONE refill round from the plan's reserve (new looks, photo matching
+      // headline, composed by the server at no AI cost), judged once.
+      let refill = { ran: false, reason: '', picks: [] };
+      if (judged.source === 'vision' && Q()?.refillNeed && Q().refillNeed(repaired, n) > 0) {
+        try { refill = await refillRound({ plan, judged, heuristics, brief, need: Q().refillNeed(repaired, n), started: runStarted, taken: repaired.map(p => p.scene?.archetype || p.dir.archetype), passingHeads: repaired.filter(p => !p.quality?.weak).map(p => p.dir.headline) }); } catch (error) { report(error, 'creative-refill'); }
+      }
       // gen-set: the quality gate. Weak designs (after their one extra pass)
       // are held back, collapsed under "Below the bar"; a set that is all weak
-      // shows its best few, labelled honestly.
-      const gated = judged.source === 'vision' && Q()?.gate ? Q().gate(repaired) : { shown: repaired, below: [], note: '' };
+      // shows its best few, labelled honestly. gen-final: below-the-bar designs
+      // show only when the refill could not reach the count.
+      const gated = judged.source === 'vision' && Q()?.withRefill ? Q().withRefill(repaired, refill.picks || [], { want: n, ran: refill.ran, reason: refill.reason })
+        : judged.source === 'vision' && Q()?.gate ? Q().gate(repaired) : { shown: repaired, below: [], note: '' };
       const toCard = ({ dir, verdict, best, scene, applied }) => {
         // Contract (gen4): design.review = { autoFixed, suggestions }; suggestions are creative only.
         const review = { autoFixed: [...new Set([...(dir.review?.autoFixed || []), ...applied.map(a => repairLabel(a))])], suggestions: (verdict.review?.suggestions || dir.review?.suggestions || []).slice(0, 2) };
@@ -743,7 +752,7 @@
       const cost = (plan.cost?.total || 0) + (judged.cost || 0);
       const composed = plan.directions.reduce((k, d) => k + d.candidates.length, 0);
       // gen-set: why fewer: the plan's note ("3 strong designs; a 4th would repeat one") or the gate's.
-      const why = [plan.note, gated.note].filter(Boolean).join(' ');
+      const why = [cards.length >= n ? '' : plan.note, gated.note].filter(Boolean).join(' ');
       const fewer = cards.length < n || why ? ` <span class="gen-summary__muted">(${why ? esc(why) : `asked for ${n}; the brief had ${cards.length} strong idea${cards.length === 1 ? '' : 's'}`})</span>` : '';
       g.setSummary(`<span class="gen-mode is-ai">Creative</span><span class="gen-mode">${judged.source === 'vision' ? 'Art director · vision' : 'Quick check (no AI judge)'}</span>${plan.copy ? '<span class="gen-mode">Your copy, word for word</span>' : ''}<span><strong>${cards.length} design${cards.length === 1 ? '' : 's'}</strong> from ${composed} compositions · ${Math.max(1, Math.round(seconds))}s · ${plan.cached ? 'cached' : money(cost)}${fewer}</span><span class="gen-summary__hint">Click a design to open it</span>`);
       try { renderDropped(plan); } catch (error) { report(error, 'creative-dropped'); }
@@ -857,8 +866,68 @@
   // The second look runs only while the whole run is comfortably inside the
   // page's patience (the function limit is per call; this caps the wait).
   const RECHECK_BY_MS = 110000;
-  async function repairPicks({ plan, judged, heuristics, brief, started }) {
-    const fix1 = (scene, repairs, dir) => (C().repair ? C().repair(scene, repairs, { input: dir.input, photos: dir.photos || [], facts: scene.facts })
+  // gen-final (2026-12-02): who a design's main photo shows (the server's
+  // verified person; a versus look's second side too), for the judge's
+  // subject-match check.
+  const VERSUS = new Set(['versus-duo', 'split-versus', 'versus-split']);
+  function picturedOf(dir = {}) {
+    const who = p => (p && p.verified !== false && !p.team && typeof p.person === 'string' ? p.person : '');
+    const out = [who(dir.photo)];
+    if (VERSUS.has(dir.archetype)) (dir.input?.photos || []).forEach(p => out.push(who(p) || (typeof p?.label === 'string' ? p.label : '')));
+    return [...new Set(out.filter(Boolean))].slice(0, 2);
+  }
+  // The refill round: at most one, only when fewer than asked pass the bar.
+  // Up to need + 1 reserve designs (4 at most), 2 candidates each, one judge
+  // call (no second look). It starts only while the page is inside its time
+  // budget (~150 s): started by REFILL_BY_MS, the judge capped at 15 s.
+  // Cost: ~$0.02-0.03 on the Sonnet judge for 3 designs x 2 candidates
+  // (composer.judgeEstimate), under the run cap (judgeTierFor gets `spent`).
+  const REFILL_BY_MS = 120000;
+  const REFILL_PER_DESIGN = 2;
+  const REFILL_MAX = 4;
+  async function refillRound({ plan, judged, heuristics, brief, need, started, taken = [], passingHeads = [] }) {
+    const used = new Set(taken);
+    // A reserve design never repeats the words of a design that passed.
+    const squash = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const passed = new Set((passingHeads || []).map(squash));
+    const pool = (plan.reserve || []).filter(d => d?.candidates?.length && !used.has(d.archetype) && !passed.has(squash(d.headline)));
+    if (!pool.length) return { ran: false, reason: 'no other look fits this brief', picks: [] };
+    if (Date.now() - started > REFILL_BY_MS) return { ran: false, reason: 'out of time', picks: [] };
+    const dirs = [];
+    pool.forEach(d => { if (dirs.length < Math.min(REFILL_MAX, need + 1) && !dirs.some(o => o.archetype === d.archetype)) dirs.push(d); });
+    const sets = [];
+    const heur = {};
+    for (const dir of dirs) {
+      const items = [];
+      const kept = [];
+      for (const scene of dir.candidates.slice(0, REFILL_PER_DESIGN)) {
+        const { dataUrl, report: rep } = await small(scene);
+        if (rep.heuristic?.blocked) continue;
+        kept.push(scene);
+        heur[scene.id] = { score: rep.heuristic.score, fix: rep.heuristic.fix };
+        items.push({ id: scene.id, image: dataUrl });
+      }
+      dir.candidates = kept;
+      if (items.length) sets.push({ direction: dir.id, archetype: dir.archetype, tone: dir.tone || '', headline: dir.headline || '', pictured: picturedOf(dir), items });
+    }
+    if (!sets.length) return { ran: false, reason: 'no reserve design fit its text', picks: [] };
+    const verdict = await G().callApi('/api/es-generate', { mode: 'creative-judge', refill: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: heur, spent: (plan.cost?.total || 0) + (judged.cost || 0), people: (plan.read?.people || []).slice(0, 8) });
+    judged.cost = Number(((judged.cost || 0) + (Number(verdict?.cost) || 0)).toFixed(5));
+    judged.refill = { designs: sets.length, cost: Number(verdict?.cost) || 0 };
+    // Unjudged designs never stand in for judged ones.
+    if (verdict?.source !== 'vision') return { ran: true, reason: 'the art director was unavailable', picks: [] };
+    Object.assign(heuristics, heur);
+    const judgedDirs = dirs.filter(d => d.candidates.length);
+    // The refill's designs join the plan, so Edit, Swap photo and the assistant find them by id.
+    plan.directions.push(...judgedDirs);
+    const picks = await repairPicks({ plan: { ...plan, directions: judgedDirs }, judged: verdict, heuristics: heur, brief, started, secondLook: false, avoid: [...taken, ...plan.directions.map(d => d.archetype)] });
+    return { ran: true, reason: '', picks };
+  }
+  async function repairPicks({ plan, judged, heuristics, brief, started, secondLook = true, avoid = [] }) {
+    // gen-final: a repair that rebuilds into another look never takes a look
+    // another design in the set (or the refill) already uses.
+    const taken = dir => [...new Set([...avoid, ...(plan.directions || []).filter(o => o !== dir).map(o => o.archetype)])].filter(id => id !== dir.archetype);
+    const fix1 = (scene, repairs, dir) => (C().repair ? C().repair(scene, repairs, { input: dir.input, photos: dir.photos || [], facts: scene.facts, avoid: taken(dir) })
       : { scene: repairs[0] && C().FIXES.includes(repairs[0].op) ? C().applyFix(scene, repairs[0].op) : scene, applied: repairs[0] && C().FIXES.includes(repairs[0].op) ? [repairs[0]] : [] });
     const picks = plan.directions.map(dir => {
       const verdict = (judged.directions || []).find(v => v.id === dir.id) || {};
@@ -878,14 +947,14 @@
     // re-scored once before the gate holds it back.
     const again = new Set(Q()?.secondLookIds ? Q().secondLookIds(picks) : picks.filter(p => p.applied.length).map(p => p.id));
     const fixed = picks.filter(p => again.has(p.id));
-    if (judged.source !== 'vision' || !fixed.length || Date.now() - started > RECHECK_BY_MS) return picks;
+    if (!secondLook || judged.source !== 'vision' || !fixed.length || Date.now() - started > RECHECK_BY_MS) return picks;
     try {
       const sets = [];
       for (const p of fixed) {
         const { dataUrl } = await small(p.scene);
-        sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', headline: p.dir.headline || '', items: [{ id: p.scene.id, image: dataUrl }] });
+        sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', headline: p.dir.headline || '', pictured: picturedOf(p.dir), items: [{ id: p.scene.id, image: dataUrl }] });
       }
-      const second = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0) });
+      const second = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0), people: (plan.read?.people || []).slice(0, 8) });
       judged.cost = Number(((judged.cost || 0) + (Number(second?.cost) || 0)).toFixed(5));
       judged.recheck = { designs: sets.length, cost: Number(second?.cost) || 0 };
       (second?.directions || []).forEach(v => {

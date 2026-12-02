@@ -1400,12 +1400,14 @@ function structureOf(id) {
 // recency order only.
 // fittingLooks: every strong look that fits the brief; .typeOnly = the ones
 // that show no photo while the named person has ES photos (a set takes one).
-function fittingLooks(read, assets = {}) {
+// gen-final: { all: true } counts every look in the catalogue, not only the strong ones.
+function fittingLooks(read, assets = {}, { all = false } = {}) {
   const ids = new Set();
   const typeOnlyIds = new Set();
   const stories = read.stories.length ? read.stories : [{ id: 's1', text: read.brief, facts: [], people: [], teams: [] }];
   const named = namedPhotos(read, assets);
-  stories.forEach(story => STRONG_LOOKS().forEach(id => {
+  const catalogue = all ? (COMPOSE.ARCHETYPES || []).map(a => a.id) : STRONG_LOOKS();
+  stories.forEach(story => catalogue.forEach(id => {
     if (ids.has(id)) return;
     try {
       const dir = directionSkeleton(read, story, id, assets, { archetypes: new Set(), focal: new Map(), photos: new Set(), families: new Map(), headline: false, repeatOk: true });
@@ -2980,7 +2982,7 @@ function shortNote(made, want) {
   if (made >= want) return '';
   return `${made} strong design${made === 1 ? '' : 's'}; a ${ordinalOf(made + 1)} would repeat one.`;
 }
-function topUp(directions, { want, read, assets, review, finish, spares = [] }) {
+function topUp(directions, { want, read, assets, review, finish, spares = [], repeat = true }) {
   const out = { spares: [...(spares || [])] };
   if (directions.length < want) {
     const base = planDeterministic(read, assets, { want: want + 12 });
@@ -3011,8 +3013,12 @@ function topUp(directions, { want, read, assets, review, finish, spares = [] }) 
       review.fixed.push({ check: 'count', what: `added ${next.archetype} to make ${want}` });
     }
     // Every other look is used: the same look again only with a different headline.
+    // gen-final (2026-12-02): only when the catalogue that fits really has
+    // fewer looks than the count (live: cover-boxes twice in a set of 4 while
+    // other looks fit). The page's refill round fills the gap with new looks.
     const tried = new Set();
-    for (let k = 0; directions.length < want && k < directions.length * 2; k += 1) {
+    const mayRepeat = repeat && directions.length < want && distinctFitCount(read, assets) < want;
+    for (let k = 0; mayRepeat && directions.length < want && k < directions.length * 2; k += 1) {
       const src = directions[k % directions.length];
       if (!src || tried.has(src) || directions.filter(d => d.archetype === src.archetype).length >= 2) continue;
       tried.add(src);
@@ -3127,6 +3133,9 @@ function setChecks(directions, read, assets) {
     headlines: (() => { const bad = directions.filter(d => !d.usedHeadline && !nameTagOk(d, read) && weakHeadline(d.headline, read, read.stories.find(st => st.id === d.story))).map(d => `${d.id}: ${d.headline}`); return { ok: !bad.length, bad }; })(),
     clones: (() => { const bad = directions.filter((d, i) => directions.slice(0, i).some(o => o.archetype === d.archetype && nearSame(o.headline, d.headline))).map(d => `${d.id}: ${d.archetype}`); return { ok: !bad.length, bad }; })(),
     emptyAreas: { ok: !directions.some(d => d.holes?.length), bad: directions.filter(d => d.holes?.length).map(d => `${d.id}:${d.holes.join('+')}`) },
+    // gen-final: every headline led by a person sits on that person's photo; no look twice.
+    photoMatch: (() => { const bad = directions.map(d => ({ d, m: photoMatchesHeadline(d, read, assets) })).filter(x => !x.m.ok).map(x => `${x.d.id}: ${x.m.why}`); return { ok: !bad.length, bad }; })(),
+    distinctLooks: { ok: !repeatedLooks(directions).length, bad: repeatedLooks(directions) },
   };
 }
 
@@ -3424,6 +3433,15 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     ({ spares } = topUp(directions, { want, read, assets, review, finish, spares }));
     finalSet(directions, { read, assets, review, finish, spares, want });
   }
+  // gen-final (2026-12-02): no look twice in a set, and every headline led by
+  // a person sits on a photo of that person (swap the photo, else the photo
+  // person's angle, else the design goes); one more fill when that left a gap.
+  ({ spares } = finalChecks(directions, { read, assets, review, finish, spares }));
+  if (directions.length < want) {
+    ({ spares } = topUp(directions, { want, read, assets, review, finish, spares }));
+    finalSet(directions, { read, assets, review, finish, spares, want });
+    ({ spares } = finalChecks(directions, { read, assets, review, finish, spares }));
+  }
   review.short = directions.length < want ? { asked: want, made: directions.length, note: shortNote(directions.length, want) } : null;
   // gen-edit: the person's own copy on every design, in looks that hold it;
   // design-time repairs never undo it.
@@ -3433,8 +3451,32 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   const wildcard = director ? await layoutWildcard({ read, assets, directions, want, track }) : null;
   if (wildcard?.used) review.fixed.push({ check: 'wildcard', what: `Layout AI designed ${wildcard.structure} for this brief` });
   keepLockedCopy(directions, read, lockedBefore);
+  // gen-final: locked copy is the person's headline on every design: a photo
+  // that does not show its lead person is swapped (the words never change).
+  const finishLocked = d => {
+    const done = finish(d);
+    if (read.locked) done.candidates = (done.candidates || []).filter(sc => COMPOSE.edit.copyHeld(sc, read.locked).ok && copyRoom(sc));
+    return done;
+  };
+  if (read.locked) { finalChecks(directions, { read, assets, review, finish: finishLocked, spares }); review.short = directions.length < want ? { asked: want, made: directions.length, note: shortNote(directions.length, want) } : null; }
   setCritique(directions, read, assets, review);
   review.checks = setChecks(directions, read, assets);
+  // gen-final: the page's refill round: new looks, photo matching headline,
+  // composed now (no AI), judged only when fewer than `want` pass the bar.
+  let reserve = [];
+  // finish() logs to this run's review: the reserve's own notes are not the set's.
+  const reviewMark = { fixed: review.fixed.length, dropped: (review.dropped || []).length };
+  try {
+    reserve = reserveFor(directions, { read, assets, finish, spares, want });
+    if (read.locked && reserve.length) {
+      lockCopy(reserve, read, assets, { fixed: [], dropped: [] }, finish);
+      reserve = reserve.filter(d => d.copyFit?.ok && !repeatedLooks([...directions, d]).length);
+      finalChecks(reserve, { read, assets, review: { fixed: [], dropped: [] }, finish: finishLocked, spares, context: directions, ids: 'r' });
+    }
+    designTimeFixes(reserve, read, assets, { fixed: [], dropped: [] });
+  } catch (error) { reserve = []; }
+  review.fixed.length = reviewMark.fixed;
+  if (review.dropped) review.dropped.length = reviewMark.dropped;
   // Near-repeat headlines on different looks (code-only runs, no director lines left): logged, not a failed check.
   review.headlineRepeats = directions.filter((d, i) => directions.slice(0, i).some(o => nearSame(o.headline, d.headline))).map(d => `${d.id}: ${d.headline}`);
   const cost = { director: ai.cost, assets: Number((cutCost + artRes.cost + (extras.cost || 0)).toFixed(5)), photos: extras.cost || 0, judge: 0, wildcard: Number(wildcard?.cost || 0) };
@@ -3443,6 +3485,8 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
     kind: 'creative',
     read: { sport: read.sport, stories: read.stories.map(({ id, text, subject }) => ({ id, text, subject })), facts: read.facts.map(({ id, story, kind, text, display, label }) => ({ id, story, kind, text, display, label })), quotes: read.quotes, people: read.people, teams: read.teams.map(({ name, kind, logo }) => ({ name, kind, logo })) },
     directions: directions.map(d => publicDirection(honestNote(d, read))),
+    // gen-final: spare designs for the page's one refill round (new looks only).
+    reserve: reserve.map(d => publicDirection(honestNote(d, read))),
     dropped: ai.dropped,
     // gen-set: why the set is shorter than asked ("3 strong designs; a 4th would repeat one").
     note: review.short?.note || '',
@@ -3622,7 +3666,9 @@ function judgePrompt(sets, brief, lessons = [], { recheck = false } = {}) {
     `Brief: ${String(brief || '').slice(0, 500)}`,
     'Reply with JSON only: {"set":{"toneVariety":4,"change":"","why":""},"directions":[{"id":"d1","best":"d1c2","scores":{"d1c1":{"hierarchy":4,"focal":4,"readability":5,"brand":4,"originality":3,"image":4,"labels":5,"stats":5,"board":4}},"note":"","repairs":[{"issue":"","op":"","text":""}],"idea":"","strengths":[""],"nextTime":""}]}',
     'Also give each candidate "board" 1-5: 5 = an ES designer would post it next to the references unchanged; 3 = needs a designer; 1 = a template, nothing like the board.',
-    `Directions: ${sets.map(s => `${s.direction} (${s.archetype}${s.tone ? `, ${s.tone} tone` : ''}): ${s.items.map(i => i.id).join(', ')}`).join('; ')}`,
+    // gen-final (2026-12-02): the headline's person must be the photo's person.
+    'SUBJECT MATCH: when a headline is led by a person ("SABALENKA\'S RANT ...", "SABALENKA SAID WHAT?"), the main photo must show THAT person. A photo of someone else (e.g. Serena under a Sabalenka headline) scores image 1 and board 1, whatever else is good. A two-person versus design that pictures both people is fine.',
+    `Directions: ${sets.map(s => `${s.direction} (${s.archetype}${s.tone ? `, ${s.tone} tone` : ''}${s.headline ? `, headline "${s.headline}"` : ''}${(s.pictured || []).length ? `, photo shows ${s.pictured.join(' and ')}` : ''}): ${s.items.map(i => i.id).join(', ')}`).join('; ')}`,
   ].join('\n');
 }
 // The set's tone variety: the judge's score when it gave one, else code from
@@ -3708,11 +3754,32 @@ function capEchoes(out, sets, brief) {
   });
   return out;
 }
-async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = null, timeoutMs = 20000, recheck = false, spent = 0 } = {}) {
+// gen-final (2026-12-02): the judge's subject-match check in code. A headline
+// led by a person over a photo of someone else is held below the bar (total
+// 2.5 at most, image 1, board 1), whatever the model scored; versus looks that
+// picture both people pass. people: the brief's named people.
+function capMismatches(out, sets = [], people = []) {
+  const names = (Array.isArray(people) ? people : []).map(p => clean(p)).filter(Boolean).slice(0, 8);
+  if (!names.length) return out;
+  (out.directions || []).forEach(d => {
+    const set = sets.find(s => s.direction === d.id);
+    if (!set || !(set.pictured || []).length) return;
+    const m = photoMatchesHeadline({ archetype: set.archetype, headline: set.headline, photo: { person: set.pictured[0] }, photos: set.pictured.slice(1).map(person => ({ person })) }, { people: names }, {});
+    if (m.ok) return;
+    Object.values(d.scores || {}).forEach(score => { score.image = 1; score.board = 1; score.total = Math.min(Number(score.total) || 0, 2.5); });
+    d.issues = [...new Set([`Headline is about ${m.owner || m.lead}, photo shows ${m.pictured.join(' and ')}`, ...(d.issues || [])])].slice(0, 6);
+    d.mismatch = { lead: m.owner || m.lead, pictured: m.pictured };
+    if (d.best && d.scores?.[d.best] && out.source === 'vision') d.quality = GATE.qualityOf(d.scores[d.best], 'vision');
+  });
+  return out;
+}
+async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = null, timeoutMs = 20000, recheck = false, spent = 0, people = [], refill = false } = {}) {
   // Up to 8 designs; the image budget stays at 16 (3 candidates up to 4 designs, then 2).
   const perSet = sets.length > 4 ? 2 : 3;
   const clean = sets.slice(0, 8).map(s => ({
     direction: String(s.direction || '').slice(0, 8), archetype: String(s.archetype || '').slice(0, 30), tone: TONES.includes(s.tone) ? s.tone : '', headline: String(s.headline || '').slice(0, 120),
+    // gen-final: who the main photo shows (the page sends the verified person), for the subject-match check.
+    pictured: (Array.isArray(s.pictured) ? s.pictured : []).map(p => String(p || '').replace(/[^\p{L}\p{N} .'-]/gu, '').slice(0, 60).trim()).filter(Boolean).slice(0, 2),
     items: (s.items || []).slice(0, perSet).filter(i => /^data:image\/(?:jpeg|png|webp);base64,/.test(String(i.image || '')) && String(i.image).length < 400000).map(i => ({ id: String(i.id).slice(0, 12), image: i.image })),
   })).filter(s => s.items.length);
   const out = { directions: [], cost: 0, model: '', source: 'heuristic' };
@@ -3745,7 +3812,7 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
     content.push({ type: 'text', text: `${item.id}:` }, { type: 'image', source: { type: 'base64', media_type: mediaType, data } });
   }));
   try {
-    const reply = await aiText({ tier, messages: [{ role: 'user', content }], effort: 'low', maxTokens: 1500 + 300 * clean.length, timeoutMs, track: track ? { ...track, feature: recheck ? 'generate-creative-recheck' : 'generate-creative-judge' } : undefined });
+    const reply = await aiText({ tier, messages: [{ role: 'user', content }], effort: 'low', maxTokens: 1500 + 300 * clean.length, timeoutMs, track: track ? { ...track, feature: recheck ? 'generate-creative-recheck' : refill ? 'generate-creative-refill' : 'generate-creative-judge' } : undefined });
     out.cost = Number(reply.cost) || 0;
     out.model = reply.model || '';
     const parsed = extractJson(reply.text);
@@ -3780,6 +3847,7 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
     out.error = String(error.message || error).slice(0, 120);
   }
   capEchoes(out, clean, brief);
+  capMismatches(out, clean, people);
   if (out.source === 'vision') {
     if (JUDGE_CACHE.size > 100) JUDGE_CACHE.clear();
     JUDGE_CACHE.set(key, { at: now(), value: out });
@@ -3888,6 +3956,223 @@ function keepLockedCopy(directions, read, before) {
 }
 // ─── end LANE 3 · gen-edit ────────────────────────────────────────────────
 
+// ─── gen-final (2026-12-02): the photo matches the headline, no repeated look,
+// a reserve for the page's refill round ─────────────────────────────────────
+// Live (Serena / Sabalenka brief, 4 designs): "SABALENKA SAID WHAT?" and
+// "SABALENKA'S SEMIFINAL RANT SHOCKS TENNIS" ran on SERENA photos (the
+// skeleton's photo is the story's first person; a spare or code headline led
+// by the other person landed on it), and cover-boxes appeared twice (topUp's
+// "same look again" pass). Pure code, no AI.
+const escapeRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Two-person looks: both sides are pictured, so either person may lead.
+const VERSUS_LOOKS = new Set(['versus-duo', 'split-versus', 'versus-split']);
+// The named people in a headline, in reading order: [{ person, at, possessive }].
+// A person matches by full name, surname or first name (a first name two
+// people share is skipped); "SABALENKA'S" / "WILLIAMS'" are possessive.
+function namesInHeadline(text, people = []) {
+  const t = String(text || '');
+  const out = [];
+  (people || []).filter(Boolean).forEach(person => {
+    const parts = clean(person).split(' ').filter(Boolean);
+    const first = parts.length > 1 ? parts[0] : '';
+    const shared = first && people.some(o => o !== person && clean(o).split(' ')[0].toLowerCase() === first.toLowerCase());
+    // The whole name may be short ("KD"); a lone surname or first name needs 3+ letters.
+    const forms = [clean(person), parts.length > 1 ? parts[parts.length - 1] : '', shared ? '' : first].filter((f, i) => f && f.length >= (i === 0 ? 2 : 3));
+    let best = null;
+    forms.forEach(form => {
+      const m = new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRe(form)})(['’]s?)?(?=$|[^\\p{L}\\p{N}])`, 'iu').exec(t);
+      if (!m) return;
+      const at = m.index + m[1].length;
+      if (!best || at < best.at) best = { person, at, possessive: Boolean(m[3]) };
+    });
+    if (best) out.push(best);
+  });
+  return out.sort((a, b) => a.at - b.at);
+}
+// The person a headline is about: its lead (first named) person and the
+// possessive owner ("SERENA'S OUTBURST ..."). Either may be the photo.
+function headlineLead(headline, people = []) {
+  const named = namesInHeadline(headline, people);
+  return { lead: named[0]?.person || '', owner: named.find(n => n.possessive)?.person || '', named: named.map(n => n.person) };
+}
+// Who a design pictures: the main photo's verified person (a cut-out is made
+// from it); a versus look also pictures its second side.
+function picturedIn(d = {}) {
+  const who = p => (p && p.verified !== false && !p.team && typeof p.person === 'string' ? p.person : '');
+  const out = [who(d.photo)];
+  if (VERSUS_LOOKS.has(d.archetype)) {
+    (d.photos || []).forEach(p => out.push(who(p) || (typeof p?.label === 'string' ? p.label : '')));
+    (d.sides || []).forEach(s => out.push(who(s?.photo) || s?.person || ''));
+  }
+  return [...new Set(out.filter(Boolean))];
+}
+// photoMatchesHeadline: { ok, lead, owner, pictured, why }. A headline that
+// names nobody, or a design with no person photo, has nothing to match. A team
+// photo stands in only for a person with no ES photo of their own (the photo
+// ladder's team rung). Versus looks pass when the lead is one of the two pictured.
+function photoMatchesHeadline(d = {}, read = {}, assets = {}) {
+  const { lead, owner, named } = headlineLead(d.headline, read.people || []);
+  const pictured = picturedIn(d);
+  const base = { lead, owner, pictured, named };
+  if (!lead || !d.photo) return { ok: true, ...base };
+  if (d.photo.team || !pictured.length) {
+    const ownPhotos = (assets.photos?.[lead] || []).filter(p => !p.team);
+    return ownPhotos.length && d.photo.team ? { ok: false, ...base, why: `the headline is about ${lead} but the photo is a team photo` } : { ok: true, ...base };
+  }
+  if (VERSUS_LOOKS.has(d.archetype) && pictured.length >= 2 && pictured.includes(lead)) return { ok: true, ...base };
+  if (pictured.includes(lead) || (owner && pictured.includes(owner))) return { ok: true, ...base };
+  return { ok: false, ...base, why: `the headline is about ${owner || lead} but the photo shows ${pictured.join(' and ')}` };
+}
+// Grid looks take the person's other photos as their supporting images.
+const GRID_LOOKS = new Set(['collage-strip', 'film-strip', 'photo-mosaic', 'photo-collage', 'photo-diptych']);
+// Every design whose headline and photo disagree is fixed, in this order:
+//   1. a verified photo of the headline's person not used elsewhere;
+//   2. a headline led by the PHOTO's person (the director's spare lines,
+//      then code readings of the story); locked copy is never rewritten;
+//   3. a photo of the headline's person another design uses;
+//   4. the design is dropped (never a mismatch).
+// context: other designs (their photos and headlines count as taken).
+// Returns { spares, dropped }.
+function matchPhotos(list, { read, assets, finish, review = { fixed: [], dropped: [] }, spares = [], context = [] } = {}) {
+  let pool = [...(spares || [])];
+  const dropped = [];
+  [...list].forEach(d => {
+    const check = photoMatchesHeadline(d, read, assets);
+    if (check.ok) return;
+    const at = list.indexOf(d);
+    const all = () => [...context, ...list];
+    const taken = () => new Set(all().filter(o => o !== d && o.photo).map(o => photoKey(o.photo.src)));
+    const want = check.owner || check.lead;
+    const tryPhoto = alt => {
+      const others = (assets.photos?.[want] || []).filter(p => photoKey(p.src) !== photoKey(alt.src) && !p.team && !taken().has(photoKey(p.src)));
+      const trial = { ...d, person: want, photo: alt, photos: GRID_LOOKS.has(d.archetype) ? others.slice(0, Math.max(1, (d.photos || []).length || 3)) : VERSUS_LOOKS.has(d.archetype) ? [] : (d.photos || []), cutout: d.cutout && assets.cutouts?.[alt.src] ? { src: assets.cutouts[alt.src] } : null, candidates: [], holes: [] };
+      lookExtras(trial, read, assets, { photos: taken() });
+      if (!COMPOSE.fits(trial.archetype, inputsFor(trial, read, assets))) return null;
+      const done = finish ? finish(trial) : trial;
+      if (finish && (!done.candidates?.length || done.holes?.length)) return null;
+      return photoMatchesHeadline(done, read, assets).ok ? done : null;
+    };
+    const photosOf = fresh => (assets.photos?.[want] || []).filter(p => !p.team && p.verified !== false && (fresh ? !taken().has(photoKey(p.src)) : taken().has(photoKey(p.src))))
+      // A cut-out-led design keeps a cut-out when it can.
+      .sort((a, b) => (d.cutout ? Number(!assets.cutouts?.[a.src]) - Number(!assets.cutouts?.[b.src]) : 0));
+    for (const alt of photosOf(true)) {
+      const done = tryPhoto(alt);
+      if (done) { list[at] = done; review.fixed?.push({ check: 'photo-match', what: `${d.id}: ${check.why}; now a photo of ${want}` }); return; }
+    }
+    // 2. The photo's person's own angle (never over the person's locked copy).
+    const photoPerson = check.pictured[0] || '';
+    if (!read.locked && photoPerson) {
+      const story = read.stories.find(st => st.id === d.story) || read.stories[0];
+      const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(d.archetype));
+      const ledBy = h => headlineLead(h, read.people).lead === photoPerson;
+      const fresh = h => !all().some(o => o !== d && nearSame(o.headline, h));
+      const holds = h => { const t = { ...d, headline: h }; const input = inputsFor(t, read, assets); return COMPOSE.fits(d.archetype, input) && !repeatsNumber(t, read, input); };
+      const spare = pool.find(sp => ledBy(sp.text) && fresh(sp.text) && holds(sp.text));
+      const code = spare ? null : (story ? [...codeHeadline(story.text, story, read, { all: true, long }), ...clauseReadings(story.text, read)] : [])
+        .find(h => ledBy(h) && !weakHeadline(h, read, story) && fresh(h) && holds(h));
+      const text = spare?.text || code || '';
+      if (text) {
+        if (spare) pool = pool.filter(sp => sp !== spare);
+        const next = { ...d, headline: text, headlineFrom: spare ? 'director' : 'code', highlight: [], candidates: [], holes: [] };
+        const done = finish ? finish(next) : next;
+        if (!finish || (done.candidates?.length && !done.holes?.length)) {
+          list[at] = done;
+          review.fixed?.push({ check: 'photo-match', what: `${d.id}: ${check.why}; headline now "${text}" (${photoPerson}'s angle)` });
+          return;
+        }
+      }
+    }
+    for (const alt of photosOf(false)) {
+      const done = tryPhoto(alt);
+      if (done) { list[at] = done; review.fixed?.push({ check: 'photo-match', what: `${d.id}: ${check.why}; now a photo of ${want} (also on another design)` }); return; }
+    }
+    list.splice(list.indexOf(d), 1);
+    dropped.push(d);
+    review.dropped?.push({ check: 'photo-match', what: `${d.id} (${d.archetype}): ${check.why}, and no photo or headline fixes it` });
+  });
+  return { spares: pool, dropped };
+}
+// The look ids a set repeats (each id after its first use).
+const repeatedLooks = list => list.filter((d, i) => list.slice(0, i).some(o => o.archetype === d.archetype)).map(d => d.archetype);
+// How many distinct looks fit this brief (photo-led ones, plus one type-only
+// when the person has photos: the set rule). A set repeats a look only when
+// this is fewer than the count asked for.
+const FIT_COUNT = new WeakMap();
+function distinctFitCount(read, assets = {}) {
+  const hit = FIT_COUNT.get(assets);
+  if (hit && hit.read === read) return hit.n;
+  const fit = fittingLooks(read, assets, { all: true });
+  const n = [...fit].filter(id => !fit.typeOnly.has(id)).length + Math.min(1, fit.typeOnly.size);
+  FIT_COUNT.set(assets, { read, n });
+  return n;
+}
+// A repeated look leaves the set (the later copy) unless the catalogue that
+// fits really has fewer looks than the set.
+function dropRepeatedLooks(directions, read, assets, review = { dropped: [] }) {
+  if (!repeatedLooks(directions).length || distinctFitCount(read, assets) < directions.length) return [];
+  const out = [];
+  [...directions].forEach(d => {
+    const first = directions.find(o => o.archetype === d.archetype);
+    if (first === d) return;
+    directions.splice(directions.indexOf(d), 1);
+    out.push(d);
+    review.dropped?.push({ check: 'distinct-looks', what: `${d.id} (${d.archetype}): the same look as another design in the set` });
+  });
+  return out;
+}
+// The set's last checks: a repeated look goes, then every headline / photo
+// pair is matched; ids are renumbered (d1.. or r1..).
+function finalChecks(list, { read, assets, review, finish, spares = [], context = [], ids = 'd' } = {}) {
+  dropRepeatedLooks(list, read, assets, review);
+  const out = matchPhotos(list, { read, assets, finish, review, spares, context });
+  list.forEach((d, i) => {
+    const id = `${ids}${i + 1}`;
+    if (d.id !== id) { d.id = id; d.candidates = (d.candidates || []).map((sc, k) => ({ ...sc, id: `${id}c${k + 1}` })); }
+  });
+  return out;
+}
+// The page's refill round (generate-creative.js): designs in looks the set
+// does not use, each with its photo matching its headline, composed now (no
+// extra AI call) and judged only when fewer than `want` designs pass the bar.
+// Up to `want` of them (8 at most), ids r1.., candidates r1c1...
+function reserveFor(directions, { read, assets, finish, spares = [], want = 4 } = {}) {
+  const k = Math.min(8, Math.max(1, want));
+  const temp = directions.map(d => ({ ...d }));
+  const probe = { fixed: [], dropped: [] };
+  topUp(temp, { want: temp.length + k, read, assets, review: probe, finish, spares, repeat: false });
+  let extra = temp.slice(directions.length).filter(d => !directions.some(o => o.archetype === d.archetype));
+  // No new headline left (code-only runs reuse the story's one reading): a
+  // new look may carry a set design's headline, since it stands in for a
+  // design that failed the bar (the page never shows it beside a passing
+  // design with the same words). Never a weak line, never two type-only.
+  if (extra.length < k) {
+    const used = new Set([...directions, ...extra].map(d => d.archetype));
+    const typeCap = namedPhotos(read, assets) ? 1 : Infinity;
+    const typeCount = () => [...directions, ...extra].filter(d => typeOnly(d, read, assets)).length;
+    const base = planDeterministic(read, assets, { want: want + 12 });
+    for (const b of base) {
+      if (extra.length >= k) break;
+      if (used.has(b.archetype)) continue;
+      const story = read.stories.find(st => st.id === b.story) || read.stories[0];
+      if (!b.usedHeadline && weakHeadline(b.headline, read, story)) continue;
+      if (extra.some(o => nearSame(o.headline, b.headline))) continue;
+      const next = finish({ ...b, id: `x${extra.length + 1}`, tone: tonesOf(b.archetype)[0] });
+      if (!next.candidates?.length || next.holes?.length) continue;
+      if (typeOnly(next, read, assets) && typeCount() >= typeCap) continue;
+      used.add(next.archetype);
+      extra.push(next);
+    }
+  }
+  matchPhotos(extra, { read, assets, finish, review: probe, spares, context: directions });
+  extra = extra.filter(d => d.candidates?.length && !d.holes?.length && photoMatchesHeadline(d, read, assets).ok)
+    .filter((d, i, all) => all.findIndex(o => o.archetype === d.archetype) === i && !directions.some(o => o.archetype === d.archetype));
+  return extra.slice(0, k).map((d, i) => {
+    const id = `r${i + 1}`;
+    return { ...d, id, candidates: (d.candidates || []).map((sc, j) => ({ ...sc, id: `${id}c${j + 1}` })) };
+  });
+}
+// ─── end gen-final ───────────────────────────────────────────────────────
+
 module.exports = {
   isInstruction, echoesInstruction, rankingIn, honestNote, capEchoes,
   repairsFrom,
@@ -3903,6 +4188,8 @@ module.exports = {
   editorialKicker,
   // gen-edit: locked copy.
   lockedCopy, copyError, copyRoom, lockCopy, keepLockedCopy, NO_FIT_NOTE, COPY_LIMITS,
+  // gen-final: photo matches headline, distinct looks, the refill reserve.
+  namesInHeadline, headlineLead, picturedIn, capMismatches, photoMatchesHeadline, matchPhotos, repeatedLooks, distinctFitCount, dropRepeatedLooks, finalChecks, reserveFor, VERSUS_LOOKS,
   readCreative, addTrendTeam, splitStories, factsIn, properNames, planDeterministic, validateDirections, runArtDirector, DIRECTOR_SYSTEM, directorRequest,
   inputsFor, scenesFor, plan, judge, judgePrompt, dedupePhotos, photoKey, photoFactsFor, distinctPhotos, resolvePhotos, procArtFor, paletteFor, paletteByKey, defaultNote,
   assetService, setAssetService, PLAN_CACHE, JUDGE_CACHE, NEEDS, RUBRIC,

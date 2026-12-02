@@ -310,6 +310,7 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'generate-creative-director-repair', tier: 'legacy', timeoutMs: 15000, why: 'gen-variety: one cheap repair turn on the caller\'s tier (Haiku) when the set checks fail, before any code swap' },
   { feature: 'generate-creative-judge', tier: 'vision', timeoutMs: 45000, why: 'Judges rendered designs (images)' },
   { feature: 'generate-creative-recheck', tier: 'vision', timeoutMs: 40000, why: 'Re-judges fixed designs (images)' },
+  { feature: 'generate-creative-refill', tier: 'vision', timeoutMs: 40000, why: 'gen-final: judges the one refill round of reserve designs when fewer than asked pass the bar (images)' },
   { feature: 'generate-photo-pick', tier: 'vision', timeoutMs: 30000, why: 'Picks / verifies the photo of the right person' },
   { feature: 'generate-asset-guard', tier: 'vision', timeoutMs: 20000, why: 'Checks AI art for people, logos, text' },
   { feature: 'generate-review', tier: 'critic', timeoutMs: 30000, why: 'Art-director review from another model family' },

@@ -64,5 +64,42 @@
     return { ...pick, quality: verdict.quality, rechecked: true };
   }
 
-  return { MIN_TOTAL, MIN_BOARD, STRONG, KEEP_WHEN_ALL_WEAK, qualityOf, gate, secondLookIds, afterSecondLook };
+  // gen-final (2026-12-02): the refill round. Live: 4 asked, 2 passed, 2 were
+  // tucked away. When fewer than `want` pass the bar the page judges the
+  // plan's reserve (new looks, photo matching headline) ONCE, then:
+  //   refillNeed(picks, want)  how many more passing designs are needed;
+  //   withRefill(picks, extra, { want, ran, reason })  the final set:
+  //     enough pass  -> the passing designs only (first round first), no
+  //                     below-the-bar designs shown at all;
+  //     still short  -> every passing design, the weak ones tucked away with
+  //                     an honest note (what the refill did, or why it did not run);
+  //     none pass    -> the best few, labelled (as gate()).
+  const passing = list => list.filter(p => !p?.quality?.weak);
+  function refillNeed(picks = [], want = 0) {
+    return Math.max(0, (Number(want) || 0) - passing(Array.isArray(picks) ? picks : []).length);
+  }
+  function withRefill(picks = [], extra = [], { want = 0, ran = false, reason = '', keep = KEEP_WHEN_ALL_WEAK } = {}) {
+    const first = Array.isArray(picks) ? picks : [];
+    const more = Array.isArray(extra) ? extra : [];
+    const all = [...first, ...more];
+    const good = passing(all);
+    const weak = all.filter(p => p?.quality?.weak);
+    const n = Number(want) || all.length;
+    const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    const usedNew = passing(more).length;
+    if (good.length >= n) {
+      const shown = good.slice(0, n);
+      const replaced = shown.filter(p => more.includes(p)).length;
+      return { shown, below: [], note: replaced ? `${plural(replaced, 'design', 'designs')} below the art director's bar ${replaced === 1 ? 'was' : 'were'} replaced by ${replaced === 1 ? 'a new look' : 'new looks'}.` : '', refilled: replaced };
+    }
+    const why = ran ? (usedNew ? ` after one refill round with new looks (${usedNew} added)` : ' after one refill round with new looks') : reason ? ` (no refill: ${reason})` : '';
+    if (good.length) {
+      if (!weak.length) return { shown: good, below: [], note: ran ? `${plural(good.length, 'design', 'designs')} of ${n} passed the art director's bar${why}.` : '', refilled: usedNew, short: true };
+      return { shown: good, below: weak, note: `${good.length} of ${n} passed the art director's bar${why}; ${weak.length} below it ${weak.length === 1 ? 'is' : 'are'} tucked away.`, refilled: usedNew, short: true };
+    }
+    const base = gate(all, { keep });
+    return { ...base, note: `None of these reached the art director's bar (3.5 of 5)${why}. The best ${base.shown.length === 1 ? 'one is' : `${base.shown.length} are`} shown so you can start from ${base.shown.length === 1 ? 'it' : 'them'}.`, refilled: 0, short: true };
+  }
+
+  return { MIN_TOTAL, MIN_BOARD, STRONG, KEEP_WHEN_ALL_WEAK, qualityOf, gate, secondLookIds, afterSecondLook, refillNeed, withRefill };
 }));

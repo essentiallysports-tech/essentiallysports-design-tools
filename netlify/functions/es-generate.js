@@ -2567,7 +2567,10 @@ exports.handler = withAiMode(async function handler(event) {
         recheck: body.recheck === true,
         // gen5: what the run already spent (the director), so the judge keeps the run under its cap.
         spent: Math.max(0, Math.min(1, Number(body.spent) || 0)),
-        timeoutMs: body.recheck === true ? 15000 : 20000,
+        // gen-final: the brief's people (subject-match check) and the page's one refill round (shorter timeout).
+        people: (Array.isArray(body.people) ? body.people : []).slice(0, 8).map(p => String(p || '').slice(0, 60)),
+        refill: body.refill === true,
+        timeoutMs: body.recheck === true || body.refill === true ? 15000 : 20000,
         track: { email: auth.user.email, token, runId: String(body.runId || '').slice(0, 40) },
       });
       // Learn: the judge's improvements become (or reinforce) lessons, and the

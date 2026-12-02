@@ -5541,7 +5541,7 @@
   //     op: one of FIXES, or 'flip-tone' | 'headline' (text) | 'label' (nth, text)
   //         | 'drop-stat' (nth) | 'remove-tag' | 'drop-image' | 'swap-photo'
   //         | 'use-cutout' | 'use-photo'
-  //   ctx: { input (the direction's composer input), photos: [{ src, cutout }], facts }
+  //   ctx: { input (the direction's composer input), photos: [{ src, cutout }], facts, avoid (looks the set already uses) }
   // Every step is re-checked with checkScene (numbers stay facts); a step that
   // fails the gate is skipped, never applied.
   const REPAIR_OPS = [...FIXES, 'flip-tone', 'headline', 'label', 'drop-stat', 'remove-tag', 'drop-image', 'swap-photo', 'use-cutout', 'use-photo'];
@@ -5622,7 +5622,9 @@
       } else if (op === 'use-cutout' || op === 'use-photo') {
         const input = ctx.input;
         if (input && (input.cutout?.src || (op === 'use-photo' && input.photo?.src))) {
-          const order = [current.archetype, ...PERSON_LOOKS.filter(id => id !== current.archetype)];
+          // gen-final: never into a look another design in the set already uses (ctx.avoid).
+          const avoid = new Set(Array.isArray(ctx.avoid) ? ctx.avoid : []);
+          const order = [current.archetype, ...PERSON_LOOKS.filter(id => id !== current.archetype && !avoid.has(id))];
           for (const id of order) {
             const candidate = rebuild(id, input, 0);
             if (candidate && (op === 'use-photo' ? shows(candidate) : candidate.layers.some(l => l.type === 'cutout')) && !(id === current.archetype && shows(current) === shows(candidate))) { next = candidate; break; }
