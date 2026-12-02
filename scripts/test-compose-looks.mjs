@@ -102,7 +102,7 @@ const STRICT = ['team-palette', 'safe-area', 'font-family', 'no-outlined-type', 
 // A record story for the record alert (it only fits records).
 // gen-variety: the versus look needs a second named person's photo; the reaction card a short quoted word.
 const inputFor = a => (a.id === 'record-alert' ? { ...shared, headline: 'Mahomes breaks the franchise record' }
-  : a.id === 'versus-duo' ? { ...shared, photos: [...shared.photos, { url: '/p/allen-1.jpg', person: 'Josh Allen' }] }
+  : a.id === 'versus-duo' ? { ...shared, photos: [...shared.photos, { url: '/p/allen-1.jpg', person: 'Josh Allen', focus: { x: 0.3, y: 0.05, w: 0.4, h: 0.9 }, focal: { x: 0.5, y: 0.2 } }] }
   : a.id === 'reaction-card' ? { ...shared, reaction: 'Unreal' } : shared);
 LOOKS.forEach(a => {
   const shared = inputFor(a);

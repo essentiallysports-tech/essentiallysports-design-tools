@@ -86,7 +86,7 @@ C.setAssetService({
   async findPhotos({ person = '', team = '' } = {}) {
     if (team || !person) return { photos: [], cutouts: [], headshots: [], logos: [] };
     const who = slug(person);
-    const photos = [1, 2, 3, 4].map(n => ({ url: `/p/${who}-${n}.jpg`, person, kind: n === 2 ? 'portrait' : 'action', score: 0.9 - n * 0.1, width: 900, height: 1200, source: 'es', rights: 'es-licensed' }));
+    const photos = [1, 2, 3, 4].map(n => ({ url: `/p/${who}-${n}.jpg`, person, kind: n === 2 ? 'portrait' : 'action', score: 0.9 - n * 0.1, width: 900, height: 1200, source: 'es', rights: 'es-licensed', focus: { x: 0.3, y: 0.06, w: 0.4, h: 0.9 }, focal: { x: 0.5, y: 0.2 } }));
     const cutouts = [1, 2].map(n => ({ url: `/c/${who}-${n}.png`, fromPhoto: photos[n - 1].url, person, width: 900, height: 1200 }));
     return { photos, cutouts, headshots: [{ url: `/p/${who}-2.jpg`, person }], logos: [] };
   },

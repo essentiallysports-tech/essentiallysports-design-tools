@@ -26,6 +26,8 @@ const C = require(path.join(fnDir, '_composer.js'));
 const D = require(path.join(fnDir, '_direction-memory.js'));
 const COMPOSE = require(path.join(ROOT, 'frameup-compose.js'));
 
+// Framing as the vision check returns it (Lane 2: a head point and a face box), see scripts/_qa-photo-fixtures.mjs.
+const FR = { focus: { x: 0.3, y: 0.08, w: 0.4, h: 0.85 }, focal: { x: 0.5, y: 0.22 }, faceBox: { x: 0.42, y: 0.14, w: 0.16, h: 0.14 } };
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-');
 const service = {
   async findPhotos({ person = '', team = '' } = {}) {
@@ -103,8 +105,8 @@ async function threeRuns(brief, { director = false } = {}) {
 }
 for (const key of ['two', 'stats', 'person']) {
   const plans = await threeRuns(BRIEFS[key]);
-  // The code-only plan can come up short on headlines for a thin one-line brief (the director writes them live): 3+.
-  plans.forEach((p, i) => assert.ok(p.directions.length >= (key === 'person' ? 3 : 4), `${key} run ${i}: ${p.directions.length} designs`));
+  // The code-only plan can come up short on headlines (Lane 1: no bare names, no cut clauses; the director writes them live): 3+.
+  plans.forEach((p, i) => assert.ok(p.directions.length >= 3, `${key} run ${i}: ${p.directions.length} designs ${p.directions.map(d => d.archetype)} ${JSON.stringify(p.review.dropped)} ${p.note} ex=${p.variety.excluded}`));
   const looks = plans.map(p => p.directions.map(d => d.archetype));
   for (let a = 0; a < 3; a += 1) {
     for (let b = a + 1; b < 3; b += 1) {
@@ -171,7 +173,7 @@ for (const key of ['two', 'stats', 'person']) {
   const pal = COMPOSE.makePalette(['#552583', '#FDB927']);
   const input = {
     headline: "Serena's outburst is 'nothing' compared to what Sabalenka said", name: 'Serena Williams', palette: pal, teamColors: ['#552583', '#FDB927'],
-    photo: { src: 'a.jpg', focus: { x: 0.3, y: 0.1, w: 0.4, h: 0.8 } }, photos: [{ src: 'b.jpg', person: 'Aryna Sabalenka' }, { src: 'c.jpg', person: 'Serena Williams' }], facts: [],
+    photo: { src: 'a.jpg', ...FR }, photos: [{ src: 'b.jpg', person: 'Aryna Sabalenka', ...FR }, { src: 'c.jpg', person: 'Serena Williams', ...FR }], facts: [],
   };
   const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
   NEW.forEach(id => {
@@ -205,8 +207,13 @@ for (const key of ['two', 'stats', 'person']) {
     })));
   });
   // Needs: versus only with a second named person; reaction only with a quoted word.
-  assert.ok(!COMPOSE.fits('versus-duo', { ...input, photos: [{ src: 'c.jpg', person: 'Serena Williams' }] }), 'versus needs another person');
+  assert.ok(!COMPOSE.fits('versus-duo', { ...input, photos: [{ src: 'c.jpg', person: 'Serena Williams', ...FR }] }), 'versus needs another person');
   assert.ok(!COMPOSE.fits('reaction-card', { ...input, headline: 'Serena outburst rocks the US Open' }), 'reaction needs a quoted word');
+  // Lane 2: unframed photos never fill a partial slot: without framing the grid looks do not fit.
+  const bare = { ...input, photo: { src: 'a.jpg' }, photos: [{ src: 'b.jpg', person: 'Aryna Sabalenka' }, { src: 'c.jpg', person: 'Serena Williams' }] };
+  NEW.forEach(id => assert.ok(!COMPOSE.fits(id, bare), `${id}: no framed photos, no fit`));
+  assert.ok(!COMPOSE.fits('photo-collage', { ...input, photos: [input.photos[0], { src: 'c.jpg' }] }), 'collage: two framed photos are not enough');
+  assert.ok(COMPOSE.fits('photo-diptych', { ...input, photos: [input.photos[0], { src: 'c.jpg' }] }), 'diptych: two framed photos are enough');
   // Structures: the new looks add layouts the catalogue lacked.
   const before = new Set(C.STRONG_LOOKS().filter(id => !NEW.includes(id)).map(C.structureOf));
   assert.ok(NEW.filter(id => !before.has(C.structureOf(id))).length >= 3, 'at least 3 of the new looks bring a new layout structure');
@@ -269,7 +276,7 @@ for (const key of ['two', 'stats', 'person']) {
   // Every new look's top pills end clear of the mark's 50px clear space (box padding counted), every variant and size.
   ['photo-diptych', 'versus-duo', 'magazine-split', 'photo-collage', 'reaction-card'].forEach(id => ['portrait', 'story', 'square'].forEach(size => [0, 1, 2].forEach(v => {
     const input = { headline: "Serena Williams' infamous NSFW outburst at the US Open", name: 'Serena Williams', palette: COMPOSE.makePalette(['#552583', '#FDB927']), teamColors: ['#552583', '#FDB927'], size,
-      photo: { src: 'a.jpg' }, photos: [{ src: 'b.jpg', person: 'Aryna Sabalenka' }, { src: 'c.jpg' }], reaction: 'Nothing', facts: [] };
+      photo: { src: 'a.jpg', ...FR }, photos: [{ src: 'b.jpg', person: 'Aryna Sabalenka', ...FR }, { src: 'c.jpg', ...FR }], reaction: 'Nothing', facts: [] };
     const r = COMPOSE.checkScene(COMPOSE.build(id, input, v), { facts: [] });
     assert.ok(!r.errors.some(e => e.rule === 'logo-clear-space' || e.rule === 'pill-contrast'), `${id} ${size} v${v}: ${JSON.stringify(r.errors)}`);
   })));

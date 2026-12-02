@@ -2323,7 +2323,11 @@
   // part where a head is; photos are framed by their own focus box (photo
   // verify / Lane 2 face boxes) through coverRect.
   // The person's second photo (another person): versus-duo's right side.
-  const otherPerson = i => allPhotos(i).slice(1).find(p => clean(p.person) && squashed(p.person) !== squashed(i.name) && p.src !== i.photo?.src) || null;
+  // gen-photo (Lane 2): every slot in these looks is a partial slot, so only
+  // photos with framing data (a head / face) fill them; fewer framed photos and
+  // the look does not fit (the gate refuses an unframed partial slot).
+  const framedOf = i => allPhotos(i).filter(p => isFramed(p.focus));
+  const otherPerson = i => framedOf(i).find(p => clean(p.person) && squashed(p.person) !== squashed(i.name) && p.src !== i.photo?.src) || null;
   // A reaction: a short quoted word or phrase ("'NOTHING'"), from input.reaction,
   // the headline's own quoted words, or a quote of 5 words or fewer.
   const QUOTED = /(?:^|[\s(:])['"“‘]([^'"”’]{2,28})['"”’](?=[\s.,!?:;)]|$)/;
@@ -2373,7 +2377,7 @@
       needs: 'a named person with an ES photo + a headline',
       kinds: ['person', 'none', 'quote', 'versus'],
       tones: ['paper', 'light', 'editorial', 'vivid', 'dark'],
-      fits: i => has.photo(i) && has.headline(i) && words(i.name).length >= 2 && words(i.headline).length >= 3,
+      fits: i => has.photo(i) && framedOf(i).length >= 1 && has.headline(i) && words(i.name).length >= 2 && words(i.headline).length >= 3,
       build(input, v) {
         const { W, H } = frame(input);
         const pal = input.palette;
@@ -2391,7 +2395,7 @@
         return [
           darkTone(pal) ? { type: 'background', fill: { kind: 'solid', colors: [field] } } : paperBg(pal),
           grit(darkTone(pal) ? 0.12 : 0.16),
-          slot(input.photo, { x: px, y: 0, w: pw, h: ph }, pal, {}, input),
+          slot(framedOf(input)[0] || input.photo, { x: px, y: 0, w: pw, h: ph }, pal, {}, input),
           { type: 'shape', shape: 'rect', x: right ? px - 10 : pw, y: 0, w: 10, h: ph, color: bc.field === field ? bc.second || '#FFFFFF' : bc.field },
           { type: 'text', role: 'name', text: words(input.name).flatMap(w => upper(w).split(/(?<=-)/)).join(' '), x: colX, y: colTop, w: colW, h: ph - colTop - 20, font: 'pill', size: 150, minSize: 60, maxLines: 4, lineHeight: 0.86, color: nameInk, align: right ? 'left' : 'left', valign: v === 2 ? 'bottom' : 'top', keep: [] },
           esHead(input.headline, pal, { x: SAFE, y: headY, w: W - SAFE * 2, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, {
@@ -2407,33 +2411,36 @@
       needs: '3 ES photos + a headline',
       kinds: ['person', 'none', 'score', 'record'],
       tones: ['paper', 'light', 'dark', 'esblue'],
-      fits: i => allPhotos(i).length >= 3 && has.headline(i) && words(i.headline).length >= 3,
+      fits: i => framedOf(i).length >= 3 && has.headline(i) && words(i.headline).length >= 3,
       build(input, v) {
         const { W, H } = frame(input);
         const pal = input.palette;
         const bc = boardColors(pal, input);
-        const shots = allPhotos(input).slice(0, 3);
+        const shots = framedOf(input).slice(0, 3);
         const g = 10;
-        const gridH = Math.round(H * (H <= 1100 ? 0.56 : 0.62));
+        // The grid starts under the ES mark's band (204px), so no slot is cut short
+        // under the mark and no face sits beneath it (Lane 2 resize check, 1:1).
+        const top = SAFE + LOGO.h + SAFE;
+        const gridH = Math.round(H * (H <= 1100 ? 0.44 : 0.5));
         const field = fieldOf(pal, bc);
         let boxes;
         if (v === 2) {
           // Three tall columns (never a wide band that would crop a standing figure's head).
           const cw = Math.round((W - g * 2) / 3);
-          boxes = [0, 1, 2].map(k => ({ x: k * (cw + g), y: 0, w: k === 2 ? W - 2 * (cw + g) : cw, h: gridH }));
+          boxes = [0, 1, 2].map(k => ({ x: k * (cw + g), y: top, w: k === 2 ? W - 2 * (cw + g) : cw, h: gridH }));
         } else {
           const bigW = Math.round(W * 0.6);
           const bigX = v === 1 ? W - bigW : 0;
           const sx = v === 1 ? 0 : bigW + g;
           const sw = W - bigW - g;
           const sh = Math.round((gridH - g) / 2);
-          boxes = [{ x: bigX, y: 0, w: bigW, h: gridH }, { x: sx, y: 0, w: sw, h: sh }, { x: sx, y: sh + g, w: sw, h: gridH - sh - g }];
+          boxes = [{ x: bigX, y: top, w: bigW, h: gridH }, { x: sx, y: top, w: sw, h: sh }, { x: sx, y: top + sh + g, w: sw, h: gridH - sh - g }];
         }
-        const headY = gridH + 40;
+        const headY = top + gridH + 40;
         return [
           darkTone(pal) ? { type: 'background', fill: { kind: 'solid', colors: [field] } } : paperBg(pal),
           ...shots.map((p, k) => slot(p, boxes[k], pal, {}, input)),
-          { type: 'shape', shape: 'rect', x: 0, y: gridH, w: W, h: 10, color: bc.field === field ? bc.second || '#FFFFFF' : bc.field },
+          { type: 'shape', shape: 'rect', x: 0, y: top + gridH, w: W, h: 10, color: bc.field === field ? bc.second || '#FFFFFF' : bc.field },
           esHead(input.headline, pal, { x: SAFE, y: headY, w: W - SAFE * 2, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, {
             size: 124, minSize: 70, maxLines: 4, valign: 'top', align: v === 1 ? 'right' : 'left', words: input.highlight, bg: boxOn(bc, field).bg, ink: boxOn(bc, field).ink, hi: boxOn(bc, field).ink, board: true, cascade: CASCADES[v % 3], keep: keepOf(input),
           }),
@@ -2448,12 +2455,12 @@
       needs: '2 ES photos + a headline',
       kinds: ['person', 'none', 'versus', 'score'],
       tones: ['dark', 'light', 'esblue', 'paper'],
-      fits: i => allPhotos(i).length >= 2 && has.headline(i) && words(i.headline).length >= 3,
+      fits: i => framedOf(i).length >= 2 && has.headline(i) && words(i.headline).length >= 3,
       build(input, v) {
         const { W, H } = frame(input);
         const pal = input.palette;
         const bc = boardColors(pal, input);
-        const [a, b] = allPhotos(input);
+        const [a, b] = framedOf(input);
         const field = fieldOf(pal, bc);
         const seam = bc.field === field ? bc.second || '#FFFFFF' : bc.field;
         const ink = boxOn(bc, field);
@@ -2493,7 +2500,7 @@
       needs: 'an ES photo + a headline with a short quoted word or phrase (or a quote of 5 words or fewer)',
       kinds: ['person', 'none', 'quote', 'versus'],
       tones: ['vivid', 'dark', 'light', 'esblue'],
-      fits: i => has.photo(i) && has.headline(i) && Boolean(reactionOf(i)),
+      fits: i => has.photo(i) && framedOf(i).length >= 1 && has.headline(i) && Boolean(reactionOf(i)),
       build(input, v) {
         const { W, H } = frame(input);
         const pal = input.palette;
@@ -2511,7 +2518,7 @@
         return [
           { type: 'background', fill: { kind: 'solid', colors: [field] } },
           grit(0.14),
-          slot(input.photo, photoBox, pal, {}, input),
+          slot(framedOf(input)[0] || input.photo, photoBox, pal, {}, input),
           ...(side ? [] : [{ type: 'shape', shape: 'gradient', mist: true, x: 0, y: ph - 180, w: W, h: 180, color: field, stops: [[0, 0], [0.6, 0.6], [1, 0.9]] }]),
           esHead(said, pal, { x: SAFE, y: rY, w: side ? textW : W - SAFE * 2, h: rH }, { role: 'quote', size: side ? 150 : 190, minSize: 84, maxLines: 2, valign: 'middle', align: side ? 'left' : 'center', bg: rb.bg, ink: rb.ink, hi: rb.ink, board: true, quoteMarks: true }),
           esHead(input.headline, pal, { x: SAFE, y: headY, w: textW, h: H - SAFE - headY - (input.swipe ? 56 : 0) }, {
@@ -2527,7 +2534,7 @@
       needs: 'two named people, each with an ES photo + a headline',
       kinds: ['versus'],
       tones: ['dark', 'vivid', 'esblue'],
-      fits: i => has.photo(i) && has.headline(i) && words(i.name).length >= 1 && Boolean(otherPerson(i)) && words(i.headline).length >= 3,
+      fits: i => has.photo(i) && isFramed(i.photo.focus) && has.headline(i) && words(i.name).length >= 1 && Boolean(otherPerson(i)) && words(i.headline).length >= 3,
       build(input, v) {
         const { W, H } = frame(input);
         const pal = input.palette;
