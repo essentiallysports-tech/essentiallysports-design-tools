@@ -2570,6 +2570,8 @@ exports.handler = withAiMode(async function handler(event) {
         // gen-final: the brief's people (subject-match check) and the page's one refill round (shorter timeout).
         people: (Array.isArray(body.people) ? body.people : []).slice(0, 8).map(p => String(p || '').slice(0, 60)),
         refill: body.refill === true,
+        // gen-angles: the set's other headlines (a judge headline repair never repeats their angle).
+        others: (Array.isArray(body.setHeadlines) ? body.setHeadlines : []).slice(0, 12).map(h => String(h || '').slice(0, 120)),
         timeoutMs: body.recheck === true || body.refill === true ? 15000 : 20000,
         track: { email: auth.user.email, token, runId: String(body.runId || '').slice(0, 40) },
       });

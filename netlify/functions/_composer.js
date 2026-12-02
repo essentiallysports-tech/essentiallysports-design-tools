@@ -887,8 +887,12 @@ function inputsFor(direction, read, assets = {}) {
   const num = factById(direction.numberFact);
   const pal = paletteByKey(read, direction.palette, story);
   const tone = TONES.includes(direction.tone) ? direction.tone : '';
-  const person = direction.person || story.people?.[0] || '';
   const photo = direction.photo || null;
+  // gen-angles (owner, 2026-12-02): a name label / pill names the PICTURED
+  // person, never someone else (live: "SERENA WILLIAMS" over a Sabalenka-led
+  // design). With no person photo, the headline's lead person.
+  const shown = photo && !photo.team && photo.verified !== false && typeof photo.person === 'string' ? photo.person : '';
+  const person = shown || (!photo ? headlineLead(direction.headline, read.people || []).lead : '') || direction.person || story.people?.[0] || '';
   const cutout = direction.cutout || null;
   const storyTeams = read.teams.filter(t => story.teams?.includes(t.id));
   // Numbers from several people's stories carry the person ("BURROW", "CHASE").
@@ -1939,9 +1943,12 @@ function DIRECTOR_SYSTEM() {
     ...RULES.VOICE.map(line => `- ${line}`),
     '',
     '- headlines (gen-set): also write spare headlines, two more than the designs asked for, every one a real ES headline for this brief and different from each other and from your directions (a new angle or hook, not a reworded copy). Code uses them for any design it has to fill. Never a bare name ("THUNDER", "BRON"), never the brief copied or cut off mid-clause ("GIANNIS PUTS UP"), 2-8 words, the same number and name rules as headlines.',
+    // gen-angles (2026-12-02, owner): live, 3 of 4 headlines were "...RANT MAKES SERENA('S) LOOK TAME / MILD".
+    '- angles (plan these FIRST): list one distinct story angle per design plus one per spare headline (designs + spares, all different), each a 2-5 word label. Angles are different things to say about the story, not rewordings: the event itself, the person\'s own words (a quote), the history or benchmark it is measured against, the comparison, the other people involved (an official, a rival, a coach), the reaction or fallout, what it means next. Example for "X\'s outburst is nothing compared to what Y said": "Y\'s rant itself", "X\'s outburst as the benchmark", "the \'nothing\' quote", "the comparison", "the umpire angle", "the fallout". Then write ONE headline per angle: every design and every spare headline names its "angle" (exactly one of your labels, each used once). Two headlines on one angle, or one headline with a single word swapped ("...LOOK TAME" / "...LOOK MILD"), is a repeat. Every angle stays factual: only what the brief and the cited ES research say.',
+    '- The design\'s photo shows the person its headline names FIRST (or the owner of a possessive that leads it: "SABALENKA\'S RANT ..." needs a Sabalenka photo). A headline led by the other person needs that person\'s photo, or a two-person look (versus, diptych) showing both.',
     '- The reference images after the request are real ES posts and our own templates: match that visual language (photo-led, full-bleed photos or cut-outs, team-colour fields, headlines in ES pill boxes, Acumin caps). Type-only posters are the exception, not the set.',
     'Reply with JSON only:',
-    '{"directions":[{"story":"s1","archetype":"","name":"2-4 word name","headline":"","kicker":"","highlight":[""],"numberFact":"f1","factIds":["f1"],"label":"","tone":"","photo":"p1","art":"","palette":"","note":"","sources":[],"strengths":[""],"improvements":[""],"nextTime":""}],"headlines":[{"story":"s1","text":""}]}',
+    '{"angles":["2-5 word angle"],"directions":[{"story":"s1","angle":"one of your angles","archetype":"","name":"2-4 word name","headline":"","kicker":"","highlight":[""],"numberFact":"f1","factIds":["f1"],"label":"","tone":"","photo":"p1","art":"","palette":"","note":"","sources":[],"strengths":[""],"improvements":[""],"nextTime":""}],"headlines":[{"story":"s1","angle":"another of your angles","text":""}]}',
   ].join('\n');
 }
 
@@ -1990,7 +1997,7 @@ function directorRequest(read, assets, { steer = {}, want = 4, lessons = [], avo
     read.trend?.lines?.length ? `The trend this brief came from (headlines from ES and other outlets; context for the angle, not facts to add):\n${read.trend.lines.map(line => `- ${line}`).join('\n')}${read.trend.team ? `\nTeam the feed tied it to: ${read.trend.team}` : ''}${read.trend.whyNow ? `\n${read.trend.whyNow}` : ''}` : '',
     read.trend?.ideas || '',
     MEMORY.promptLines(MEMORY.withSeeds ? MEMORY.withSeeds(lessons, { limit: 4 }) : lessons, { who: 'director' }).join('\n'),
-    `Return ${want} directions and ${want + 2} spare headlines.`,
+    `Plan ${want * 2 + 2} distinct story angles first, then return ${want} directions (each on its own angle) and ${want + 2} spare headlines (each on one of the other angles).`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -2060,7 +2067,7 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
     // be cut is dropped below (a cut line ends mid-clause).
     const fullHeadline = clean(raw?.headline);
     const headline = cutWords(fullHeadline, 80).replace(/[“”"]/g, '');
-    const why = text => dropped.push({ archetype, headline, why: text, story: String(raw?.story || '') });
+    const why = text => dropped.push({ archetype, headline, why: text, story: String(raw?.story || ''), angle: angleLabel(raw?.angle) });
     if (!story) { why('no story from the brief'); continue; }
     if (fullHeadline.length > 80) { why('headline longer than 80 characters'); continue; }
     if (!COMPOSE.BY_ID[archetype]) { why(`"${archetype}" is not a composition archetype`); continue; }
@@ -2104,6 +2111,8 @@ function validateDirections(parsed, read, assets = {}, { want = 4 } = {}) {
       archetype,
       name: cardTitle(raw.name, read, archetype),
       headline,
+      // gen-angles: the director's story angle for this design (its label).
+      angle: angleLabel(raw.angle),
       kicker: editorialKicker(raw.kicker, read),
       highlight: (Array.isArray(raw.highlight) ? raw.highlight : []).map(w => cut(w, 24)).filter(w => w && squash(headline).includes(squash(w))).slice(0, 2),
       numberFact: wantedNumber && isStat(wantedNumber, 3) ? wantedNumber.id : '',
@@ -2314,8 +2323,10 @@ function spareHeadlines(parsed, read) {
     if (RULES.BANNED.some(rule => rule.re.test(text))) return;
     if (digitsIn(text).some(d => !grounded.has(d))) return;
     if (offBriefNames(text, read).length) return;
-    if (out.some(o => nearSame(o.text, text))) return;
-    out.push({ story: story?.id || 's1', text });
+    // gen-angles: one spare per angle; a reworded line ("...TAME" / "...MILD") is a repeat.
+    const angle = angleLabel(item?.angle);
+    if (out.some(o => sameAngle(o, { text, angle }))) return;
+    out.push({ story: story?.id || 's1', text, ...(angle ? { angle } : {}) });
   });
   return out;
 }
@@ -2331,23 +2342,26 @@ function fixHeadlines(directions, read, assets, spares = [], review = { fixed: [
     const story = read.stories.find(st => st.id === d.story) || read.stories[0];
     const tag = nameTagOk(d, read);
     const hard = tag ? '' : weakHeadline(d.headline, read, story);
-    const dup = directions.slice(0, i).some(o => nearSame(o.headline, d.headline));
+    // gen-angles: a repeat is the same story angle (the director's label) or a
+    // reworded line ("...LOOK TAME" / "...LOOK MILD"), not only near-identical words.
+    const dup = directions.slice(0, i).some(o => sameAngle(o, d));
     // Soft: a slice of the brief, or a name tag; a director line replaces it when one is left.
     const soft = !hard && !dup && ((d.source !== 'director' && echoesBrief(d.headline, read)) || (tag && Boolean(weakHeadline(d.headline, read, story))));
     if (!hard && !dup && !soft) { delete d.weakHeadline; return; }
-    const ok = h => !directions.some(o => o !== d && nearSame(o.headline, h)) && !repeatsNumber({ ...d, headline: h }, read, inputsFor({ ...d, headline: h }, read, assets)) && COMPOSE.fits(d.archetype, inputsFor({ ...d, headline: h }, read, assets));
-    const why = hard || (dup ? 'repeats another design' : 'copies the brief');
-    const spare = pool.find(sp => sp.story === (story?.id || d.story) && ok(sp.text));
+    const ok = (h, angle = '') => !directions.some(o => o !== d && sameAngle(o, { headline: h, angle })) && !repeatsNumber({ ...d, headline: h }, read, inputsFor({ ...d, headline: h }, read, assets)) && COMPOSE.fits(d.archetype, inputsFor({ ...d, headline: h }, read, assets));
+    const why = hard || (dup ? 'repeats another design\'s angle' : 'copies the brief');
+    const spare = pool.find(sp => sp.story === (story?.id || d.story) && ok(sp.text, sp.angle));
     const team = read.teams.find(t => story?.teams?.includes(t.id));
-    const take = (text, from) => {
-      review.fixed.push({ check: 'headline', what: `${d.id}: "${d.headline}" -> "${text}" (${why}; ${from})` });
+    const take = (text, from, angle = '') => {
+      review.fixed.push({ check: dup ? 'angle' : 'headline', what: `${d.id}: "${d.headline}" -> "${text}" (${why}; ${from})` });
       d.headline = text;
       d.headlineFrom = from;
+      d.angle = angle;
       d.highlight = [];
       if (d.source !== 'director') d.kicker = kickerFor(read, story, team, text);
       delete d.weakHeadline;
     };
-    if (spare) { pool = pool.filter(sp => sp !== spare); take(spare.text, 'director'); return; }
+    if (spare) { pool = pool.filter(sp => sp !== spare); take(spare.text, 'director', spare.angle || ''); return; }
     if (soft && !tag) return;
     if (story) {
       const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(d.archetype));
@@ -2444,7 +2458,8 @@ async function runArtDirector({ read, assets, steer = {}, want = 4, lessons = []
           : [{ role: 'user', content: request }],
         effort,
         // Room for a fuller answer at medium effort (a cut-off reply falls back a tier).
-        maxTokens: (effort === 'low' ? 1800 : 2400) + 380 * Math.max(0, want - 4),
+        // gen-angles: +150 for the angle list and each line's angle label (~100 tokens used).
+        maxTokens: (effort === 'low' ? 1950 : 2550) + 400 * Math.max(0, want - 4),
         timeoutMs: ms,
         track: track ? { ...track, feature: 'generate-creative-director' } : undefined,
       });
@@ -2495,7 +2510,9 @@ async function runArtDirector({ read, assets, steer = {}, want = 4, lessons = []
 // missing designs only. Validated like every director reply; the code's swaps
 // stay as the fallback. GENERATE_DIRECTOR_REPAIR=0 switches it off.
 const directorRepairOn = () => String(process.env.GENERATE_DIRECTOR_REPAIR || '') !== '0';
-function setProblems(directions, read, assets, want) {
+// gen-angles: designs that repeat an earlier design's story angle.
+const angleRepeats = directions => directions.filter((d, i) => directions.slice(0, i).some(o => sameAngle(o, d)));
+function setProblems(directions, read, assets, want, spares = []) {
   const problems = [];
   if (directions.length < want) problems.push(`only ${directions.length} of ${want} designs passed the checks`);
   const structs = directions.map(d => structureOf(d.archetype));
@@ -2503,6 +2520,11 @@ function setProblems(directions, read, assets, want) {
   const withCut = (read.people || []).find(p => (assets.photos?.[p] || []).some(ph => assets.cutouts?.[ph.src] && cutoutable(ph)));
   if (withCut && directions.length && !directions.some(d => d.cutout && usesCutout(sceneOf(d, read, assets)))) problems.push(`no design leads with ${withCut}'s cut-out (a stats or cover look that draws it)`);
   if (directions.length >= 2 && !directions.some(d => tonesOf(d.archetype).some(isLightTone))) problems.push('no design can take a light tone (light, paper or editorial)');
+  // gen-angles: a repeated angle the director's spare lines cannot replace
+  // (spares on fresh angles are free; the repair turn only when they run out).
+  const repeats = angleRepeats(directions);
+  const fresh = (spares || []).filter(sp => !directions.some(d => sameAngle(d, sp)));
+  if (repeats.length > fresh.length) problems.push(`two designs tell the same story angle ("${repeats[0].headline}")`);
   return problems;
 }
 // The looks the repair may use: strong, fit the brief, not last run's, not in the set.
@@ -2515,30 +2537,31 @@ function openLooks(read, assets, directions) {
   return lookOrder(read, [...fit]).filter(id => !usedArch.has(id) && !excluded(read, id)).map(id => ({ id, layout: structureOf(id), family: familyOf(id), tones: tonesOf(id), fresh: !usedStruct.has(structureOf(id)) }))
     .sort((a, b) => Number(b.fresh) - Number(a.fresh)).slice(0, 12);
 }
-async function directorRepair({ read, assets, directions = [], want = 4, track = null, timeoutMs = 15000 } = {}) {
+async function directorRepair({ read, assets, directions = [], want = 4, track = null, timeoutMs = 15000, spares = [] } = {}) {
   const out = { ran: false, added: 0, replaced: 0, cost: 0, problems: [], model: '', error: '' };
   if (!directorRepairOn()) return out;
-  out.problems = setProblems(directions, read, assets, want);
+  out.problems = setProblems(directions, read, assets, want, spares);
   if (!out.problems.length) return out;
   const open = openLooks(read, assets, directions);
   if (!open.length) return out;
   // Missing designs are added; a set at full count replaces its last design.
   const slots = Math.max(1, want - directions.length);
-  const replace = directions.length >= want ? directions[directions.length - 1] : null;
+  // gen-angles: a repeated angle replaces the design that repeats it.
+  const replace = directions.length >= want ? (angleRepeats(directions).find(() => out.problems.some(p => /same story angle/.test(p))) || directions[directions.length - 1]) : null;
   const keep = replace ? directions.filter(d => d !== replace) : directions;
   const photoList = Object.entries(assets.photos || {}).flatMap(([person, list]) => list.map((p, i) => ({ id: p.id || `${person}#${i + 1}`, person, cutout: Boolean(assets.cutouts?.[p.src]) })));
   const usedPhotos = new Set(keep.filter(d => d.photo).map(d => d.photo.id).filter(Boolean));
   const system = [
     'You repair one EssentiallySports (ES) Instagram design set. Reply with JSON only.',
-    'Each direction: {"story":"s1","archetype":"<one of the open looks>","name":"2-4 words","headline":"2-8 words from the story","kicker":"","highlight":[""],"numberFact":"","factIds":[],"label":"","tone":"<one of the look\'s tones>","photo":"<photo id>","note":""}',
-    'Rules: only the open looks listed; a layout structure the set does not have yet; a photo no other design uses; numbers only by fact id; never invent facts; no emojis or hashtags; headline never the brief cut off mid-clause.',
+    'Each direction: {"story":"s1","angle":"2-5 word story angle","archetype":"<one of the open looks>","name":"2-4 words","headline":"2-8 words from the story","kicker":"","highlight":[""],"numberFact":"","factIds":[],"label":"","tone":"<one of the look\'s tones>","photo":"<photo id>","note":""}',
+    'Rules: only the open looks listed; a layout structure the set does not have yet; a photo no other design uses; a story angle the set does not tell yet (not a reworded headline of the set); the photo shows the person the headline names first; numbers only by fact id; never invent facts; no emojis or hashtags; headline never the brief cut off mid-clause.',
   ].join('\n');
   const request = [
     `Brief: ${read.brief.slice(0, 600)}`,
     `Stories: ${JSON.stringify(read.stories.map(s => ({ id: s.id, text: s.text.slice(0, 300), people: s.people })))}`,
     read.facts.length ? `Facts: ${JSON.stringify(read.facts.filter(f => isStat(f, 2)).slice(0, 12).map(f => ({ id: f.id, story: f.story, kind: f.kind, text: f.text, label: f.label })))}` : '',
     `Photos: ${JSON.stringify(photoList.filter(p => !usedPhotos.has(p.id)).slice(0, 10))}`,
-    `The set keeps: ${JSON.stringify(keep.map(d => ({ archetype: d.archetype, layout: structureOf(d.archetype), headline: d.headline, tone: d.tone || '' })))}`,
+    `The set keeps: ${JSON.stringify(keep.map(d => ({ archetype: d.archetype, layout: structureOf(d.archetype), angle: d.angle || '', headline: d.headline, tone: d.tone || '' })))}`,
     `What failed: ${out.problems.join('; ')}.`,
     `Open looks: ${JSON.stringify(open)}`,
     `Return {"directions":[...]} with exactly ${replace ? 1 : slots} new direction${(replace ? 1 : slots) === 1 ? '' : 's'} that fix what failed.`,
@@ -2555,7 +2578,10 @@ async function directorRepair({ read, assets, directions = [], want = 4, track =
     const { directions: fresh } = validateDirections({ directions: [...keep.map(d => ({ ...d, photo: d.photo?.id || '' })), ...raw] }, read, assets, { want: keep.length + (replace ? 1 : slots) });
     const keepStructs = new Set(keep.map(d => structureOf(d.archetype)));
     const novel = fresh.filter(d => !keep.some(k => k.archetype === d.archetype));
-    const added = (novel.some(d => !keepStructs.has(structureOf(d.archetype))) ? novel.filter(d => !keepStructs.has(structureOf(d.archetype))) : novel).map(d => ({ ...d, source: 'director', repaired: true }));
+    const freshAngle = novel.filter(d => !keep.some(k => sameAngle(k, d)));
+    // A repair for a repeated angle that repeats one again changes nothing.
+    const pool = freshAngle.length ? freshAngle : out.problems.some(p => /same story angle/.test(p)) && replace && angleRepeats(directions).includes(replace) ? [] : novel;
+    const added = (pool.some(d => !keepStructs.has(structureOf(d.archetype))) ? pool.filter(d => !keepStructs.has(structureOf(d.archetype))) : pool).map(d => ({ ...d, source: 'director', repaired: true }));
     if (!added.length) return out;
     if (replace) {
       directions[directions.indexOf(replace)] = { ...added[0], id: replace.id };
@@ -3005,7 +3031,8 @@ function topUp(directions, { want, read, assets, review, finish, spares = [], re
       out.spares = fixHeadlines([...directions, next], read, assets, out.spares, review);
       // A weak line (a bare name, a cut brief) only to reach the floor (the count
       // minus one), when nothing better is left; never the same words twice.
-      if ((next.weakHeadline && directions.length >= Math.max(1, want - 1)) || directions.some(o => squash(o.headline) === squash(next.headline))) continue;
+      // gen-angles: never a line another design already says in other words (live: "...LOOK TAME" / "...LOOK MILD").
+      if ((next.weakHeadline && directions.length >= Math.max(1, want - 1)) || directions.some(o => squash(o.headline) === squash(next.headline)) || (read.directed && directions.some(o => sameAngle(o, next)))) continue;
       if (next.headline !== was) { finish(next); if (!next.candidates.length) continue; }
       usedArch.add(next.archetype);
       tones.add(next.tone);
@@ -3029,14 +3056,14 @@ function topUp(directions, { want, read, assets, review, finish, spares = [], re
       const story = read.stories.find(st => st.id === src.story) || read.stories[0];
       const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(src.archetype));
       const options = [
-        ...out.spares.filter(sp => sp.story === src.story).map(sp => ({ text: sp.text, spare: sp })),
+        ...out.spares.filter(sp => sp.story === src.story).map(sp => ({ text: sp.text, spare: sp, angle: sp.angle || '' })),
         ...(story ? codeHeadline(story.text, story, read, { all: true, long }).map(text => ({ text })) : []),
       ];
       const probe = h => ({ ...src, headline: h });
       const pick = options.find(o => !weakHeadline(o.text, read, story) && (o.spare || !echoesBrief(o.text, read) || !directions.some(d => echoesBrief(d.headline, read)))
-        && !directions.some(d => nearSame(d.headline, o.text)) && !repeatsNumber(probe(o.text), read, inputsFor(probe(o.text), read, assets)) && COMPOSE.fits(src.archetype, inputsFor(probe(o.text), read, assets)));
+        && !directions.some(d => sameAngle(d, o)) && !repeatsNumber(probe(o.text), read, inputsFor(probe(o.text), read, assets)) && COMPOSE.fits(src.archetype, inputsFor(probe(o.text), read, assets)));
       if (!pick) continue;
-      const next = { ...src, id: `d${directions.length + 1}`, tone, headline: pick.text, headlineFrom: pick.spare ? 'director' : 'code', highlight: [], note: '', critique: null, source: 'code' };
+      const next = { ...src, id: `d${directions.length + 1}`, tone, headline: pick.text, angle: pick.angle || '', headlineFrom: pick.spare ? 'director' : 'code', highlight: [], note: '', critique: null, source: 'code' };
       delete next.candidates;
       finish(next);
       if (!next.candidates.length) continue;
@@ -3290,7 +3317,7 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   // to the director first (Haiku), the code fill / swaps below only after it.
   // Variety runs only (Generate / Try again send a seed); internal re-calls keep the old path.
   if (varietyOf(read) && ['director', 'sonnet-escalated'].includes(ai.source)) {
-    ai.repair = await directorRepair({ read, assets, directions, want, track });
+    ai.repair = await directorRepair({ read, assets, directions, want, track, spares: ai.headlines || [] });
     if (ai.repair.ran) { ai.cost = Number((ai.cost + ai.repair.cost).toFixed(5)); ai.calls = (ai.calls || 0) + 1; }
   }
   // Fill any gap with the code plan (different archetypes and photos).
@@ -3413,9 +3440,9 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   // So are the headlines of directions the checks dropped for their LOOK (a
   // repeated family, a look that does not fit), checked like spare lines.
   const lookOnly = /same archetype|second .* design|does not fit|not a composition archetype|same photo|team photo|photo of someone/;
-  const dropLines = (ai.dropped || []).filter(x => x.headline && lookOnly.test(x.why || '')).map(x => ({ story: x.story || 's1', text: x.headline }));
-  const setAside = [...weakPicks.filter(w => !directions.some(d => d.archetype === w.archetype)).map(w => ({ story: w.story, text: w.headline })), ...spareHeadlines({ headlines: dropLines }, read)]
-    .filter((w, k, all) => w.text && !directions.some(d => nearSame(d.headline, w.text)) && all.findIndex(o => nearSame(o.text, w.text)) === k);
+  const dropLines = (ai.dropped || []).filter(x => x.headline && lookOnly.test(x.why || '')).map(x => ({ story: x.story || 's1', text: x.headline, angle: x.angle || '' }));
+  const setAside = [...weakPicks.filter(w => !directions.some(d => d.archetype === w.archetype)).map(w => ({ story: w.story, text: w.headline, angle: w.angle || '' })), ...spareHeadlines({ headlines: dropLines }, read)]
+    .filter((w, k, all) => w.text && !directions.some(d => sameAngle(d, w)) && all.findIndex(o => sameAngle(o, w)) === k);
   let spares = fixHeadlines(directions, read, assets, [...setAside, ...(ai.headlines || [])], review);
   directions.forEach((d, i) => { if (d.headline !== heads[i]) Object.assign(d, finish(d)); });
   directions = directions.filter(d => d.candidates.length);
@@ -3478,7 +3505,7 @@ async function plan({ brief, found = {}, steer = {}, want: wantRaw = 4, track = 
   review.fixed.length = reviewMark.fixed;
   if (review.dropped) review.dropped.length = reviewMark.dropped;
   // Near-repeat headlines on different looks (code-only runs, no director lines left): logged, not a failed check.
-  review.headlineRepeats = directions.filter((d, i) => directions.slice(0, i).some(o => nearSame(o.headline, d.headline))).map(d => `${d.id}: ${d.headline}`);
+  review.headlineRepeats = directions.filter((d, i) => directions.slice(0, i).some(o => sameAngle(o, d))).map(d => `${d.id}: ${d.headline}`);
   const cost = { director: ai.cost, assets: Number((cutCost + artRes.cost + (extras.cost || 0)).toFixed(5)), photos: extras.cost || 0, judge: 0, wildcard: Number(wildcard?.cost || 0) };
   cost.total = Number((cost.director + cost.assets + cost.wildcard).toFixed(5));
   const value = {
@@ -3564,7 +3591,7 @@ function publicDirection(d) {
   return {
     id: d.id, source: d.source, story: d.story, storyText: d.storyText, archetype: d.archetype, archetypeName: d.archetypeName,
     family: familyOf(d.archetype), tone: d.tone || '', cutoutLed: Boolean(d.cutoutLed),
-    name: d.name || d.archetypeName, headline: d.headline, kicker: d.kicker, note: d.note,
+    name: d.name || d.archetypeName, headline: d.headline, angle: d.angle || '', kicker: d.kicker, note: d.note,
     facts: (d.factIds || []).slice(0, 8), cited: (d.cited || []).map(({ id, url, title }) => ({ id, url, title })),
     // gen5 contract for the renderer: verified (the right person, checked), kind
     // (action | portrait | celebration | reaction | offfield | group | crowd | venue | object),
@@ -3667,7 +3694,8 @@ function judgePrompt(sets, brief, lessons = [], { recheck = false } = {}) {
     'Reply with JSON only: {"set":{"toneVariety":4,"change":"","why":""},"directions":[{"id":"d1","best":"d1c2","scores":{"d1c1":{"hierarchy":4,"focal":4,"readability":5,"brand":4,"originality":3,"image":4,"labels":5,"stats":5,"board":4}},"note":"","repairs":[{"issue":"","op":"","text":""}],"idea":"","strengths":[""],"nextTime":""}]}',
     'Also give each candidate "board" 1-5: 5 = an ES designer would post it next to the references unchanged; 3 = needs a designer; 1 = a template, nothing like the board.',
     // gen-final (2026-12-02): the headline's person must be the photo's person.
-    'SUBJECT MATCH: when a headline is led by a person ("SABALENKA\'S RANT ...", "SABALENKA SAID WHAT?"), the main photo must show THAT person. A photo of someone else (e.g. Serena under a Sabalenka headline) scores image 1 and board 1, whatever else is good. A two-person versus design that pictures both people is fine.',
+    'SUBJECT MATCH: when a headline is led by a person ("SABALENKA\'S RANT ...", "SABALENKA SAID WHAT?"), the main photo must show THAT person (the first person named). A photo of someone else (e.g. Serena under a Sabalenka headline) scores image 1 and board 1, whatever else is good. A two-person design (versus, diptych) that pictures both people is fine.',
+    'A headline repair fixes THIS design\'s words only (typo, chopped or garbled line): keep its person and its angle; never move it onto another design\'s line or reword another design\'s headline.',
     `Directions: ${sets.map(s => `${s.direction} (${s.archetype}${s.tone ? `, ${s.tone} tone` : ''}${s.headline ? `, headline "${s.headline}"` : ''}${(s.pictured || []).length ? `, photo shows ${s.pictured.join(' and ')}` : ''}): ${s.items.map(i => i.id).join(', ')}`).join('; ')}`,
   ].join('\n');
 }
@@ -3767,13 +3795,13 @@ function capMismatches(out, sets = [], people = []) {
     const m = photoMatchesHeadline({ archetype: set.archetype, headline: set.headline, photo: { person: set.pictured[0] }, photos: set.pictured.slice(1).map(person => ({ person })) }, { people: names }, {});
     if (m.ok) return;
     Object.values(d.scores || {}).forEach(score => { score.image = 1; score.board = 1; score.total = Math.min(Number(score.total) || 0, 2.5); });
-    d.issues = [...new Set([`Headline is about ${m.owner || m.lead}, photo shows ${m.pictured.join(' and ')}`, ...(d.issues || [])])].slice(0, 6);
-    d.mismatch = { lead: m.owner || m.lead, pictured: m.pictured };
+    d.issues = [...new Set([`Headline is about ${m.lead}, photo shows ${m.pictured.join(' and ')}`, ...(d.issues || [])])].slice(0, 6);
+    d.mismatch = { lead: m.lead, pictured: m.pictured };
     if (d.best && d.scores?.[d.best] && out.source === 'vision') d.quality = GATE.qualityOf(d.scores[d.best], 'vision');
   });
   return out;
 }
-async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = null, timeoutMs = 20000, recheck = false, spent = 0, people = [], refill = false } = {}) {
+async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = null, timeoutMs = 20000, recheck = false, spent = 0, people = [], refill = false, others = [] } = {}) {
   // Up to 8 designs; the image budget stays at 16 (3 candidates up to 4 designs, then 2).
   const perSet = sets.length > 4 ? 2 : 3;
   const clean = sets.slice(0, 8).map(s => ({
@@ -3848,6 +3876,8 @@ async function judge({ brief, sets = [], heuristics = {}, lessons = [], track = 
   }
   capEchoes(out, clean, brief);
   capMismatches(out, clean, people);
+  // gen-angles: a headline repair never puts someone else's line on the photo, nor another design's angle.
+  guardRepairs(out, clean, people, others);
   if (out.source === 'vision') {
     if (JUDGE_CACHE.size > 100) JUDGE_CACHE.clear();
     JUDGE_CACHE.set(key, { at: now(), value: out });
@@ -3990,26 +4020,36 @@ function namesInHeadline(text, people = []) {
   return out.sort((a, b) => a.at - b.at);
 }
 // The person a headline is about: its lead (first named) person and the
-// possessive owner ("SERENA'S OUTBURST ..."). Either may be the photo.
+// possessive owner ("SERENA'S OUTBURST ..."). gen-angles (owner, 2026-12-02):
+// only the LEAD may be the photo (a possessive that leads the headline is the
+// lead); "SABALENKA'S RANT MAKES SERENA'S LOOK TAME" needs Sabalenka.
 function headlineLead(headline, people = []) {
   const named = namesInHeadline(headline, people);
   return { lead: named[0]?.person || '', owner: named.find(n => n.possessive)?.person || '', named: named.map(n => n.person) };
 }
+// gen-angles: two-person looks where both people are visibly pictured: the
+// versus looks, and a diptych / collage whose photos are verified photos of both.
+const TWO_PERSON_LOOKS = new Set([...VERSUS_LOOKS, 'photo-diptych', 'photo-collage', 'collage-strip']);
 // Who a design pictures: the main photo's verified person (a cut-out is made
-// from it); a versus look also pictures its second side.
+// from it); a versus look also pictures its second side, a diptych / collage
+// its other verified photos. A person photo with no person tag is the
+// design's own person (as the page reads it), never "nobody".
 function picturedIn(d = {}) {
   const who = p => (p && p.verified !== false && !p.team && typeof p.person === 'string' ? p.person : '');
-  const out = [who(d.photo)];
+  const main = d.photo && !d.photo.team && d.photo.verified !== false ? (who(d.photo) || (typeof d.photo.person !== 'string' && typeof d.person === 'string' ? d.person : '')) : '';
+  const out = [main];
   if (VERSUS_LOOKS.has(d.archetype)) {
     (d.photos || []).forEach(p => out.push(who(p) || (typeof p?.label === 'string' ? p.label : '')));
     (d.sides || []).forEach(s => out.push(who(s?.photo) || s?.person || ''));
-  }
+  } else if (TWO_PERSON_LOOKS.has(d.archetype)) (d.photos || []).forEach(p => out.push(who(p)));
   return [...new Set(out.filter(Boolean))];
 }
 // photoMatchesHeadline: { ok, lead, owner, pictured, why }. A headline that
 // names nobody, or a design with no person photo, has nothing to match. A team
 // photo stands in only for a person with no ES photo of their own (the photo
-// ladder's team rung). Versus looks pass when the lead is one of the two pictured.
+// ladder's team rung). gen-angles (owner, 2026-12-02): strict: the main photo
+// shows the headline's FIRST-named person; the only exception is a two-person
+// look (versus, diptych, collage) that visibly pictures both, the lead among them.
 function photoMatchesHeadline(d = {}, read = {}, assets = {}) {
   const { lead, owner, named } = headlineLead(d.headline, read.people || []);
   const pictured = picturedIn(d);
@@ -4019,9 +4059,9 @@ function photoMatchesHeadline(d = {}, read = {}, assets = {}) {
     const ownPhotos = (assets.photos?.[lead] || []).filter(p => !p.team);
     return ownPhotos.length && d.photo.team ? { ok: false, ...base, why: `the headline is about ${lead} but the photo is a team photo` } : { ok: true, ...base };
   }
-  if (VERSUS_LOOKS.has(d.archetype) && pictured.length >= 2 && pictured.includes(lead)) return { ok: true, ...base };
-  if (pictured.includes(lead) || (owner && pictured.includes(owner))) return { ok: true, ...base };
-  return { ok: false, ...base, why: `the headline is about ${owner || lead} but the photo shows ${pictured.join(' and ')}` };
+  if (TWO_PERSON_LOOKS.has(d.archetype) && pictured.length >= 2 && pictured.includes(lead)) return { ok: true, ...base };
+  if (pictured[0] === lead) return { ok: true, ...base };
+  return { ok: false, ...base, why: `the headline is about ${lead} but the photo shows ${pictured[0] || pictured.join(' and ')}` };
 }
 // Grid looks take the person's other photos as their supporting images.
 const GRID_LOOKS = new Set(['collage-strip', 'film-strip', 'photo-mosaic', 'photo-collage', 'photo-diptych']);
@@ -4042,7 +4082,7 @@ function matchPhotos(list, { read, assets, finish, review = { fixed: [], dropped
     const at = list.indexOf(d);
     const all = () => [...context, ...list];
     const taken = () => new Set(all().filter(o => o !== d && o.photo).map(o => photoKey(o.photo.src)));
-    const want = check.owner || check.lead;
+    const want = check.lead;
     const tryPhoto = alt => {
       const others = (assets.photos?.[want] || []).filter(p => photoKey(p.src) !== photoKey(alt.src) && !p.team && !taken().has(photoKey(p.src)));
       const trial = { ...d, person: want, photo: alt, photos: GRID_LOOKS.has(d.archetype) ? others.slice(0, Math.max(1, (d.photos || []).length || 3)) : VERSUS_LOOKS.has(d.archetype) ? [] : (d.photos || []), cutout: d.cutout && assets.cutouts?.[alt.src] ? { src: assets.cutouts[alt.src] } : null, candidates: [], holes: [] };
@@ -4065,15 +4105,16 @@ function matchPhotos(list, { read, assets, finish, review = { fixed: [], dropped
       const story = read.stories.find(st => st.id === d.story) || read.stories[0];
       const long = ['cover', 'extra', 'lifestyle'].includes(familyOf(d.archetype));
       const ledBy = h => headlineLead(h, read.people).lead === photoPerson;
-      const fresh = h => !all().some(o => o !== d && nearSame(o.headline, h));
+      // gen-angles: never another design's angle in other words.
+      const fresh = (h, angle = '') => !all().some(o => o !== d && sameAngle(o, { headline: h, angle }));
       const holds = h => { const t = { ...d, headline: h }; const input = inputsFor(t, read, assets); return COMPOSE.fits(d.archetype, input) && !repeatsNumber(t, read, input); };
-      const spare = pool.find(sp => ledBy(sp.text) && fresh(sp.text) && holds(sp.text));
+      const spare = pool.find(sp => ledBy(sp.text) && fresh(sp.text, sp.angle) && holds(sp.text));
       const code = spare ? null : (story ? [...codeHeadline(story.text, story, read, { all: true, long }), ...clauseReadings(story.text, read)] : [])
         .find(h => ledBy(h) && !weakHeadline(h, read, story) && fresh(h) && holds(h));
       const text = spare?.text || code || '';
       if (text) {
         if (spare) pool = pool.filter(sp => sp !== spare);
-        const next = { ...d, headline: text, headlineFrom: spare ? 'director' : 'code', highlight: [], candidates: [], holes: [] };
+        const next = { ...d, headline: text, angle: spare?.angle || '', headlineFrom: spare ? 'director' : 'code', highlight: [], candidates: [], holes: [] };
         const done = finish ? finish(next) : next;
         if (!finish || (done.candidates?.length && !done.holes?.length)) {
           list[at] = done;
@@ -4120,11 +4161,29 @@ function dropRepeatedLooks(directions, read, assets, review = { dropped: [] }) {
   });
   return out;
 }
+// gen-angles: a kicker / label pill never names someone the design does not
+// picture (the name label is the pictured person: inputsFor). It is cleared.
+function fixNameLabels(list, { read, finish, review = { fixed: [] } } = {}) {
+  list.forEach((d, at) => {
+    if (!d.kicker || !d.photo || TWO_PERSON_LOOKS.has(d.archetype)) return;
+    const pictured = picturedIn(d);
+    if (!pictured.length) return;
+    const other = namesInHeadline(d.kicker, read.people || []).map(n => n.person).find(p => !pictured.includes(p));
+    if (!other) return;
+    const was = d.kicker;
+    const next = { ...d, kicker: '' };
+    const done = finish ? finish(next) : next;
+    if (finish && (!done.candidates?.length || done.holes?.length)) return;
+    list[at] = done;
+    review.fixed?.push({ check: 'name-label', what: `${d.id}: kicker "${was}" named ${other}, the photo shows ${pictured[0]}; cleared` });
+  });
+}
 // The set's last checks: a repeated look goes, then every headline / photo
 // pair is matched; ids are renumbered (d1.. or r1..).
 function finalChecks(list, { read, assets, review, finish, spares = [], context = [], ids = 'd' } = {}) {
   dropRepeatedLooks(list, read, assets, review);
   const out = matchPhotos(list, { read, assets, finish, review, spares, context });
+  fixNameLabels(list, { read, finish, review });
   list.forEach((d, i) => {
     const id = `${ids}${i + 1}`;
     if (d.id !== id) { d.id = id; d.candidates = (d.candidates || []).map((sc, k) => ({ ...sc, id: `${id}c${k + 1}` })); }
@@ -4155,7 +4214,7 @@ function reserveFor(directions, { read, assets, finish, spares = [], want = 4 } 
       if (used.has(b.archetype)) continue;
       const story = read.stories.find(st => st.id === b.story) || read.stories[0];
       if (!b.usedHeadline && weakHeadline(b.headline, read, story)) continue;
-      if (extra.some(o => nearSame(o.headline, b.headline))) continue;
+      if (extra.some(o => sameAngle(o, b))) continue;
       const next = finish({ ...b, id: `x${extra.length + 1}`, tone: tonesOf(b.archetype)[0] });
       if (!next.candidates?.length || next.holes?.length) continue;
       if (typeOnly(next, read, assets) && typeCount() >= typeCap) continue;
@@ -4172,6 +4231,70 @@ function reserveFor(directions, { read, assets, finish, spares = [], want = 4 } 
   });
 }
 // ─── end gen-final ───────────────────────────────────────────────────────
+
+// ─── gen-angles (2026-12-02): distinct story angles per set ───────────────
+// Live (same brief, 4 designs, all passed the bar): three headlines were the
+// same line reworded ("SABALENKA'S RANT MAKES SERENA('S) LOOK TAME / MILD"),
+// two of them on Serena photos. The director now plans N distinct angles
+// first (a label per design and per spare line); code treats two headlines
+// as one angle when the labels match, the words nearly match (nearSame), or
+// the content words mostly match (3+ shared and all but one of the shorter
+// line's, or 4+ shared and 60% of it): the "...LOOK TAME" / "...LOOK MILD"
+// pair, "...LEAVES SERENA LOOKING TAME". Pure code, no AI.
+const angleLabel = raw => cut(clean(typeof raw === 'string' ? raw : ''), 40);
+const angleKey = x => (x && typeof x === 'object' ? squash(x.angle || '').trim() : '');
+const lineOf = x => (x && typeof x === 'object' ? String(x.headline ?? x.text ?? '') : String(x || ''));
+const lineTokens = h => [...new Set(squash(h).trim().split(' ').filter(w => w.length > 1 && !STOP.has(w)))];
+function samePredicate(a, b) {
+  const A = lineTokens(a);
+  const B = new Set(lineTokens(b));
+  if (A.length < 3 || B.size < 3) return false;
+  const both = A.filter(w => B.has(w)).length;
+  const min = Math.min(A.length, B.size);
+  return both >= 3 && (both >= min - 1 || (both >= 4 && both / min >= 0.6));
+}
+// a, b: headline strings, or { headline | text, angle } (a design or a spare).
+function sameAngle(a, b) {
+  const ka = angleKey(a);
+  const kb = angleKey(b);
+  if (ka && kb && ka === kb) return true;
+  const x = lineOf(a);
+  const y = lineOf(b);
+  return nearSame(x, y) || samePredicate(x, y);
+}
+// The judge's repairs, checked in code (live: its "headline" repair is the
+// likeliest way "SABALENKA'S RANT MAKES SERENA'S LOOK TAME" reached a Serena
+// photo after the plan's photo check, and how three designs ended up on one
+// line). A headline repair is kept only when its lead person is pictured
+// (or, with no person photo, the same lead as before) and it does not repeat
+// another design's angle (`others`: the set's other headlines).
+function guardRepairs(out, sets = [], people = [], others = []) {
+  const names = (Array.isArray(people) ? people : []).map(p => clean(p)).filter(Boolean).slice(0, 8);
+  const extra = (Array.isArray(others) ? others : []).map(h => clean(h)).filter(Boolean).slice(0, 12);
+  (out.directions || []).forEach(d => {
+    const set = sets.find(s => s.direction === d.id);
+    if (!set || !Array.isArray(d.repairs)) return;
+    const theirs = [...sets.filter(s => s !== set).map(s => s.headline), ...extra.filter(h => squash(h) !== squash(set.headline))].filter(Boolean);
+    d.repairs = d.repairs.filter(r => {
+      if (r.op !== 'headline' || !r.text) return true;
+      let why = '';
+      if (names.length) {
+        const pictured = set.pictured || [];
+        const lead = headlineLead(r.text, names).lead;
+        if (pictured.length) {
+          const m = photoMatchesHeadline({ archetype: set.archetype, headline: r.text, photo: { person: pictured[0] }, photos: pictured.slice(1).map(person => ({ person })) }, { people: names }, {});
+          if (!m.ok) why = m.why;
+        } else if (lead && lead !== headlineLead(set.headline, names).lead) why = `it would lead with ${lead}`;
+      }
+      // Only a repair that BRINGS another design's angle (a typo fix on a line that already overlaps is the design's own words).
+      if (!why && theirs.some(h => sameAngle(h, r.text) && !sameAngle(h, set.headline))) why = 'it repeats another design\'s angle';
+      if (why) (d.skippedRepairs = d.skippedRepairs || []).push({ op: 'headline', text: r.text, why });
+      return !why;
+    });
+  });
+  return out;
+}
+// ─── end gen-angles ─────────────────────────────────────────────────────
 
 module.exports = {
   isInstruction, echoesInstruction, rankingIn, honestNote, capEchoes,
@@ -4190,6 +4313,8 @@ module.exports = {
   lockedCopy, copyError, copyRoom, lockCopy, keepLockedCopy, NO_FIT_NOTE, COPY_LIMITS,
   // gen-final: photo matches headline, distinct looks, the refill reserve.
   namesInHeadline, headlineLead, picturedIn, capMismatches, photoMatchesHeadline, matchPhotos, repeatedLooks, distinctFitCount, dropRepeatedLooks, finalChecks, reserveFor, VERSUS_LOOKS,
+  // gen-angles: distinct story angles, strict photo / name-label match, judge repair guard.
+  sameAngle, samePredicate, angleRepeats, setProblems, guardRepairs, fixNameLabels, TWO_PERSON_LOOKS,
   readCreative, addTrendTeam, splitStories, factsIn, properNames, planDeterministic, validateDirections, runArtDirector, DIRECTOR_SYSTEM, directorRequest,
   inputsFor, scenesFor, plan, judge, judgePrompt, dedupePhotos, photoKey, photoFactsFor, distinctPhotos, resolvePhotos, procArtFor, paletteFor, paletteByKey, defaultNote,
   assetService, setAssetService, PLAN_CACHE, JUDGE_CACHE, NEEDS, RUBRIC,

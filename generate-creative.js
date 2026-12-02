@@ -695,7 +695,7 @@
       }
       let judged = { directions: [], cost: 0, source: 'heuristic' };
       try {
-        judged = await g.callApi('/api/es-generate', { mode: 'creative-judge', brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics, spent: plan.cost?.total || 0, people: (plan.read?.people || []).slice(0, 8) });
+        judged = await g.callApi('/api/es-generate', { mode: 'creative-judge', brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics, spent: plan.cost?.total || 0, people: (plan.read?.people || []).slice(0, 8), setHeadlines: plan.directions.map(d => d.headline || '').filter(Boolean) });
       } catch (error) { /* the heuristic picks below */ }
       state.run = { brief, plan, judged };
       registry.clear();
@@ -708,7 +708,7 @@
       // headline, composed by the server at no AI cost), judged once.
       let refill = { ran: false, reason: '', picks: [] };
       if (judged.source === 'vision' && Q()?.refillNeed && Q().refillNeed(repaired, n) > 0) {
-        try { refill = await refillRound({ plan, judged, heuristics, brief, need: Q().refillNeed(repaired, n), started: runStarted, taken: repaired.map(p => p.scene?.archetype || p.dir.archetype), passingHeads: repaired.filter(p => !p.quality?.weak).map(p => p.dir.headline) }); } catch (error) { report(error, 'creative-refill'); }
+        try { refill = await refillRound({ plan, judged, heuristics, brief, need: Q().refillNeed(repaired, n), started: runStarted, taken: repaired.map(p => p.scene?.archetype || p.dir.archetype), passingHeads: repaired.filter(p => !p.quality?.weak).map(p => headOf(p.scene, p.dir)) }); } catch (error) { report(error, 'creative-refill'); }
       }
       // gen-set: the quality gate. Weak designs (after their one extra pass)
       // are held back, collapsed under "Below the bar"; a set that is all weak
@@ -870,11 +870,20 @@
   // verified person; a versus look's second side too), for the judge's
   // subject-match check.
   const VERSUS = new Set(['versus-duo', 'split-versus', 'versus-split']);
+  // gen-angles: a diptych / collage of verified photos of both people pictures both.
+  const TWO_PERSON = new Set([...VERSUS, 'photo-diptych', 'photo-collage', 'collage-strip']);
   function picturedOf(dir = {}) {
     const who = p => (p && p.verified !== false && !p.team && typeof p.person === 'string' ? p.person : '');
     const out = [who(dir.photo)];
     if (VERSUS.has(dir.archetype)) (dir.input?.photos || []).forEach(p => out.push(who(p) || (typeof p?.label === 'string' ? p.label : '')));
+    else if (TWO_PERSON.has(dir.archetype)) (dir.input?.photos || []).forEach(p => out.push(who(p)));
     return [...new Set(out.filter(Boolean))].slice(0, 2);
+  }
+  // gen-angles: the words a design shows NOW (a judge headline repair changes
+  // the scene, not dir.headline): the second look and the refill check judge these.
+  function headOf(scene, dir = {}) {
+    const layer = (scene?.layers || []).find(l => l.role === 'headline' && typeof l.text === 'string' && l.text.trim());
+    return layer ? layer.text : (dir.headline || '');
   }
   // The refill round: at most one, only when fewer than asked pass the bar.
   // Up to need + 1 reserve designs (4 at most), 2 candidates each, one judge
@@ -888,9 +897,10 @@
   async function refillRound({ plan, judged, heuristics, brief, need, started, taken = [], passingHeads = [] }) {
     const used = new Set(taken);
     // A reserve design never repeats the words of a design that passed.
+    // gen-angles: nor the same angle in other words ("...LOOK TAME" / "...LOOK MILD").
     const squash = t => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const passed = new Set((passingHeads || []).map(squash));
-    const pool = (plan.reserve || []).filter(d => d?.candidates?.length && !used.has(d.archetype) && !passed.has(squash(d.headline)));
+    const same = (a, b) => (Q()?.sameLine ? Q().sameLine(a, b) : squash(a) === squash(b));
+    const pool = (plan.reserve || []).filter(d => d?.candidates?.length && !used.has(d.archetype) && !(passingHeads || []).some(h => same(h, d.headline)));
     if (!pool.length) return { ran: false, reason: 'no other look fits this brief', picks: [] };
     if (Date.now() - started > REFILL_BY_MS) return { ran: false, reason: 'out of time', picks: [] };
     const dirs = [];
@@ -911,7 +921,7 @@
       if (items.length) sets.push({ direction: dir.id, archetype: dir.archetype, tone: dir.tone || '', headline: dir.headline || '', pictured: picturedOf(dir), items });
     }
     if (!sets.length) return { ran: false, reason: 'no reserve design fit its text', picks: [] };
-    const verdict = await G().callApi('/api/es-generate', { mode: 'creative-judge', refill: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: heur, spent: (plan.cost?.total || 0) + (judged.cost || 0), people: (plan.read?.people || []).slice(0, 8) });
+    const verdict = await G().callApi('/api/es-generate', { mode: 'creative-judge', refill: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: heur, spent: (plan.cost?.total || 0) + (judged.cost || 0), people: (plan.read?.people || []).slice(0, 8), setHeadlines: [...(passingHeads || []), ...dirs.map(d => d.headline || '')].filter(Boolean) });
     judged.cost = Number(((judged.cost || 0) + (Number(verdict?.cost) || 0)).toFixed(5));
     judged.refill = { designs: sets.length, cost: Number(verdict?.cost) || 0 };
     // Unjudged designs never stand in for judged ones.
@@ -952,9 +962,9 @@
       const sets = [];
       for (const p of fixed) {
         const { dataUrl } = await small(p.scene);
-        sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', headline: p.dir.headline || '', pictured: picturedOf(p.dir), items: [{ id: p.scene.id, image: dataUrl }] });
+        sets.push({ direction: p.dir.id, archetype: p.scene.archetype, tone: p.scene.tone || '', headline: headOf(p.scene, p.dir), pictured: picturedOf(p.dir), items: [{ id: p.scene.id, image: dataUrl }] });
       }
-      const second = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0), people: (plan.read?.people || []).slice(0, 8) });
+      const second = await G().callApi('/api/es-generate', { mode: 'creative-judge', recheck: true, brief, runId: plan.runId, sport: plan.read?.sport || '', sets, heuristics: {}, spent: (plan.cost?.total || 0) + (judged.cost || 0), people: (plan.read?.people || []).slice(0, 8), setHeadlines: picks.map(p => headOf(p.scene, p.dir)).filter(Boolean) });
       judged.cost = Number(((judged.cost || 0) + (Number(second?.cost) || 0)).toFixed(5));
       judged.recheck = { designs: sets.length, cost: Number(second?.cost) || 0 };
       (second?.directions || []).forEach(v => {

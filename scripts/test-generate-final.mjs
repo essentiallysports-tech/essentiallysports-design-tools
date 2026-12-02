@@ -90,8 +90,10 @@ const design = (archetype, headline, person, i = 0, extra = {}) => ({ id: 'd1', 
   assert.equal(pill.ok, false, 'SABALENKA SAID WHAT? on a Serena photo is a mismatch');
   assert.match(pill.why, /about Aryna Sabalenka but the photo shows Serena Williams/);
   assert.equal(ok(design('cover-boxes', "SABALENKA'S SEMIFINAL RANT SHOCKS TENNIS", SERENA, 2)).ok, false, 'the second live cover was a mismatch too');
-  // The possessive owner counts: "WHAT SABALENKA SAID MAKES SERENA'S ..." may sit on Serena.
-  assert.equal(ok(design('cover-boxes', "WHAT SABALENKA SAID MAKES SERENA'S RANT TAME", SERENA)).ok, true, 'the possessive owner may be the photo');
+  // gen-angles (owner, 2026-12-02): strict: the FIRST-named person is the photo.
+  // "WHAT SABALENKA SAID MAKES SERENA'S ..." is Sabalenka's (a later possessive does not count).
+  assert.equal(ok(design('cover-boxes', "WHAT SABALENKA SAID MAKES SERENA'S RANT TAME", SERENA)).ok, false, 'a later possessive owner is not the lead');
+  assert.equal(ok(design('cover-boxes', "WHAT SABALENKA SAID MAKES SERENA'S RANT TAME", SABALENKA)).ok, true);
   // Two-person versus looks are exempt when both people are pictured.
   const duo = design('versus-duo', 'SABALENKA VS SERENA: WHO SAID WORSE', SERENA, 0, { photos: [{ ...photoOf(SABALENKA), label: SABALENKA }] });
   assert.equal(ok(duo).ok, true, 'versus-duo pictures both');
@@ -431,8 +433,208 @@ if (!CHROME || typeof WebSocket !== 'function') {
   assert.equal(C.judgeTierFor(C.RUN_CAP_USD - 0.01, 6, 3, 3), 'main', 'near the run cap the refill judge steps down to the cheap tier');
   // Cache keys moved for the changed browser files.
   const html = fs.readFileSync(path.join(ROOT, 'generate.html'), 'utf8');
-  ['frameup-compose.js', 'generate-gate.js', 'generate-creative.js'].forEach(f => assert.match(html, new RegExp(`${f.replace('.', '\\.')}\\?v=20261201-genfinal1`), `${f} cache key`));
+  ['frameup-compose.js'].forEach(f => assert.match(html, new RegExp(`${f.replace('.', '\\.')}\\?v=20261201-genfinal1`), `${f} cache key`));
+  // gen-angles: the page files changed again.
+  ['generate-gate.js', 'generate-creative.js'].forEach(f => assert.match(html, new RegExp(`${f.replace('.', '\\.')}\\?v=20261202-angles1`), `${f} cache key`));
   console.log(`generate final: refill judge ~$${est.toFixed(3)} (3 designs x 2 candidates, Sonnet)`);
 }
 
-console.log('generate final: all passed (photo matches headline, no look twice, refill round to the count)');
+// ── 9. gen-angles (2026-12-02): the second live run on b68f84e ──
+// Same brief, 4 designs, all passed the bar: (1) reaction card "NOTHING" +
+// "SABALENKA'S RANT MAKES SERENA LOOK TAME" on Sabalenka 4.2; (2) cover-boxes
+// "SABALENKA'S RANT MAKES SERENA'S LOOK TAME" on a SERENA photo 4.0; (3)
+// magazine-split "SABALENKA'S POST-LOSS RANT GOES NUCLEAR" on Sabalenka 3.9;
+// (4) magazine-cover, name label SERENA WILLIAMS, "SABALENKA'S RANT MAKES
+// SERENA'S LOOK MILD" on a SERENA photo 3.6. Owner: the first-named person is
+// pictured; a name label names the pictured person; every design its own angle.
+{
+  const TAME1 = "SABALENKA'S RANT MAKES SERENA LOOK TAME";
+  const TAME2 = "SABALENKA'S RANT MAKES SERENA'S LOOK TAME";
+  const MILD = "SABALENKA'S RANT MAKES SERENA'S LOOK MILD";
+  const NUKE = "SABALENKA'S POST-LOSS RANT GOES NUCLEAR";
+  // a. The near-duplicates are one angle; real angles are not.
+  assert.ok(C.sameAngle(TAME2, MILD), 'TAME vs MILD is the same angle');
+  assert.ok(C.sameAngle(TAME1, MILD) && C.sameAngle(TAME1, TAME2));
+  assert.ok(C.samePredicate("SABALENKA'S RANT MAKES SERENA LOOK TAME", "SABALENKA'S RANT MAKES SERENA SEEM SO TAME"), 'same predicate, words swapped');
+  assert.ok(C.sameAngle(TAME1, "SABALENKA'S RANT LEAVES SERENA LOOKING TAME"), 'two words swapped, same line');
+  assert.ok(!C.sameAngle(TAME1, NUKE), 'the rant itself is its own angle');
+  assert.ok(!C.sameAngle("SERENA'S OUTBURST PALES NEXT TO THIS", "SERENA'S OUTBURST WAS THE BENCHMARK"), 'same subject, other angle');
+  assert.ok(!C.sameAngle(TAME1, "SERENA'S OUTBURST WAS THE BENCHMARK"));
+  assert.ok(!C.sameAngle('THE UMPIRE WHO HEARD IT ALL', 'TENNIS REACTS TO THE RANT'));
+  assert.ok(C.sameAngle({ headline: 'A', angle: 'The comparison' }, { text: 'B', angle: 'the comparison' }), 'the director\'s labels match');
+  assert.ok(GATE.sameLine(TAME2, MILD) && !GATE.sameLine(TAME1, NUKE), 'the page check agrees');
+
+  // b. The live designs 2 and 4 now fail the photo check, and get fixed.
+  const live = [
+    design('reaction-card', TAME1, SABALENKA, 0),
+    design('cover-boxes', TAME2, SERENA, 0),
+    design('magazine-split', NUKE, SABALENKA, 1),
+    design('magazine-cover', MILD, SERENA, 1),
+  ];
+  live.forEach((d, i) => { d.id = `d${i + 1}`; });
+  const ok = d => C.photoMatchesHeadline(d, read, assets);
+  assert.equal(ok(live[1]).ok, false, 'live design 2: Sabalenka-led headline on Serena');
+  assert.equal(ok(live[3]).ok, false, 'live design 4: Sabalenka-led headline on Serena');
+  assert.match(ok(live[3]).why, /about Aryna Sabalenka but the photo shows Serena Williams/);
+  // Live design 4's name label said SERENA WILLIAMS (the design's person); now the label is the pictured person.
+  const labelOf = d => C.inputsFor(d, read, assets).name;
+  assert.equal(labelOf({ ...live[2], person: SERENA }), SABALENKA, 'the label names the pictured person, not the design\'s stale person');
+  assert.equal(labelOf({ ...live[3], photo: null, person: SERENA }), SABALENKA, 'no photo: the headline\'s lead');
+  const review = { fixed: [], dropped: [] };
+  C.matchPhotos(live, { read, assets, review });
+  assert.equal(live.length, 4, 'nothing dropped: Sabalenka has photos');
+  [live[1], live[3]].forEach(d => {
+    const lead = C.headlineLead(d.headline, read.people).lead;
+    assert.ok(d.photo.person === SABALENKA || lead === SERENA, `${d.archetype}: "${d.headline}" on ${d.photo.person}`);
+    assert.ok(ok(d).ok);
+    assert.equal(labelOf(d), d.photo.person, `${d.archetype} name label = pictured person`);
+  });
+  assert.equal(new Set(live.map(d => d.photo.src)).size, 4, 'four different photos');
+  // Every name layer on the composed scenes names the pictured person only.
+  const surname = p => p.split(' ').pop().toUpperCase();
+  for (const d of live) {
+    const scenes = C.scenesFor(d, read, assets, 2);
+    for (const sc of scenes) {
+      const names = (sc.layers || []).filter(l => ['name', 'label'].includes(l.role) && typeof l.text === 'string').map(l => l.text.toUpperCase());
+      names.forEach(t => {
+        [SERENA, SABALENKA].filter(p => p !== d.photo.person).forEach(p => assert.ok(!t.includes(surname(p)), `${d.archetype}: label "${t}" names ${p} on a ${d.photo.person} photo`));
+      });
+    }
+  }
+  // A kicker naming the other player is cleared.
+  const kick = [design('cover-boxes', NUKE, SABALENKA, 0, { kicker: 'SERENA WHO?' })];
+  const kr = { fixed: [], dropped: [] };
+  C.fixNameLabels(kick, { read, review: kr });
+  assert.equal(kick[0].kicker, '', 'kicker named Serena on a Sabalenka photo');
+  assert.match(kr.fixed[0].what, /named Serena Williams/);
+
+  // c. Two-person looks: a diptych with verified photos of both may lead with either.
+  const both = design('photo-diptych', TAME2, SERENA, 0, { photos: [{ ...photoOf(SABALENKA, 2) }] });
+  assert.equal(ok(both).ok, true, 'diptych picturing both people');
+  assert.deepEqual(C.picturedIn(both), [SERENA, SABALENKA]);
+  assert.equal(ok({ ...both, photos: [{ ...photoOf(SERENA, 2) }] }).ok, false, 'a diptych of Serena only does not');
+  assert.equal(ok({ ...both, photos: [{ ...photoOf(SABALENKA, 2), verified: false }] }).ok, false, 'an unverified second photo does not count');
+  assert.equal(ok({ ...both, archetype: 'cover-boxes' }).ok, false, 'a one-photo look never counts the second photo');
+
+  // d. The judge's code checks: subject match (strict) and headline repairs.
+  const img = 'data:image/jpeg;base64,' + Buffer.from('y'.repeat(64)).toString('base64');
+  const sets = [
+    { direction: 'd1', archetype: 'reaction-card', headline: 'SABALENKA\'S RANT MAKES SERENA LOOK TAMEE', pictured: [SABALENKA], items: [{ id: 'd1c1', image: img }] },
+    { direction: 'd2', archetype: 'cover-boxes', headline: 'SERENA THEN, SABALENKA NOW', pictured: [SERENA], items: [{ id: 'd2c1', image: img + 'A' }] },
+    { direction: 'd3', archetype: 'magazine-split', headline: NUKE, pictured: [SABALENKA], items: [{ id: 'd3c1', image: img + 'B' }] },
+    { direction: 'd4', archetype: 'magazine-cover', headline: MILD, pictured: [SERENA], items: [{ id: 'd4c1', image: img + 'C' }] },
+  ];
+  const all4 = { hierarchy: 4, focal: 4, readability: 4, brand: 4, originality: 4, image: 4, labels: 4, stats: 4, board: 4 };
+  const repairs = {
+    d1: [{ op: 'headline', issue: 'typo', text: TAME1 }],
+    // The likeliest live leak: the judge "fixed" design 2's line into design 1's, on a Serena photo.
+    d2: [{ op: 'headline', issue: 'weak line', text: TAME2 }],
+    d3: [{ op: 'headline', issue: 'sharper', text: "SABALENKA'S RANT MAKES SERENA LOOK SO TAME" }, { op: 'brighten-photo', issue: 'dark' }],
+    d4: [],
+  };
+  process.env.AI_GATEWAY_API_KEY = 'gw-test';
+  globalThis.fetch = async () => gatewayReply({ set: { toneVariety: 4 }, directions: sets.map(s => ({ id: s.direction, best: s.items[0].id, scores: { [s.items[0].id]: all4 }, repairs: repairs[s.direction] })) });
+  C.JUDGE_CACHE.clear();
+  const out = await C.judge({ brief: BRIEF, sets, people: [SERENA, SABALENKA] });
+  noNet();
+  delete process.env.AI_GATEWAY_API_KEY;
+  const by = id => out.directions.find(d => d.id === id);
+  assert.deepEqual(by('d1').repairs.map(r => r.text), [TAME1], 'a typo fix on its own design stays');
+  assert.deepEqual(by('d2').repairs, [], 'a repair that puts a Sabalenka-led line on a Serena photo is refused');
+  assert.match(by('d2').skippedRepairs[0].why, /about Aryna Sabalenka but the photo shows Serena Williams/);
+  assert.deepEqual(by('d3').repairs.map(r => r.op), ['brighten-photo'], 'a repair onto another design\'s angle is refused');
+  assert.match(by('d3').skippedRepairs[0].why, /another design's angle/);
+  assert.equal(by('d4').quality.weak, true, 'live design 4 (MILD on Serena) is held below the bar in code');
+  assert.equal(by('d2').quality.weak, false, 'a Serena-led line on Serena passes');
+  // The second look: the page sends the words the design shows now, and the set's other lines.
+  const page = fs.readFileSync(path.join(ROOT, 'generate-creative.js'), 'utf8');
+  assert.match(page, /headline: headOf\(p\.scene, p\.dir\)/, 'the second look judges the repaired words');
+  assert.match(page, /setHeadlines: picks\.map\(p => headOf\(p\.scene, p\.dir\)\)/);
+  assert.match(page, /Q\(\)\.sameLine\(a, b\)/, 'the refill skips a reserve design on a passing design\'s angle');
+  assert.match(fs.readFileSync(path.join(fnDir, 'es-generate.js'), 'utf8'), /others: \(Array\.isArray\(body\.setHeadlines\)/);
+  const guarded = C.guardRepairs({ directions: [{ id: 'd1', repairs: [{ op: 'headline', text: MILD }] }] }, [{ direction: 'd1', archetype: 'cover-boxes', headline: 'SOMETHING ELSE ENTIRELY HERE', pictured: [SABALENKA] }], [SERENA, SABALENKA], [TAME2]);
+  assert.deepEqual(guarded.directions[0].repairs, [], 'the page\'s setHeadlines count for the angle check');
+
+  // e. The director plans distinct angles; code holds every set to them.
+  const prompt = C.DIRECTOR_SYSTEM();
+  assert.match(prompt, /angles \(plan these FIRST\)/);
+  assert.match(prompt, /"angles":\["2-5 word angle"\],"directions":\[\{"story":"s1","angle":"one of your angles"/);
+  assert.match(prompt, /"headlines":\[\{"story":"s1","angle":"another of your angles","text":""\}\]/);
+  assert.match(C.directorRequest(read, assets, { want: 4 }), /Plan 10 distinct story angles first, then return 4 directions \(each on its own angle\) and 6 spare headlines/);
+  const ANGLES = {
+    angles: ["Sabalenka's rant itself", "Serena's outburst as the benchmark", "the 'nothing' quote", 'the comparison', 'the umpire angle', 'the fallout', 'what it means', 'the semifinal loss', 'the crowd', 'the verdict'],
+    directions: [
+      { story: 's1', angle: 'the comparison', archetype: 'reaction-card', name: 'Reaction', headline: "Sabalenka's rant makes Serena look tame", tone: 'vivid', photo: 'p2a' },
+      // Live 2 and 4: the same line reworded, on Serena photos (one mislabelled with its own angle).
+      { story: 's1', angle: 'the comparison', archetype: 'cover-boxes', name: 'Rant cover', headline: "Sabalenka's rant makes Serena look mild", tone: 'dark', photo: 'p1a' },
+      { story: 's1', angle: "Sabalenka's rant itself", archetype: 'magazine-split', name: 'Split', headline: "Sabalenka's post-loss rant goes nuclear", tone: 'editorial', photo: 'p2b' },
+      { story: 's1', angle: 'the verdict', archetype: 'duotone-hero', name: 'Duotone', headline: "Sabalenka's rant leaves Serena looking tame", tone: 'dark', photo: 'p1b' },
+    ],
+    headlines: [
+      { story: 's1', angle: "Serena's outburst as the benchmark", text: "Serena's US Open outburst was the benchmark" },
+      { story: 's1', angle: 'the umpire angle', text: 'The umpire heard nothing like this' },
+      { story: 's1', angle: 'the fallout', text: 'Tennis reacts to the semifinal rant' },
+      { story: 's1', angle: "the 'nothing' quote", text: "Serena's outburst? Nothing by comparison" },
+      { story: 's1', angle: 'the comparison', text: "Sabalenka's rant makes Serena look meek" },
+      { story: 's1', angle: 'what it means', text: 'Sabalenka crossed a line Serena never did' },
+    ],
+  };
+  const planWith = async (body, seed, extra = {}) => {
+    process.env.AI_GATEWAY_API_KEY = 'gw-test';
+    process.env.GENERATE_ART_DIRECTOR_MODEL = 'sonnet';
+    process.env.GENERATE_DIRECTOR_REFS = '0';
+    process.env.GENERATE_DIRECTOR_REPAIR = '0';
+    globalThis.fetch = async url => {
+      if (!String(url).startsWith('https://ai-gateway.vercel.sh/v1/messages')) throw new Error(`unexpected fetch ${url}`);
+      return gatewayReply(body);
+    };
+    try { C.PLAN_CACHE.clear(); return await C.plan({ brief: BRIEF, found: {}, want: 4, fresh: true, seed, lessons: [], ...extra }); } finally {
+      noNet();
+      ['AI_GATEWAY_API_KEY', 'GENERATE_ART_DIRECTOR_MODEL', 'GENERATE_DIRECTOR_REFS', 'GENERATE_DIRECTOR_REPAIR'].forEach(k => delete process.env[k]);
+    }
+  };
+  const P = await planWith(ANGLES, 'angles-1');
+  const heads = P.directions.map(d => d.headline);
+  assert.equal(P.directions.length, 4, `4 designs (${heads.join(' | ')})`);
+  P.directions.forEach((d, i) => P.directions.slice(0, i).forEach(o => assert.ok(!C.sameAngle(o, d), `"${o.headline}" and "${d.headline}" tell one angle`)));
+  const labels = P.directions.map(d => d.angle).filter(Boolean);
+  assert.equal(new Set(labels.map(l => l.toLowerCase())).size, labels.length, `distinct angle labels (${labels.join(', ')})`);
+  assert.ok(heads.filter(h => /RANT MAKES SERENA/i.test(h)).length <= 1, `at most one "...RANT MAKES SERENA LOOK..." line (${heads.join(' | ')})`);
+  assert.ok(P.review.fixed.filter(f => f.check === 'angle').length >= 2, `both repeats were replaced (logged): ${JSON.stringify(P.review.fixed)}`);
+  const pc = C.readCreative(BRIEF, {});
+  P.directions.forEach(d => assert.ok(C.photoMatchesHeadline(d, pc, { photos: {} }).ok, `${d.archetype} "${d.headline}" on ${d.photo?.person}`));
+  P.directions.forEach(d => { if (d.photo && !C.TWO_PERSON_LOOKS.has(d.archetype)) assert.equal(d.input.name, d.photo.person, `${d.archetype} name label`); });
+  // Facts still checked: no headline holds a number the brief does not have.
+  P.directions.forEach(d => assert.ok(!/\d/.test(d.headline), `no invented number in "${d.headline}"`));
+  // The reserve takes new angles too.
+  P.reserve.forEach(r => P.directions.forEach(d => assert.ok(!C.sameAngle(d, r), `reserve "${r.headline}" repeats "${d.headline}"`)));
+  console.log(`generate final: angles ${P.directions.map(d => `${d.archetype}: ${d.headline}${d.angle ? ` [${d.angle}]` : ''}`).join(' | ')}`);
+
+  // f. Out of fresh spare angles: the set check asks the cheap repair turn.
+  const dupSet = [{ ...live[0], angle: 'the comparison' }, { ...live[2], angle: 'the rant' }, { ...live[1], headline: TAME2, angle: 'the comparison' }];
+  assert.deepEqual(C.angleRepeats(dupSet).map(d => d.headline), [TAME2]);
+  assert.ok(C.setProblems(dupSet, read, assets, 3, []).some(p => /same story angle/.test(p)), 'no spare left: a repair turn');
+  assert.ok(!C.setProblems(dupSet, read, assets, 3, [{ story: 's1', text: 'The umpire heard nothing like this', angle: 'the umpire angle' }]).some(p => /same story angle/.test(p)), 'a fresh spare fixes it for free');
+  let asked = '';
+  process.env.AI_GATEWAY_API_KEY = 'gw-test';
+  globalThis.fetch = async (url, options = {}) => {
+    asked = String(options.body);
+    return gatewayReply({ directions: [{ story: 's1', angle: 'the umpire angle', archetype: 'duotone-hero', name: 'Umpire', headline: 'The umpire heard nothing like this', tone: 'dark', photo: 'p2c' }] });
+  };
+  const rep = await C.directorRepair({ read, assets, directions: dupSet.map(d => ({ ...d })), want: 3, spares: [] }).then(r => r);
+  noNet();
+  delete process.env.AI_GATEWAY_API_KEY;
+  assert.ok(rep.ran && rep.replaced === 1, JSON.stringify(rep));
+  assert.match(String(asked), /a story angle the set does not tell yet/);
+
+  // g. Locked copy is exempt: the same words on every design, never "fixed" for its angle.
+  const LOCK = "SABALENKA'S RANT MAKES SERENA LOOK TAME";
+  const L = await planWith(ANGLES, 'angles-2', { copy: { headline: LOCK } });
+  assert.ok(L.directions.length >= 2, `locked set (${L.directions.length})`);
+  [...L.directions, ...L.reserve].forEach(d => {
+    assert.equal(d.headline, LOCK, 'locked copy word for word on every design');
+    if (d.photo && !C.TWO_PERSON_LOOKS.has(d.archetype)) assert.equal(d.photo.person, SABALENKA, `${d.archetype} shows the locked line's lead`);
+  });
+}
+
+console.log('generate final: all passed (photo matches headline, no look twice, refill round to the count, distinct angles)');

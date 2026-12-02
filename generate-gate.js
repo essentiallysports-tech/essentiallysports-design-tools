@@ -101,5 +101,28 @@
     return { ...base, note: `None of these reached the art director's bar (3.5 of 5)${why}. The best ${base.shown.length === 1 ? 'one is' : `${base.shown.length} are`} shown so you can start from ${base.shown.length === 1 ? 'it' : 'them'}.`, refilled: 0, short: true };
   }
 
-  return { MIN_TOTAL, MIN_BOARD, STRONG, KEEP_WHEN_ALL_WEAK, qualityOf, gate, secondLookIds, afterSecondLook, refillNeed, withRefill };
+  // gen-angles (2026-12-02): two headlines that tell the same angle in other
+  // words (live: "...RANT MAKES SERENA LOOK TAME" / "...SERENA'S LOOK MILD").
+  // Mirrors _composer.js sameAngle on the words (the page has no angle labels
+  // for passing designs): one holds the other, 70% of the words shared, or the
+  // content words mostly shared (3+ and all but one, or 4+ and 60% of the shorter line).
+  const STOP = new Set('a an the and or but of in on at to for with from by as is are was were be been it its his her their this that these those into over after before about than then them they he she we you our your up out off all just so very also'.split(' '));
+  const squash = t => String(t || '').toLowerCase().replace(/[^a-z0-9$%]+/g, ' ').trim();
+  const tokens = t => [...new Set(squash(t).split(' ').filter(w => w.length > 1 && !STOP.has(w)))];
+  function sameLine(a, b) {
+    const x = squash(a);
+    const y = squash(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+    if (short.split(' ').length >= 3 && ` ${long} `.includes(` ${short} `)) return true;
+    const A = tokens(a);
+    const B = new Set(tokens(b));
+    const both = A.filter(w => B.has(w)).length;
+    if (both / Math.max(1, new Set([...A, ...B]).size) >= 0.7) return true;
+    const min = Math.min(A.length, B.size);
+    return A.length >= 3 && B.size >= 3 && both >= 3 && (both >= min - 1 || (both >= 4 && both / min >= 0.6));
+  }
+
+  return { MIN_TOTAL, MIN_BOARD, STRONG, KEEP_WHEN_ALL_WEAK, qualityOf, gate, secondLookIds, afterSecondLook, refillNeed, withRefill, sameLine };
 }));
