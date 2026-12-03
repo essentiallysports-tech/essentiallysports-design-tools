@@ -38,7 +38,7 @@ const TEAMS = (Array.isArray(KIT) ? KIT : []).filter(e => e && e.team && e.sport
 
 // Inside brief-design's 60 s function (vercel.json maxDuration 60).
 const EDIT_LIMITS = { fastMs: 9000, reasonMs: 18000, slidesMs: 24000, repairMs: 8000, factsMs: 2500, photoMs: 7000, photoFastMs: 4500, doneBy: 40000 };
-const EDIT_TOKENS = { fast: 700, reason: 1400, slides: 2400 };
+const EDIT_TOKENS = { fast: 700, reason: 1400, slides: 2400, big: 3200 };
 const clock = { now: () => Date.now() };
 const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const cut = (value, max) => clean(value).slice(0, max);
@@ -272,12 +272,15 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
   if (!kit.canAi) return { status: 503, body: { error: 'AI edits are paused right now (free mode). Simple ones still work: bigger headline, darker, team colours, text to the top, another photo.', reason: 'free' } };
 
   // 2. One AI call, the tier by the size of the change.
-  const tier = EDIT.classify(said);
+  // A big design (a 32-team grid, a long table) is a long patch to write:
+  // the bigger tier and token budget, or the fast call times out (502).
+  const big = JSON.stringify(design?.fields || {}).length > 1500;
+  const tier = big ? 'reason' : EDIT.classify(said);
   const facts = tier === 'reason' && brief ? await timebox(kit.gatherFacts(brief), EDIT_LIMITS.factsMs, null) : null;
   const ctx = checkCtx(design, brief, facts);
   const intent = workspace === 'instagram' ? intentOf(brief) : null;
   const wantsSlides = /\bcarousel|slides?\b/i.test(said);
-  const maxTokens = wantsSlides ? EDIT_TOKENS.slides : EDIT_TOKENS[tier];
+  const maxTokens = Math.max(wantsSlides ? EDIT_TOKENS.slides : EDIT_TOKENS[tier], big ? EDIT_TOKENS.big : 0);
   let cost = 0;
   let model = '';
   const ask = async problems => {
@@ -285,7 +288,7 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
       tier, workspace, system: systemPrompt(workspace), json: true,
       messages: [{ role: 'user', content: userPrompt({ design, brief, instruction: said, mode, facts, history: turns, problems }) }],
       effort: tier === 'reason' ? 'medium' : 'low', maxTokens,
-      timeoutMs: problems ? Math.min(EDIT_LIMITS.repairMs, EDIT_LIMITS.doneBy - elapsed() - 1500) : (wantsSlides ? EDIT_LIMITS.slidesMs : tier === 'reason' ? EDIT_LIMITS.reasonMs : EDIT_LIMITS.fastMs),
+      timeoutMs: problems ? Math.min(EDIT_LIMITS.repairMs, EDIT_LIMITS.doneBy - elapsed() - 1500) : (wantsSlides || big ? EDIT_LIMITS.slidesMs : tier === 'reason' ? EDIT_LIMITS.reasonMs : EDIT_LIMITS.fastMs),
       track: { ...track, feature: 'brief-design-edit' },
     });
     cost += Number(reply.cost) || 0;

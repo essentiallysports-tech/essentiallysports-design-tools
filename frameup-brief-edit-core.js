@@ -173,6 +173,60 @@
     return best ? { sport: best.sport, team: best.team } : null;
   }
 
+  // ─── Power Rankings Grid: top N and carousel splits ──────────────────────
+  const NUM_WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, sixteen: 16, twenty: 20 };
+  const RANK_MIN = 4;
+  const numOf = value => (value == null ? NaN : /^\d+$/.test(value) ? Number(value) : NUM_WORDS[value] || NaN);
+  const N = '(\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|sixteen|twenty)';
+  const UNIT = '(?:boxes|box|teams?|cells?|tiles?|spots?|logos?|rows?|squares?|entries)';
+  function rankingsPatch(text, design, ws) {
+    const fields = design.fields || {};
+    const rows = Array.isArray(fields.rows) ? fields.rows : [];
+    if (rows.length < RANK_MIN) return null;
+    const done = (ops, reply, kind) => ({ ops, reply, kind, engine: 'rules' });
+    const no = reply => ({ ops: [], reply, kind: 'none', engine: 'rules' });
+    const optionOf = list => ({ template: 'power-rankings', label: 'Power Rankings Grid', fields: { ...cloneJson(fields), rows: cloneJson(list) }, lines: [clean(fields.title)].filter(Boolean) });
+    // A carousel: the ranking in order across N slides, each its own grid.
+    if (/\b(?:carousel|slides?|split|spread|break (?:it )?up|across)\b/.test(text)) {
+      if (ws !== 'instagram') return no('Only Social Media posts can be carousels.');
+      const m = text.match(new RegExp(`\\b(?:of|into|in|across|over)\\s+${N}\\b`)) || text.match(new RegExp(`\\b${N}\\s+(?:slides?|posts?|parts?|pages?)\\b`));
+      const want = m ? numOf(m[1]) : 3;
+      const count = Math.max(2, Math.min(5, Number.isFinite(want) ? want : 3, Math.floor(rows.length / RANK_MIN)));
+      if (count < 2) return no(`${rows.length} teams are too few to split: each slide needs at least ${RANK_MIN}.`);
+      const size = Math.ceil(rows.length / count);
+      const parts = [];
+      for (let i = 0; i < rows.length; i += size) parts.push(rows.slice(i, i + size));
+      const first = parts[0];
+      const last = parts[parts.length - 1];
+      const rankOf = (row, i) => Number(row?.rank) || i + 1;
+      return done([
+        { op: 'template', ...optionOf(first) },
+        { op: 'slides', count: parts.length, slides: parts.slice(1).map((list, i) => ({ n: i + 2, option: optionOf(list) })) },
+      ], `Split the ranking over a carousel of ${parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], rows.length - 1)} on slide ${parts.length}. Same title on each.`, 'slides');
+    }
+    // Fewer teams: "keep 10 boxes only", "top 10", "only the first 12 teams", "bottom 5".
+    const pats = [
+      new RegExp(`\\b(top|first|bottom|last)\\s+${N}\\b`),
+      new RegExp(`\\b(?:keep|show|only|just|cut(?: it)?(?: down)? to|trim(?: it)? to|reduce(?: it)? to|limit(?: it)? to|make it)\\s+(?:only\\s+|just\\s+|the\\s+)?(?:(top|first|bottom|last)\\s+)?${N}\\b`),
+      new RegExp(`\\b${N}\\s+${UNIT}(?:\\s+only)?\\b`),
+    ];
+    let hit = null;
+    for (const re of pats) {
+      const m = text.match(re);
+      if (!m) continue;
+      const groups = m.slice(1).filter(g => g !== undefined);
+      const end = groups.find(g => /^(?:top|first|bottom|last)$/.test(g)) || 'top';
+      const n = numOf(groups.find(g => !/^(?:top|first|bottom|last)$/.test(g)));
+      if (Number.isFinite(n)) { hit = { n, end }; break; }
+    }
+    if (!hit) return null;
+    if (hit.n >= rows.length) return no(`The grid already shows ${rows.length} teams.`);
+    if (hit.n < RANK_MIN) return no(`The grid needs at least ${RANK_MIN} teams. A shorter list reads better as a Ranked List: try "use the ranked list".`);
+    const bottom = /^(?:bottom|last)$/.test(hit.end);
+    const list = bottom ? rows.slice(-hit.n) : rows.slice(0, hit.n);
+    return done([{ op: 'template', ...optionOf(list) }], `Kept the ${bottom ? 'bottom' : 'top'} ${hit.n} teams; the grid resized to fit. The title is unchanged.`, 'style');
+  }
+
   // -> { ops, reply, kind } | null (null: ask the AI).
   // env: { teams: [{ sport, team }], options: [{ template, label }], current, photos }
   function localPatch(instruction, design, env = {}) {
@@ -183,6 +237,12 @@
     const name = label(design);
     const done = (ops, reply, kind) => ({ ops, reply, kind, engine: 'rules' });
     const no = reply => ({ ops: [], reply, kind: 'none', engine: 'rules' });
+    // Power Rankings Grid: fewer teams, or the grid split over a carousel.
+    // Pure row maths, so no AI (a 32-row rewrite timed out the AI edit).
+    if (design.template === 'power-rankings') {
+      const ranked = rankingsPatch(text, design, ws);
+      if (ranked) return ranked;
+    }
     // Anything that also asks to change the words, or new content, goes to the AI.
     if (copyMode(text) !== 'none') return null;
 
@@ -436,7 +496,9 @@
   }
 
   // ─── Suggestion chips for the design on screen ───────────────────────────
-  function suggestions(design, { photos = 0, options = 0 } = {}) {
+  // hasBrief: a carousel needs content for slides 2..N (a canvas design with
+  // no brief has none, so the AI could only refuse it).
+  function suggestions(design, { photos = 0, options = 0, hasBrief = true } = {}) {
     if (!design) return [];
     const ws = design.workspace || 'instagram';
     const key = keyOf(design);
@@ -455,7 +517,11 @@
     if (design.template === 'stats-single-ent') out.push('Use the stat line');
     if (design.template === 'listicle-type-2') out.push('Use the table version');
     if (design.template === 'listicle-type-1') out.push('Use the ranked list');
-    if (ws === 'instagram' && options < 2 && !['listicle-type-1', 'listicle-type-2'].includes(design.template)) out.push('Make it a carousel of 3');
+    if (design.template === 'power-rankings') {
+      const n = Array.isArray(design.fields?.rows) ? design.fields.rows.length : 0;
+      if (n > 10) out.push('Keep the top 10');
+      if (n >= 12) out.push('Split into a carousel of 3');
+    } else if (ws === 'instagram' && options < 2 && hasBrief && !['listicle-type-1', 'listicle-type-2'].includes(design.template)) out.push('Make it a carousel of 3');
     out.push('Shorten the headline');
     return [...new Set(out)].slice(0, 5);
   }

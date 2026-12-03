@@ -278,7 +278,7 @@
     if (!els || els.box !== box) build(box);
     const list = historyOf(s).filter(entry => !entry.undone);
     const { design } = designNow() || {};
-    const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas ? 1 : s.options.length });
+    const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3) });
     els.chips.innerHTML = chips.map(text => `<button type="button" class="fu-brief__chip-btn" data-chip="${esc(text)}">${esc(text)}</button>`).join('');
     els.status.hidden = !status.text;
     els.status.dataset.tone = status.tone || 'info';
@@ -410,10 +410,18 @@
         entry.ops = [pick];
       } else if (slides) {
         entry.slidesBefore = snapshotSlides(slides.slides.length);
+        // A split (Power Rankings Grid): this slide takes the first part first.
+        const own = ops.find(op => op.op === 'template');
+        if (own) {
+          const first = { ...E.applyEditPatch(design.template, design, [own]) };
+          delete first.workspace; delete first.subject; delete first.tweets; delete first.photo;
+          await Brief().applyEdit(first, { reason: 'ai-edit-slides', ops: [own] });
+          entry.firstBefore = clone(design);
+        }
         const ctxFor = i => ({ ...Brief().ctxFor(index), palette: 0 });
         const filled = await Apply().applySlides(slides.slides.map(sl => ({ ...sl, option: sl.option })), ctxFor, Brief().asOneStep);
         if (!filled) throw new Error('The carousel slides could not be filled.');
-        entry.ops = [slides];
+        entry.ops = own ? [own, slides] : [slides];
         entry.reply = patch.reply || `Made it a carousel of ${filled + 1}: slides 2-${filled + 1} are filled. Use the slide picker to see them.`;
       } else {
         // Photos: the next checked one, or the one the server found.
@@ -510,6 +518,11 @@
     try {
       if (entry.slidesBefore) {
         restoreSlides(entry.slidesBefore);
+        if (entry.firstBefore) {
+          const back = { ...clone(entry.firstBefore) };
+          delete back.workspace; delete back.subject; delete back.tweets; delete back.photo;
+          await Brief().applyEdit(back, { reason: 'ai-edit-undo' });
+        }
         entry.undone = true;
       } else if (newest && entry.sigAfter && signature() === entry.sigAfter && typeof undoDesign === 'function') {
         undoDesign();

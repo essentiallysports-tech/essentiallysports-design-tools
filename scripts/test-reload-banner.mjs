@@ -741,7 +741,9 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   // (reel-maker.js moved on to 20261201-clips3: the CLIPS lane review fixes.)
   // (reel-maker.js moved on: DIRECTOR, UX4, CLIPS, CLAY, DESIGN, SIMPLE lanes.)
   const later = { 'generate-assistant.js': '|gentype1|genedit1|genphoto1|genvar1|genmix1|genall1', 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2|clips3|clips4|clips5|clay1|design1|simple1|simple2' };
-  for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=20261201-(?:busy1${later[file] || ''})"`), `${page} ${file}`);
+  // Keys from a later day (frameup-brief.js 20261203-grid1: Power Rankings Grid edits).
+  const laterDays = { 'frameup-brief.js': '|20261203-grid1' };
+  for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=(?:20261201-(?:busy1${later[file] || ''})${laterDays[file] || ''})"`), `${page} ${file}`);
 });
 
 test("the banner is lifted above the What's new card on mid-width screens", () => {

@@ -410,6 +410,7 @@
                   <button type="button" role="menuitem" data-how="formal">More formal</button>
                 </div>
               </div>
+              <button type="button" class="fu-brief__act" data-brief="fields" title="Open this template's own fields: text, teams, logo and colours">${ICON.pen}<span class="fu-brief__act-text">Edit options</span></button>
               <button type="button" class="fu-brief__act" data-brief="swap">${ICON.swap}<span class="fu-brief__act-text">Swap photo</span></button>
               <button type="button" class="fu-brief__act" data-brief="export" title="Export">${ICON.download}<span class="fu-brief__act-text">Export</span></button>
               <button type="button" class="fu-brief__act" data-brief="save-template" title="Save this AI-made layout as a team template" hidden>${ICON.grid}<span class="fu-brief__act-text">Save as template</span></button>
@@ -667,6 +668,23 @@
     paint();
     if (restoreFocus && hadFocus && root?.isConnected) els.launch.focus({ preventScroll: true });
   }
+  // "Edit options": the template's own fields in the editor column (the
+  // brief panel covers them). Text step first, where the rows and words are.
+  function openFields() {
+    closeDock({ restoreFocus: false });
+    const ux = window.FrameUpPanelUX;
+    try {
+      if (ux?.mode?.() === 'steps') {
+        const views = ux.views?.() || [];
+        ux.show?.(views.includes('text') ? 'text' : views[0]);
+      }
+    } catch (error) { /* classic panel: the fields are already in view */ }
+    requestAnimationFrame(() => {
+      const target = document.querySelector('.pux-head__title') || document.querySelector('.panel input:not([type=hidden]), .panel textarea, .panel select');
+      try { target?.focus({ preventScroll: false }); target?.scrollIntoView?.({ block: 'nearest' }); } catch (error) { /* focus is a nicety */ }
+    });
+    announce('The template fields are open. Design from a brief is one click away above the canvas.');
+  }
   // Kept for the earlier name (⌘K / Escape paths call it).
   function closePanel() { closeDock(); }
 
@@ -768,6 +786,7 @@
         case 'another': another(); break;
         case 'rewrite': toggleMenu(); break;
         case 'swap': swapPhoto(); break;
+        case 'fields': openFields(); break;
         case 'export': exportNow(); break;
         case 'save-template': window.FrameUpLayoutAI?.promptSave?.(); break; // LAYOUT-AI lane
         case 'restore': restoreWidget(); break;
@@ -1135,6 +1154,8 @@
       || (option.template === 'ai-layout' && (option.scene?.layers || []).some(l => l.type === 'photo'));
     const saveTpl = dock.querySelector('[data-brief="save-template"]');
     if (saveTpl) saveTpl.hidden = option.template !== 'ai-layout';
+    // No photo slot: no Swap photo at all (a greyed button reads as broken).
+    els.swap.hidden = !hasPhoto;
     const swapOff = !hasPhoto || session.photos.length < 2;
     els.swap.dataset.off = String(swapOff);
     els.swap.disabled = swapOff;

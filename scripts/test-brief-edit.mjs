@@ -426,6 +426,38 @@ const edit = (key, instruction, extra = {}) => call({ mode: 'edit', workspace: '
   ok(/copyCheck\(/.test(editJs), 'wiring: the page checks the copy rule before applying');
 }
 
+// ─── 5. Power Rankings Grid: top N, carousel split, chips, Edit options ───
+{
+  const names = ['Bills', 'Bears', 'Lions', 'Eagles', 'Chiefs', 'Rams', 'Ravens', 'Seahawks', 'Packers', 'Broncos', '49ers', 'Buccaneers', 'Steelers', 'Chargers', 'Commanders', 'Texans', 'Colts', 'Vikings', 'Falcons', 'Jaguars', 'Cardinals', 'Bengals', 'Cowboys', 'Dolphins', 'Saints', 'Panthers', 'Jets', 'Patriots', 'Raiders', 'Browns', 'Giants', 'Titans'];
+  const grid = { workspace: 'instagram', template: 'power-rankings', fields: { title: 'NFL WEEK 9 POWER RANKINGS', league: 'nfl', rows: names.map((team, i) => ({ rank: i + 1, team, change: '-' })) } };
+  const rowsOf = p => p.ops.find(op => op.op === 'template')?.fields.rows.map(r => r.team);
+  for (const [text, n, end] of [['keep 10 boxes only', 10, 'top'], ['top 10', 10, 'top'], ['Keep the top 10', 10, 'top'], ['only the first 12 teams', 12, 'top'], ['bottom 5', 5, 'bottom']]) {
+    const p = E.localPatch(text, grid, {});
+    ok(p && p.engine === 'rules', `grid: "${text}" is a local edit (no AI)`);
+    eq(rowsOf(p), end === 'top' ? names.slice(0, n) : names.slice(-n), `grid: "${text}" keeps the ${end} ${n}`);
+    const after = E.applyEditPatch('power-rankings', grid, p.ops);
+    eq(after.fields.title, grid.fields.title, `grid: "${text}" keeps the title as written`);
+    ok(E.copyCheck({ before: grid, after, mode: E.copyMode(text), fromCanvas: true, own: [], sameTemplate: true }).ok, `grid: "${text}" passes the copy rule`);
+  }
+  ok(!E.localPatch('keep 3 teams', grid, {}).ops.length, 'grid: fewer than 4 teams is refused, with a reason');
+  ok(!E.localPatch('keep 40 boxes', grid, {}).ops.length, 'grid: more teams than it has is a no-op');
+  const split = E.localPatch('Make it a carousel of 3', grid, {});
+  eq(split.ops.map(op => op.op), ['template', 'slides'], 'grid: a carousel splits this slide and fills the rest');
+  const slides = split.ops[1].slides.map(sl => sl.option.fields.rows.map(r => r.team));
+  eq([rowsOf(split), ...slides].flat(), names, 'grid: the split keeps every team, in order, once');
+  ok([rowsOf(split), ...slides].every(list => list.length >= 4), 'grid: each slide has at least 4 teams');
+  eq(E.normalizeOps(split.ops, grid, {}).dropped, [], 'grid: the split passes patch validation');
+  eq(E.localPatch('split into 4 slides', grid, {}).ops[1].slides.length, 3, 'grid: "4 slides" -> 3 more slides');
+  const chips = E.suggestions(grid, { options: 1, hasBrief: false });
+  ok(chips.includes('Keep the top 10') && chips.includes('Split into a carousel of 3') && !chips.includes('Make it a carousel of 3'), 'grid: chips are the grid\'s own');
+  chips.forEach(chip => { const p = E.localPatch(chip, grid, {}); ok(!/carousel|top/i.test(chip) || (p && p.ops.length), `grid: the chip "${chip}" works locally`); });
+  ok(!E.suggestions({ workspace: 'instagram', template: 'cover', fields: { pills: ['A'] } }, { options: 1, hasBrief: false }).includes('Make it a carousel of 3'), 'chips: no carousel chip without a brief to fill it');
+  ok(E.suggestions({ workspace: 'instagram', template: 'cover', fields: { pills: ['A'] } }, { options: 1, hasBrief: true }).includes('Make it a carousel of 3'), 'chips: the carousel chip stays with a brief');
+  const briefJs = fs.readFileSync(path.join(root, 'frameup-brief.js'), 'utf8');
+  ok(/data-brief="fields"[^>]*>[\s\S]{0,120}Edit options/.test(briefJs) && /case 'fields': openFields\(\)/.test(briefJs), 'wiring: the Edit options button opens the template fields');
+  ok(/els\.swap\.hidden = !hasPhoto/.test(briefJs), 'wiring: no Swap photo on a template without a photo');
+}
+
 console.error = quiet.error;
 console.warn = quiet.warn;
 console.log(`brief edit tests: ${passed} passed`);

@@ -606,6 +606,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 /* Actions: always labelled. */
 .fu-brief__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--es-space-2, 8px); }
 .fu-brief__menu-wrap { position: relative; display: grid; min-width: 0; }
+.fu-brief__act[hidden], .fu-brief__menu-wrap[hidden] { display: none; }
 .fu-brief__act {
   display: flex;
   align-items: center;

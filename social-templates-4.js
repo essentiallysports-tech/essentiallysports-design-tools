@@ -561,14 +561,19 @@
     const count = Math.max(1, Math.min(RANK_LIMITS.maxRows, n));
     const g = gap == null ? 10 : gap;
     let best = null;
-    for (let cols = 3; cols <= 6; cols += 1) {
+    // Two columns only for a short list (a top 10 as two tidy columns).
+    for (let cols = count <= 12 ? 2 : 3; cols <= 6; cols += 1) {
       const rows = Math.ceil(count / cols);
       const cellW = (w - g * (cols - 1)) / cols;
       const cellH = (h - g * (rows - 1)) / rows;
       const empty = rows * cols - count;
       const aspect = cellW / cellH;
+      // A short list's cells are capped at card proportions (below), so a
+      // layout that leaves the frame half empty costs too (a top 10 in two
+      // short rows of 5 with the bottom half blank).
+      const fill = Math.min(1, (rows * Math.min(cellH, cellW * 0.9) + g * (rows - 1)) / h);
       // Empty cells cost most; then how far the cell is from a 1.6-2.2 card.
-      const score = empty * 3 + (aspect < 1.2 ? (1.2 - aspect) * 4 : aspect > 2.4 ? (aspect - 2.4) * 2 : 0) + (cols === 4 ? 0 : 0.2);
+      const score = empty * 3 + (aspect < 1.2 ? (1.2 - aspect) * 4 : aspect > 2.4 ? (aspect - 2.4) * 2 : 0) + (cols === 4 ? 0 : 0.2) + (1 - fill) * 6;
       if (!best || score < best.score) best = { cols, rows, cellW, cellH, gap: g, score };
     }
     delete best.score;
