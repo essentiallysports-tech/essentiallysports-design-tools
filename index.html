@@ -21747,7 +21747,23 @@ function slideHasContent(slideState) {
   if (slideState?.postType === 'ai-layout' && slideState?.aiLayout?.scene) return true;
   // The four list-look templates (social-templates-4-editor.js) always carry their content.
   if (window.ESSocialTpl4?.isOwn(slideState?.postType)) return true;
+  // Templates that keep their words in rows (no lines): filled once the rows
+  // are not the template's sample (live 2026-12-04: a brief's 10-row Rankings
+  // Table carousel counted as empty slides, so slide 1 had no swipe button
+  // and a Generate set could take its slot).
+  const rowData = slideRowData(slideState);
+  if (rowData && rowData.data && JSON.stringify(rowData.normalize(rowData.data)) !== JSON.stringify(rowData.normalize(rowData.fresh()))) return true;
   return Boolean(slideState?.photo) || (slideState?.lines || []).some(line => String(line || '').trim());
+}
+function slideRowData(slideState) {
+  switch (slideState?.postType) {
+    case 'listicle-type-1': return { data: slideState.listicleData, normalize: ESListicle.normalizeListicleData, fresh: ESListicle.createDefaultListicleData };
+    case 'listicle-type-2': return { data: slideState.listicleType2Data, normalize: ESListicleType2.normalizeListicleData, fresh: ESListicleType2.createDefaultListicleData };
+    case 'asap-template-1': return { data: slideState.asapTemplate1Data, normalize: ESAsapTemplate1.normalizeData, fresh: ESAsapTemplate1.createDefaultData };
+    case 'player-stat-line': return { data: slideState.playerStatLineData, normalize: ESStatTemplates.playerStatLine.normalizeData, fresh: ESStatTemplates.playerStatLine.createDefaultData };
+    case 'team-record': return { data: slideState.teamRecordData, normalize: ESStatTemplates.teamRecord.normalizeData, fresh: ESStatTemplates.teamRecord.createDefaultData };
+    default: return null;
+  }
 }
 
 function getFilledInstagramSlides() {
