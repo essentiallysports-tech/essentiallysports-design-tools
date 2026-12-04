@@ -150,6 +150,6 @@ assert.ok(index.indexOf('logo-library-data.js') < index.indexOf('logo-library.js
 assert.match(index, /data-listicle-logo-button[\s\S]*openListicleLogoPicker\('listicle-type-1'/, 'Rankings Table opens the picker');
 assert.match(index, /openListicleLogoPicker\('listicle-type-2'/, 'Ranked List opens the picker');
 assert.match(index, /isLogoLayer \? pickLogo : pick/, 'newsletter infographic logo layers open the picker');
-assert.match(fs.readFileSync(path.join(ROOT, 'frameup-spec.js'), 'utf8'), /logoSrc: teamLogo\(row\.team, spec\.sport\)/, 'Generate fills row logos');
+assert.match(fs.readFileSync(path.join(ROOT, 'frameup-spec.js'), 'utf8'), /const logo = teamLogo\(row\.team, spec\.sport\);[\s\S]{0,1500}logoSrc: logo\?\.src/, 'Generate fills row logos');
 
 console.log('logo library ok');

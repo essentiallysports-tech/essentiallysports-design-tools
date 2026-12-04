@@ -130,7 +130,9 @@ function gradeDelivery(kase, designs, { scope, known, checkPhoto = true, checkNu
   else if (!allows(allowed, first.template)) why.push(`led with ${first.template}, wanted ${allowed.join('/')}`);
   if (kase.expect.count && designs.length) {
     const ranking = designs.find(d => isRanking(d.template));
-    const rows = ranking?.listicle?.rows?.length || ranking?.fields?.rows?.length || 0;
+    // A list over 5 is a carousel of the same template (5 a slide, frameup-rules.js LIST): count every slide.
+    const rowsOf = d => d?.listicle?.rows?.length || d?.fields?.rows?.length || 0;
+    const rows = rowsOf(ranking) + (Array.isArray(ranking?.carousel) ? ranking.carousel.reduce((n, s) => n + rowsOf(s?.option || s), 0) : 0);
     if (!ranking) why.push(`no ranking (wanted ${kase.expect.count} rows)`);
     else if (rows !== kase.expect.count) why.push(`${rows} rows, wanted ${kase.expect.count}`);
   }
@@ -324,6 +326,8 @@ async function runMocked() {
   const CORE = require(path.join(ROOT, 'frameup-brief-core.js'));
   B.deps.findPhotos = args => composer.assetService().findPhotos(args);
   B.deps.fetchArticle = async () => null;
+  // Ranked List headshots (index, else ESPN's public search): never the network here.
+  B.deps.findHeadshot = async () => ({ ok: false, reason: 'eval: no headshots in mocked mode' });
   // Brief intelligence (gen-iq): the web fact check and the light-tier reads
   // (the ask, the critic) are their own deps; mocked mode never reaches the web.
   B.deps.aiWebResearch = async () => { throw new Error('eval: no web research in mocked mode'); };
@@ -348,7 +352,7 @@ async function runMocked() {
   const post = body => generateFn.handler({ httpMethod: 'POST', headers: { authorization: 'Bearer eval' }, body: JSON.stringify(body) })
     .then(r => ({ status: r.statusCode, body: JSON.parse(r.body) }));
   const genDesigns = body => (body.designs || []).map(d => ({ template: d.postType, fields: d.fields, listicle: d.listicle, needsPhoto: Boolean(TEMPLATES[d.postType]?.photo), photo: d.photo }));
-  const briefDesigns = body => (body.options || []).map(o => ({ template: o.template, fields: o.fields, listicle: o.listicle, needsPhoto: Boolean(CORE.templateOf('instagram', o.template)?.photo), photo: (body.photos || [])[0] || null }));
+  const briefDesigns = body => (body.options || []).map(o => ({ template: o.template, fields: o.fields, listicle: o.listicle, carousel: o.carousel, needsPhoto: Boolean(CORE.templateOf('instagram', o.template)?.photo), photo: (body.photos || [])[0] || null }));
   const knownFor = (kase, corpus = '') => new Set([...numberTokens(kase.brief), ...numberTokens(corpus)]);
   const corpusFor = (kase, served) => (kase.expect.research && served ? `${kase.facts?.title || ''} ${factText(kase)}` : '');
 
