@@ -3,6 +3,37 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-04-lists-5-a-slide",
+      "date": "2026-12-04",
+      "title": "Long lists split into slides, and template fixes",
+      "items": [
+        {
+          "title": "Five entries a slide",
+          "text": "A Ranked List, Rankings Table or Stat Table shows at most 5 entries a slide. Ask Edit with AI to \"split it into 2 slides\" and you get 1-5 on slide 1 and 6-10 on slide 2. A longer list from a brief becomes a carousel by itself.",
+          "page": "index.html",
+          "route": "#instagram"
+        },
+        {
+          "title": "Headshots and easier-to-read colours",
+          "text": "Ranked List rows can show the player's headshot. Light team colours like Lakers gold now use a dark number and a darker subtitle so they are easy to read. The Milwaukee Bucks logo shows again.",
+          "page": "index.html",
+          "route": "#instagram"
+        },
+        {
+          "title": "Better picks from a brief",
+          "text": "Two players with the same stats become a Stat Table with both players. Bullet briefs keep the bullet card even when a bullet mentions a record. Long Quotes show the speaker's name instead of BY ES STAFF.",
+          "page": "index.html",
+          "route": "#instagram"
+        },
+        {
+          "title": "Newsletter and YouTube fixes",
+          "text": "YouTube quote thumbnails keep all three lines. Long Tag FI and Archive Page FI labels end in whole words with \"…\" instead of running off the image. Long names on the Defending Champion FI stay inside the margin.",
+          "page": "index.html",
+          "route": "#newsletter"
+        }
+      ]
+    },
+    {
       "id": "2026-12-01-quote-of-the-day",
       "date": "2026-12-01",
       "title": "Quote of the Day newsletter block",

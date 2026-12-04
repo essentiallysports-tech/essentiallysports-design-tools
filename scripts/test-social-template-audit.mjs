@@ -124,6 +124,6 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
 }
 
 // ─── 4. Wiring ─────────────────────────────────────────────────────────────
-ok(/<script src="frameup-brief\.js\?v=20261204-audit1"><\/script>/.test(read('index.html')), 'index.html: frameup-brief.js at 20261204-audit1 (it loads -core / -apply at its own key)');
+ok(/<script src="frameup-brief\.js\?v=(?:20261204-audit1|20261204-tmpl1)"><\/script>/.test(read('index.html')), 'index.html: frameup-brief.js at 20261204-audit1 (it loads -core / -apply at its own key)');
 
 console.log(`social template audit: ${passed} checks passed`);

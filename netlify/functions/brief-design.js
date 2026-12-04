@@ -948,8 +948,14 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   // new layout, like fit none.
   const slideOne = plan?.slides.find(sl => sl.n === 1);
   const needsResearch = Boolean(plan?.research.length && !(plan.copy.some(c => c.role !== 'caption') && plan.slides.some(sl => sl.designs.length)));
-  const usePlan = Boolean(plan && !needsResearch && !rankingToCheck && (plan.slides.some(sl => sl.designs.length) || (layouts && workspace === 'instagram' && plan.copy.length && (!slideOne || slideOne.fit !== 'good' || !slideOne.designs.length))));
-  const planSkip = !plan ? '' : needsResearch ? 'research' : rankingToCheck ? 'ranking' : !usePlan ? 'no-designs' : '';
+  // A pasted ranking the plan spread over slides itself (live 2026-12-04, the
+  // 10-row 3-point leaders: the plan made 2 slides of 5, both failed the list
+  // checks and two AI layouts with "1 | NAME | TEAM" rows replaced the Ranked
+  // List): the code builds the pasted list and paginate() splits it 5 a slide,
+  // same template and title. Only when no slide asks for anything but a list.
+  const pastedListSplit = intent.format === 'listicle' && Boolean(intent.pasted) && Boolean(plan && plan.slides.length > 1 && plan.slides.every(sl => sl.designs.every(d => /^listicle|^stat-table$/.test(d.template))));
+  const usePlan = Boolean(plan && !needsResearch && !rankingToCheck && !pastedListSplit && (plan.slides.some(sl => sl.designs.length) || (layouts && workspace === 'instagram' && plan.copy.length && (!slideOne || slideOne.fit !== 'good' || !slideOne.designs.length))));
+  const planSkip = !plan ? '' : needsResearch ? 'research' : rankingToCheck ? 'ranking' : pastedListSplit ? 'pasted-list-split' : !usePlan ? 'no-designs' : '';
   if (usePlan) {
     const done = await planDesigns(plan, { workspace, brief: words0, ctx, track, elapsed });
     cost += done.cost;

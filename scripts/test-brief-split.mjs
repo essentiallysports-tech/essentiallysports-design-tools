@@ -317,6 +317,21 @@ const BRIEF = [
   }
   ok(body.notes.some(n => /at most 5 entries, so your 10 are a carousel of 2: 1-5 on slide 1, 6-10 on slide 2/.test(n)), `brief: a plain note (${body.notes.join(' / ')})`);
   ok(!body.options.some(o => o.template === 'cover' && (o.carousel || []).length), 'brief: no Cover carousel');
+  // Live 2026-12-04: the AI plan spread the pasted 10 rows over 2 slides of
+  // its own; both failed the list checks and two AI layouts ("1 | NAME |
+  // TEAM" rows) replaced the Ranked List. A pasted list the plan splits is
+  // built by code and paginated: same 5 + 5 carousel, no layouts.
+  const half = (from, to) => ({ template: 'listicle-type-2', fields: { title: TITLE, rows: ranked(10).listicle.rows.slice(from, to) } });
+  T.deps.aiPlan = async () => ({ text: JSON.stringify({ structure: 'list', posts: 1, post: 1, subject: '', sport: 'NBA', team: '', copy: [{ slide: 1, role: 'title', text: TITLE }, { slide: 2, role: 'title', text: TITLE }], instructions: [], photos: [], research: [], slides: [{ n: 1, shape: 'list', fit: 'partial', designs: [half(0, 5)] }, { n: 2, shape: 'list', fit: 'partial', designs: [half(5, 10)] }], notes: ['Ten rows split into two slides of five.'] }), cost: 0, model: 'mock' });
+  let layoutCalls = 0;
+  T.deps.aiLayout = async () => { layoutCalls += 1; throw new Error('no layouts'); };
+  const split = await call({ mode: 'design', workspace: 'instagram', brief: `${BRIEF} `, layouts: true });
+  eq(split.status, 200, 'plan split: 200');
+  eq(split.body.debug?.planSkip, 'pasted-list-split', 'plan split: the plan is set aside for the pasted list');
+  ok(!split.body.options.some(o => o.template === 'ai-layout'), `plan split: no AI layout replaces the list (${split.body.options.map(o => o.template).join(', ')})`);
+  const listed = split.body.options.filter(o => /^listicle-type-/.test(o.template));
+  ok(listed.length >= 1 && listed.every(o => rowsOf(o).length === 5 && o.carousel?.length === 1), 'plan split: list options are 5 + 5 carousels');
+  eq(layoutCalls, 0, 'plan split: no layout AI call');
 }
 
 // ─── 5. Headshots ──────────────────────────────────────────────────────────
