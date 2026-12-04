@@ -10350,10 +10350,12 @@ function createDesignerState(defaultBottomAnchor) {
     statsDoublePrimaryTeam: 'Los Angeles Lakers',
     statsDoublePrimaryPaletteIdx: 0,
     statsDoublePrimaryPalette: null,
+    statsDoublePrimaryTeamChosen: false,
     statsDoubleSecondarySport: 'NBA',
     statsDoubleSecondaryTeam: 'San Antonio Spurs',
     statsDoubleSecondaryPaletteIdx: 0,
     statsDoubleSecondaryPalette: null,
+    statsDoubleSecondaryTeamChosen: false,
     quoteLogoPlacement: 'bottom',
     longQuoteName: 'BY ES STAFF',
     quoteName: '',
@@ -14302,6 +14304,7 @@ function getBrandMarkSize(width, height) {
 
 function isBrandLogoLoading() {
   if (isStatTemplateLogoLoading()) return true;
+  if (isDoubleEntityStandInLoading()) return true;
   if (window.ESSocialTpl4?.isLoading()) return true;
   if (activeBrandLogo === 'custom' && customBrandPending && (activeWorkspace === 'instagram' || activeWorkspace === 'youtube')) return true;
   const brand = getActiveBrandLogo();
@@ -14523,6 +14526,10 @@ const DOUBLE_ENTITY_STATS_TEMPLATE = {
   bottomName: { x: 100, y: 807, width: 560, firstFontSize: 50, lastFontSize: 83, lineGap: -2, color: '#FFFFFF' },
   topStats: { x: 101, y: 237, colGap: 50, rowGap: 50, labelYGap: 8, boxW: 169, boxH: 114 },
   bottomStats: { x: 96, y: 956, colGap: 50, rowGap: 52, labelYGap: 8, boxW: 169, boxH: 114 },
+  // A side with no photo: its stand-in's logo / initials sit right of the
+  // name and stats, clear of the ES mark and the swipe button.
+  topStandInArt: { cx: 842, cy: 340, size: 344 },
+  bottomStandInArt: { cx: 842, cy: 1050, size: 344 },
 };
 const NEWSLETTER_ASSET_TYPES = {
   'feature-image': {
@@ -18130,6 +18137,9 @@ function getStatsDoubleTeamKeys(group) {
     team: `${prefix}Team`,
     paletteIdx: `${prefix}PaletteIdx`,
     palette: `${prefix}Palette`,
+    // A team picked in the select (not the default): the stand-in for a side
+    // with no photo shows that team (drawDoubleEntityStandIn).
+    chosen: `${prefix}TeamChosen`,
   };
 }
 
@@ -18197,6 +18207,7 @@ function onStatsDoubleSportChange(group, sport) {
   const keys = getStatsDoubleTeamKeys(group);
   state[keys.sport] = sport;
   state[keys.team] = getTeams(sport)[0] || '';
+  state[keys.chosen] = false;
   state[keys.paletteIdx] = 0;
   state[keys.palette] = null;
   syncStatsDoubleTeamControls(group);
@@ -18206,6 +18217,7 @@ function onStatsDoubleSportChange(group, sport) {
 function onStatsDoubleTeamChange(group, team) {
   const keys = getStatsDoubleTeamKeys(group);
   state[keys.team] = team;
+  state[keys.chosen] = true;
   state[keys.paletteIdx] = 0;
   state[keys.palette] = null;
   syncStatsDoubleTeamControls(group);
@@ -18249,8 +18261,10 @@ function drawStatsDoubleEntPost(ctx, W, H, scale) {
   ctx.fillStyle = t.background;
   ctx.fillRect(0, 0, W, H);
 
-  drawImageCoverRect(ctx, state.photo, t.topImage, scale, state.photoOffsetX, state.photoOffsetY, state.photoScale);
-  drawImageCoverRect(ctx, state.entityPhoto2, t.bottomImage, scale, state.entityOffsetX2, state.entityOffsetY2, state.entityScale2);
+  drawDoubleEntitySide(ctx, state.photo, t.topImage, scale, state.photoOffsetX, state.photoOffsetY, state.photoScale,
+    { name: `${data.primaryFirstName} ${data.primaryLastName}`, team: getDoubleEntityStandInTeam('primary'), art: t.topStandInArt });
+  drawDoubleEntitySide(ctx, state.entityPhoto2, t.bottomImage, scale, state.entityOffsetX2, state.entityOffsetY2, state.entityScale2,
+    { name: `${data.secondaryFirstName} ${data.secondaryLastName}`, team: getDoubleEntityStandInTeam('secondary'), art: t.bottomStandInArt });
 
   drawStatsDoubleImageMist(ctx, t.topImage, scale);
   drawStatsDoubleImageMist(ctx, t.bottomImage, scale);
@@ -18638,6 +18652,115 @@ function drawImageCoverRect(ctx, img, rect, scale, offsetX = 0, offsetY = 0, zoo
   ctx.restore();
 }
 
+// ─── Two-Person Quote / Head-to-Head: a side with no photo ───────────────
+// Each side shows its person's photo. A side with no photo used to print a
+// flat grey block (audit 2026-12-04); it now gets a stand-in: the side's team
+// colour with its library logo when the side's team is known (Head-to-Head:
+// a team picked in that side's Team select), else an ES card with the
+// person's initials in ES blue. A side with a photo draws exactly as before.
+const DOUBLE_ENTITY_STAND_IN = { field: ['#1F2126', '#101114'], ink: '#0A7DFA' };
+
+function drawDoubleEntitySide(ctx, img, rect, scale, offsetX, offsetY, zoom, standIn) {
+  if (img) {
+    drawImageCoverRect(ctx, img, rect, scale, offsetX, offsetY, zoom);
+    return;
+  }
+  drawDoubleEntityStandIn(ctx, rect, scale, standIn);
+}
+
+// The Head-to-Head side's team for its stand-in: only a team picked in the
+// side's Team select (the selects start on a default team, and a brief never
+// sets them, so an unpicked team is not the person's).
+function getDoubleEntityStandInTeam(group) {
+  const keys = getStatsDoubleTeamKeys(group);
+  const library = window.FrameUpLogos;
+  if (!state[keys.chosen] || !state[keys.team] || !library) return null;
+  const entry = library.findTeam(state[keys.team], state[keys.sport]);
+  return entry && /^#[0-9a-f]{6}$/i.test(entry.colors?.[0] || '') ? entry : null;
+}
+
+function getDoubleEntityStandInLogoSrc(team) {
+  const dark = hexLuminance(team.colors[0]) < 0.08;
+  return window.FrameUpLogos.srcFor(team, { dark });
+}
+
+// Export waits for a stand-in's team logo (isBrandLogoLoading).
+function isDoubleEntityStandInLoading() {
+  if (activeWorkspace !== 'instagram' || state.postType !== 'stats-double-ent') return false;
+  return [['primary', state.photo], ['secondary', state.entityPhoto2]].some(([group, img]) => {
+    const team = img ? null : getDoubleEntityStandInTeam(group);
+    if (!team) return false;
+    const cached = listicleLogoCache.get(getDoubleEntityStandInLogoSrc(team));
+    return !cached || (!cached.ready && !cached.failed);
+  });
+}
+
+// standIn: { name, team (a logo-library entry or null), art: { cx, cy, size } }
+// (art in template px: where the logo or initials sit; default: the centre).
+function drawDoubleEntityStandIn(ctx, rect, scale, standIn = {}) {
+  const x = Math.round(rect.x * scale);
+  const y = Math.round(rect.y * scale);
+  const w = Math.round(rect.width * scale);
+  const h = Math.round(rect.height * scale);
+  const art = standIn.art || { cx: rect.x + rect.width / 2, cy: rect.y + rect.height / 2, size: Math.min(rect.width, rect.height) * 0.64 };
+  const cx = art.cx * scale;
+  const cy = art.cy * scale;
+  const size = art.size * scale;
+  const team = standIn.team || null;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  if (team) {
+    // Team colour, dark on the far side (where the side's text and its
+    // team-colour stat labels sit), full behind the logo.
+    const primary = team.colors[0];
+    const fill = ctx.createLinearGradient(cx < x + w / 2 ? x + w : x, 0, cx, 0);
+    fill.addColorStop(0, mixHex(primary, '#000000', 0.85));
+    fill.addColorStop(0.6, mixHex(primary, '#000000', 0.7));
+    fill.addColorStop(1, primary);
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, w, h);
+    const glow = ctx.createRadialGradient(cx, cy, size * 0.1, cx, cy, size * 0.75);
+    glow.addColorStop(0, 'rgba(255,255,255,0.2)');
+    glow.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x, y, w, h);
+    const logo = getListicleLogoImage(getDoubleEntityStandInLogoSrc(team));
+    if (logo && logo.naturalWidth > 0 && logo.naturalHeight > 0) {
+      const ratio = Math.min(size / logo.naturalWidth, size / logo.naturalHeight);
+      const drawW = logo.naturalWidth * ratio;
+      const drawH = logo.naturalHeight * ratio;
+      ctx.drawImage(logo, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    }
+  } else {
+    const fill = ctx.createLinearGradient(0, y, 0, y + h);
+    fill.addColorStop(0, DOUBLE_ENTITY_STAND_IN.field[0]);
+    fill.addColorStop(1, DOUBLE_ENTITY_STAND_IN.field[1]);
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, w, h);
+    const words = String(standIn.name || '').toUpperCase().split(/\s+/).map(word => word.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+    const initials = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || '').slice(0, 1);
+    if (initials) {
+      let fontSize = Math.round(size);
+      ctx.font = `900 ${fontSize}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;
+      const width = ctx.measureText(initials).width;
+      if (width > size) {
+        fontSize = Math.floor(fontSize * size / width);
+        ctx.font = `900 ${fontSize}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;
+      }
+      const metrics = ctx.measureText(initials);
+      const ascent = metrics.actualBoundingBoxAscent || fontSize * 0.72;
+      const descent = metrics.actualBoundingBoxDescent || 0;
+      ctx.fillStyle = DOUBLE_ENTITY_STAND_IN.ink;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(initials, cx, cy + (ascent - descent) / 2);
+    }
+  }
+  ctx.restore();
+}
+
 function wrapDoubleEntityText(ctx, text, maxWidth, fontSize, minFontSize, lineHeightRatio) {
   let activeSize = fontSize;
   let lines = [];
@@ -18763,8 +18886,8 @@ function drawDoubleEntityQuotePost(ctx, W, H, scale) {
   ctx.fillStyle = t.background;
   ctx.fillRect(0, 0, W, H);
 
-  drawImageCoverRect(ctx, state.photo, t.topImage, scale, state.photoOffsetX, state.photoOffsetY, state.photoScale);
-  drawImageCoverRect(ctx, state.entityPhoto2, t.bottomImage, scale, state.entityOffsetX2, state.entityOffsetY2, state.entityScale2);
+  drawDoubleEntitySide(ctx, state.photo, t.topImage, scale, state.photoOffsetX, state.photoOffsetY, state.photoScale, { name: topName });
+  drawDoubleEntitySide(ctx, state.entityPhoto2, t.bottomImage, scale, state.entityOffsetX2, state.entityOffsetY2, state.entityScale2, { name: bottomName });
 
 
   drawDoubleEntityQuoteMark(ctx, 'open', t.quoteMarkOpen, scale);
@@ -26020,7 +26143,7 @@ loadFont().then(() => render());
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261208-bh1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261210-err1">
-<script src="frameup-brief.js?v=20261210-table3"></script>
+<script src="frameup-brief.js?v=20261210-two1"></script>
 <script src="newsroom-handoff.js?v=20261207-nr1"></script>
 </body>
 </html>

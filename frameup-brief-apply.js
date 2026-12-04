@@ -180,26 +180,36 @@
   // Head-to-Head / Two-Person Quote draw a photo per person: side a in the
   // top slot (state.photo), side b in the bottom one (state.entityPhoto2).
   // Each verified photo goes to the side that names its person; a side with
-  // no photo stays as the template draws it (never someone else's photo).
+  // no photo gets the template's stand-in (index.html drawDoubleEntityStandIn:
+  // the side's team or an initials card), never someone else's photo.
   const TWO_PHOTO = new Set(['stats-double-ent', 'double-entity-quote']);
   // (Accents folded first, as the server's lastOf does: "Dončić" -> "doncic", never "i".)
   const last = name => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).pop() || '';
+  const sameSrc = (img, url) => {
+    if (!img?.src || !url) return false;
+    try { return img.src === new URL(url, typeof location !== 'undefined' ? location.href : 'http://localhost/').href; } catch (error) { return img.src === url; }
+  };
   async function setTwoPhotos(option, ctx) {
     const f = option.fields || {};
     // A stand-in (a team or topic photo, not the person) never goes on a side.
     const people = [ctx.photo && !ctx.photoTopic ? { who: ctx.photoWho || ctx.subject || '', photo: ctx.photo } : null, ctx.sidePhoto ? { who: ctx.sidePhoto.who || '', photo: ctx.sidePhoto } : null].filter(Boolean);
-    if (!people.length) return;
     const names = [f.a?.name, f.b?.name];
     const sideOf = who => names.findIndex(n => n && last(n) && last(n) === last(who));
     const slots = [null, null];
     people.forEach(p => { const at = sideOf(p.who); if (at >= 0 && !slots[at]) slots[at] = p.photo; });
-    // Names that don't match (a team, a nickname): the main photo first, the other second.
-    if (!slots[0] && !slots[1]) { slots[0] = people[0]?.photo || null; slots[1] = people[1]?.photo || null; }
+    // A photo whose person is on neither side (a team, a nickname, someone
+    // else) stays off the design, and a photo of this brief that an earlier
+    // design left on a side it does not match comes off (audit 2026-12-04).
+    const own = [ctx.photo, ctx.sidePhoto].filter(photo => photo?.url);
+    const stale = img => own.some(photo => sameSrc(img, photo.url));
+    let cleared = false;
+    if (!slots[0] && stale(state.photo)) { state.photo = null; state.photoName = ''; cleared = true; }
+    if (!slots[1] && stale(state.entityPhoto2)) { state.entityPhoto2 = null; state.entityPhoto2Name = ''; cleared = true; }
     const load = async photo => { if (!photo?.url) return null; try { return await loadImageFromUrl(photo.url); } catch (error) { return null; } };
     const [top, bottom] = await Promise.all(slots.map(load));
     if (top) { state.photo = top; state.photoName = slots[0].title || 'Photo'; state.photoOffsetX = 0; state.photoOffsetY = 0; state.photoScale = 1; }
     if (bottom) { state.entityPhoto2 = bottom; state.entityPhoto2Name = slots[1].title || 'Photo'; state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1; }
-    if (!top && !bottom) return;
+    if (!top && !bottom && !cleared) return;
     call('saveMediaContext');
     call('syncPhotoControls');
     call('syncEntityPhotoControls2');
@@ -286,6 +296,10 @@
       await api.apply(spec);
       focusPlacedPhoto(ctx);
       if (option.template === 'cover' && option.twoPhoto) await setCoverTwo(option, ctx);
+      // The Head-to-Head's Team selects are not set from a brief, so a team
+      // picked there for earlier players is not this design's: a side with no
+      // photo shows its initials card, not that team's logo.
+      if (option.template === 'stats-double-ent') { state.statsDoublePrimaryTeamChosen = false; state.statsDoubleSecondaryTeamChosen = false; }
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
       if (option.template === 'long-quote') setLongQuoteName(option, ctx);
       if (option.template === 'listicle-type-1' || option.template === 'listicle-type-2') applyRowHighlight(option, ctx);

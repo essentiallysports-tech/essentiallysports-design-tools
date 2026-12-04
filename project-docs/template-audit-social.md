@@ -69,8 +69,8 @@ re-checked here).
 | --- | --- | --- | --- | --- |
 | Guidelines | Issue | Quote text, name and context start at x 29-34, inside the 50px safe area (Figma layout). No ES mark or wordmark at all (`NO_ES_MARK`, by design). Context line in Roboto Condensed (X1). | Owner decision (both are the Figma's choices). | Medium |
 | Context | OK | Two quoted speakers pick it (score 8); quotes 4-48 chars, names 2-26, context 0-60. | - | - |
-| Features | Issue | A side with no photo prints a flat grey block (bottom-left, a third of the post). Each photo goes to the side naming its person; a photo whose person matches neither name goes to side A. Swap photo hidden (X3). | Proposed: a stand-in (team graphic or a name card) for an empty side, and keep an unmatched photo off both sides. | Medium |
-| Rendering | Issue | See the grey block above (`audit-social-double-entity-quote.png`). | - | Medium |
+| Features | Fixed / Issue | A side with no photo printed a flat grey block (bottom-left, a third of the post); a photo whose person matched neither name went to side A. Swap photo hidden (X3). | Fixed 2026-12-04 (branch suhail/two-side-standin): an empty side draws an ES initials card (`index.html` `drawDoubleEntityStandIn`); an unmatched photo stays off both sides (`frameup-brief-apply.js` `setTwoPhotos`). X3 open. | Medium |
+| Rendering | Fixed | The grey block above (`audit-social-double-entity-quote.png`) is now the initials card. | See Features. | - |
 
 ### Player Stats (`stats-single-ent`)
 | Area | Status | Finding | Fix | Severity |
@@ -85,7 +85,7 @@ re-checked here).
 | --- | --- | --- | --- | --- |
 | Guidelines | Issue | Names in Roboto Condensed (X1). | - | Medium |
 | Context | Fixed / Issue | Takes exactly 4 stats a side; a 2-3 stat comparison used to fall to one-player templates (F2, now the Stat Table). | F2 | High |
-| Features | Issue | Bottom side with no photo is a plain grey gradient; Swap photo hidden (X3); no chip to switch to the Stat Table. | X3, X4 | Medium |
+| Features | Fixed / Issue | A side with no photo was a plain grey gradient: now the team colour + library logo when that side's Team select was picked, else the ES initials card (2026-12-04, suhail/two-side-standin). Swap photo hidden (X3); no chip to switch to the Stat Table. | X3, X4 | Medium |
 | Rendering | OK | No clipping. | - | - |
 
 ### Player Stat Line (`player-stat-line`)
