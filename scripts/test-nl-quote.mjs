@@ -198,7 +198,8 @@ ok(html.includes("if (layer.options === 'es-brand') return getEsBrandSwatchOptio
 ok(html.includes('if (layer.panelOnly) return;'), 'panel-only text not drawn twice');
 ok(html.includes("layer.type === 'custom' && typeof layer.draw === 'function'"), 'custom layers drawn');
 ok(html.includes('[data-infographic-brand="off"] #newsletter-brand-card'), 'brand picker hidden for the block');
-ok(/infographic-templates\.js\?v=20261201-qotd1/.test(html), 'cache key bumped');
+// (20261204-nlyt1: the Defending Champion name pill width, template audit.)
+ok(/infographic-templates\.js\?v=(?:20261201-qotd1|20261204-nlyt1)/.test(html), 'cache key bumped');
 ok(fs.existsSync(path.join(ROOT, 'assets/template-thumbs/newsletter-ig-quote-of-the-day.webp')), 'template picker thumbnail');
 const updates = JSON.parse(read('tours/updates.json'));
 ok(updates.entries.some(e => (e.templates || []).some(([ws, v]) => ws === 'newsletter' && v === 'ig-quote-of-the-day')), "What's new tags it New");

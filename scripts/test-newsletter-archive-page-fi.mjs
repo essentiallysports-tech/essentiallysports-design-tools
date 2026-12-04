@@ -59,6 +59,7 @@ const src = [
   html.match(/const ARCHIVE_PAGE_FI_DEFAULT_TAG = '[^']*';/)[0],
   extract('const ARCHIVE_PAGE_FI = '),
   extract('function drawArchivePageFIBolt'),
+  extract('function ellipsizeCanvasLabel'),
   extract('function drawNewsletterArchivePageFI'),
 ].join('\n');
 

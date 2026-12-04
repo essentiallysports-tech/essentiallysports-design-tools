@@ -46,6 +46,13 @@
     const text = clean(value);
     return text.length >= min && text.length <= max ? text : null;
   };
+  // The whole text when it fits in maxChars; else whole words and "…" (never half a word).
+  function wordsUpTo(text, maxChars) {
+    const value = clean(text);
+    if (value.length <= maxChars) return value;
+    const cut = value.slice(0, maxChars).replace(/\s+\S*$/, '').replace(/[\s,;:.-]+$/, '');
+    return cut ? `${cut}…` : `${value.slice(0, maxChars - 1)}…`;
+  }
   // Words, in order, up to maxChars a line (never cutting a word).
   function chunkWords(text, maxChars, maxLines) {
     const words = clean(text).split(' ').filter(Boolean);
@@ -690,7 +697,7 @@
       }
       case 'list':
       case 'list2': {
-        const items = (articles || []).filter(a => a && a.title && a.url).slice(0, 5).map(a => ({ text: clean(a.title).slice(0, 100), url: a.url }));
+        const items = (articles || []).filter(a => a && a.title && a.url).slice(0, 5).map(a => ({ text: wordsUpTo(a.title, 100), url: a.url }));
         return items.length === 5 ? { items } : null;
       }
       default: return null;
@@ -730,7 +737,8 @@
     const clause = (words.split(/[,.;:!?"“—\n]/)[0] || words).trim();
     const out = [];
     const add = (template, fields, lines, why) => {
-      if (!lines.length || lines.some(line => !line)) return;
+      // youtube-fi has no words (a play button over the photo), so no lines.
+      if ((!lines.length && template !== 'youtube-fi') || lines.some(line => !line)) return;
       out.push({ template, label: labelOf(workspace, template), why, layout: pickLayout(workspace, template, '', out.length), fields, lines, listicle: null, sport: '', team: '', warnings: [], source: 'local' });
     };
     if (workspace === 'instagram') {
