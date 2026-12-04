@@ -43,7 +43,7 @@
       "items": [
         {
           "title": "Tables pasted from a Google Doc",
-          "text": "Paste a ranking table from a doc and the headline is just your headline (not \"SLIDE 1 HEADLINE:\"), every player name shows, each team gets its logo and \"— 1\" keeps its dash.",
+          "text": "Paste a ranking table from a doc and the headline is just your headline (not \"SLIDE 1 HEADLINE:\"), every player name shows, each team gets its logo and \"— 1\" keeps its dash. A list split over slides shows the swipe button on slide 1, and the Rankings Table keeps the ES logo top-right.",
           "page": "index.html",
           "route": "#instagram"
         }
