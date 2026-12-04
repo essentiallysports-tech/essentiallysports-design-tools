@@ -527,7 +527,7 @@
       layers: [
         { type: 'rect', x: 40, y: 40, w: 380, h: 340, radius: 12, fill: PHOTO_BG, shadow: CARD_SHADOW },
         { type: 'photo', id: 'photo', label: 'Photo', group: 'Champion', main: true, x: 40, y: 40, w: 380, h: 340, radius: 12, placeholder: person(PEOPLE.b, { x: 40, y: 40, w: 380, h: 340 }, 0.5, 0.3, 1.1) },
-        { type: 'text', id: 'name', label: 'Champion', group: 'Champion', default: 'Ben Griffin', x: 460, y: 40, w: 480, h: 80, maxLength: 30, ...pill(GREEN, 64, 18, 8) },
+        { type: 'text', id: 'name', label: 'Champion', group: 'Champion', default: 'Ben Griffin', x: 460, y: 40, w: 460, h: 80, maxLength: 30, ...pill(GREEN, 64, 18, 8) },
         { type: 'text', id: 'subtitle', label: 'Subtitle', group: 'Champion', default: 'Defending Champion', x: 460, y: 134, w: 460, h: 26, baseline: bl(134, 26), color: INK, font: rc(600, 26, 16), maxLength: 40 },
         { type: 'rect', x: 460, y: 174, w: 460, h: 1, fill: 'theme.ink@0.25' },
         // Labels first, then values, so each set sits side by side in the panel.

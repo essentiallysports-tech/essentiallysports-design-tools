@@ -10075,7 +10075,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261201-qotd1"></script>
+<script src="infographic-templates.js?v=20261204-nlyt1"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -13299,7 +13299,9 @@ function onTextChange() {
   const previousCount = state.lines.length;
   const workspace = getWorkspace();
   const postTypeConfig = getActivePostTypeConfig();
-  const maxLines = activeWorkspace === 'instagram' || activeWorkspace === 'reels'
+  // YouTube Quote Mode takes the quote template's 3 lines (its placeholder and
+  // the brief's quotes have 3); the workspace's own 2 cut the last line off.
+  const maxLines = activeWorkspace === 'instagram' || activeWorkspace === 'reels' || (activeWorkspace === 'youtube' && state.youtubeQuote)
     ? (postTypeConfig.maxLines || workspace.maxLines)
     : workspace.maxLines;
   const enteredLines = ta.value.split('\n').map(l => l.trim()).filter(l => l !== '');
@@ -15458,8 +15460,8 @@ function drawNewsletterTagFI(ctx, W, H, scale) {
     ctx.fillRect(0, mistTop, W, H - mistTop);
   }
 
-  const label = String(state.lines[0] || '').trim().toUpperCase();
-  if (!label) {
+  const typed = String(state.lines[0] || '').trim().toUpperCase();
+  if (!typed) {
     if (scale === 1) {
       state.lastTextBounds = null;
       state.textHitRects = [];
@@ -15477,8 +15479,9 @@ function drawNewsletterTagFI(ctx, W, H, scale) {
   const padX = Math.max(12 * scale, (height - fullCapHeight) / 2);
   const maxWidth = W - x - 29 * scale;
   const maxTextWidth = Math.max(1, maxWidth - padX * 2);
-  const fontSize = fitCanvasFont(ctx, label, maxTextWidth, 100 * scale, 42 * scale);
+  const fontSize = fitCanvasFont(ctx, typed, maxTextWidth, 100 * scale, 42 * scale);
   ctx.font = `900 ${Math.round(fontSize)}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;
+  const label = ellipsizeCanvasLabel(ctx, typed, maxTextWidth);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 
@@ -15573,7 +15576,7 @@ function drawNewsletterArchivePageFI(ctx, W, H, scale) {
   ctx.fillStyle = overlay;
   ctx.fillRect(0, overlayTop, W, H - overlayTop);
 
-  const label = (String(state.lines[0] || '').trim() || ARCHIVE_PAGE_FI_DEFAULT_TAG).toUpperCase();
+  const typed = (String(state.lines[0] || '').trim() || ARCHIVE_PAGE_FI_DEFAULT_TAG).toUpperCase();
   const x = cfg.tagX * s;
   const height = cfg.tagHeight * s;
   const y = H - cfg.tagBottom * s - height;
@@ -15582,8 +15585,9 @@ function drawNewsletterArchivePageFI(ctx, W, H, scale) {
   const textX = x + (cfg.tagPadLeft + cfg.boltWidth + cfg.boltGap) * s;
   const maxTextWidth = Math.max(1, W - cfg.tagX * s - textX - cfg.tagPadRight * s);
   ctx.font = `900 ${Math.round(cfg.fontSize * s)}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;
-  const fontSize = fitCanvasFont(ctx, label, maxTextWidth, cfg.fontSize * s, cfg.minFontSize * s);
+  const fontSize = fitCanvasFont(ctx, typed, maxTextWidth, cfg.fontSize * s, cfg.minFontSize * s);
   ctx.font = `900 ${Math.round(fontSize)}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;
+  const label = ellipsizeCanvasLabel(ctx, typed, maxTextWidth);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const metrics = ctx.measureText(label);
@@ -16097,6 +16101,22 @@ function getStatsDoubleEntPayload() {
       logoAsset: 'ES logo',
     },
   };
+}
+
+// One-line labels (Tag FI, Archive Page FI) that are still too wide at the
+// smallest size: whole words, then "…", instead of letters cut off at the edge.
+function ellipsizeCanvasLabel(ctx, text, maxWidth) {
+  const value = String(text || '');
+  if (ctx.measureText(value).width <= maxWidth) return value;
+  const words = value.split(' ');
+  while (words.length > 1) {
+    words.pop();
+    const shorter = `${words.join(' ').replace(/[\s,;:.\-–—]+$/, '')}…`;
+    if (ctx.measureText(shorter).width <= maxWidth) return shorter;
+  }
+  let shorter = value;
+  while (shorter.length > 1 && ctx.measureText(`${shorter}…`).width > maxWidth) shorter = shorter.slice(0, -1);
+  return `${shorter}…`;
 }
 
 function fitCanvasFont(ctx, text, maxWidth, startSize, minSize, family = POST_FONT_FAMILY) {
