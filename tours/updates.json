@@ -37,6 +37,19 @@
       ]
     },
     {
+      "id": "2026-12-09-pasted-tables",
+      "date": "2026-12-09",
+      "title": "Tables pasted from a Google Doc",
+      "items": [
+        {
+          "title": "Tables pasted from a Google Doc",
+          "text": "Paste a ranking table from a doc and the headline is just your headline (not \"SLIDE 1 HEADLINE:\"), every player name shows, each team gets its logo and \"— 1\" keeps its dash.",
+          "page": "index.html",
+          "route": "#instagram"
+        }
+      ]
+    },
+    {
       "id": "2026-12-04-lists-5-a-slide",
       "date": "2026-12-04",
       "title": "Long lists split into slides, and template fixes",
