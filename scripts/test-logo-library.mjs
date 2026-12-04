@@ -52,6 +52,10 @@ L.ALIAS_IDS.forEach(id => assert.ok(L.get(id), `alias key ${id} has no entry`));
 for (const dir of fs.readdirSync(path.join(ROOT, 'assets/logos'))) {
   for (const file of fs.readdirSync(path.join(ROOT, 'assets/logos', dir))) {
     assert.ok(fs.statSync(path.join(ROOT, 'assets/logos', dir, file)).size < 48 * 1024, `${dir}/${file} is over 48 KB`);
+    // An empty file draws nothing (nba/mil.webp was 0 bytes from 2026-11-17 to the 2026-12-04 audit:
+    // the Bucks showed initials or no logo on every template). Every logo is a real WebP.
+    const head = fs.readFileSync(path.join(ROOT, 'assets/logos', dir, file)).subarray(0, 12);
+    assert.ok(head.length === 12 && head.toString('latin1', 0, 4) === 'RIFF' && head.toString('latin1', 8, 12) === 'WEBP', `${dir}/${file} is empty or not a WebP`);
   }
 }
 

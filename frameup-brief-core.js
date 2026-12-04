@@ -1231,6 +1231,26 @@
       if (rows.length >= 2 && new Set(labelled).size === 1) columns = labelled[0].split('/');
       else rows = [];
     }
+    if (rows.length < 2) {
+      // Two or more players on one line with the same 2-4 labelled stats
+      // ("LeBron 27.1 PPG 7.4 RPG 7.3 APG, Jordan 30.1 PPG 6.2 RPG 5.3 APG").
+      // Exactly 4 shared stats is the Head-to-Head (readStatsAsk h2h); 2-3 were
+      // read as one player's line and lost the other player (audit 2026-12-04).
+      const runs = [];
+      statTokens(src).forEach(token => {
+        const last = runs[runs.length - 1];
+        const gap = last ? src.slice(last.end, token.at) : 'x';
+        if (last && !/[A-Za-z]/.test(gap.replace(/\b(?:and|with)\b/gi, ''))) { last.stats.push(token); last.end = token.end; } else runs.push({ start: token.at, end: token.end, stats: [token] });
+      });
+      const inline = runs.map((run, i) => ({ name: nameBefore(src.slice(i ? runs[i - 1].end : 0, run.start)), stats: run.stats.map(s => s.value), labels: run.stats.map(s => s.label).join('/') }))
+        .filter(run => run.stats.length >= 2 && run.stats.length <= 4);
+      const names = inline.map(run => run.name.toLowerCase());
+      const properName = name => /^[A-Z][\w'’.-]*(?:\s+[A-Z][\w'’.-]*){0,2}$/.test(name);
+      if (inline.length >= 2 && new Set(inline.map(run => run.labels)).size === 1 && inline.every(run => properName(run.name)) && new Set(names).size === names.length) {
+        rows = inline.map(run => ({ name: run.name, stats: run.stats }));
+        columns = inline[0].labels.split('/');
+      }
+    }
     const width = rows[0]?.stats.length || 0;
     rows = rows.filter(row => row.stats.length === width).slice(0, 5);
     if (rows.length < 2 || width < 1 || width > 4) return null;
@@ -1307,7 +1327,11 @@
     // call" / "- Indiana wins the East") is a headline with its facts: both
     // lines are the person's words and both go on the design (QA 2026-11-30).
     const bullets = shape?.bullets || [];
-    if ((format === 'open' || format === 'timeline') && shape?.headline && bullets.length >= (shape.section ? 1 : 2)) format = 'bullets';
+    // A record or score inside one of the bullets ("The Rams are 6-6") is a
+    // fact of the story, not the post's subject: the headline's own record
+    // still makes it a result (audit 2026-12-04).
+    const recordInBulletsOnly = format === 'result' && record && !readRecord(shape?.headline || '');
+    if ((format === 'open' || format === 'timeline' || recordInBulletsOnly) && shape?.headline && bullets.length >= (shape.section ? 1 : 2)) format = 'bullets';
     else if (format === 'open' && !tweets && text.length >= 200 && (text.match(/[.!?](?:\s|$)/g) || []).length >= 3) format = 'story';
     if (n !== null) n = Math.max(3, Math.min(10, n));
     const needsResearch = format === 'stat-rows' ? false
