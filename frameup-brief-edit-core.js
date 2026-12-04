@@ -47,7 +47,7 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, root => {
   'use strict';
 
-  const VERSION = '2026-11-30';
+  const VERSION = '2026-12-04';
   const core = () => {
     if (root && root.FrameUpBriefCore) return root.FrameUpBriefCore;
     try { return typeof require === 'function' ? require('./frameup-brief-core.js') : null; } catch (error) { return null; }
@@ -62,6 +62,11 @@
   const PILLS = new Set(['instagram:cover', 'youtube:variation-1', 'youtube:variation-2', 'youtube:variation-3']);
   // Templates drawn with a team palette (Newsletter uses its newsletter brand).
   const PALETTED = new Set(['instagram', 'youtube']);
+  // Social templates whose colour card is hidden (each row or person brings its
+  // own colours), so "Team colours" / "Darker" would change nothing.
+  const NO_PALETTE = new Set(['quote', 'long-quote', 'double-entity-quote', 'listicle-type-1', 'listicle-type-2', 'stats-double-ent', 'stat-table', 'bullets-photo', 'three-up', 'power-rankings']);
+  // Templates with no headline to shorten.
+  const NO_HEADLINE = new Set(['player-stat-line', 'team-record', 'double-entity-quote']);
   const MAX_INSTRUCTION = 300;
 
   const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -173,58 +178,164 @@
     return best ? { sport: best.sport, team: best.team } : null;
   }
 
-  // ─── Power Rankings Grid: top N and carousel splits ──────────────────────
-  const NUM_WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, sixteen: 16, twenty: 20 };
+  // ─── Lists: split into a carousel, or fewer rows ─────────────────────────
+  // Ranked List, Rankings Table, Stat Table and the Power Rankings Grid (the
+  // templates frameup-brief-core.js listLimits knows). Pure row maths, so no
+  // AI and $0 (a 32-row rewrite timed out the AI edit; an AI asked to "split
+  // it into 2 slides" kept slide 1 full and added an unrelated Cover).
+  //   split  "split it into 2 slides", "make this a carousel", "2 slides
+  //          please", "break into two posts": THE ROWS are divided in order
+  //          over N slides of the same template (this slide takes the first
+  //          part, slides 2..N the rest), every row once, same title. A list
+  //          slide holds at most 5 rows (frameup-rules.js LIST.perSlide): a
+  //          count that would put more on a slide is raised and the reply says so.
+  //   trim   "top 5 only", "keep the top 5", "first 3", "bottom 5", "drop the
+  //          last 5": the rows kept, in order (more than 5 kept on a list:
+  //          they are split over the slides that hold them).
+  // A cover or any new slide ("add a cover slide on Klay") is not a split:
+  // it goes to the AI.
+  const NUM_WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, sixteen: 16, twenty: 20, half: 2, halves: 2 };
   const RANK_MIN = 4;
   const numOf = value => (value == null ? NaN : /^\d+$/.test(value) ? Number(value) : NUM_WORDS[value] || NaN);
   const N = '(\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|sixteen|twenty)';
-  const UNIT = '(?:boxes|box|teams?|cells?|tiles?|spots?|logos?|rows?|squares?|entries)';
-  function rankingsPatch(text, design, ws) {
-    const fields = design.fields || {};
-    const rows = Array.isArray(fields.rows) ? fields.rows : [];
-    if (rows.length < RANK_MIN) return null;
-    const done = (ops, reply, kind) => ({ ops, reply, kind, engine: 'rules' });
+  const UNIT = '(?:boxes|box|teams?|cells?|tiles?|spots?|logos?|rows?|squares?|entries|entry|players?|names?|places?)';
+  const SPLIT_WORDS = /\b(?:carousel|slides?|posts?|pages?|split|spread|break (?:it |this |them |the list |the table )?(?:up|into|down|across|over)|across|in (?:half|two)|halves)\b/;
+  const SPLIT_SURE = /\b(?:carousel|slides?|posts?|pages?)\b/;
+  const NEW_SLIDE = /\b(?:cover|intro|title slide|headline slide|opener|add (?:a |an |one |another )?(?:\w+ )?(?:slide|post|page))\b/;
+  function listPatch(text, design, ws) {
+    const C = core();
+    const limits = C?.listLimits?.(design.template);
+    const rows = C?.listRowsOf?.(design);
+    if (!limits || !rows) return null;
+    const grid = design.template === 'power-rankings';
+    const n = rows.length;
+    const unit = grid ? 'teams' : 'rows';
+    const done = (ops, reply, kind, extra = {}) => ({ ops, reply, kind, engine: 'rules', ...extra });
     const no = reply => ({ ops: [], reply, kind: 'none', engine: 'rules' });
-    const optionOf = list => ({ template: 'power-rankings', label: 'Power Rankings Grid', fields: { ...cloneJson(fields), rows: cloneJson(list) }, lines: [clean(fields.title)].filter(Boolean) });
-    // A carousel: the ranking in order across N slides, each its own grid.
-    if (/\b(?:carousel|slides?|split|spread|break (?:it )?up|across)\b/.test(text)) {
+    const optionOf = part => ({ template: design.template, label: label(design), fields: cloneJson(part.fields), lines: cloneJson(part.lines || []), ...(part.listicle ? { listicle: cloneJson(part.listicle) } : {}), ...(design.layout ? { layout: design.layout } : {}) });
+    const slideOf = part => ({ ...optionOf(part), sport: design.sport || '', team: design.team || '', ...(Number.isInteger(design.palette) ? { palette: design.palette } : {}) });
+    const span = (part, offset) => C.rankSpan(C.listRowsOf(part), offset);
+    // One patch: this slide takes the first part, slides 2..N the rest.
+    const splitOps = parts => [
+      { op: 'template', ...optionOf(parts[0]) },
+      { op: 'slides', count: parts.length, slides: parts.slice(1).map((part, i) => ({ n: i + 2, option: slideOf(part) })) },
+    ];
+    const offsetsOf = sizes => sizes.map((_, i) => sizes.slice(0, i).reduce((a, b) => a + b, 0));
+    const where = (parts, sizes) => { const offsets = offsetsOf(sizes); return parts.map((part, i) => `${span(part, offsets[i])} ${i === 0 ? 'on this slide' : `on slide ${i + 1}`}`).join(', '); };
+    const word = rows.some(r => clean(r?.rank)) ? 'ranks' : 'rows';
+
+    // A cover, an intro or a new slide: not a split of these rows.
+    const wantsSplit = SPLIT_WORDS.test(text) && !(/\b(?:headline|title|lines?|text|words?|name)\b/.test(text) && !SPLIT_SURE.test(text));
+    if (wantsSplit && NEW_SLIDE.test(text)) return null;
+    if (wantsSplit) {
       if (ws !== 'instagram') return no('Only Social Media posts can be carousels.');
-      const m = text.match(new RegExp(`\\b(?:of|into|in|across|over)\\s+${N}\\b`)) || text.match(new RegExp(`\\b${N}\\s+(?:slides?|posts?|parts?|pages?)\\b`));
-      const want = m ? numOf(m[1]) : 3;
-      const count = Math.max(2, Math.min(5, Number.isFinite(want) ? want : 3, Math.floor(rows.length / RANK_MIN)));
-      if (count < 2) return no(`${rows.length} teams are too few to split: each slide needs at least ${RANK_MIN}.`);
-      const size = Math.ceil(rows.length / count);
-      const parts = [];
-      for (let i = 0; i < rows.length; i += size) parts.push(rows.slice(i, i + size));
-      const first = parts[0];
-      const last = parts[parts.length - 1];
-      const rankOf = (row, i) => Number(row?.rank) || i + 1;
-      return done([
-        { op: 'template', ...optionOf(first) },
-        { op: 'slides', count: parts.length, slides: parts.slice(1).map((list, i) => ({ n: i + 2, option: optionOf(list) })) },
-      ], `Split the ranking over a carousel of ${parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], rows.length - 1)} on slide ${parts.length}. Same title on each.`, 'slides');
+      const m = text.match(new RegExp(`\\b(?:of|into|in|across|over|to)\\s+${N}\\b`)) || text.match(new RegExp(`\\b${N}\\s+(?:slides?|posts?|parts?|pages?|carousel|pieces?)\\b`)) || text.match(/\b(half|halves)\b/);
+      const asked = m ? numOf(m[1]) : NaN;
+      if (grid) {
+        // The grid: at least 4 teams a slide (as before the 5-a-slide rule).
+        const want = Number.isFinite(asked) ? asked : 3;
+        const count = Math.max(2, Math.min(5, want, Math.floor(n / RANK_MIN)));
+        const split = Math.floor(n / count) >= RANK_MIN ? C.splitList(design, count) : { ok: false };
+        if (!split.ok) return no(`${n} teams are too few to split: each slide needs at least ${RANK_MIN}.`);
+        const first = C.listRowsOf(split.parts[0]);
+        const last = C.listRowsOf(split.parts[split.parts.length - 1]);
+        const rankOf = (row, i) => Number(row?.rank) || i + 1;
+        return done(splitOps(split.parts), `Split the ranking over a carousel of ${split.parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], n - 1)} on slide ${split.parts.length}. Same title on each.`, 'slides');
+      }
+      const want = Number.isFinite(asked) ? asked : Math.max(2, C.slidesFor(design));
+      const split = C.splitList(design, want);
+      if (!split.ok) {
+        if (split.reason === 'too-few') return no(`${n} ${unit} are too few to split into ${split.parts} slides: each slide needs at least ${split.min}.`);
+        if (split.reason === 'too-many') return no(`${n} ${unit} at ${split.max} a slide need ${split.need} slides, and the carousel holds ${split.maxSlides}.`);
+        return null;
+      }
+      const lead = split.raised ? `A slide holds at most ${limits.max} entries, so it's ${split.parts.length} slides, not ${want}: ` : `Split it into ${split.parts.length} slides: `;
+      return done(splitOps(split.parts), `${lead}${word} ${where(split.parts, split.sizes)}. Same template and title on each; every row once, in order.`, 'slides');
     }
-    // Fewer teams: "keep 10 boxes only", "top 10", "only the first 12 teams", "bottom 5".
+
+    // Fewer rows: "top 5 only", "keep 10 boxes", "first 3", "bottom 5", "drop the last 5".
+    // Not an ask for MORE rows ("add the other five players"): that is new content (the AI).
+    if (/\b(?:add|include|insert|more|another|extra|next)\b/.test(text)) return null;
+    const drop = text.match(new RegExp(`\\b(?:remove|drop|cut|delete|lose|get rid of)\\s+(?:the\\s+)?(top|first|bottom|last)\\s+${N}\\b`));
+    let hit = null;
+    if (drop) {
+      const k = numOf(drop[2]);
+      if (Number.isFinite(k)) hit = { n: n - k, end: /^(?:top|first)$/.test(drop[1]) ? 'bottom' : 'top' };
+    }
     const pats = [
       new RegExp(`\\b(top|first|bottom|last)\\s+${N}\\b`),
       new RegExp(`\\b(?:keep|show|only|just|cut(?: it)?(?: down)? to|trim(?: it)? to|reduce(?: it)? to|limit(?: it)? to|make it)\\s+(?:only\\s+|just\\s+|the\\s+)?(?:(top|first|bottom|last)\\s+)?${N}\\b`),
       new RegExp(`\\b${N}\\s+${UNIT}(?:\\s+only)?\\b`),
     ];
-    let hit = null;
-    for (const re of pats) {
+    for (const re of hit ? [] : pats) {
       const m = text.match(re);
       if (!m) continue;
       const groups = m.slice(1).filter(g => g !== undefined);
       const end = groups.find(g => /^(?:top|first|bottom|last)$/.test(g)) || 'top';
-      const n = numOf(groups.find(g => !/^(?:top|first|bottom|last)$/.test(g)));
-      if (Number.isFinite(n)) { hit = { n, end }; break; }
+      const k = numOf(groups.find(g => !/^(?:top|first|bottom|last)$/.test(g)));
+      if (Number.isFinite(k)) { hit = { n: k, end }; break; }
     }
     if (!hit) return null;
-    if (hit.n >= rows.length) return no(`The grid already shows ${rows.length} teams.`);
-    if (hit.n < RANK_MIN) return no(`The grid needs at least ${RANK_MIN} teams. A shorter list reads better as a Ranked List: try "use the ranked list".`);
+    if (hit.n >= n) return no(grid ? `The grid already shows ${n} teams.` : `The list already shows ${n} ${unit}.`);
+    if (grid && hit.n < RANK_MIN) return no(`The grid needs at least ${RANK_MIN} teams. A shorter list reads better as a Ranked List: try "use the ranked list".`);
+    if (hit.n < limits.min) return no(`A list needs at least ${limits.min} rows.`);
     const bottom = /^(?:bottom|last)$/.test(hit.end);
     const list = bottom ? rows.slice(-hit.n) : rows.slice(0, hit.n);
-    return done([{ op: 'template', ...optionOf(list) }], `Kept the ${bottom ? 'bottom' : 'top'} ${hit.n} teams; the grid resized to fit. The title is unchanged.`, 'style');
+    const kept = C.withRows(design, list);
+    if (grid) return done([{ op: 'template', ...optionOf(kept) }], `Kept the ${bottom ? 'bottom' : 'top'} ${hit.n} teams; the grid resized to fit. The title is unchanged.`, 'style', { trim: true });
+    // More than a slide holds: the kept rows over the slides that hold them.
+    if (list.length > limits.max && ws === 'instagram') {
+      const split = C.splitList(kept, Math.ceil(list.length / limits.max));
+      if (split.ok) return done(splitOps(split.parts), `Kept the ${bottom ? 'bottom' : 'top'} ${hit.n}. A slide holds at most ${limits.max} entries, so they're split: ${word} ${where(split.parts, split.sizes)}.`, 'slides', { trim: true });
+    }
+    return done([{ op: 'template', ...optionOf(kept) }], `Kept the ${bottom ? 'bottom' : 'top'} ${hit.n} (${word} ${span(kept, bottom ? n - hit.n : 0)}). The title is unchanged.`, 'style', { trim: true });
+  }
+
+  // What a carousel ask means: split (divide this design's rows), or a NEW
+  // slide (a cover, an intro: "add a cover slide on Klay").
+  function splitAsk(instruction) {
+    const text = clean(instruction).toLowerCase();
+    const split = SPLIT_WORDS.test(text) && !(/\b(?:headline|title|lines?|text|words?|name)\b/.test(text) && !SPLIT_SURE.test(text));
+    return { split, newSlide: NEW_SLIDE.test(text) };
+  }
+  // The AI path's rule for lists (the server checks every patch with it):
+  //   - a split ask on a design with rows divides THOSE rows, in order, over
+  //     slides of the same template: a 'template' op (this slide, the first
+  //     part) + a 'slides' op (the rest), every row once. Keeping slide 1
+  //     full and adding a slide of another template is refused (the bug of
+  //     2026-12-04: "split it into 2 slides" -> top 10 kept + a Cover).
+  //   - no Social list slide holds more than LIST.perSlide (5) rows.
+  // -> '' (fine) or the reason, for the repair turn.
+  function splitCheck(instruction, design, ops) {
+    const C = core();
+    if (!C?.listLimits || !design) return '';
+    const ws = design.workspace || 'instagram';
+    const rowsOf = o => C.listRowsOf(o) || [];
+    const key = row => squash([row?.rank, row?.entity, row?.name, row?.team].filter(v => v != null && v !== '').join(' '));
+    const list = Array.isArray(ops) ? ops : [];
+    const cap = template => C.listLimits(template)?.max;
+    if (ws === 'instagram') {
+      for (const op of list) {
+        const parts = op.op === 'slides' ? (op.slides || []).map(s => s.option || s) : op.op === 'template' ? [op] : op.op === 'text' ? [{ template: design.template, fields: { ...(design.listicle || design.fields || {}), ...(op.fields || {}) } }] : [];
+        for (const part of parts) {
+          const max = cap(part.template);
+          if (Number.isFinite(max) && rowsOf(part).length > max) return `a ${label(part)} slide holds at most ${max} entries (it had ${rowsOf(part).length}): split the rows over slides instead`;
+        }
+      }
+    }
+    const rows = C.listRowsOf(design);
+    const ask = splitAsk(instruction);
+    if (!rows || !ask.split || ask.newSlide) return '';
+    const slides = list.find(op => op.op === 'slides');
+    const own = list.find(op => op.op === 'template');
+    const why = `"${clean(instruction).slice(0, 60)}" on a ${label(design)} means: divide its ${rows.length} rows in order over the slides, same template and title (a "template" op with the first part for this slide, a "slides" op with the rest, every row once). Never keep slide 1 full or add a slide of another template; a cover only when they ask for one`;
+    if (!slides || !own) return why;
+    const parts = [own, ...(slides.slides || []).map(s => s.option || s)];
+    if (parts.some(part => part.template !== design.template)) return why;
+    const got = parts.flatMap(part => rowsOf(part).map(key));
+    const want = rows.map(key);
+    if (got.length !== want.length || got.some((k, i) => k !== want[i])) return why;
+    return '';
   }
 
   // -> { ops, reply, kind } | null (null: ask the AI).
@@ -237,11 +348,11 @@
     const name = label(design);
     const done = (ops, reply, kind) => ({ ops, reply, kind, engine: 'rules' });
     const no = reply => ({ ops: [], reply, kind: 'none', engine: 'rules' });
-    // Power Rankings Grid: fewer teams, or the grid split over a carousel.
-    // Pure row maths, so no AI (a 32-row rewrite timed out the AI edit).
-    if (design.template === 'power-rankings') {
-      const ranked = rankingsPatch(text, design, ws);
-      if (ranked) return ranked;
+    // Lists (Ranked List, Rankings Table, Stat Table, Power Rankings Grid):
+    // a carousel split of the rows, or fewer rows. Pure row maths, no AI.
+    if (core()?.listLimits?.(design.template)) {
+      const listed = listPatch(text, design, ws);
+      if (listed) return listed;
     }
     // Anything that also asks to change the words, or new content, goes to the AI.
     if (copyMode(text) !== 'none') return null;
@@ -510,25 +621,36 @@
     }
     if (PILLS.has(key)) out.push('Bigger headline');
     if (core()?.templateOf?.(ws, design.template)?.photo) out.push(photos > 1 ? 'Different photo' : 'Celebration photo');
-    if (PALETTED.has(ws) && design.team) out.push('Team colours');
-    if (PALETTED.has(ws)) out.push('Darker');
+    const paletted = PALETTED.has(ws) && !(ws === 'instagram' && NO_PALETTE.has(design.template));
+    if (paletted && design.team) out.push('Team colours');
+    if (paletted) out.push('Darker');
     if (MOVABLE.has(key)) out.push('Text to the top');
     if (design.template === 'quote') out.push('Logo on top');
     if (design.template === 'stats-single-ent') out.push('Use the stat line');
     if (design.template === 'listicle-type-2') out.push('Use the table version');
     if (design.template === 'listicle-type-1') out.push('Use the ranked list');
+    if (design.template === 'stats-double-ent') out.push('Use the stat table');
+    if (design.template === 'stat-table' && (design.fields?.rows?.length || 0) === 2) out.push('Use the head-to-head');
+    const listMax = core()?.listLimits?.(design.template)?.max;
     if (design.template === 'power-rankings') {
       const n = Array.isArray(design.fields?.rows) ? design.fields.rows.length : 0;
       if (n > 10) out.push('Keep the top 10');
       if (n >= 12) out.push('Split into a carousel of 3');
+    } else if (Number.isFinite(listMax)) {
+      // A list longer than a slide holds (5): split it, or keep the top 5.
+      const n = core()?.listRowsOf?.(design)?.length || 0;
+      if (n > listMax && ws === 'instagram') out.unshift(`Split into ${Math.ceil(n / listMax)} slides`);
+      if (n > listMax) out.unshift(`Keep the top ${listMax}`);
     } else if (ws === 'instagram' && options < 2 && hasBrief && !['listicle-type-1', 'listicle-type-2'].includes(design.template)) out.push('Make it a carousel of 3');
-    out.push('Shorten the headline');
+    if (!NO_HEADLINE.has(design.template)) out.push('Shorten the headline');
     return [...new Set(out)].slice(0, 5);
   }
 
   return {
     VERSION, OPS, PICKS, POSITIONS, MOVABLE, PILLS, PALETTED, MAX_INSTRUCTION,
-    copyMode, classify, textUnits, personWords, copyCheck, resplit, findTeam, localPatch,
+    copyMode, classify, textUnits, personWords, copyCheck, resplit, findTeam, localPatch, splitAsk, splitCheck,
+    // Only the list asks (split / fewer rows) on a list design -> patch | null.
+    listEdit: (instruction, design) => (design && core()?.listLimits?.(design.template) ? listPatch(clean(instruction).toLowerCase(), design, design.workspace || 'instagram') : null),
     normalizeOps, applyOps, applyEditPatch, registerApplier, summary, kindOf, suggestions,
     _test: { squash, unitKey, COPY_STRONG, COPY_ADD, STRUCTURAL },
   };

@@ -351,6 +351,17 @@ Stats post behavior:
 - Dividers: thin white/gray lines.
 - Single entity bottom title pill must grow/shrink with text.
 
+List posts (Ranked List, Rankings Table, Stat Table) — owner rule, 2026-12-04:
+
+- At most 5 entries a slide (`frameup-rules.js` `LIST.perSlide`).
+- A longer list is a carousel of the same template: rows in order, every row once, split evenly
+  (10 → 5 + 5, 7 → 4 + 3), the same title on each slide. Design from a brief does this by itself.
+- "Split it into 2 slides" divides the rows. It never keeps slide 1 full and adds a different
+  slide; a cover or intro slide only when someone asks for one.
+- Person rows show the player's headshot (ES photo first, then the headshot library); a row with
+  no team logo (a retired player) shows the headshot in the logo ring instead of initials.
+- The Power Rankings Grid is the exception: a whole league's ranking in one grid of logos.
+
 ### Newsletter canvas
 
 Newsletter asset types:

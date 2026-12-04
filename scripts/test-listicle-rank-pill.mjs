@@ -110,10 +110,16 @@ const sandbox = {
   PILL_PAD_LEFT: 18.4,
   PILL_PAD_RIGHT: 21.88,
 };
+// The rank number's colour on the team colour (2026-12-04 contrast fix).
+const helperSource = ['hexToRgb', 'channelToLinear', 'luminance', 'contrastRatio', 'listicleOnAccent']
+  .map(name => source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))?.[0]);
+assert.ok(helperSource.every(Boolean), 'listicle contrast helpers must exist');
 vm.runInNewContext(
-  `${source.slice(functionStart, functionEnd)}\nthis.renderRankPill = drawListicleRankPill;`,
+  `${helperSource.join('\n')}\n${source.slice(functionStart, functionEnd)}\nthis.renderRankPill = drawListicleRankPill;\nthis.onAccent = listicleOnAccent;`,
   sandbox,
 );
+assert.equal(sandbox.onAccent('#003278'), '#FFFFFF', 'a dark team colour keeps the white rank number');
+assert.equal(sandbox.onAccent('#FDB927'), '#08090A', 'a light team colour (Lakers gold) gets a black rank number');
 
 function createMockContext() {
   let fontSize = 16;

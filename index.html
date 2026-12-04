@@ -16936,7 +16936,7 @@ function drawListicleLogo(ctx, row, x, y, width, height, scale) {
   ctx.strokeStyle = row.accent;
   ctx.lineWidth = Math.max(2, 2 * scale);
   ctx.stroke();
-  ctx.fillStyle = row.accent;
+  ctx.fillStyle = listicleInk(row.accent, '#F8F8F8');
   ctx.font = `900 ${Math.round(34 * scale)}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -17272,6 +17272,26 @@ function drawAsapTemplate1Post(ctx, W, H, scale) {
   }
 }
 
+// Team colours on the light list look (2026-12-04, Social audit): a light
+// team colour (Lakers or Rams gold) failed contrast. Rank numbers on the colour
+// box keep white while it reads (>= 2.4:1, the editor's pair rule), else go
+// black; small text in the team colour is darkened only as far as needed to
+// reach 4.5:1 on the grey. Dark team colours draw exactly as before.
+function listicleOnAccent(accent) {
+  if (!/^#[0-9a-f]{6}$/i.test(String(accent || ''))) return '#FFFFFF';
+  return contrastRatio(accent, '#FFFFFF') >= 2.4 ? '#FFFFFF' : '#08090A';
+}
+
+function listicleInk(accent, background = '#E9E9E9') {
+  if (!/^#[0-9a-f]{6}$/i.test(String(accent || ''))) return accent;
+  if (contrastRatio(accent, background) >= 4.5) return accent;
+  for (let step = 1; step <= 10; step += 1) {
+    const darker = mixHex(accent, '#000000', step / 10);
+    if (contrastRatio(darker, background) >= 4.5) return darker;
+  }
+  return '#08090A';
+}
+
 function drawListicleType2Rank(ctx, rank, accent, x, y, width, height, scale) {
   const value = String(rank || '').trim().toUpperCase() || '1';
   const isSingleDigit = /^\d$/.test(value);
@@ -17321,7 +17341,7 @@ function drawListicleType2Rank(ctx, rank, accent, x, y, width, height, scale) {
   const baselineY = y + verticalPad + glyphAscent;
   ctx.fillStyle = accent;
   ctx.fillRect(x, y, pillWidth, height);
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = listicleOnAccent(accent);
   ctx.fillText(value, drawX, baselineY);
   ctx.restore();
 }
@@ -17417,7 +17437,7 @@ function drawListicleType2Post(ctx, W, H, scale) {
       'Roboto Condensed'
     );
     ctx.font = `600 ${Math.round(subtitleSize)}px "Roboto Condensed", "Roboto Condensed", sans-serif`;
-    ctx.fillStyle = row.accent;
+    ctx.fillStyle = listicleInk(row.accent);
     ctx.fillText(subtitle, textX, top + sx(112) * contentScale);
     ctx.restore();
 
@@ -17471,7 +17491,7 @@ function drawListicleRankPill(ctx, rank, accent, x, centerY, scale, rowScale = 1
 
   ctx.fillStyle = accent;
   ctx.fillRect(x, pillTop, pillWidth, pillHeight);
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = listicleOnAccent(accent);
   ctx.fillText(value, x + pillPadLeft, baselineY);
   ctx.restore();
 }
@@ -25647,7 +25667,7 @@ loadFont().then(() => render());
 <script src="frameup-home-today.js?v=20261128-ux2" defer></script>
 <script src="frameup-cloud-drafts.js?v=20261130-scale1"></script>
 <script src="frameup-templates.js?v=20261130-tpl4"></script>
-<script src="frameup-spec.js?v=20261129-geniq2"></script>
+<script src="frameup-spec.js?v=20261204-split1"></script>
 <script src="frameup-impact.js?v=20261118-rel1"></script>
 <script src="frameup-image-url.js?v=20261130-cdn1"></script>
 <script src="frameup-headshots.js?v=20261130-hs1"></script>
@@ -25656,8 +25676,8 @@ loadFont().then(() => render());
 <script src="frameup-size-pack.js?v=20261129-swipe"></script>
 <script src="frameup-cutout.js?v=20261118-rel1"></script>
 <script src="frameup-extras.js?v=20261120-rel4"></script>
-<script src="frameup-rules.js?v=20261125-pills"></script>
-<script src="es-guidelines.js?v=20261201-genphoto1"></script>
+<script src="frameup-rules.js?v=20261204-split1"></script>
+<script src="es-guidelines.js?v=20261204-split1"></script>
 <script src="frameup-editor-assist.js?v=20261130-tpl4"></script>
 <!-- Editor UI styles load here, after first paint: they only style what frameup-editor-ui.js adds. -->
 <link rel="stylesheet" href="frameup-editor-ui.css?v=20261130-bar3">
@@ -25669,6 +25689,6 @@ loadFont().then(() => render());
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261201-busy1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261203-grid1">
-<script src="frameup-brief.js?v=20261203-grid1"></script>
+<script src="frameup-brief.js?v=20261204-split2"></script>
 </body>
 </html>

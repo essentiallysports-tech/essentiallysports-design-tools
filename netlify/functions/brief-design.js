@@ -47,6 +47,9 @@ let ASSETS = null;
 try { ASSETS = require('./_asset-service.js'); } catch (error) { ASSETS = null; }
 let IMAGERY = null;
 try { IMAGERY = require('./_imagery.js'); } catch (error) { IMAGERY = null; }
+// Player headshots for Ranked List rows (index + ESPN's public search; no new source).
+let HEADSHOTS = null;
+try { HEADSHOTS = require('./_headshots.js'); } catch (error) { HEADSHOTS = null; }
 let LOGOS = null;
 try { LOGOS = require('../../logo-library.js'); } catch (error) { LOGOS = null; }
 let KIT = [];
@@ -64,7 +67,7 @@ const WP_HEADERS = { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallyspo
 // The photo search runs beside the writer, so it may use most of its time:
 // the vision-checked search (photoMs) and a caption-only one (photoFastMs:
 // the person's full name in an ES Image Pool caption counts, no vision) race.
-const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, planMs: 34000, planFastMs: 20000, planHedgeMs: 20000, planRepairMs: 12000, planFixMs: 16000, doneBy: 54000 };
+const LIMITS = { factsMs: 3200, articleMs: 3500, tweetMs: 4000, photoMs: 14000, photoFastMs: 7000, aiMs: 30000, repairBy: 22000, repairMs: 10000, statsMs: 1500, webMs: 24000, webSideMs: 40000, intentMs: 2500, criticMs: 2500, rowPhotoMs: 9000, headshotMs: 4500, planMs: 34000, planFastMs: 20000, planHedgeMs: 20000, planRepairMs: 12000, planFixMs: 16000, doneBy: 54000 };
 // ─── Models (AI-CORE: _ai-call.js aiCall + _ai-gateway.js FEATURE_ROUTES) ──
 // Every model call goes through aiCall with the FrameUp context pack: the
 // feature name picks the route (brief-design: reason = Opus 5.5, falling back
@@ -181,6 +184,9 @@ const deps = {
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
   findPhotos: (args, ctx) => (ASSETS?.findPhotos ? ASSETS.findPhotos(args, ctx) : null),
+  // A player's headshot (_headshots.js: the frameup_headshots index read with
+  // the person's own token, else ESPN's public player search). Never throws.
+  findHeadshot: (name, opts = {}) => (HEADSHOTS?.findHeadshot ? HEADSHOTS.findHeadshot(name, opts) : null),
   // ES tags for a first name or nickname: [{ name, count }] (null unreachable).
   esTags: name => (IMAGERY?.esTagFetch ? IMAGERY.esTagFetch(name) : null),
   usageRows: async since => REST.request(`frameup_usage_events?select=action,meta&category=eq.generate&action=in.(brief-design,brief-export)&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=5000`, { service: true }),
@@ -361,6 +367,7 @@ function systemPrompt(workspace) {
     '- Stats templates only when the brief or facts give those stats.',
     '- Pick by the shape of the brief: a headline with bullet facts (a Google Doc slide) -> asap-template-1, the headline + bullet points card, then a Cover with the same headline; a ranking -> a list template; someone\'s exact words -> a quote template; one game\'s numbers -> player-stat-line; several players\' stat lines with the same numbers ("Brown 25/11/5, Edgecombe 21/3/5") -> stat-table; a whole league\'s power rankings ("NFL week 9 power rankings", a pasted full ranking) -> power-rankings, the logo grid (a short top-N stays a list template); an injury report or two to four players with a status line each -> three-up; a headline with a few points about one person -> bullets-photo can follow the bullet card; a score or record -> team-record; plain news or an announcement -> cover.',
     '- A Rankings Table (listicle-type-1) header says what its column is (TD, YDS, PTS, WINS, MVP RANK); every value in a column has that same unit.',
+    `- A list slide shows at most ${CORE.listRules().perSlide} entries: FrameUp spreads a longer Ranked List / Rankings Table over a carousel of the same template by itself (10 rows -> 5 + 5). Still write EVERY row of the list in one design, in order; never cut a list to fit one slide and never add a Cover about one row instead.`,
     '- When the brief gives its own headline (a slide title, a "Headline:" line), use it word for word; only casing and line breaks may change.',
     '- Prefer the shortlisted templates, best first. The three options use different templates whenever more than one fits; two options may share a template only when nothing else fits.',
     '- When the brief asks for a format (a listicle or top-N, a comparison, a quote, a result), every option answers in that format; a Cover is never the answer to a list.',
@@ -1187,10 +1194,18 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     const byName = new Map((early?.rows || []).filter(r => r.photo).map(r => [squash(r.entity), r.photo]));
     option.listicle = { ...option.listicle, rows: option.listicle.rows.map(r => (r.photo || !byName.has(squash(r.entity)) ? r : { ...r, photo: byName.get(squash(r.entity)) })) };
     if (early) cost += Number(early.cost) || 0;
-    const res = await INTENT.rowPhotos(option.listicle.rows, { findPhotos: deps.findPhotos, sport: option.sport || intent.sport, budgetMs: Math.min(LIMITS.rowPhotoMs, timeLeft() - 1000), track: { ...track, feature: 'brief-design-photo' } });
-    option.listicle = { ...option.listicle, rows: res.rows };
+    // Beside them, each person row's headshot (the headshot library: index,
+    // else ESPN's public search; $0): the page shows it before a team logo's
+    // initials fallback (frameup-spec.js applyListicle).
+    const headBudget = Math.min(LIMITS.headshotMs, timeLeft() - 1000);
+    const [res, heads] = await Promise.all([
+      INTENT.rowPhotos(option.listicle.rows, { findPhotos: deps.findPhotos, sport: option.sport || intent.sport, budgetMs: Math.min(LIMITS.rowPhotoMs, timeLeft() - 1000), track: { ...track, feature: 'brief-design-photo' } }),
+      headBudget > 500 && deps.findHeadshot ? INTENT.rowHeadshots(option.listicle.rows, { findHeadshot: deps.findHeadshot, league: option.sport || intent.sport, token, budgetMs: headBudget, isTeam: name => Boolean(HEADSHOTS?.resolveTeam?.(name)) }).catch(() => null) : null,
+    ]);
+    const rows = res.rows.map((row, i) => (heads?.rows?.[i]?.headshot && !row.headshot ? { ...row, headshot: heads.rows[i].headshot } : row));
+    option.listicle = { ...option.listicle, rows };
     option.fields = option.listicle;
-    option.rowPhotos = { rows: res.rows.length, found: res.found };
+    option.rowPhotos = { rows: rows.length, found: res.found, headshots: heads?.found || 0 };
   }));
   const [verdict, , photo, second, side] = await Promise.all([criticJob, rowsJob, photoJobFinal, secondJob, sideJob]);
   if (side) cost += side.cost;
@@ -1374,6 +1389,21 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   if ((intent.bullets || []).length > 6) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
   const totalSlides = planUsed ? (planSlides.length ? 1 + planSlides.length : 0) : (intent.sections || []).length;
   if (totalSlides > MAX_SLIDES) notes.push(`This brief has ${totalSlides} slides and the carousel holds ${MAX_SLIDES}, so slides ${MAX_SLIDES + 1}-${totalSlides} were left out.`);
+  // Lists: at most 5 entries a slide (owner rule, frameup-rules.js LIST). A
+  // longer Ranked List / Rankings Table / Stat Table is a carousel of the same
+  // template (option.carousel: the later slides, rows in order, same title).
+  // Not when the brief is itself a carousel (its slides are its own).
+  if (workspace === 'instagram' && !totalSlides) {
+    options = options.map(option => CORE.paginate(option, workspace));
+    const lead = options[0];
+    if (lead?.carousel?.length) {
+      const parts = [lead, ...lead.carousel.map(c => c.option)];
+      const rows = parts.reduce((n, part) => n + (CORE.listRowsOf(part)?.length || 0), 0);
+      let at = 0;
+      const spans = parts.map(part => { const list = CORE.listRowsOf(part) || []; const span = CORE.rankSpan(list, at); at += list.length; return span; });
+      notes.push(`A slide shows at most ${CORE.listRules().perSlide} entries, so your ${rows} are a carousel of ${parts.length}: ${spans.map((span, i) => `${span} on slide ${i + 1}`).join(', ')}.`);
+    }
+  }
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
   if (intent.format === 'listicle' && !intent.pasted && !web?.useful && options.some(o => o.listicle)) notes.push('These names come from the AI without a live check: confirm them before posting.');

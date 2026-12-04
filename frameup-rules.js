@@ -141,5 +141,20 @@
     return candidates.sort((a, b) => contrastRatio(bg, b) - contrastRatio(bg, a))[0] || '#FFFFFF';
   }
 
-  return { VERSION: '2026-11-25', CANVAS, SAFE_AREA, FIT, BANNED, WEAK_WORDS, VOICE, STAT_LABELS, PILL, pillMetrics, pillMist, pillTextColor, contrastRatio };
+  // Lists on Social slides (owner rule, 2026-12-04: "max 5 entries per page").
+  // A Ranked List, Rankings Table or Stat Table shows at most perSlide rows on
+  // one slide; a longer list becomes a carousel of ceil(rows / perSlide)
+  // slides of the same template, rows in order, every row once, same title.
+  // The Power Rankings Grid is the exception: it is a whole league's ranking
+  // in one grid of logos (32 / 30 teams by design), so it is not capped.
+  // The carousel holds maxSlides slides (index.html instagramSlideStates).
+  const LIST = Object.freeze({
+    perSlide: 5,
+    minPerSlide: 2,
+    maxSlides: 5,
+    templates: Object.freeze(['listicle-type-1', 'listicle-type-2', 'stat-table']),
+    uncapped: Object.freeze(['power-rankings']),
+  });
+
+  return { VERSION: '2026-12-04', CANVAS, SAFE_AREA, FIT, BANNED, WEAK_WORDS, VOICE, STAT_LABELS, PILL, LIST, pillMetrics, pillMist, pillTextColor, contrastRatio };
 }));

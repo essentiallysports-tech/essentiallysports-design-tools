@@ -99,9 +99,10 @@ function systemPrompt(workspace) {
     '- {"op":"team","sport":"NFL","team":"<team>"}  that team\'s colours.',
     '- {"op":"position","at":"top|middle|bottom"}  move the text block (Cover and YouTube pills only).',
     '- {"op":"photo","query":"1-4 words for the ES Image Pool, e.g. celebration, dunk, sideline, press conference"}  a new verified ES photo of the same subject.',
-    `- {"op":"slides","count":N,"slides":[{"n":2,"template":"<id>","fields":{...}}, ...]}  make it a carousel of N (2-5, Social Media only): slide 1 stays this design; write slides 2..N, each its own template picked by its content, from the brief and the facts only.`,
+    `- {"op":"slides","count":N,"slides":[{"n":2,"template":"<id>","fields":{...}}, ...]}  make it a carousel of N (2-5, Social Media only). On a design WITH ROWS (Ranked List, Rankings Table, Stat Table, Power Rankings Grid) a split divides THOSE rows: a "template" op of the SAME template with the first part for this slide, plus "slides" with the rest, in order, every row once, the same title. On any other design: slide 1 stays this design; write slides 2..N, each its own template picked by its content, from the brief and the facts only.`,
     '',
     'Rules:',
+    `- Lists: a Ranked List, Rankings Table or Stat Table slide shows at most ${CORE.listRules().perSlide} entries; more rows go on more slides of the same template. "Split it into 2 slides" / "make it a carousel" / "break it up" on a list never keeps slide 1 full and never adds a slide of another template. A cover or intro slide only when the teammate asks for one by name.`,
     '- Copy: the teammate\'s own words stay word for word. Style, layout, colour, photo and position edits never touch the text: no "text" op for them.',
     '- Facts, names, numbers, scores and quotes come ONLY from the design, the brief or the facts given. Never invent or round a number. If they ask for a stat or fact that is not there, change nothing and say which one is missing.',
     '- When the change is not possible on this template, say so plainly in "reply" and return no ops for it. When another template can do it, add "offer": {"template":"<id>","fields":{...},"why":"max 80 chars"}.',
@@ -116,6 +117,10 @@ function systemPrompt(workspace) {
     '- "add the 4th stat" on stats-single-ent (it holds exactly 3) when the brief has a 4th -> {"reply":"Player Stats holds 3 stats, so the 4th can\'t go on it. Player Stat Line holds up to 7.","ops":[],"offer":{"template":"player-stat-line","fields":{...all four stats...},"why":"Holds all four stats"}}',
     '- "add his rebounds" when no rebounds are in the brief or facts -> {"reply":"I can\'t add rebounds: no rebound number is in your brief.","ops":[]}',
     '- "use a celebration photo" -> {"reply":"Looking for a celebration photo of him.","ops":[{"op":"photo","query":"celebration"}]}',
+    '- "split it into 2 slides" on listicle-type-2 with ranks 1-10 -> {"reply":"Split it into 2 slides: ranks 1-5 here, 6-10 on slide 2.","ops":[{"op":"template","template":"listicle-type-2","fields":{"title":"<same title>","rows":[ranks 1-5 as they are]}},{"op":"slides","count":2,"slides":[{"n":2,"template":"listicle-type-2","fields":{"title":"<same title>","rows":[ranks 6-10 as they are]}}]}]}',
+    '- "break it up into two posts" on stat-table with 5 players -> {"reply":"Split it into 2 slides: players 1-3 here, 4-5 on slide 2.","ops":[{"op":"template","template":"stat-table","fields":{...players 1-3}},{"op":"slides","count":2,"slides":[{"n":2,"template":"stat-table","fields":{...players 4-5}}]}]}',
+    '- WRONG for "split it into 2 slides" on a 10-row list: keeping all 10 rows on slide 1 and adding a Cover about one row as slide 2. That is a new slide nobody asked for.',
+    '- "add a cover slide on Klay" on a ranked list -> the list stays as it is; one Cover slide from the brief\'s own words about Klay: {"op":"slides","count":2,"slides":[{"n":2,"template":"cover","fields":{...}}]}',
     'Reply with JSON only: {"reply":"one short sentence: what you changed, or plainly why not","ops":[...],"offer":null}',
   ].join('\n');
 }
@@ -267,7 +272,7 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
     return { status: 200, body: { ok: ops.length > 0, reply, ops, kind: EDIT.kindOf(ops), engine: 'rules', tier: 'free', costUsd: Number((found.cost || 0).toFixed(5)), ms: elapsed() } };
   }
   if (local) {
-    return { status: 200, body: { ok: local.ops.length > 0, reply: local.reply, ops: local.ops, kind: EDIT.kindOf(local.ops), engine: 'rules', tier: 'free', costUsd: 0, ms: elapsed() } };
+    return { status: 200, body: { ok: local.ops.length > 0, reply: local.reply, ops: local.ops, kind: EDIT.kindOf(local.ops), engine: 'rules', ...(local.trim ? { trim: true } : {}), tier: 'free', costUsd: 0, ms: elapsed() } };
   }
   if (!kit.canAi) return { status: 503, body: { error: 'AI edits are paused right now (free mode). Simple ones still work: bigger headline, darker, team colours, text to the top, another photo.', reason: 'free' } };
 
@@ -333,6 +338,11 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
       const conv = checkOp({ op: 'template', template: cut(parsed.offer.template, 40), fields: parsed.offer.fields || {} }, { design, brief, mode, fromCanvas, ctx, intent, checkOption: kit.checkOption });
       if (conv.op && conv.op.template !== design.template) offer = { ops: [conv.op], label: `Switch to ${conv.op.label}`, why: cut(parsed.offer.why, 100) || `${conv.op.label} can do it.` };
     }
+    // Lists: a split divides the rows (same template, in order, every row
+    // once) and no list slide holds more than 5. A patch that breaks it is
+    // not applied (the repair turn gets the reason).
+    const listProblem = EDIT.splitCheck(said, design, ops);
+    if (listProblem) { errors.push(`slides: ${listProblem}`); ops.length = 0; }
     // An op dropped for its shape is only an error when nothing else applied.
     if (!ops.length && dropped.length) errors.push(...dropped.filter(d => !/did not ask/.test(d)));
     if (dropped.some(d => /did not ask/.test(d))) notes.push('Your words stay as they are: ask to change the text if you want it reworded.');

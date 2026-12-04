@@ -1579,7 +1579,111 @@
     }).join('\n');
   }
 
+  // ─── Lists across carousel slides ─────────────────────────────────────────
+  // Owner rule (2026-12-04): a Ranked List, Rankings Table or Stat Table shows
+  // at most 5 entries a slide (frameup-rules.js LIST). A longer list is a
+  // carousel of the SAME template: the rows in order, every row once, split as
+  // evenly as possible (10 -> 5 + 5, 7 -> 4 + 3), the same title on each
+  // slide. The Power Rankings Grid holds a whole league (not capped; a split
+  // keeps at least 4 teams a slide). Pure row maths: no AI, no network.
+  const rulesLib = () => {
+    if (root && root.FrameUpRules) return root.FrameUpRules;
+    try { return typeof require === 'function' ? require('./frameup-rules.js') : null; } catch (error) { return null; }
+  };
+  const LIST_DEFAULT = { perSlide: 5, minPerSlide: 2, maxSlides: 5, templates: ['listicle-type-1', 'listicle-type-2', 'stat-table'], uncapped: ['power-rankings'] };
+  const listRules = () => ({ ...LIST_DEFAULT, ...(rulesLib()?.LIST || {}) });
+  const GRID_MIN = 4;
+  // -> { max, min } for a list template, null for any other.
+  function listLimits(template) {
+    const L = listRules();
+    if (L.templates.includes(template)) return { max: L.perSlide, min: L.minPerSlide, maxSlides: L.maxSlides };
+    if (L.uncapped.includes(template)) return { max: Infinity, min: GRID_MIN, maxSlides: L.maxSlides };
+    return null;
+  }
+  // The rows of a list design (or null when it is not a list).
+  function listRowsOf(design) {
+    if (!design || !listLimits(design.template)) return null;
+    const rows = (design.listicle && Array.isArray(design.listicle.rows) ? design.listicle.rows : null) || design.fields?.rows;
+    return Array.isArray(rows) && rows.length ? rows : null;
+  }
+  // The same design with only these rows (title, headers, columns, league kept).
+  function withRows(design, rows) {
+    const copy = value => JSON.parse(JSON.stringify(value ?? null));
+    const next = copy(design);
+    delete next.carousel;
+    delete next.id;
+    const list = copy(rows);
+    // Ranked List / Rankings Table: the listicle IS the fields (the editor applies listicle).
+    if (/^listicle-type-/.test(design.template)) next.listicle = { ...(next.listicle || next.fields || {}), rows: list };
+    next.fields = next.listicle ? next.listicle : { ...(next.fields || {}), rows: list };
+    const f = next.fields;
+    if (design.template === 'stat-table') {
+      const columns = Array.isArray(f.columns) ? f.columns : [];
+      next.lines = [clean(f.title), ...list.flatMap(row => [clean(row?.name), ...(row?.stats || []).map((v, i) => `${v} ${columns[i] || ''}`.trim())])].filter(Boolean);
+    } else if (design.template === 'power-rankings') {
+      next.lines = [clean(f.title)].filter(Boolean);
+    } else {
+      // Ranked List / Rankings Table keep their copy in the rows (no lines).
+      next.lines = [];
+    }
+    return next;
+  }
+  // n rows over k slides, as even as possible, bigger parts first.
+  function splitSizes(n, k) {
+    const parts = Math.max(1, Math.min(k, n));
+    const base = Math.floor(n / parts);
+    return Array.from({ length: parts }, (_, i) => base + (i < n % parts ? 1 : 0));
+  }
+  // How many slides a list needs so no slide holds more than the cap.
+  function slidesFor(design) {
+    const limits = listLimits(design?.template);
+    const rows = listRowsOf(design);
+    if (!limits || !rows || !Number.isFinite(limits.max)) return 1;
+    return Math.max(1, Math.ceil(rows.length / limits.max));
+  }
+  // A list split into `parts` slides of the same template.
+  // -> { ok, parts: [design], sizes, raised?, reason? }
+  //   raised: the asked count would put more than the cap on a slide, so the
+  //   split uses the smallest count that holds it.
+  function splitList(design, parts) {
+    const limits = listLimits(design?.template);
+    const rows = listRowsOf(design);
+    if (!limits || !rows) return { ok: false, reason: 'not-a-list' };
+    const n = rows.length;
+    let want = Math.max(2, Number(parts) || 2);
+    let raised = false;
+    if (Number.isFinite(limits.max) && Math.ceil(n / want) > limits.max) { want = Math.ceil(n / limits.max); raised = true; }
+    if (Math.floor(n / want) < limits.min) return { ok: false, reason: 'too-few', rows: n, min: limits.min, parts: want };
+    if (want > limits.maxSlides) return { ok: false, reason: 'too-many', need: want, rows: n, max: limits.max, maxSlides: limits.maxSlides };
+    const sizes = splitSizes(n, want);
+    const out = [];
+    let at = 0;
+    sizes.forEach(size => { out.push(withRows(design, rows.slice(at, at + size))); at += size; });
+    return { ok: true, parts: out, sizes, raised };
+  }
+  // A list option for the Social carousel: more rows than a slide holds ->
+  // the first slide's rows here, the later slides in option.carousel
+  // ([{ n, slot, option }], slot 1 = the second slide). Already short: as is.
+  function paginate(option, workspace = 'instagram') {
+    if (workspace !== 'instagram' || !option) return option;
+    const need = slidesFor(option);
+    if (need < 2) return option;
+    const split = splitList(option, need);
+    if (!split.ok) return option;
+    const [first, ...rest] = split.parts;
+    return { ...first, id: option.id, rank: option.rank, carousel: rest.map((part, i) => ({ n: i + 2, slot: i + 1, option: { ...part, source: option.source || part.source, id: option.id ? `${option.id}-s${i + 2}` : undefined } })) };
+  }
+  // "ranks 1-5", "6-10" for a part (its own rank numbers, else positions).
+  function rankSpan(rows, offset = 0) {
+    if (!rows?.length) return '';
+    const rankOf = (row, i) => clean(row?.rank) || String(offset + i + 1);
+    const a = rankOf(rows[0], 0);
+    const b = rankOf(rows[rows.length - 1], rows.length - 1);
+    return a === b ? a : `${a}-${b}`;
+  }
+
   return {
+    LIST_DEFAULT, listRules, listLimits, listRowsOf, withRows, splitSizes, slidesFor, splitList, paginate, rankSpan,
     VERSION, WORKSPACES, TEMPLATES, REWRITES,
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,

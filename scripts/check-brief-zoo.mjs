@@ -253,6 +253,7 @@ async function runMocked() {
   T.deps.esCoverage = async () => ({ articles: [] });
   T.deps.esTags = async () => [];
   T.deps.fetchTweet = async () => null;
+  T.deps.findHeadshot = async () => ({ ok: false, reason: 'not-found' }); // headshots stay offline in the zoo
   T.deps.findPhotos = async args => {
     const who = String(args.person || args.team || args.query || '');
     if (args.person) { photoQueries.push(who); photoArgs.push({ person: who, team: args.team || '' }); }

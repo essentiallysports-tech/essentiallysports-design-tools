@@ -167,14 +167,24 @@
     const rows = Array.from({ length: api.ROW_COUNT }, (_, index) => {
       const row = data.rows?.[index];
       if (!row) return { ...current.rows[index], hidden: true };
+      const logo = teamLogo(row.team, spec.sport);
+      // Ranked List person rows (owner 2026-12-04, "headshots, not initials"):
+      // the player slot shows the ES photo, else the player's headshot; a row
+      // with no team logo (a retired player) shows the headshot in the logo
+      // ring instead of initials. Never the same face twice; no headshot: as before.
+      const esPhoto = table ? '' : rowPhotoCache.get(row.photo?.url) || '';
+      const head = table || !row.headshot?.url ? null : { cut: rowPhotoCache.get(row.headshot.url) || '', ring: headRingCache.get(ringKey(row, index, spec)) || '' };
+      const ring = !logo && head?.ring ? head.ring : '';
+      const player = esPhoto || (!ring && head?.cut ? head.cut : '');
+      const credit = row.headshot?.credit ? ` (${String(row.headshot.credit).slice(0, 40)})` : '';
       return {
         rank: row.rank,
         entity: row.entity,
         ...(table ? { metric1: row.metric1, metric2: row.metric2 } : { subtitle: row.subtitle || '' }),
         accent: teamAccent(row.team, spec.sport) || api.DEFAULT_ACCENTS[index],
-        logoSrc: teamLogo(row.team, spec.sport)?.src || '',
-        logoName: teamLogo(row.team, spec.sport)?.name || '',
-        ...(table ? {} : { playerSrc: rowPhotoCache.get(row.photo?.url) || '', playerName: rowPhotoCache.has(row.photo?.url) ? String(row.entity || '').slice(0, 60) : '' }),
+        logoSrc: logo?.src || ring,
+        logoName: logo?.name || (ring ? `${String(row.entity || '').slice(0, 60)} headshot${credit}` : ''),
+        ...(table ? {} : { playerSrc: player, playerName: player ? `${String(row.entity || '').slice(0, 60)}${player === esPhoto ? '' : ` headshot${credit}`}` : '' }),
         hidden: false,
       };
     });
@@ -236,13 +246,63 @@
     if (data) rowPhotoCache.set(url, data);
     return data;
   }
+  // A headshot in the logo ring (a row with no team logo): the transparent
+  // cut-out inside the same light circle and accent ring the initials use,
+  // head and shoulders filling it. Square PNG, transparent corners.
+  const headRingCache = new Map();
+  const ringKey = (row, index, spec) => `${row.headshot?.url}|${teamAccent(row.team, spec.sport) || ESListicleType2.DEFAULT_ACCENTS[index]}`;
+  async function headRingData(url, accent) {
+    let data = '';
+    try {
+      const img = await Promise.race([loadImageFromUrl(url), wait(5000).then(() => null)]);
+      if (img && img.naturalWidth > 0) {
+        const size = 360;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const r = size * 0.48;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#F8F8F8';
+        ctx.fill();
+        ctx.clip();
+        // Head and shoulders: a square from the top centre of the cut-out.
+        const side = Math.min(img.naturalWidth, img.naturalHeight * 0.92);
+        const sx = (img.naturalWidth - side) / 2;
+        ctx.drawImage(img, sx, img.naturalHeight * 0.02, side, side, size / 2 - r, size / 2 - r, r * 2, r * 2);
+        ctx.restore();
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, r - 2, 0, Math.PI * 2);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        data = canvas.toDataURL('image/png');
+      }
+    } catch (error) {
+      data = ''; // a failed or tainted image: the row keeps its initials
+    }
+    return data;
+  }
   async function loadRowPhotos(spec) {
     if (spec.postType !== 'listicle-type-2') return;
-    const rows = (spec.listicle?.rows || []).filter(row => row?.photo?.url);
-    if (!rows.length) return;
+    const all = spec.listicle?.rows || [];
+    // Headshots: the cut-out for the player slot, the ring for a row with no team logo.
+    await Promise.all(all.map(async (row, index) => {
+      if (!row?.headshot?.url) return;
+      if (teamLogo(row.team, spec.sport)) { await rowPhotoData({ url: row.headshot.url, cutout: true }); return; }
+      const key = ringKey(row, index, spec);
+      if (headRingCache.has(key)) return;
+      const ring = await headRingData(row.headshot.url, teamAccent(row.team, spec.sport) || ESListicleType2.DEFAULT_ACCENTS[index]);
+      if (ring) headRingCache.set(key, ring);
+    }));
+    const rows = all.filter(row => row?.photo?.url);
+    const heads = all.map((row, index) => (row?.headshot?.url ? rowPhotoCache.get(row.headshot.url) || headRingCache.get(ringKey(row, index, spec)) : '')).filter(Boolean);
+    if (!rows.length && !heads.length) return;
     await Promise.all(rows.map(row => rowPhotoData(row.photo)));
     // Warm the editor's own image cache so the first render draws them.
-    const sources = rows.map(row => rowPhotoCache.get(row.photo.url)).filter(Boolean);
+    const sources = [...rows.map(row => rowPhotoCache.get(row.photo.url)), ...heads].filter(Boolean);
     if (typeof getListicleLogoImage !== 'function') return;
     sources.forEach(src => getListicleLogoImage(src));
     for (let i = 0; i < 30; i += 1) {

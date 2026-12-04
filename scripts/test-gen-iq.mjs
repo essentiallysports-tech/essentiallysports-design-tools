@@ -218,6 +218,7 @@ T.deps.aiText = async args => {
 T.deps.aiLight = async args => { lightCalls.push(args); return { text: '{"ok": true, "problem": ""}', cost: 0.00003 }; };
 T.deps.aiWebResearch = async args => { webCalls.push(args); if (!webReply) throw new Error('no web reply'); return { text: JSON.stringify(webReply), urls: [], searches: 2, model: 'anthropic/claude-haiku-5.5', cost: 0.022 }; };
 T.deps.esCoverage = async () => ({ articles: [] });
+T.deps.findHeadshot = async () => ({ ok: false, reason: 'not-found' }); // headshots stay offline in tests
 T.deps.findPhotos = async (args, ctx) => {
   photoCalls.push({ args, ctx });
   const who = args.person || args.team || args.query || '';
@@ -225,6 +226,7 @@ T.deps.findPhotos = async (args, ctx) => {
 };
 const reset = () => { aiQueue = []; aiCalls = []; lightCalls = []; webCalls = []; webReply = null; photoCalls = []; mySpend = 0; I._test.RESEARCH_CACHE.clear(); };
 const OWNER_COVER = { template: 'cover', why: 'Swap in the list once the names are confirmed', layout: 'stagger', fields: { pills: ["NFL'S BEST", '7 RIGHT NOW'] } };
+const allRows = o => [...(o?.listicle?.rows || []), ...(o?.carousel || []).flatMap(c => c.option?.listicle?.rows || [])];
 const allText = body => JSON.stringify(body.options) + JSON.stringify(body.notes);
 const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top ${n} right now`, fields: { title: `Top ${n} NFL Players\nRight Now`, rows: rows.slice(0, n).map(([name, team, value], i) => ({ rank: String(i + 1), entity: name, subtitle: value, team })) } });
 
@@ -246,14 +248,17 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   ok(/never the answer to a list/.test(aiCalls[0].system), 'owner: the system rules forbid a Cover for a list');
   const first = body.options[0];
   ok(['listicle-type-1', 'listicle-type-2'].includes(first.template), 'owner: a listicle leads');
-  eq(first.listicle.rows.length, 7, 'owner: 7 rows');
-  eq(first.listicle.rows.map(r => r.entity), NFL7.map(r => r[0]), 'owner: the real seven, in order');
-  ok(first.listicle.rows.every(r => r.team), 'owner: every row has its team (team colours)');
+  // 2026-12-04: at most 5 entries a slide, so the seven are a carousel of 4 + 3.
+  const all = [...first.listicle.rows, ...(first.carousel || []).flatMap(c => c.option.listicle.rows)];
+  eq(first.listicle.rows.length, 4, 'owner: 4 rows on slide 1 (max 5 a slide)');
+  eq(first.carousel?.length, 1, 'owner: the rest on slide 2');
+  eq(all.map(r => r.entity), NFL7.map(r => r[0]), 'owner: the real seven, in order');
+  ok(all.every(r => r.team), 'owner: every row has its team (team colours)');
   ok(!body.options.some(o => o.template === 'cover'), 'owner: no Cover');
   ok(!I.PLACEHOLDER_RE.test(allText(body)), 'owner: no placeholder or "swap in" text anywhere');
   eq(photoCalls.filter(c => c.ctx?.deps?.verify === null).length, 7, 'owner: a photo looked up for each of the 7 rows');
-  ok(first.listicle.rows.every(r => r.photo?.url), 'owner: every row carries its verified photo');
-  eq(first.rowPhotos, { rows: 7, found: 7 }, 'owner: row photo count');
+  ok(all.every(r => r.photo?.url), 'owner: every row carries its verified photo');
+  eq(first.rowPhotos, { rows: 7, found: 7, headshots: 0 }, 'owner: row photo count');
   ok(body.intent.format === 'listicle' && body.intent.locked && body.intent.rebuilt, 'owner: the reply says what was read and that the list was rebuilt');
   ok(body.notes.some(n => /checked on the web/.test(n)), 'owner: the note says the facts were checked, not "swap in"');
   ok(body.costUsd > 0.02 && body.costUsd < 0.03, `owner: cost per run reported (${body.costUsd})`);
@@ -265,7 +270,7 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   webReply = RESEARCH_LIST(7);
   aiQueue.push({ subject: '', sport: 'NFL', options: [listOf(7)] });
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
-  ok(body.options[0].source === 'ai' && !body.intent.rebuilt && body.options[0].listicle.rows.length === 7, 'owner: a right answer from the writer is kept as written');
+  ok(body.options[0].source === 'ai' && !body.intent.rebuilt && allRows(body.options[0]).length === 7, 'owner: a right answer from the writer is kept as written');
   ok(lightCalls.some(c => /check one planned sports social post/.test(c.system)), 'owner: the cheap critic looked at it');
 }
 
@@ -275,7 +280,7 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   reset();
   aiQueue.push({ subject: '', sport: 'NFL', options: [{ template: 'listicle-type-2', why: 'Top 7 now', fields: { title: 'Top 7 NFL Players\nRight Now', rows: NFL7.map(([name, team], i) => ({ rank: String(i + 1), entity: name, subtitle: team, team })) } }] });
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
-  eq(body.options[0].listicle.rows.length, 7, 'no web: still a complete list of 7');
+  eq(allRows(body.options[0]).length, 7, 'no web: still a complete list of 7');
   ok(body.notes.some(n => /confirm|Check the names/i.test(n)), 'no web: low confidence is said in the note');
 }
 
@@ -287,7 +292,7 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   webReply = RESEARCH_LIST(7);
   aiQueue.push({ subject: '', sport: 'NFL', options: [{ ...listOf(7), why: 'Top 7 for now; swap in the list once the editors confirm the final order' }] });
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: OWNER });
-  eq(body.options[0].listicle.rows.length, 7, 'punt note: the list itself is kept');
+  eq(allRows(body.options[0]).length, 7, 'punt note: the list itself is kept');
   ok(!I.isPunt(body.options[0].why) && !/swap in|editors confirm/i.test(JSON.stringify(body)), 'punt note: the "swap in ... once the editors confirm" note never ships');
   ok(body.options.every(o => ['high', 'medium', 'low'].includes(o.confidence)), 'every option carries a confidence');
   ok(I.isPunt('Use this once the lineup is set') && !I.isPunt('Check the names before posting.'), 'punt gate: hand-backs caught, real advice kept');

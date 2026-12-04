@@ -1054,6 +1054,60 @@ async function rowPhotos(rows, { findPhotos = null, sport = '', budgetMs = 6000,
   return { rows: out, found: out.filter(row => row.photo).length, cost: Number(cost.toFixed(5)), late: !settled };
 }
 
+// ─── Ranked List rows: the player's headshot ──────────────────────────────
+// A person row gets the player's headshot from FrameUp's headshot library
+// (_headshots.js findHeadshot: the frameup_headshots index, else ESPN's
+// public player search 'espn-live'; MLB / NHL only when HEADSHOT_SOURCES
+// turns them on). No new source, no AI, $0. Strict: the same league as the
+// list (when it names one) and the same surname, scored 75+ (a full-name
+// match; "Ray Allen III", a college player, never stands in for Ray Allen).
+// A team row ("Golden State Warriors"), a pair ("Brady & Belichick") or a
+// "Retired" / "Free agent" team hint is skipped or not sent. The page draws
+// it: the player slot first, the logo slot when the row has no team logo
+// (frameup-spec.js applyListicle), else initials as before.
+// -> { rows, found }
+const NOT_A_TEAM = /^(?:retired|free agent|fa|unsigned|n\/?a|none|-+|—)$/i;
+const LEAGUE_KEYS = new Set(['nba', 'wnba', 'nfl', 'mlb', 'nhl', 'atp', 'wta', 'pga', 'cfb', 'mcbb', 'wcbb']);
+function headshotLeague(value) {
+  const key = String(value || '').toLowerCase().trim();
+  return LEAGUE_KEYS.has(key) ? key : '';
+}
+function personRow(row, isTeam = () => false) {
+  const name = clean(row?.entity || row?.name);
+  if (!name || /&|\band\b|\//i.test(name)) return '';
+  const words = name.split(' ');
+  if (words.length < 2 || words.length > 4 || !/^[A-Za-zÀ-ÿ'.\- ]+$/.test(name)) return '';
+  // A name: every word capitalised (or a particle / suffix): "Ray Allen",
+  // "Shai Gilgeous-Alexander", "Kevin De Bruyne", not "Defense is elite".
+  if (!words.every(w => /^[A-ZÀ-Þ]/.test(w) || /^(?:de|da|del|della|van|von|der|la|le|di|du|st\.?|jr\.?|sr\.?)$/i.test(w))) return '';
+  return isTeam(name) ? '' : name;
+}
+async function rowHeadshots(rows, { findHeadshot = null, league = '', token = '', budgetMs = 4000, isTeam = () => false } = {}) {
+  if (typeof findHeadshot !== 'function' || !Array.isArray(rows) || !rows.length) return { rows, found: 0 };
+  const lg = headshotLeague(league);
+  const surname = text => squash(text).trim().split(' ').filter(w => !/^(?:jr|sr|ii|iii|iv)$/.test(w)).pop() || '';
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), budgetMs); });
+  const work = rows.map(async row => {
+    if (!row || row.headshot) return row;
+    const name = personRow(row, isTeam);
+    if (!name) return row;
+    const team = clean(row.team);
+    try {
+      const hit = await findHeadshot(name, { team: team && !NOT_A_TEAM.test(team) ? team : '', league: lg, token });
+      const best = hit?.ok ? hit.best : null;
+      if (!best || !/^(?:https:\/\/|\/api\/headshots\?img=)/.test(String(best.url || ''))) return row;
+      if (lg && best.league && best.league !== lg) return row;
+      if ((Number(best.score) || 0) < 75 || surname(best.name) !== surname(name)) return row;
+      return { ...row, headshot: { url: String(best.url), name: cutText(best.name, 80), source: String(best.source || ''), credit: cutText(best.credit || '', 60), teamColors: (best.teamColors || []).slice(0, 2) } };
+    } catch (error) { return row; }
+  });
+  const settled = await Promise.race([Promise.all(work), deadline]);
+  clearTimeout(timer);
+  const out = settled || rows;
+  return { rows: out, found: out.filter(row => row?.headshot).length, late: !settled };
+}
+
 // ─── Who the photo shows ──────────────────────────────────────────────────
 // The brief's full name when it gives one; else the person the research is
 // about (an ES tag, else the full names in the ES headlines, preferring one
@@ -1113,6 +1167,6 @@ module.exports = {
   readIntent, understand, family, fullSubject, resolveSubject, keepHeadline, keepBullets, keepQuotes, keepUserText, missingLines, allLinePills, isVagueAsk, echoesAsk, deEcho, RESEARCH_TIER, lockTypes, seasonFor, parseListBrief, subjectsIn,
   researchGaps, researchText, researchPrompt, normaliseResearch, researchNote,
   buildFromResearch, buildFromBrief, buildBest, buildListicle, buildPastedList, buildComparison, buildQuote, listTitle,
-  checkDesigns, orderByIntent, critic, rowPhotos, promptBlock, subjectFrom,
+  checkDesigns, orderByIntent, critic, rowPhotos, rowHeadshots, personRow, headshotLeague, promptBlock, subjectFrom,
   _test: { RESEARCH_CACHE, TAG_PICKS, pickTag, salvageItems, clock, extractJson, fitName, researchKey, titleCase },
 };

@@ -188,6 +188,7 @@ T.deps.aiText = async args => {
   return { text: typeof next === 'string' ? next : JSON.stringify(next), cost: 0.0012, model: 'anthropic/claude-haiku-5.5' };
 };
 let photoCalls = [];
+T.deps.findHeadshot = async () => ({ ok: false, reason: 'not-found' }); // headshots stay offline in tests
 T.deps.findPhotos = async args => {
   photoCalls.push(args);
   return {

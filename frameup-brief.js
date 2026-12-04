@@ -934,7 +934,12 @@
     if (running !== controller) return;
     setSteps(false);
     markStep(3);
-    const options = (data.options || []).filter(option => option && option.template);
+    // A list longer than a slide holds (5 entries, frameup-rules.js LIST) is
+    // a carousel of the same template: option.carousel holds the later slides
+    // (the server does it too; a local fill or an older reply is done here).
+    // Not for a carousel brief: its slides are its own.
+    const ownSlides = (Array.isArray(data.slides) && data.slides.length > 0) || data.slideCount > 1;
+    const options = (data.options || []).filter(option => option && option.template).map(option => (ws === 'instagram' && !ownSlides && Core()?.paginate ? Core().paginate(option, ws) : option));
     if (!options.length) { running = null; fail(new Error('Nothing in that brief could fill a template. Add a name, a headline or a link.')); return; }
     const photos = [...(ownPhoto ? [ownPhoto] : []), ...(data.photos || []).map(p => ({ url: p.url, title: p.title, sourceUrl: p.sourceUrl || '', ...(p.topic ? { topic: true } : {}) }))];
     session = {
@@ -953,13 +958,17 @@
     renderOptions();
     // A carousel brief: slide 1 of the carousel gets the options, the next
     // slides get theirs (frameup-brief-apply.js applySlides).
-    const slides = ws === 'instagram' && Array.isArray(data.slides) ? data.slides : [];
+    // A long list: the first option's own carousel (same template, the next rows).
+    const listSlides = ws === 'instagram' && !ownSlides && Array.isArray(options[0].carousel) ? options[0].carousel : [];
+    const slides = ws === 'instagram' && Array.isArray(data.slides) && data.slides.length ? data.slides : listSlides;
+    if (listSlides.length) session.listCarousel = 0;
     if (slides.length || data.slideCount > 1) { try { if (activeInstagramSlide !== 0) switchInstagramSlide(0); } catch (error) { /* not the Social editor */ } }
     try {
       await openOption(0);
       if (slides.length) {
         const filled = await Apply().applySlides(slides, i => ({ ...ctxFor(0), photo: (() => { const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex]; return p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null; })(), palette: 0 }), asOneStep);
-        if (filled) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
+        if (filled && !listSlides.length) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
+        if (filled && listSlides.length && !session.notes.some(note => /at most \d+ entries/.test(note))) session.notes = [`A slide shows at most 5 entries, so the list continues on slide${filled > 1 ? 's' : ''} 2${filled > 1 ? `-${filled + 1}` : ''}.`, ...session.notes];
       }
       // A carousel brief of N slides: slides N+1..5 still holding an earlier
       // draft are emptied (each its own undo step) so they never ship with
@@ -1195,12 +1204,26 @@
     setBusy(true);
     try {
       await openOption(index, { reason: 'pick' });
+      await listCarouselFor(index);
       announce(`Opened ${session.options[index].label}.`);
     } catch (error) {
       window.showToast?.(error.message || 'That option could not be opened.', 'error');
     }
     setBusy(false);
     paintResult();
+  }
+  // A long list's carousel follows the option picked: the list option's own
+  // later slides (same template, the next rows), or, when the option picked
+  // has none, the slides the previous list filled are emptied (each its own
+  // undo step) so rows 6-10 never ship under another design.
+  async function listCarouselFor(index) {
+    if (!session || session.ws !== 'instagram' || !Number.isInteger(session.listCarousel)) return;
+    const later = Array.isArray(session.options[index]?.carousel) ? session.options[index].carousel : [];
+    const before = session.options[session.listCarousel]?.carousel?.length || 0;
+    const A = Apply();
+    if (later.length) await A.applySlides(later, () => ({ ...ctxFor(index), palette: 0 }), asOneStep);
+    if (before > later.length) await A.clearSlidesAfter(later.length, asOneStep);
+    session.listCarousel = index;
   }
   function another() {
     if (!session) return;

@@ -111,6 +111,10 @@
       if (/^ig-/.test(asset)) {
         try {
           const values = getInfographicValues(getInfographicTemplate(asset)) || {};
+          // Quote of the Day keeps a header, the quote and who said it.
+          if (asset === 'ig-quote-of-the-day') {
+            return clean(values.quote) ? { template: asset, fields: { header: clean(values.header), quote: String(values.quote).trim(), attribution: String(values.attribution || '').trim() } } : null;
+          }
           return values.line1 ? { template: asset, fields: { line1: clean(values.line1), line2: clean(values.line2) } } : null;
         } catch (error) { return null; }
       }
@@ -208,6 +212,21 @@
       }
     }
     return { design, fromCanvas };
+  }
+  // A long list from a brief is spread over the carousel (5 entries a slide,
+  // frameup-rules.js LIST; frameup-brief.js listCarouselFor). A split or a
+  // "top 5" ask is about the WHOLE list: this slide's rows plus the rows the
+  // option put on the next slides. -> that design (listSlides: how many
+  // slides it spans now) or null.
+  function wholeList(design) {
+    const s = session();
+    const option = optionNow();
+    const B = window.FrameUpBriefCore;
+    if (!s || s.ws !== 'instagram' || !B?.listRowsOf || !Number.isInteger(s.listCarousel) || !Array.isArray(option?.carousel) || !option.carousel.length) return null;
+    const rows = B.listRowsOf(design);
+    if (!rows || design.template !== option.template) return null;
+    const later = option.carousel.flatMap(c => B.listRowsOf(c.option) || []);
+    return { ...B.withRows(design, [...rows, ...later]), listSlides: 1 + option.carousel.length };
   }
   // What the server sees (no photo data, no page-only keys).
   const forServer = design => ({ ...design, photo: design.photo ? { title: design.photo.title, sourceUrl: design.photo.sourceUrl } : null });
@@ -312,12 +331,20 @@
     els.input.value = instruction;
     // LAYOUT-AI lane: an AI layout edits its own scene (frameup-layout-ai.js editPatchFor).
     if (design.template === 'ai-layout') { await runLayout(instruction, design, fromCanvas); return; }
-    // 1. Local: no AI.
+    // 1. Local: no AI. A list spread over the carousel: a split or "top 5"
+    // works on every row of it, not just this slide's.
+    const whole = wholeList(design);
+    const listed = whole && Core().listEdit ? Core().listEdit(instruction, whole) : null;
+    if (listed) {
+      if (!listed.ops.length) { setStatus('info', listed.reply); return; }
+      await applyPatch({ instruction, design, fromCanvas, patch: { ops: listed.ops, reply: listed.reply, engine: 'rules', ...(listed.trim ? { trim: true } : {}) }, whole });
+      return;
+    }
     const local = Core().localPatch(instruction, design, { teams: editorTeams(), pillFits, options: s.fromCanvas ? [] : s.options.map(o => ({ template: o.template, label: o.label })), current: s.current });
     const needsServer = local?.ops.some(op => op.op === 'photo' && !(op.next && s.photos.length > 1));
     if (local && !needsServer) {
       if (!local.ops.length) { setStatus('info', local.reply); return; }
-      await applyPatch({ instruction, design, fromCanvas, patch: { ops: local.ops, reply: local.reply, engine: 'rules' } });
+      await applyPatch({ instruction, design, fromCanvas, patch: { ops: local.ops, reply: local.reply, engine: 'rules', ...(local.trim ? { trim: true } : {}) } });
       return;
     }
     // 2. The server.
@@ -385,7 +412,7 @@
   }
 
   // Applies one checked patch as one undo step and records it.
-  async function applyPatch({ instruction, design, fromCanvas, patch, ms = 0 }) {
+  async function applyPatch({ instruction, design, fromCanvas, patch, ms = 0, whole = null }) {
     const s = session();
     const E = Core();
     const ops = patch.ops || [];
@@ -395,7 +422,9 @@
       await undoEntry(last.id);
       return;
     }
-    const mode = E.copyMode(instruction);
+    // "Top 5 only" on a list (frameup-brief-edit-core.js listPatch, rules
+    // only): the rows asked for are dropped, nothing is reworded.
+    const mode = patch.trim && patch.engine === 'rules' ? 'edit' : E.copyMode(instruction);
     const index = s.current >= 0 ? s.current : 0;
     const before = { option: clone(s.options[index]), photoIndex: s.photoIndex, current: index };
     const entry = { id: `e${++seq}`, instruction, reply: patch.reply || '', ops: [], engine: patch.engine || 'ai', before, ms };
@@ -409,18 +438,22 @@
         await Brief().pick(pick.index);
         entry.ops = [pick];
       } else if (slides) {
-        entry.slidesBefore = snapshotSlides(slides.slides.length);
-        // A split (Power Rankings Grid): this slide takes the first part first.
+        // A whole list spread over the carousel (wholeList): its slides are kept for Undo too.
+        entry.slidesBefore = snapshotSlides(Math.max(slides.slides.length, (whole?.listSlides || 1) - 1));
+        // A list split: this slide takes the first part first.
         const own = ops.find(op => op.op === 'template');
         if (own) {
-          const first = { ...E.applyEditPatch(design.template, design, [own]) };
-          delete first.workspace; delete first.subject; delete first.tweets; delete first.photo;
+          const first = { ...E.applyEditPatch(design.template, whole || design, [own]) };
+          delete first.workspace; delete first.subject; delete first.tweets; delete first.photo; delete first.carousel; delete first.listSlides;
           await Brief().applyEdit(first, { reason: 'ai-edit-slides', ops: [own] });
           entry.firstBefore = clone(design);
         }
         const ctxFor = i => ({ ...Brief().ctxFor(index), palette: 0 });
         const filled = await Apply().applySlides(slides.slides.map(sl => ({ ...sl, option: sl.option })), ctxFor, Brief().asOneStep);
         if (!filled) throw new Error('The carousel slides could not be filled.');
+        // Fewer slides than the list had: the ones after it are emptied.
+        if (whole && whole.listSlides - 1 > filled) await Apply().clearSlidesAfter(filled, Brief().asOneStep);
+        if (whole) s.listCarousel = null;
         entry.ops = own ? [own, slides] : [slides];
         entry.reply = patch.reply || `Made it a carousel of ${filled + 1}: slides 2-${filled + 1} are filled. Use the slide picker to see them.`;
       } else {
@@ -431,18 +464,22 @@
           if (op.next) photoIndex = (s.photoIndex + 1) % Math.max(1, s.photos.length);
           if (op.photo) { photos.push(op.photo, ...(op.more || [])); }
         });
+        // A whole list spread over the carousel, now on one slide: the later slides are kept for Undo.
+        if (whole) { entry.slidesBefore = snapshotSlides(whole.listSlides - 1); entry.firstBefore = clone(design); }
         // A post type with its own applier (LAYOUT-AI 'ai-layout') applies its own ops.
-        const after = E.applyEditPatch(design.template, design, ops.filter(op => op.op !== 'photo'));
+        const after = E.applyEditPatch(design.template, whole || design, ops.filter(op => op.op !== 'photo'));
         // The copy rule, again here: nothing applies that changes the person's words.
         const kept = E.copyCheck({ before: design, after, mode, fromCanvas, own: [s.intent?.headline].filter(Boolean), sameTemplate: design.template === after.template });
         if (!kept.ok) throw Object.assign(new Error(`That would change your words ("${kept.missing[0]}"), so nothing changed. Ask to change the text if you want it reworded.`), { copy: true });
         const next = { ...after };
-        delete next.workspace; delete next.subject; delete next.tweets; delete next.photo;
+        delete next.workspace; delete next.subject; delete next.tweets; delete next.photo; delete next.listSlides;
+        if (whole) delete next.carousel;
         if (photos.length) {
           const known = s.photos.findIndex(p => p.url === photos[0].url);
           photoIndex = known >= 0 ? known : s.photos.length;
         }
         await Brief().applyEdit(next, { photos, photoIndex, reason: `ai-edit-${E.kindOf(ops)}`, ops });
+        if (whole) { await Apply().clearSlidesAfter(0, Brief().asOneStep); s.listCarousel = null; }
         // Recorded with what the page resolved (a colour pick becomes its index).
         const opened = session()?.options[index] || next;
         entry.ops = ops.map(op => (op.op === 'palette' && op.pick && Number.isInteger(opened.palette) ? { op: 'palette', index: opened.palette } : op));

@@ -171,6 +171,7 @@ T.deps.aiLight = async () => ({ text: '{"ok": true, "problem": "", "name": ""}',
 T.deps.aiWebResearch = async () => { throw new Error('no web in tests'); };
 T.deps.esCoverage = async () => ({ articles: [] });
 T.deps.esTags = async () => [];
+T.deps.findHeadshot = async () => ({ ok: false, reason: 'not-found' }); // headshots stay offline in tests
 T.deps.findPhotos = async args => {
   photoCalls.push(args);
   const who = args.person || args.team || args.query || '';
