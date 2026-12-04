@@ -17010,11 +17010,14 @@ const LISTICLE_TYPE1_TABLE_LAYOUT = Object.freeze({
   rowHeight: 170,
 });
 
-function drawListicleHeading(ctx, W, scale, titleText) {
+function drawListicleHeading(ctx, W, scale, titleText, { markAlwaysRight = false } = {}) {
   const sx = value => Math.round(value * scale);
   const markWidth = getBrandMarkSize(LISTICLE_CANVAS_LAYOUT.logoWidth, LISTICLE_CANVAS_LAYOUT.logoHeight).width;
   // With the swipe button the ES mark sits top-left and the title moves right of it (same 48px gap).
-  const swipeOn = isSwipeButtonOn();
+  // Rankings Table: the mark stays top-right with or without the swipe button
+  // (owner decision 2026-12-04, an exception to SM-02 like the four list-look
+  // templates of 2026-11-30).
+  const swipeOn = isSwipeButtonOn() && !markAlwaysRight;
   const titleBox = {
     x: sx(LISTICLE_CANVAS_LAYOUT.safeInset + (swipeOn ? markWidth + 48 : 0)),
     y: sx(LISTICLE_CANVAS_LAYOUT.titleTop),
@@ -17161,7 +17164,7 @@ function drawListicleType1Post(ctx, W, H, scale) {
   const sx = value => Math.round(value * scale);
   const left = sx(LISTICLE_CANVAS_LAYOUT.safeInset);
   const right = W - sx(LISTICLE_CANVAS_LAYOUT.safeInset);
-  drawListicleHeading(ctx, W, scale, data.title);
+  drawListicleHeading(ctx, W, scale, data.title, { markAlwaysRight: true });
 
   const headerTop = sx(LISTICLE_TYPE1_TABLE_LAYOUT.dividerY);
   ctx.strokeStyle = '#151515';

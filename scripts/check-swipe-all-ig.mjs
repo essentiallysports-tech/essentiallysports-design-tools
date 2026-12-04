@@ -140,7 +140,7 @@ const LOGO_ALWAYS_LEFT = new Set(['player-stat-line']);
 // Owner decision 2026-11-30: logo top-right with swipe, for exactly these four
 // templates (their references); an exception to SM-02. Every other template
 // still has to move the mark top-left when the button is on.
-const LOGO_RIGHT_WITH_SWIPE = new Set(['stat-table', 'bullets-photo', 'three-up', 'power-rankings']);
+const LOGO_RIGHT_WITH_SWIPE = new Set(['stat-table', 'bullets-photo', 'three-up', 'power-rankings', 'listicle-type-1']); // listicle-type-1: owner decision 2026-12-04
 const NO_ES_MARK = new Set(['double-entity-quote', 'team-record']); // these templates carry no ES mark (wordmark / none)
 const summary = [];
 for (const type of TYPES) {
