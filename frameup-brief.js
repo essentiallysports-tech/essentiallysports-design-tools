@@ -1294,7 +1294,9 @@
   async function openOption(index, { reason = 'open' } = {}) {
     const A = Apply();
     const option = session.options[index];
-    let ctx = ctxFor(index);
+    // An edit (Edit with AI, a rewrite, Undo) keeps a Long Quote's name tag;
+    // a new design (open, pick) starts from the brief's speaker or the default.
+    let ctx = { ...ctxFor(index), edit: reason !== 'open' && reason !== 'pick' };
     let fromVariation = '';
     try { fromVariation = session.ws === 'youtube' ? activeYoutubeVariation : ''; } catch (error) { fromVariation = ''; }
     // A YouTube layout keeps its own design and history: give the layout the

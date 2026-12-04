@@ -289,8 +289,11 @@
   // Long Quote: its name tag is the speaker (the template's default reads
   // "BY ES STAFF", which put a player's words under ES's name). The speaker
   // comes from the brief ("Mahomes on the locker room: "...""), the full name
-  // when the design's subject shares the surname. No speaker in the brief:
-  // the tag is left as it is (audit 2026-12-04).
+  // when the design's subject shares the surname (audit 2026-12-04). It goes
+  // to the spec bridge as fields.speaker (frameup-spec.js applyNameTag, the
+  // same path as Generate's speaker). No speaker in the brief: a new design
+  // gets the default tag back (a name typed for the last quote never stays);
+  // an edit of a Long Quote (ctx.edit) keeps the name it has.
   function speakerOf(option, ctx) {
     const core = window.FrameUpBriefCore;
     if (!core?.readQuotes || !ctx.brief) return '';
@@ -299,24 +302,28 @@
     const own = quotes.find(q => text && (squashText(q.text).includes(text) || text.includes(squashText(q.text)))) || (quotes.length === 1 ? quotes[0] : null);
     if (!own) return '';
     const subject = clean(ctx.subject);
-    return subject && last(subject) === last(own.name) ? subject : clean(own.name);
+    // A surname alone becomes the subject's full name; a full name stays ("Travis Kelce" never "Jason Kelce").
+    return subject && !clean(own.name).includes(' ') && last(subject) === last(own.name) ? subject : clean(own.name);
   }
   const squashText = value => String(value || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  function setLongQuoteName(option, ctx) {
+  // Only the brief's own speaker goes on the tag (never a name from elsewhere).
+  function longQuoteFields(option, ctx) {
+    const fields = { ...(option.fields || {}) };
+    delete fields.speaker;
     const name = speakerOf(option, ctx).slice(0, 40);
-    if (!name) return;
-    state.longQuoteName = name.toUpperCase();
-    const input = document.getElementById('long-quote-name');
-    if (input) input.value = state.longQuoteName;
+    return name ? { ...fields, speaker: name } : fields;
   }
 
   async function applySocial(option, ctx) {
     const api = window.FrameUpSpec;
     if (!api) throw new Error('The editor is still loading. Try again in a moment.');
+    const longQuote = option.template === 'long-quote';
     const spec = {
       postType: option.template,
       lines: Array.isArray(option.lines) ? option.lines : [],
-      fields: option.fields || {},
+      fields: longQuote ? longQuoteFields(option, ctx) : (option.fields || {}),
+      // An edit of the Long Quote on the canvas keeps its name tag when the brief names nobody.
+      keepName: longQuote && Boolean(ctx.edit) && activeWorkspace === 'instagram' && state.postType === 'long-quote',
       listicle: option.listicle || null,
       sport: option.sport || '',
       team: option.team || '',
@@ -339,7 +346,6 @@
       // getDoubleEntityStandInTeam): new players get the initials card, and
       // an Edit with AI that keeps the players keeps their team.
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
-      if (option.template === 'long-quote') setLongQuoteName(option, ctx);
       if (option.template === 'listicle-type-1' || option.template === 'listicle-type-2') applyRowHighlight(option, ctx);
       return;
     }

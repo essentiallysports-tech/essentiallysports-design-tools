@@ -82,6 +82,24 @@
       ]
     },
     {
+      "id": "2026-12-04-long-quote-speaker",
+      "date": "2026-12-04",
+      "title": "Long Quotes name the speaker",
+      "items": [
+        {
+          "title": "Generate names who said it",
+          "text": "Long Quotes from Generate now show the speaker's name instead of BY ES STAFF. The name comes from your brief or the ES research. If nobody is named, Generate skips the Long Quote and tells you to add the speaker's name.",
+          "page": "generate.html"
+        },
+        {
+          "title": "A fresh name tag on each new quote",
+          "text": "A name you typed for one Long Quote no longer stays on the next one. Edits to the same quote keep the name you typed.",
+          "page": "index.html",
+          "route": "#instagram"
+        }
+      ]
+    },
+    {
       "id": "2026-12-04-lists-5-a-slide",
       "date": "2026-12-04",
       "title": "Long lists split into slides, and template fixes",

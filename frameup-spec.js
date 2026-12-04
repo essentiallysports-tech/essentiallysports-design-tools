@@ -372,6 +372,20 @@
     }
   }
 
+  // Long Quote's name tag is the speaker: es-generate's fields.speaker, or the
+  // brief's speaker (frameup-brief-apply.js puts it in the same field). A new
+  // design with no speaker gets the template's default back, so a name typed
+  // for an earlier quote never stays under the next one; an edit of a Long
+  // Quote (spec.keepName) keeps the name it has.
+  function applyNameTag(spec) {
+    if (spec.postType !== 'long-quote') return;
+    const speaker = String(spec.fields?.speaker || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!speaker && spec.keepName) return;
+    state.longQuoteName = speaker ? speaker.toUpperCase() : (typeof LONG_QUOTE_TEMPLATE !== 'undefined' ? LONG_QUOTE_TEMPLATE.byline.defaultText : 'BY ES STAFF');
+    const input = document.getElementById('long-quote-name');
+    if (input) input.value = state.longQuoteName;
+  }
+
   // ── Team graphic: the photo slot is never blank ──────────────────────
   // A design with no usable ES photo gets its team's graphic instead: the
   // team's primary colour with its library logo, large and centred. Built
@@ -540,6 +554,7 @@
     applyBrand(spec);
     await loadRowPhotos(spec);
     applyLines(spec);
+    applyNameTag(spec);
     await applyPhoto(spec);
     saveTextContext();
     render();

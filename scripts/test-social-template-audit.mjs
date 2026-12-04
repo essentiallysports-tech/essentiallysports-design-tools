@@ -8,8 +8,9 @@
 //      are 6-6") leads with the bullet card, not Team Record / Score; a record
 //      in the headline is still a result;
 //   3. Design from a brief puts a Long Quote's speaker on its name tag (it used
-//      to read "BY ES STAFF" under a player's words); no named speaker leaves
-//      the tag alone;
+//      to read "BY ES STAFF" under a player's words); no named speaker: a new
+//      design gets the default tag (2026-12-04 follow-up, frameup-spec.js
+//      applyNameTag; more in scripts/test-long-quote-speaker.mjs);
 //   4. every logo-library file is a real WebP (nba/mil.webp was 0 bytes):
 //      covered in scripts/test-logo-library.mjs.
 // No AI, no network: frameup-brief-core.js in Node, frameup-brief-apply.js in a vm.
@@ -87,7 +88,9 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
       console, setTimeout, clearTimeout, Promise,
       requestAnimationFrame: fn => setTimeout(fn, 0),
       FrameUpBriefCore: Core,
-      FrameUpSpec: { SUPPORTED: ['cover', 'quote', 'long-quote'], apply: async () => {}, ready: async () => {} },
+      // The spec bridge sets the tag (frameup-spec.js applyNameTag, run for real below).
+      FrameUpSpec: { SUPPORTED: ['cover', 'quote', 'long-quote'], apply: async spec => ctx.applyNameTag(spec), ready: async () => {} },
+      LONG_QUOTE_TEMPLATE: { byline: { defaultText: 'BY ES STAFF' } },
       activeWorkspace: 'instagram',
       state: { longQuoteName: 'BY ES STAFF', postType: 'long-quote' },
       document: { readyState: 'complete', fonts: { ready: Promise.resolve() }, getElementById: id => (id === 'long-quote-name' ? input : null), querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
@@ -96,6 +99,8 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
     };
     ctx.window = ctx;
     vm.createContext(ctx);
+    const spec = read('frameup-spec.js');
+    vm.runInContext(`${spec.slice(spec.indexOf('  function applyNameTag(spec) {'), spec.indexOf('  // ── Team graphic'))}\nwindow.applyNameTag = applyNameTag;`, ctx, { filename: 'frameup-spec.js#applyNameTag' });
     vm.runInContext(read('frameup-brief-apply.js'), ctx, { filename: 'frameup-brief-apply.js' });
     return { ctx, input };
   };
@@ -114,7 +119,7 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
   {
     const { ctx } = makeEditor();
     await ctx.FrameUpBriefApply.applyNow({ template: 'long-quote', fields: { text }, lines: [text] }, { workspace: 'instagram', brief: `"${text}"`, subject: '' });
-    eq(ctx.state.longQuoteName, 'BY ES STAFF', 'no named speaker: the tag is left alone');
+    eq(ctx.state.longQuoteName, 'BY ES STAFF', 'no named speaker: the default tag (a new design; edits: scripts/test-long-quote-speaker.mjs)');
   }
   {
     const { ctx } = makeEditor();

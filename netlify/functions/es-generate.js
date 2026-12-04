@@ -132,6 +132,10 @@ const TEMPLATES = {
     use: 'A full quote of one or two sentences.',
     photo: true,
     shape: '{"text": "20-220 chars, the quote only, no quotation marks"}',
+    // Generate's writer also names the speaker (the name tag). Design from a
+    // brief reads the speaker from the brief itself (frameup-brief-apply.js),
+    // so `shape` (its prompt and the context pack) stays as it was.
+    writerShape: '{"text": "20-220 chars, the quote only, no quotation marks", "speaker": "who said it, their name exactly as the brief or the research writes it (full name when given); empty if neither names them"}',
   },
   'double-entity-quote': {
     label: 'Two-Person Quote',
@@ -178,6 +182,9 @@ const TEMPLATES = {
     shape: '{"record": "3-12 chars, e.g. 10-0 or 31-28, exactly as in the brief", "subline": "0-40 chars, e.g. UNDEFEATED SEASON (no new numbers)"}',
   },
 };
+
+// The fields Generate's own prompts ask for (writer, repair, second look, rewrite).
+const writerShape = type => TEMPLATES[type].writerShape || TEMPLATES[type].shape;
 
 // (Real HTML tags only: "3 < 5", "<3" and "<20" are the person's copy.)
 const clean = value => BRIEF_CORE.stripTags(String(value ?? ''))
@@ -236,7 +243,9 @@ function checkFields(postType, fields = {}) {
       const text = within(String(fields.text || '').replace(/^["“]|["”]$/g, ''), 20, 220);
       if (!text) return { error: 'long quote needs 20-220 chars' };
       if (readsAsAbout(text)) return { error: QUOTE_ABOUT_ERROR };
-      return { lines: [text], fields: { text } };
+      // The writer's speaker, shape only here; quoteSpeaker checks it against the brief and research.
+      const speaker = speakerName(fields.speaker);
+      return { lines: [text], fields: { text, ...(speaker ? { speaker } : {}) } };
     }
     case 'double-entity-quote': {
       const side = s => ({ quote: within(s?.quote, 4, 48), name: within(s?.name, 2, 26), context: within(s?.context ?? '', 0, 60) ?? null });
@@ -819,11 +828,78 @@ function fakeQuote(spec, source) {
   return made ? `quote "${made}" is not in the brief or the ES research; quotes must be real words someone said` : '';
 }
 
+// ─── Long Quote speaker (name tag) ─────────────────────────────────────────
+// Long Quote prints a name tag; with no speaker it reads the template's
+// "BY ES STAFF", which put a player's words under ES's name (audit
+// 2026-12-04). The speaker is only ever a name the brief or the research
+// holds, never invented:
+//   1. the brief's own attribution of these words ("Mahomes on the loss:
+//      "..."", frameup-brief-core readQuotes, the rule of
+//      frameup-brief-apply.js speakerOf) when the writer's name is not the
+//      same person ("Mahomes" / "Patrick Mahomes" is);
+//   2. the writer's "speaker" when the brief or the research has that name;
+//   3. a research quote with these words (the web research's speaker).
+// Then the full name when the run's person has the same surname (the brief
+// rule). '' = nobody named: generate() drops that Long Quote (no AI call).
+// A name: capitalised words (name particles aside), never ES itself or an
+// instruction ("Make a long quote post: "..."" names nobody).
+const NAME_PARTICLE = /^(?:de|da|di|del|della|der|den|van|von|la|le|du|st\.?|jr\.?|sr\.?|ii|iii|iv)$/i;
+function speakerName(value) {
+  const name = clean(value).replace(/^by\s+/i, '').replace(/[.,;:]+$/, '');
+  if (!/^\p{L}[\p{L}\p{M} .'’-]{1,39}$/u.test(name)) return '';
+  if (/\b(?:es|staff|essentiallysports)\b/i.test(name) || /^(?:make|create|do|design|give|need|want|please|post|use|turn|write|build)\b/i.test(name)) return '';
+  return name.split(' ').every(word => /^\p{Lu}/u.test(word) || NAME_PARTICLE.test(word)) ? name : '';
+}
+const lastWord = value => squash(value).trim().split(' ').pop() || '';
+function quoteSpeaker(text, given, { brief = '', corpus = '', person = '', quotes = [] } = {}) {
+  const source = squash(`${brief}\n${corpus}`);
+  const said = squash(text).trim();
+  // A named quote whose words are these (or hold them: the writer may trim).
+  const attribution = list => {
+    const named = (Array.isArray(list) ? list : [])
+      .map(q => ({ name: speakerName(q?.name), text: squash(q?.text).trim() }))
+      .filter(q => q.name && q.text.length >= 4);
+    return (said && named.find(q => q.text.includes(said) || said.includes(q.text)))?.name || '';
+  };
+  const fromBrief = attribution(BRIEF_CORE.readQuotes(String(brief || '')));
+  const writer = speakerName(given);
+  const writerKnown = writer && source.includes(squash(writer));
+  const words = name => new Set(squash(name).trim().split(' ').filter(word => word.length > 1));
+  const samePerson = (a, b) => [...words(a)].some(word => words(b).has(word));
+  let name = fromBrief && !(writerKnown && samePerson(writer, fromBrief)) ? fromBrief
+    : writerKnown ? writer
+      : attribution(quotes.filter(q => source.includes(squash(q?.name))));
+  // A surname alone becomes the person's full name ("Travis Kelce" never becomes "Jason Kelce").
+  const full = clean(person);
+  if (name && full && !name.includes(' ') && lastWord(full) === lastWord(name)) name = full;
+  return name.slice(0, 40);
+}
+// Puts the speaker on a Long Quote spec and its alternatives (an alternative
+// that names nobody keeps the design's speaker: same template, same facts;
+// one attributed to someone else gets that name). fallback: the speaker this
+// design already had (a rewrite or a second look keeps the person's words).
+// -> the speaker ('' = nobody named).
+function nameSpeaker(spec, ctx, fallback = '') {
+  if (spec?.postType !== 'long-quote') return '';
+  const speaker = quoteSpeaker(spec.fields?.text, spec.fields?.speaker, ctx) || speakerName(fallback);
+  if (speaker) spec.fields = { ...spec.fields, speaker };
+  else if (spec.fields) delete spec.fields.speaker;
+  if (Array.isArray(spec.alts)) {
+    spec.alts = spec.alts.filter(alt => {
+      const own = quoteSpeaker(alt.fields?.text, alt.fields?.speaker, ctx) || speaker;
+      if (own) alt.fields = { ...alt.fields, speaker: own };
+      return Boolean(own);
+    });
+  }
+  return speaker;
+}
+const NO_SPEAKER = 'long quote names no speaker from the brief or the research (its name tag would read BY ES STAFF under their words)';
+
 // The short follow-up for rejected designs: errors, the designs, the shapes.
 // concepts (optional): the director's concepts, so a fix keeps each design's angle.
 function repairPrompt(brief, broken, found = null, concepts = []) {
   const shapes = [...new Set(broken.map(p => p.raw?.postType).filter(type => TEMPLATES[type]))]
-    .map(type => `- ${type}: ${TEMPLATES[type].shape}`).join('\n');
+    .map(type => `- ${type}: ${writerShape(type)}`).join('\n');
   // Number or quote problems need the facts to fix them with.
   const needsFacts = broken.some(p => (p.lint || []).some(issue => /unsourced/.test(issue.code)));
   return [
@@ -860,7 +936,7 @@ function buildPrompt(brief, found, allowedTypes, count, pastExamples = '', avoid
   // one per choice). The picked formats go after the break; checkSpec still
   // rejects any other template.
   const catalog = Object.entries(TEMPLATES)
-    .map(([type, t]) => `- ${type} (${t.label}): ${t.use}\n  fields: ${t.shape}`)
+    .map(([type, t]) => `- ${type} (${t.label}): ${t.use}\n  fields: ${writerShape(type)}`)
     .join('\n');
   const picked = allowedTypes.filter(type => TEMPLATES[type]);
   return [
@@ -871,7 +947,7 @@ function buildPrompt(brief, found, allowedTypes, count, pastExamples = '', avoid
     '- If the brief is an instruction (e.g. "stats post on Mahomes\' last game"), write the copy yourself using ONLY facts from the ES research below.',
     'Rules:',
     '- Never invent numbers, quotes or results. If a fact is missing, choose a template that does not need it, or return fewer designs.',
-    '- Quotes must be real (from the brief or the research). Quote and Long Quote show no name, so use them ONLY for words said BY the post\'s main person. Words said about them by someone else need the Two-Person Quote (which names both speakers) or no quote at all.',
+    '- Quotes must be real (from the brief or the research). Quote shows no name and Long Quote names only its "speaker", so use them ONLY for words said BY the post\'s main person (a Long Quote\'s speaker is that person, named as the brief or the research writes it). Words said about them by someone else need the Two-Person Quote (which names both speakers) or no quote at all.',
     '- Player Stats and Head-to-Head are ONLY for real game or season performance numbers with standard labels (PTS, REB, AST, YDS, TD, INT, HR, RBI, AVG, G, GOALS...). Never use ages, years, dates, contract money, deficits or rankings as stats. No such numbers: skip the stats templates.',
     '- Player Stat Line is ONE player\'s line from ONE game: 3-7 stats from the brief or research, each value kept with its own label exactly as written there (never move a number to another label; 30 PTS stays 30 | PTS). opponent is "V/S THE <TEAM NICKNAME>" only when the opponent is stated, else empty. Prefer it over Player Stats when there are 4 or more stats.',
     '- Team Record / Score only when the brief or research states the record or final score (10-0, 31-28): copy it exactly, set team to that team. The subline is a short label (UNDEFEATED SEASON, FINAL), never a new number.',
@@ -1489,7 +1565,7 @@ async function escalateDesigns({ brief, designs, found, check, track }) {
     ...low.map((spec, i) => {
       const angle = spec.direction?.angle ? `\n  Intended angle: ${JSON.stringify(spec.direction.angle)}` : '';
       const close = spec.tooCloseTo ? `\n  Too close to card ${spec.tooCloseTo}; take a different angle.` : '';
-      return `Design ${i + 1} (${spec.postType}): ${JSON.stringify(spec.fields)}\n  Art director: ${spec.review.note || 'not strong enough'}${angle}${close}\n  Fields: ${TEMPLATES[spec.postType].shape}`;
+      return `Design ${i + 1} (${spec.postType}): ${JSON.stringify(spec.fields)}\n  Art director: ${spec.review.note || 'not strong enough'}${angle}${close}\n  Fields: ${writerShape(spec.postType)}`;
     }),
     `Facts you may use (ES research):\n${String(found.digest || '').slice(0, 3000)}`,
     'Reply with JSON only: {"designs": [{"postType": "...", "fields": {...}}]} in the same order.',
@@ -1970,6 +2046,8 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   // be real), and only research URLs count as sources.
   const researchUrls = new Set([...found.sources, ...found.articles.map(a => a.url)]);
   const lintCtx = () => ({ brief, corpus: found.corpus || found.digest, leads });
+  // Long Quote's speaker (name tag): only names the brief or the research hold.
+  const speakerCtx = () => ({ brief, corpus: found.corpus || found.digest, person, quotes: web?.quote ? [{ name: web.quote.speaker, text: web.quote.text }] : [] });
   const lintStats = { checked: 0, passedFirst: 0, autoSplit: 0, repaired: 0, dropped: 0 };
   // A Cover/Quote that only fails on length is re-split into more, shorter
   // lines (same words) before spending an AI call on it.
@@ -1982,6 +2060,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     return checked.error ? null : { ...spec, lines: checked.lines, fields: checked.fields };
   };
   let headlineUsed = false;
+  let noSpeaker = 0;
   const keepValid = (list, offset = 0, { repairRound = false } = {}) => {
     const problems = [];
     list.forEach((raw, index) => {
@@ -2010,6 +2089,12 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
       const checked = checkSpec(raw, index + offset, allowedTypes, researchUrls);
       if (checked.error) return problems.push({ error: checked.error, raw });
       let spec = checked.spec;
+      // A Long Quote that names nobody is skipped (not repaired or re-planned:
+      // no extra AI call; the same words would come back).
+      if (spec.postType === 'long-quote' && !nameSpeaker(spec, speakerCtx())) {
+        noSpeaker += 1;
+        return problems.push({ error: `design ${index + offset + 1} (long-quote): ${NO_SPEAKER}`, raw });
+      }
       let lint = lintSpec(spec, lintCtx());
       lintStats.checked += 1;
       if (!lint.ok && lint.errors.every(issue => issue.code === 'too-long')) {
@@ -2072,7 +2157,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
     });
     return problems;
   };
-  const fixable = problem => !/format not requested|unsupported post type/.test(problem.error);
+  const fixable = problem => !/format not requested|unsupported post type|names no speaker/.test(problem.error);
   const skipped = problems => problems.map(p => `Skipped ${p.error}`);
   try {
     if (tools.think) {
@@ -2181,8 +2266,9 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
       for (let i = designs.length - 1; i >= 0; i -= 1) if (!answers(designs[i])) held.unshift(dropAt(i));
       addBuilt(30);
     }
-    // Still nothing that answers the ask: one re-plan call that names it.
-    if (intent.locked && !editorChose && !designs.some(answers) && provider && !aiFailed && brain !== 'draft' && elapsed() < REPAIR_START_BY_MS) {
+    // Still nothing that answers the ask: one re-plan call that names it
+    // (not when the writer's Long Quote was set aside only for naming nobody).
+    if (intent.locked && !editorChose && !designs.some(answers) && !noSpeaker && provider && !aiFailed && brain !== 'draft' && elapsed() < REPAIR_START_BY_MS) {
       try {
         const replan = `${prompt}\n\nYour last reply did not answer this brief. It asks for: ${intent.format}${intent.n ? ` of exactly ${intent.n} rows` : ''}. Reply again using ONLY these templates: ${INTENT.family(intent).strict.filter(type => TEMPLATES[type]).join(', ')}. Finished copy only, facts only from the brief and the research.`;
         const problems = keepValid(designsFrom(extractJson(await chat(provider, [{ role: 'user', content: replan }]))), 40, { repairRound: true });
@@ -2243,6 +2329,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
       const check = (raw, current) => {
         const checked = checkSpec(raw, 0, [], researchUrls);
         if (checked.error) return null;
+        if (checked.spec.postType === 'long-quote' && !nameSpeaker(checked.spec, speakerCtx(), current?.fields?.speaker)) return null;
         const others = new Set(designs.filter(other => other !== current).map(other => squash(other.lines?.[0] || other.listicle?.title || '').trim()).filter(Boolean));
         return lintSpec(checked.spec, { brief, corpus: found.corpus || found.digest, leads: others }).ok ? checked.spec : null;
       };
@@ -2347,6 +2434,7 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
   const finalCheck = INTENT.checkDesigns(designs, intent, { photoOf: spec => Boolean(spec.photo) || !emptySlot(spec), notes });
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
+  if (noSpeaker && !designs.some(spec => spec.postType === 'long-quote')) notes.push('No Long Quote: it shows who said the words, and neither the brief nor the research names them. Name the speaker in the brief (for example: Mahomes: "...").');
   // No note or why ever hands the finishing back to the editors.
   for (let i = notes.length - 1; i >= 0; i -= 1) if (INTENT.isPunt(notes[i])) notes.splice(i, 1);
   designs.forEach(spec => { spec.why = INTENT.cleanWhy(spec.why, spec.postType); });
@@ -2523,7 +2611,7 @@ async function rewriteDesign({ brief, spec, instruction, fix = '', token, email 
     '- Keep the same template. Never invent numbers, quotes or results; quotes must stay the person\'s exact words.',
     `Brief: ${brief.slice(0, 600)}`,
     `Current design (${spec.postType}): ${JSON.stringify(spec.fields).slice(0, 1500)}`,
-    `Fields: ${TEMPLATES[spec.postType].shape}`,
+    `Fields: ${writerShape(spec.postType)}`,
     `Facts you may use (ES research):\n${String(found.digest || '').slice(0, 3000)}`,
     'Reply with JSON only: {"fields": {...}}',
   ].join('\n');
@@ -2532,6 +2620,10 @@ async function rewriteDesign({ brief, spec, instruction, fix = '', token, email 
     const parsed = extractJson(text);
     const checked = checkSpec({ postType: spec.postType, fields: parsed?.fields || parsed, title: spec.title, sport: spec.sport, team: spec.team, photoQuery: spec.photoQuery, why: spec.why }, 0, []);
     if (checked.error) return { status: 422, body: { error: 'That rewrite did not fit the template. Try again.' } };
+    // A Long Quote keeps a named speaker (the design's own when the rewrite names none).
+    if (spec.postType === 'long-quote' && !nameSpeaker(checked.spec, { brief, corpus: found.corpus || found.digest }, spec.fields.speaker)) {
+      return { status: 422, body: { error: 'That rewrite lost who said the quote, so it was not used. Try again.' } };
+    }
     const lint = lintSpec(checked.spec, { brief, corpus: found.corpus || found.digest, leads: new Set() });
     if (!lint.ok) return { status: 422, body: { error: 'That rewrite broke an ES rule, so it was not used. Try again.', issues: lint.errors.map(issue => issue.msg).slice(0, 3) } };
     const same = checked.spec.lines.join('|') === (Array.isArray(spec.lines) ? spec.lines : []).join('|')
@@ -2718,7 +2810,7 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 // Pure helpers, exported for scripts/test-es-generate.mjs.
-exports._test = { intentDeps, briefIntent, generateIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoPickParts, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
+exports._test = { intentDeps, briefIntent, generateIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoPickParts, photoCandidates, COVERAGE_CACHE, pickProvider, chat, quoteSpeaker, nameSpeaker, speakerName, writerShape };
 
 // ── Reels 2.0: lane B ── ES data for the Reels ideas room and news reels
 // (netlify/functions/_reel-ideas.js). Additive: the same functions Generate

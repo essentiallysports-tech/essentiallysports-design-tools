@@ -60,8 +60,8 @@ re-checked here).
 | Area | Status | Finding | Fix | Severity |
 | --- | --- | --- | --- | --- |
 | Guidelines | OK | Quote card, name tag, wordmark bottom, inside the safe area. | - | - |
-| Context | Fixed | Name tag read "BY ES STAFF" on every brief / Generate long quote. | F4 (brief path). Generate (`es-generate.js`) still has no speaker field: proposed to add `speaker` to its long-quote shape. | High |
-| Features | Issue | A name typed for one quote stays for the next Long Quote made from a brief with no named speaker. | Proposed: reset to the default when a new brief design (not an edit) opens. | Low |
+| Context | Fixed | Name tag read "BY ES STAFF" on every brief / Generate long quote. | F4 (brief path). Generate fixed 2026-12-04 (branch suhail/long-quote-speaker): the writer returns `speaker` (`writerShape`), kept only when the brief or research names that person (`quoteSpeaker`); a Generate Long Quote naming nobody is skipped with a note. Both paths set the tag in `frameup-spec.js` `applyNameTag`. | High |
+| Features | Fixed | A name typed for one quote stays for the next Long Quote made from a brief with no named speaker. | Fixed 2026-12-04: a new brief / Generate design with no speaker gets the default tag back; an edit of a Long Quote keeps its name (`ctx.edit`, `spec.keepName`). | Low |
 | Rendering | OK | Letter-by-letter drawing (tracking) reads as overlaps to the measurer; visually clean. | - | - |
 
 ### Two-Person Quote (`double-entity-quote`)
