@@ -1097,6 +1097,20 @@
       return typed !== rank ? { rank, rankText: (typed.length > 3 ? typed.replace('-', '') : typed).toUpperCase(), cells } : { rank, cells };
     };
     const instructionTitle = title => (/^(?:make|create|turn|put|use|can you|please)\b/i.test(title) ? '' : title.replace(/[:\-–]\s*$/, '').trim());
+    // The lines above a table, as its title. A Google Doc brief labels them
+    // ("SLIDE 1", "HEADLINE:", "REFERENCE: <link>"): the labels and links are
+    // not the title (live 2026-12-04: "SLIDE 1 HEADLINE: NFL WEEK 13 QB
+    // RANKINGS" was printed as the headline). A "Headline:" label wins.
+    const titleOf = above => {
+      const kept = above.map(line => line.replace(URL_RE, ' ').trim())
+        .filter(line => line && !/^(?:reference|ref|source|sources|article|link|links|inspo|inspiration)\s*:?\s*$/i.test(line) && !/^slide\s*#?\s*\d{1,2}\s*[-–—:.)|]*\s*$/i.test(line));
+      const at = kept.findIndex(line => /^(?:headline|title|header)\s*:/i.test(line));
+      if (at >= 0) {
+        const own = kept[at].replace(/^(?:headline|title|header)\s*:\s*/i, '').trim();
+        return instructionTitle(own || kept[at + 1] || '');
+      }
+      return instructionTitle(kept.map(line => line.replace(SLIDE_RE, (m, n, rest) => rest)).join(' ').trim());
+    };
     // Sheet / tabs / pipes: each row on one line.
     const split = lines.map(line => line.split(/\t|\s*\|\s*/).map(cell => cell.trim()).filter(Boolean));
     const rowStart = split.findIndex(cells => cells.length >= 2 && isRank(cells[0]));
@@ -1105,7 +1119,7 @@
       const headerCells = rowStart > 0 && split[rowStart - 1].length >= 2 ? split[rowStart - 1] : [];
       const width = rows[0].length;
       const headers = headerCells.length === width ? headerCells.slice(1) : headerCells.slice(-(width - 1));
-      const title = instructionTitle(lines.slice(0, Math.max(0, rowStart - (headerCells.length ? 1 : 0))).join(' '));
+      const title = titleOf(lines.slice(0, Math.max(0, rowStart - (headerCells.length ? 1 : 0))));
       return { title, headers, rows: rows.slice(0, MAX_ROWS).map(cells => rankRow(cells[0], cells.slice(1))) };
     }
     // Web table: one cell per line, columns from "Rank" to the first "1".
@@ -1119,7 +1133,7 @@
         if (!isRank(cells[0])) break;
         rows.push(rankRow(cells[0], cells.slice(1)));
       }
-      if (rows.length >= 3) return { title: instructionTitle(lines.slice(0, rankAt).join(' ')), headers: lines.slice(rankAt + 1, firstRow), rows: rows.slice(0, MAX_ROWS) };
+      if (rows.length >= 3) return { title: titleOf(lines.slice(0, rankAt)), headers: lines.slice(rankAt + 1, firstRow), rows: rows.slice(0, MAX_ROWS) };
     }
     // Numbered lines: "1. Name", "2) Name - value".
     const numbered = lines.map(line => line.match(/^#?(\d{1,2})[.)]\s*(.+)$/)).filter(Boolean);
@@ -1129,7 +1143,7 @@
         const parts = m[2].split(/\s+[-–—:]\s+|,\s+/).map(part => clean(part)).filter(Boolean);
         return { rank: String(Number(m[1])), cells: parts.length ? parts : [clean(m[2])] };
       });
-      return { title: instructionTitle(lines.slice(0, Math.max(0, firstAt)).join(' ')), headers: [], rows };
+      return { title: titleOf(lines.slice(0, Math.max(0, firstAt))), headers: [], rows };
     }
     // Bare numbered lines: "1 Ohio State" / "2 Georgia" (no "." or "#"). Only a
     // run of 3+ lines counting up from 1 (ties repeat) is a list, so a headline
@@ -1155,7 +1169,7 @@
         const parts = m[2].split(/\s+[-–—:]\s+|,\s+/).map(part => clean(part)).filter(Boolean);
         return { rank: String(Number(m[1])), cells: parts.length ? parts : [clean(m[2])] };
       });
-      return { title: instructionTitle(lines.slice(0, bare[0].at).join(' ')), headers: [], rows };
+      return { title: titleOf(lines.slice(0, bare[0].at)), headers: [], rows };
     }
     // Inline ranks: "AP top 5 this week: 1 Ohio State, 2 Indiana, 3 Texas A&M".
     const flat = clean(raw);
@@ -1586,7 +1600,9 @@
       const groupsOnly = !title && rows.length >= 4 && readGroups(rows.join('\n'))?.title === '';
       if (!groupsOnly) title = (title || rows.shift() || '').replace(LABEL_LEAD_RE, '');
       if (directions.photo?.both && !directions.photo.people.length) directions.photo.people = bothPeople(title, source);
-      return { n: section.n, title, label, bullets: rows.slice(0, 40), text: [title, ...rows].join('\n'), tweets, directions };
+      // raw: the slide's lines as written (directions out), for its table: the
+      // rows above are cleaned and bullet-stripped, which turned "— 1" into "1".
+      return { n: section.n, title, label, bullets: rows.slice(0, 40), text: [title, ...rows].join('\n'), raw: body.join('\n'), tweets, directions };
     }).filter(section => section.title || section.tweets.length || section.bullets.length)
       // A cover beside "SLIDE 1": number the slides in order.
       .map((section, i, all) => (new Set(all.map(sec => sec.n)).size < all.length ? { ...section, n: i + 1 } : section));
@@ -1790,7 +1806,11 @@
     const full = stripInstructions(pick);
     const sections = readSections(pick);
     const own = sections.length ? null : readBullets(full);
-    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true, label: sections[0].label || '', n: sections[0].n, last: last === true || undefined } : own);
+    // A slide's table is read from its lines as written: the slide text is
+    // cleaned and bullet-stripped, which turned "— 1" into "1" / "- 1".
+    const slideTable = sections.length ? readTable(sections[0].raw) : null;
+    if (slideTable && !slideTable.title) slideTable.title = sections[0].title;
+    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true, label: sections[0].label || '', n: sections[0].n, last: last === true || undefined, ...(slideTable ? { table: slideTable } : {}) } : own);
     ask.sections = sections;
     ask.directions = sections.length ? sections[0].directions : readDirections(pick);
     ask.posts = posts.length > 1 ? posts.map(({ index, n, title }) => ({ index, n, title })) : [];
@@ -1885,7 +1905,7 @@
     const text = clean(raw.replace(URL_RE, ' '));
     const labelled = raw.match(/^\s*headline\s*:\s*(.+)$/im);
     const ask = (labelled ? clean(labelled[1]) : text.slice(0, 240)).toLowerCase();
-    const table = readTable(raw);
+    const table = shape?.table || readTable(raw);
     const quotes = readQuotes(raw, { title: shape?.headline || '' });
     const { stats, h2h, subject: statSubject } = readStatsAsk(raw.replace(URL_RE, ' '));
     const record = readRecord(text.replace(/["“][^"”]*["”]/g, ' '));

@@ -197,6 +197,13 @@ const within = (value, min, max) => {
   const text = clean(value);
   return text.length >= min && text.length <= max ? text : null;
 };
+// A Rankings Table value keeps its em dash: "— 1" is a level move in a
+// pasted ranking (live 2026-12-04 it printed "- 1"). The post fonts (Acumin
+// Post, Acumin Pro Condensed) have U+2014; other dashes still become "-".
+const withinDash = (value, min, max) => {
+  const text = within(String(value ?? '').replace(/\u2014/g, '\uE000'), min, max);
+  return text === null ? null : text.replace(/\uE000/g, '\u2014');
+};
 
 function readStats(list, count) {
   if (!Array.isArray(list) || list.length !== count) return null;
@@ -295,7 +302,7 @@ function checkFields(postType, fields = {}) {
         rank: within(row?.rank ?? index + 1, 1, 3),
         entity: within(row?.entity, 1, 26),
         ...(table
-          ? { metric1: within(row?.metric1, 1, 14), metric2: within(row?.metric2, 1, 14) }
+          ? { metric1: withinDash(row?.metric1, 1, 18), metric2: withinDash(row?.metric2, 1, 14) }
           : { subtitle: within(row?.subtitle ?? '', 0, 28) }),
         team: within(row?.team ?? '', 0, 40) || '',
       })) : [];

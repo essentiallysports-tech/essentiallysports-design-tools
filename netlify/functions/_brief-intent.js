@@ -677,7 +677,16 @@ function buildListicle(intent, web) {
 
 // A pasted ranking, the person's exact names and values: a Rankings Table
 // when it has value columns that fit, else a Ranked List.
+// Long headers the Rankings Table column cannot hold, as people write them.
+const HEADER_SHORT = [
+  [/^(?:last|prev(?:ious)?)\.?\s+week'?s?\b.*$/i, 'Last Week'],
+  [/^prev(?:ious)?\.?(?:\s+rank(?:ing)?)?$/i, 'Prev'],
+  [/^(?:change|movement|move|trend)\b.*$/i, 'Change'],
+];
 function shortHeader(text, fallback) {
+  const plain = clean(text).replace(/[’‘]/g, "'");
+  const short = plain.length > 14 && HEADER_SHORT.find(([re]) => re.test(plain));
+  if (short) return short[1];
   let out = '';
   for (const word of clean(text).split(' ')) {
     const next = out ? `${out} ${word}` : word;
@@ -691,7 +700,8 @@ function buildPastedList(intent) {
   if (!table?.rows?.length) return null;
   const rows = table.rows.slice(0, 10);
   const width = Math.max(...rows.map(row => row.cells.length));
-  const pick = (row, i) => clean(row.cells[i] ?? '');
+  // An em dash is a level move ("— 1"): kept, not turned into a hyphen.
+  const pick = (row, i) => clean(String(row.cells[i] ?? '').replace(/\u2014/g, '\uE000')).replace(/\uE000/g, '\u2014');
   const titleSource = clean(table.title);
   const title = titleSource && titleSource.length <= 60 && !/^(?:make|create|turn|use)\b/i.test(titleSource)
     ? titleSource
@@ -702,6 +712,11 @@ function buildPastedList(intent) {
     const headers = table.headers || [];
     const last = width - 1;
     const mid = width >= 3 ? 1 : -1;
+    // The team (its logo) is the column headed Team / Club / School, else the
+    // middle column (live 2026-12-04: Team | Player | Move looked up the
+    // player's name as the team, so every logo was initials).
+    const teamHeader = headers.slice(0, last).findIndex(h => /^(?:team|club|school|college|franchise|side)s?$/i.test(clean(h)));
+    const teamAt = teamHeader >= 0 ? teamHeader : mid;
     return {
       postType: 'listicle-type-1', title: fitTitle.replace('\n', ' '), sport: intent.sport || '', team: '',
       fields: {
@@ -709,7 +724,7 @@ function buildPastedList(intent) {
         entityHeader: shortHeader(headers[0] || '', intent.position || 'Name'),
         metric1Header: shortHeader(mid >= 0 ? headers[mid] || '' : '', mid >= 0 ? 'Team' : '-'),
         metric2Header: shortHeader(headers[last] || '', 'Value'),
-        rows: rows.map((row, i) => ({ rank: String(i + 1), entity: fitName(pick(row, 0), 26), metric1: mid >= 0 ? (within(pick(row, mid), 14) || '-') : '-', metric2: within(pick(row, last), 14), team: mid >= 0 && pick(row, mid) !== '-' ? pick(row, mid) : '' })),
+        rows: rows.map((row, i) => ({ rank: String(i + 1), entity: fitName(pick(row, 0), 26), metric1: mid >= 0 ? (within(pick(row, mid), 18) || '-') : '-', metric2: pick(row, last).length <= 14 ? pick(row, last) : '', team: teamAt >= 0 && pick(row, teamAt) !== '-' ? pick(row, teamAt) : '' })),
       },
       why: 'Your table, in your order.', sources: [], built: 'pasted',
     };
