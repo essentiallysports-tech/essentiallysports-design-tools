@@ -3,6 +3,19 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-10-swap-photo-more-templates",
+      "date": "2026-12-10",
+      "title": "Swap photo on more templates",
+      "items": [
+        {
+          "title": "Pick which photo to swap",
+          "text": "On Head-to-Head Stats and Two-Person Quote, Swap photo asks which side to change (top or bottom). Each side only gets photos of its own player. On Stat Table and Three-Up Panels it opens the photo search for the first empty row or panel. On Multiple Tweets it puts a photo behind the posts, then takes it away. Edit with AI's \"Different photo\" does the same.",
+          "page": "index.html",
+          "route": "#instagram"
+        }
+      ]
+    },
+    {
       "id": "2026-12-10-two-side-standin",
       "date": "2026-12-10",
       "title": "No more grey blocks on two-person posts",

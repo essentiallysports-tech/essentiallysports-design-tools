@@ -105,6 +105,10 @@
 
   // ─── Templates ────────────────────────────────────────────────────────────
   // generate: true = es-generate.js TEMPLATES / checkFields hold the shape.
+  // photo: true = one main photo that must not be blank (brief-design.js needsPhoto).
+  // photos: a template that draws photos another way (audit X3): 'two' a photo
+  // per person (side a top, side b bottom), 'slots' a photo per row / panel
+  // (their own picker), 'backdrop' an optional blurred photo behind the posts.
   // layouts: the template's layout options (first = default). Colour options
   // come from the brand kit at apply time (palette 0, 1, 2 …).
   const TEMPLATES = {
@@ -112,9 +116,9 @@
       cover: { label: 'Cover Image', photo: true, generate: true, layouts: ['stagger', 'aligned'] },
       quote: { label: 'Quote', photo: true, generate: true, layouts: ['logo-bottom', 'logo-top'] },
       'long-quote': { label: 'Long Quote', photo: true, generate: true, layouts: ['default'] },
-      'double-entity-quote': { label: 'Two-Person Quote', photo: false, generate: true, layouts: ['default'] },
+      'double-entity-quote': { label: 'Two-Person Quote', photo: false, photos: 'two', generate: true, layouts: ['default'] },
       'stats-single-ent': { label: 'Player Stats', photo: true, generate: true, layouts: ['default'] },
-      'stats-double-ent': { label: 'Head-to-Head Stats', photo: false, generate: true, layouts: ['default'] },
+      'stats-double-ent': { label: 'Head-to-Head Stats', photo: false, photos: 'two', generate: true, layouts: ['default'] },
       'player-stat-line': { label: 'Player Stat Line', photo: true, generate: true, layouts: ['default'] },
       'team-record': { label: 'Team Record / Score', photo: true, generate: true, layouts: ['default'] },
       'listicle-type-1': { label: 'Rankings Table', photo: false, generate: true, layouts: ['default'] },
@@ -129,6 +133,7 @@
       'stat-table': {
         label: 'Stat Table',
         photo: false,
+        photos: 'slots',
         layouts: ['default'],
         use: 'Two to five players in rows, each with a headshot, the name and the same 1-4 stat columns (blue labels over dark number boxes): stat leaders from one game, a team\'s top performers, a few players compared on the same numbers. Use it when the brief gives several players\' lines ("Brown 25/11/5, Edgecombe 21/3/5"). FrameUp finds each player\'s headshot in the ES Image Pool.',
         shape: '{"title": "4-80 chars, the headline (2 lines)", "league": "nba|nfl|mlb|nhl|wnba", "team": "the team when every player is on one team, else empty", "columns": ["1-5 chars each, 1 to 4 stat labels, e.g. PTS, REB, AST"], "rows": [{"name": "2-28 chars, the player", "team": "the player\'s team or empty", "stats": ["1-6 chars each, one value per column, in column order"]}, 2 to 5 rows, in the brief\'s order], "highlight": {"row": "only when the brief asks to highlight one player: that row\'s name", "color": "the colour the brief names (a colour word, a hex or a team)"} (leave out otherwise)}',
@@ -143,6 +148,7 @@
       'three-up': {
         label: 'Three-Up Panels',
         photo: false,
+        photos: 'slots',
         layouts: ['default'],
         use: 'Two to four tall photo panels side by side, each a player with a blue ES name pill and a short white caption: an injury report, who is in or out, players to watch, award finalists. FrameUp finds each player\'s photo in the ES Image Pool.',
         shape: '{"title": "4-80 chars, the headline, e.g. THE INJURY REPORT", "panels": [{"name": "2-28 chars, the player", "caption": "2-48 chars, the status or one fact, e.g. LOW BACK AND SCIATICA"}, 2 to 4 panels]}',
@@ -165,6 +171,7 @@
       'twitter-multi': {
         label: 'Multiple Tweets',
         photo: false,
+        photos: 'backdrop',
         needs: 'tweets',
         layouts: ['default'],
         use: 'Two to four X posts stacked (reactions, replies), with an optional headline pill. The posts come from the links: you write only the headline.',
@@ -357,6 +364,9 @@
 
   const templatesFor = workspace => TEMPLATES[workspace] || {};
   const templateOf = (workspace, template) => templatesFor(workspace)[template] || null;
+  // What Swap photo and the "Different photo" chip change: 'one' (the main
+  // photo), 'two', 'slots', 'backdrop', or '' (no photo).
+  const photoKind = (workspace, template) => { const t = templateOf(workspace, template); return !t ? '' : t.photo ? 'one' : (t.photos || ''); };
   const labelOf = (workspace, template) => templateOf(workspace, template)?.label || template;
   function layoutsFor(workspace, template) {
     return templateOf(workspace, template)?.layouts || ['default'];
@@ -2606,7 +2616,7 @@
     LIST_DEFAULT, listRules, listLimits, listRowsOf, withRows, splitSizes, slidesFor, splitList, paginate, rankSpan, bracketSpan, bracketPages,
     VERSION, WORKSPACES, TEMPLATES, REWRITES,
     clean, stripTags, copyLines, within, chunkWords, leadLines, linksIn, withoutLinks,
-    templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
+    templatesFor, templateOf, photoKind, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
     readAsk, askTemplates, readStatRows, copyLines, isCountedThing, isStyleWish, stripStyleWish, isStatUnit, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
     readQuoteOfTheDay, quoteOfTheDayColour, QOTD_HEADER,

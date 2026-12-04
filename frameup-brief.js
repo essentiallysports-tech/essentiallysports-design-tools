@@ -482,7 +482,10 @@
                   <button type="button" role="menuitem" data-how="formal">More formal</button>
                 </div>
               </div>
-              <button type="button" class="fu-brief__act" data-brief="swap">${ICON.photo}<span class="fu-brief__act-text">Swap photo</span></button>
+              <div class="fu-brief__menu-wrap" data-swap-wrap>
+                <button type="button" class="fu-brief__act" data-brief="swap">${ICON.photo}<span class="fu-brief__act-text">Swap photo</span></button>
+                <div class="fu-brief__menu" role="menu" aria-label="Which photo to swap" data-swap-menu hidden></div>
+              </div>
               <button type="button" class="fu-brief__act" data-brief="fields" title="Open this template's own fields: text, teams, logo and colours">${ICON.sliders}<span class="fu-brief__act-text">Edit by hand</span></button>
               <button type="button" class="fu-brief__act" data-brief="save-template" title="Save this new layout as a team template" hidden>${ICON.bookmark}<span class="fu-brief__act-text">Save as template</span></button>
               <button type="button" class="fu-brief__act" data-brief="restore" title="Put back the widget you had before" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
@@ -507,6 +510,7 @@
       error: q('.fu-brief__error'), errorText: q('.fu-brief__error-text'), retry: q('[data-brief="retry"]'), errorEdit: q('[data-edit="error"]'),
       result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes:not(.fu-brief__notes--quiet)'),
       rewrite: q('[data-brief="rewrite"]'), menu: q('.fu-brief__menu'), swap: q('[data-brief="swap"]'), another: q('[data-brief="another"]'),
+      swapWrap: q('[data-swap-wrap]'), swapMenu: q('[data-swap-menu]'),
       restoreBtn: q('[data-brief="restore"]'),
       editBox: q('.fu-brief__edit'), editLaunch: s('.fu-brief__edit-launch'),
       optsHead: q('.fu-brief__opts-head'), alts: q('.fu-brief__alts'), actions: q('.fu-brief__actions'),
@@ -867,9 +871,10 @@
       const slideButton = event.target.closest('[data-slide]');
       if (slideButton && panel.contains(slideButton)) { goSlide(Number(slideButton.dataset.slide)); return; }
       if (event.target.closest('[data-brief="notes-more"]')) { notesOpen = !notesOpen; paintNotes(); return; }
-      const button = event.target.closest('[data-brief], [data-how], [data-option]');
+      const button = event.target.closest('[data-brief], [data-how], [data-option], [data-side]');
       if (!button || !panel.contains(button)) return;
       if (button.dataset.how) { closeMenu(); rewrite(button.dataset.how); return; }
+      if (button.dataset.side) { closeMenu(); swapPhoto(button.dataset.side); return; }
       if (button.dataset.option != null) { pick(Number(button.dataset.option)); return; }
       switch (button.dataset.brief) {
         case 'attach': els.file.click(); break;
@@ -933,13 +938,13 @@
       pick(next).then(() => els.opts.querySelector(`[data-option="${next}"]`)?.focus());
     });
     document.addEventListener('click', event => { if (!event.target.closest?.('.fu-brief__menu-wrap')) closeMenu(); });
-    els.menu.addEventListener('keydown', event => {
-      const items = [...els.menu.querySelectorAll('[role="menuitem"]')];
+    [[els.menu, els.rewrite], [els.swapMenu, els.swap]].forEach(([menu, trigger]) => menu.addEventListener('keydown', event => {
+      const items = [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
       const index = items.indexOf(document.activeElement);
-      if (event.key === 'ArrowDown') { event.preventDefault(); items[(index + 1) % items.length].focus(); }
-      else if (event.key === 'ArrowUp') { event.preventDefault(); items[(index - 1 + items.length) % items.length].focus(); }
-      else if (event.key === 'Escape') { event.preventDefault(); closeMenu(); els.rewrite.focus(); }
-    });
+      if (event.key === 'ArrowDown' && items.length) { event.preventDefault(); items[(index + 1) % items.length].focus(); }
+      else if (event.key === 'ArrowUp' && items.length) { event.preventDefault(); items[(index - 1 + items.length) % items.length].focus(); }
+      else if (event.key === 'Escape') { event.preventDefault(); closeMenu(); trigger.focus(); }
+    }));
     // Geometry follows the window and the editor's settings column.
     window.addEventListener('resize', () => { if (dockOpen) scheduleFit(); });
     PHONE.addEventListener?.('change', () => { place(); paint(); if (!PHONE.matches) fitCanvas(); });
@@ -960,16 +965,20 @@
     }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
-  function toggleMenu() {
-    const open = els.menu.hidden;
-    els.menu.hidden = !open;
-    els.rewrite.setAttribute('aria-expanded', String(open));
-    if (open) els.menu.querySelector('[role="menuitem"]')?.focus();
+  // The Rewrite menu, or Swap photo's side menu (Two-Person Quote, Head-to-Head).
+  function toggleMenu(menu = els.menu, trigger = els.rewrite) {
+    const open = menu.hidden;
+    closeMenu();
+    menu.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
   }
   function closeMenu() {
-    if (!els.menu || els.menu.hidden) return;
-    els.menu.hidden = true;
-    els.rewrite.setAttribute('aria-expanded', 'false');
+    [[els?.menu, els?.rewrite], [els?.swapMenu, els?.swap]].forEach(([menu, trigger]) => {
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      trigger?.setAttribute('aria-expanded', 'false');
+    });
   }
 
   function markStep(index) {
@@ -1600,7 +1609,8 @@
       if (session.thumbs[i] && img && img.src !== session.thumbs[i]) { img.src = session.thumbs[i]; button.classList.remove('is-loading'); }
     });
     const html = Apply().isHtml(session.ws, option.template);
-    const hasPhoto = Boolean(Core()?.templateOf(session.ws, option.template)?.photo) || (html && ['ticker', 'trivia'].includes(option.template) && session.photos.some(p => p.sourceUrl))
+    const kind = photoKindOf(option);
+    const hasPhoto = Boolean(kind) || (html && ['ticker', 'trivia'].includes(option.template) && session.photos.some(p => p.sourceUrl))
       // LAYOUT-AI lane: an AI layout with a photo slot swaps it (frameup-layout-ai.js takes state.photo).
       || (option.template === 'ai-layout' && (option.scene?.layers || []).some(l => l.type === 'photo'));
     const saveTpl = dock.querySelector('[data-brief="save-template"]');
@@ -1610,11 +1620,28 @@
     // one line, and Rewrite / Swap photo (slide 1's) step aside; Edit with
     // AI changes the open slide.
     const scope = slideScope();
-    const swapOff = !hasPhoto || session.photos.length < 2 || Boolean(scope);
+    const swap = hasPhoto ? swapState(option, kind) : { off: true, title: 'This template has no photo', sides: [] };
+    const swapOff = !hasPhoto || swap.off || Boolean(scope);
     els.swap.hidden = swapOff;
+    els.swapWrap.hidden = swapOff;
     els.swap.dataset.off = String(swapOff);
     els.swap.disabled = swapOff;
-    els.swap.title = 'Use the next checked photo';
+    els.swap.title = swap.title;
+    // Two photos: the button opens a menu to pick the side (no chevron: the
+    // label would not fit at 1024).
+    if (kind === 'two' && !swapOff) {
+      els.swap.setAttribute('aria-haspopup', 'menu');
+      if (!els.swap.hasAttribute('aria-expanded')) els.swap.setAttribute('aria-expanded', 'false');
+      // Rebuilt only when it changes (a repaint never drops focus from an open menu).
+      const menu = swap.sides.map(s => `<button type="button" role="menuitem" data-side="${s.side}"${s.next ? '' : ' disabled'} title="${esc(s.title)}">${esc(s.label)}</button>`).join('');
+      if (els.swapMenu._html !== menu) { els.swapMenu.innerHTML = menu; els.swapMenu._html = menu; }
+    } else {
+      els.swap.removeAttribute('aria-haspopup');
+      els.swap.removeAttribute('aria-expanded');
+      els.swapMenu.hidden = true;
+      els.swapMenu.innerHTML = '';
+      els.swapMenu._html = '';
+    }
     els.restoreBtn.hidden = !(html && session.restore?.[option.template]);
     const single = session.options.length < 2;
     els.another.dataset.off = String(single);
@@ -1768,19 +1795,116 @@
     paintResult();
   }
 
-  async function swapPhoto() {
-    if (!session || running || session.photos.length < 2) return;
-    session.photoIndex = (session.photoIndex + 1) % session.photos.length;
-    const photo = session.photos[session.photoIndex];
+  // ─── Swap photo ──────────────────────────────────────────────────────────
+  // What it changes depends on the template (frameup-brief-core.js photoKind,
+  // audit X3): 'one' the main photo (the next checked one); 'two' the photo
+  // on the side picked from a menu (Two-Person Quote, Head-to-Head); 'slots'
+  // opens the row / panel photo picker (Stat Table, Three-Up); 'backdrop' the
+  // blurred photo behind Multiple Tweets (each checked photo, then none).
+  const photoKindOf = option => (option ? (Core()?.photoKind ? Core().photoKind(session.ws, option.template) : (Core()?.templateOf(session.ws, option.template)?.photo ? 'one' : '')) : '');
+  const absUrl = url => { try { return new URL(url, location.href).href; } catch (error) { return String(url || ''); } };
+  // Two photos: each side's checked photos (a side only takes its own
+  // person's; your own photo fits either; names that match no photo: any).
+  function sideChoices(option) {
+    const A = Apply();
+    const people = [
+      ...session.photos.filter(p => !p.topic).map(p => ({ url: p.url, title: p.title, sourceUrl: p.sourceUrl || '', who: p.own ? '' : session.subject || '', own: Boolean(p.own) })),
+      ...(session.sidePhotos || []).flatMap(side => (side.photos || []).map(p => ({ url: p.url, title: p.title || side.who || '', sourceUrl: p.sourceUrl || '', who: side.who || '' }))),
+    ].filter((p, i, all) => p.url && all.findIndex(o => o.url === p.url) === i);
+    const at = people.map(p => (p.own ? -2 : A.sideIndex(option, p.who)));
+    const matched = at.some(i => i >= 0);
+    return ['a', 'b'].map((side, k) => {
+      const pool = people.filter((p, i) => at[i] === k || at[i] === -2 || (!matched && at[i] === -1));
+      const cur = pool.findIndex(p => absUrl(p.url) === A.sidePhotoSrc(side));
+      const next = pool.length && !(cur >= 0 && pool.length < 2) ? pool[(cur + 1) % pool.length] : null;
+      const name = String(option.fields?.[side]?.name || '').trim();
+      const where = k ? 'Bottom' : 'Top';
+      return {
+        side, next, n: next ? pool.indexOf(next) + 1 : 0, of: pool.length, where, name,
+        label: name ? `${where}: ${name}` : `${where} photo`,
+        title: next ? `Use the next checked photo${name ? ` of ${name}` : ''}` : `No other checked photo${name ? ` of ${name}` : ''}`,
+      };
+    });
+  }
+  // Backdrop: the next checked photo after the one showing, then none.
+  function backdropNext() {
+    const now = Apply().sidePhotoSrc('a');
+    const at = now ? session.photos.findIndex(p => absUrl(p.url) === now) : -1;
+    const i = now ? at + 1 : 0;
+    return { on: Boolean(now), photo: session.photos[i] || null, index: session.photos[i] ? i : -1 };
+  }
+  // -> { off, title, sides } for the Swap photo button.
+  function swapState(option, kind) {
+    if (kind === 'two') {
+      const sides = sideChoices(option);
+      const off = !sides.some(s => s.next);
+      return { off, sides, title: off ? 'No other checked photos for this brief' : 'Choose which photo to swap' };
+    }
+    if (kind === 'slots') return { off: false, title: `Pick the photo for each ${option.template === 'stat-table' ? 'row' : 'panel'}` };
+    if (kind === 'backdrop') {
+      const next = backdropNext();
+      return { off: !next.on && !next.photo, title: next.photo ? (next.on ? 'Use the next checked photo as the backdrop' : 'Add a checked photo as the blurred backdrop') : next.on ? 'Clear the backdrop' : 'No checked photos for this brief' };
+    }
+    const off = session.photos.length < 2;
+    return { off, title: off ? 'No other checked photos for this brief' : 'Use the next checked photo' };
+  }
+  // Stat Table / Three-Up: a photo per row / panel with its own picker
+  // (social-templates-4-editor.js). Opens the template fields and the ES Image
+  // Pool search of the first slot with no photo (else the first slot).
+  function openSlotPicker(option) {
+    const type = option.template;
+    const data = window.ESSocialTpl4?.dataOf?.(type);
+    const items = (type === 'stat-table' ? data?.rows : data?.panels) || [];
+    const index = Math.max(0, items.findIndex(item => !item?.photo?.src));
+    openFields();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const fields = document.getElementById(`${type}-fields`);
+      const box = fields?.querySelector(`[data-tpl4-pool-box="${index}"]`);
+      if (box && !box.hidden) box.querySelector('input')?.focus();
+      else fields?.querySelector(`[data-tpl4-pool="${index}"]`)?.click();
+      try { fields?.querySelector(`[data-tpl4-slot="${index}"]`)?.scrollIntoView({ block: 'nearest' }); } catch (error) { /* scrolling is a nicety */ }
+    }));
+    announce(`Pick the photo for ${type === 'stat-table' ? 'row' : 'panel'} ${index + 1}: its ES Image Pool search is open in the template fields.`);
+  }
+  async function swapPhoto(side = '') {
+    if (!session || running) return;
+    const option = session.options[session.current];
+    if (!option) return;
+    const kind = photoKindOf(option);
+    if (kind === 'slots') { openSlotPicker(option); return; }
+    if (kind === 'two' && !side) { toggleMenu(els.swapMenu, els.swap); return; }
+    let photo = null;
+    let said = '';
+    if (kind === 'two') {
+      const pick = sideChoices(option).find(s => s.side === side);
+      if (!pick?.next) return;
+      photo = pick.next;
+      said = `${pick.where} photo${pick.name ? ` (${pick.name})` : ''}: ${pick.n} of ${pick.of}.`;
+    } else if (kind === 'backdrop') {
+      const next = backdropNext();
+      if (!next.photo && !next.on) return;
+      photo = next.photo;
+      // Cleared: the brief's photo stays where it was for the other options.
+      if (photo) session.photoIndex = next.index;
+      said = photo ? `Backdrop: photo ${next.index + 1} of ${session.photos.length}.` : 'Backdrop cleared.';
+    } else {
+      if (session.photos.length < 2) return;
+      session.photoIndex = (session.photoIndex + 1) % session.photos.length;
+      photo = session.photos[session.photoIndex];
+      said = photo.own ? 'Using your photo.' : `Photo ${session.photoIndex + 1} of ${session.photos.length}.`;
+    }
     toHome();
     setBusy(true);
     try {
       await asOneStep(() => Apply().serial(async () => {
-        await Apply().swapPhoto(session.ws, session.options[session.current], photo);
+        if (!photo) await Apply().setPhoto(null);
+        else await Apply().swapPhoto(session.ws, option, photo, kind === 'two' ? { side } : {});
         render();
         try { flushPendingRender(); } catch (error) { /* ignore */ }
       }));
-      announce(photo.own ? 'Using your photo.' : `Photo ${session.photoIndex + 1} of ${session.photos.length}.`);
+      // A photo of the brief's subject is now its photo for the other options too.
+      if (kind === 'two') { const k = session.photos.findIndex(p => p.url === photo.url); if (k >= 0) session.photoIndex = k; }
+      announce(said);
     } catch (error) {
       window.showToast?.('That photo could not be loaded.', 'error');
     }
@@ -2036,6 +2160,8 @@
       pick: index => pick(index), busy: () => Boolean(running) || Boolean(root?.classList.contains('is-busy')), asOneStep, paint: () => paintResult(),
       refresh: () => paint(), newBrief: () => { session = null; view = 'compose'; editing = false; openDock('input'); paint(); },
       ready: () => editLibs(),
+      // Swap photo, as the button does (the "Different photo" chip on a Stat Table / Three-Up opens the slot picker).
+      swap: side => swapPhoto(side),
     }),
   });
 })();

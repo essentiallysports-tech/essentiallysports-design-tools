@@ -197,6 +197,19 @@
     if (!img?.src || !url) return false;
     try { return img.src === new URL(url, typeof location !== 'undefined' ? location.href : 'http://localhost/').href; } catch (error) { return img.src === url; }
   };
+  // The side (0 = a, 1 = b) whose name is this person's, else -1, by the
+  // same rule as setTwoPhotos: a full name first, then the surname (accents
+  // folded, a suffix left off: "Ronald Acuna" is "Ronald Acuña Jr."). A full
+  // name sharing both sides' surname but naming neither is someone else.
+  const sideIndex = (option, who) => {
+    const names = [option?.fields?.a?.name, option?.fields?.b?.name];
+    const sidesBy = key => names.map((n, i) => (n && key(n) && key(n) === key(who) ? i : -1)).filter(i => i >= 0);
+    const full = sidesBy(fullName);
+    if (full.length) return full[0];
+    const sur = sidesBy(last);
+    if (sur.length > 1 && nameWords(who).length > 1) return -1;
+    return sur.length ? sur[0] : -1;
+  };
   async function setTwoPhotos(option, ctx) {
     const f = option.fields || {};
     // A stand-in (a team or topic photo, not the person) never goes on a side.
@@ -473,7 +486,7 @@
         }
         call('renderPillPositionControls');
       } else if (op.op === 'photo' && ctx.photo?.url) {
-        await swapPhoto(workspace, option, ctx.photo);
+        await swapPhoto(workspace, option, ctx.photo, { who: ctx.photoWho, topic: ctx.photoTopic });
       }
     }
     call('syncAllCustomSelects');
@@ -924,8 +937,30 @@
     'variation-3': LAYOUTS.instagram.cover,
   };
 
+  // Two-Person Quote / Head-to-Head: the photo on side 'a' (top) or 'b' (bottom).
+  const sidePhotoSrc = side => (side === 'b' ? state.entityPhoto2 : state.photo)?.src || '';
   // Swap the photo on the design on screen, wherever its template keeps it.
-  async function swapPhoto(workspace, option, photo) {
+  // Two-Person Quote / Head-to-Head: on the side asked for, else the side
+  // naming `who` (side a when no side names them); a stand-in (`topic`) never
+  // goes on a side. Stat Table / Three-Up keep a photo per slot (their own
+  // picker, frameup-brief.js): nothing changes here.
+  async function swapPhoto(workspace, option, photo, { side = '', who = '', topic = false } = {}) {
+    if (workspace === 'instagram' && TWO_PHOTO.has(option.template)) {
+      const at = side === 'a' ? 0 : side === 'b' ? 1 : topic ? -1 : Math.max(0, sideIndex(option, who));
+      if (at < 0) return;
+      if (at === 1) {
+        let img = null;
+        if (photo?.url) { try { img = await loadImageFromUrl(photo.url); } catch (error) { img = null; } }
+        if (!img) return;
+        state.entityPhoto2 = img;
+        state.entityPhotoName2 = photo.title || 'Photo';
+        state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1;
+        call('saveMediaContext');
+        call('syncEntityPhotoControls2');
+        return;
+      }
+    }
+    if (workspace === 'instagram' && ['stat-table', 'three-up'].includes(option.template)) return;
     if (workspace === 'newsletter' && String(option.template).startsWith(INFOGRAPHIC_PREFIX)) {
       const template = getInfographicTemplate(option.template);
       const slot = (typeof getInfographicMainPhotoLayer === 'function' ? getInfographicMainPhotoLayer(template) : null) || template?.layers.find(layer => layer.type === 'photo');
@@ -944,7 +979,7 @@
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 
   window.FrameUpBriefApply = Object.freeze({
-    APPLIERS, LAYOUTS, apply, applyNow, applySlides, carouselSize, clearSlides, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
+    APPLIERS, LAYOUTS, apply, applyNow, applySlides, carouselSize, clearSlides, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, sideIndex, sidePhotoSrc, isHtml, widgetSnapshot, editorReady,
     currentText, placeKey, currentTemplate, checks, repair, rechunk, has, call, wait, nextFrame,
   });
 })();

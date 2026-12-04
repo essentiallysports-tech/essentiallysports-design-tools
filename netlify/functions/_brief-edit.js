@@ -222,6 +222,14 @@ function checkSlides(op, { design, brief, ctx, intent, checkOption }) {
 }
 
 // ─── Photos ────────────────────────────────────────────────────────────────
+// A photo search fits the main photo, a two-person design's subject side and
+// the Multiple Tweets backdrop. A Stat Table / Three-Up has a photo per row /
+// panel (picked in the page) -> the reason no search runs, or ''.
+function noPhotoReply(workspace, design) {
+  const kind = CORE.photoKind(workspace, design.template);
+  if (kind === 'slots') return `${design.label} has a photo per ${design.template === 'stat-table' ? 'row' : 'panel'}: use Swap photo to pick them.`;
+  return kind ? '' : `${design.label} has no photo.`;
+}
 async function photoFor(op, design, { findPhotos, track, ms }) {
   const subject = design.subject;
   const exclude = [design.photo?.sourceUrl].filter(Boolean);
@@ -274,7 +282,8 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
   // no other checked one): one ES Image Pool search for the subject, no AI call.
   const photoAsk = local?.ops.find(op => op.op === 'photo' && (op.next || op.query));
   if (photoAsk) {
-    if (!CORE.templateOf(workspace, design.template)?.photo) return { status: 200, body: { ok: false, reply: `${design.label} has no photo.`, ops: [], kind: 'none', engine: 'rules', tier: 'free', costUsd: 0, ms: elapsed() } };
+    const noPhoto = noPhotoReply(workspace, design);
+    if (noPhoto) return { status: 200, body: { ok: false, reply: noPhoto, ops: [], kind: 'none', engine: 'rules', tier: 'free', costUsd: 0, ms: elapsed() } };
     const query = photoAsk.query || '';
     const found = await photoFor({ query }, design, { findPhotos: kit.findPhotos, track: { ...track, feature: 'brief-design-photo' }, ms: EDIT_LIMITS.photoMs }).catch(() => ({ photos: [], cost: 0 }));
     const ops = found.photos.length ? [{ op: 'photo', photo: found.photos[0], more: found.photos.slice(1) }] : [];
@@ -328,7 +337,8 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
         continue;
       }
       if (op.op === 'photo' && op.query) {
-        if (!CORE.templateOf(workspace, design.template)?.photo) { notes.push(`${design.label} has no photo.`); continue; }
+        const noPhoto = noPhotoReply(workspace, design);
+        if (noPhoto) { notes.push(noPhoto); continue; }
         const found = await photoFor(op, design, { findPhotos: kit.findPhotos, track: { ...track, feature: 'brief-design-photo' }, ms: Math.max(2500, Math.min(EDIT_LIMITS.photoMs, EDIT_LIMITS.doneBy - elapsed() - 1500)) }).catch(() => ({ photos: [], cost: 0 }));
         cost += found.cost;
         if (found.photos.length) ops.push({ op: 'photo', photo: found.photos[0], more: found.photos.slice(1) });

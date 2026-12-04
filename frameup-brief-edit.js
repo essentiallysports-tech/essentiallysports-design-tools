@@ -379,6 +379,15 @@
     // On another slide the alternatives are not this slide's: none are offered.
     const alts = s.fromCanvas || slot != null ? [] : s.options.map(o => ({ template: o.template, label: o.label }));
     const local = Core().localPatch(instruction, design, { teams: editorTeams(), pillFits, options: alts, current: s.current });
+    // A Stat Table / Three-Up has a photo per row / panel: a photo ask opens
+    // that slot picker (Swap photo does the same), no search.
+    if (local?.ops.some(op => op.op === 'photo') && window.FrameUpBriefCore?.photoKind?.(s.ws, design.template) === 'slots' && Brief()?.swap) {
+      els.input.value = '';
+      grow();
+      setStatus('info', 'Each photo here has its own picker in the template fields; the first empty one is open.');
+      Brief().swap();
+      return;
+    }
     const needsServer = local?.ops.some(op => op.op === 'photo' && !(op.next && s.photos.length > 1));
     if (local && !needsServer) {
       if (!local.ops.length) { setStatus('info', local.reply); return; }

@@ -751,6 +751,8 @@ html[data-theme="dark"] .fu-brief__post-select { color-scheme: dark; }
   cursor: pointer;
 }
 .fu-brief__menu [role="menuitem"]:is(:hover, :focus-visible) { background: var(--fb-sunk); }
+/* Swap photo's side menu: a side with no other checked photo. */
+.fu-brief__menu [role="menuitem"]:disabled { color: var(--fb-ink-3); background: transparent; cursor: not-allowed; }
 
 /* Notes, at the top: at most two, the one that needs an answer first. */
 .fu-brief__notes:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); margin: 0; padding: 0; list-style: none; }
