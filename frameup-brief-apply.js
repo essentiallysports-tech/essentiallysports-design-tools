@@ -108,6 +108,30 @@
     call('syncEntityPhotoControls2');
   }
 
+  // Long Quote: its name tag is the speaker (the template's default reads
+  // "BY ES STAFF", which put a player's words under ES's name). The speaker
+  // comes from the brief ("Mahomes on the locker room: "...""), the full name
+  // when the design's subject shares the surname. No speaker in the brief:
+  // the tag is left as it is (audit 2026-12-04).
+  function speakerOf(option, ctx) {
+    const core = window.FrameUpBriefCore;
+    if (!core?.readQuotes || !ctx.brief) return '';
+    const quotes = core.readQuotes(String(ctx.brief)).filter(q => q.name && /^[A-Z]/.test(q.name));
+    const text = squashText(option.fields?.text || (option.lines || []).join(' '));
+    const own = quotes.find(q => text && (squashText(q.text).includes(text) || text.includes(squashText(q.text)))) || (quotes.length === 1 ? quotes[0] : null);
+    if (!own) return '';
+    const subject = clean(ctx.subject);
+    return subject && last(subject) === last(own.name) ? subject : clean(own.name);
+  }
+  const squashText = value => String(value || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  function setLongQuoteName(option, ctx) {
+    const name = speakerOf(option, ctx).slice(0, 40);
+    if (!name) return;
+    state.longQuoteName = name.toUpperCase();
+    const input = document.getElementById('long-quote-name');
+    if (input) input.value = state.longQuoteName;
+  }
+
   async function applySocial(option, ctx) {
     const api = window.FrameUpSpec;
     if (!api) throw new Error('The editor is still loading. Try again in a moment.');
@@ -128,6 +152,7 @@
     if (api.SUPPORTED.includes(option.template)) {
       await api.apply(spec);
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
+      if (option.template === 'long-quote') setLongQuoteName(option, ctx);
       return;
     }
     await api.ready();
