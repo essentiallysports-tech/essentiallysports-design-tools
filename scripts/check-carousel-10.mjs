@@ -10,7 +10,9 @@
 //   - the slide buttons, Previous / Next and Add navigate; Next stops at the
 //     last slide in use; an empty slide opened with Add hides again when left;
 //   - "Export all 7 slides" downloads every filled slide, in order;
-//   - ten buttons fit at 375 and 1024 (the strip scrolls, not the page);
+//   - ten buttons fit at 375, 1024 and 1280: only the numbers scroll; Previous,
+//     Next, Add and the slide menu stay whole inside the bar and the canvas card
+//     (a full carousel at 1024 pushed them out before);
 //   - autosave + reload brings the 7 slides back; a 10-slide carousel
 //     round-trips; a 5-slide draft (saved before the change) opens, and the
 //     slides after it are emptied.
@@ -36,6 +38,12 @@ const api = async (req, url, body) => {
   // Only the design call (the AI-layouts follow-up gets the default reply).
   if (body?.mode && body.mode !== 'design') return null;
   calls += 1;
+  // A reply that skips a slot (slots 1, 2, 4): slot 3 must not keep an earlier design.
+  if (/skip a slot/.test(body?.brief || '')) return { status: 200, delay: 200, body: {
+    options: [cover(1, 'gap-0')],
+    slides: [1, 2, 4].map(slot => ({ n: slot + 1, slot, title: `GAP ${slot + 1}`, option: { ...cover(slot + 1, `gap-s${slot + 1}`), fields: { pills: ['Gap Run', `Slot ${slot + 1}`] }, lines: ['Gap Run', `Slot ${slot + 1}`] } })),
+    slideCount: 5, photos: [{ url: '/__qa/photo/p-1.svg', title: 'A player' }], tweets: [], subject: 'A player', notes: [], engine: 'ai', ms: 200, costUsd: 0.001,
+  } };
   return { status: 200, delay: 200, body: {
     options: [cover(1, 'c10-0')],
     slides: Array.from({ length: SLIDE_COUNT - 1 }, (_, i) => ({ n: i + 2, slot: i + 1, title: `CARD ${i + 2}`, option: cover(i + 2, `c10-s${i + 2}`) })),
@@ -55,6 +63,21 @@ const failures = [];
 let checks = 0;
 const expect = (ok, what) => { checks += 1; if (!ok) failures.push(what); };
 const waitFor = async (expr, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await evaluate(expr).catch(() => false)) return true; await sleep(120); } return false; };
+// 'ok' when the element shows whole: inside the window and every clipping parent.
+const clipOf = sel => `(() => {
+  const el = document.querySelector(${JSON.stringify(sel)});
+  if (!el) return 'missing';
+  const r = el.getBoundingClientRect();
+  if (!r.width || el.closest('[hidden]') || getComputedStyle(el).visibility === 'hidden') return 'not shown';
+  if (r.left < -1 || r.right > innerWidth + 1) return 'off screen ' + Math.round(r.left) + '-' + Math.round(r.right);
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+    const b = p.getBoundingClientRect();
+    if (r.left < b.left - 1 || r.right > b.right + 1) return 'clipped by ' + (p.id || p.className.split(' ')[0]);
+  }
+  return 'ok';
+})()`;
 const editorReady = `document.readyState === 'complete' && Boolean(window.FrameUpSpec) && Boolean(window.FrameUpAutosave) && document.body.dataset.currentPage === 'instagram'`;
 
 async function boot() {
@@ -155,6 +178,19 @@ try {
   expect(await evaluate(`[7, 8, 9].every(i => instagramSlideIsBlank(instagramSlideStates[i]))`), 'reload: slides 8-10 are still empty');
   expect(await evaluate(`JSON.stringify(${shownButtons}) === '[0,1,2,3,4,5,6]'`), 'reload: the strip shows 7 slides');
 
+  // ── On a phone with 7 slides and slide 1 open, Previous, Next and Add stay in view (only the numbers scroll).
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await sleep(400);
+  await evaluate(`(switchInstagramSlide(0), true)`);
+  await sleep(200);
+  for (const [sel, name] of [['#carousel-slide-previous', 'Previous'], ['#carousel-slide-next', 'Next'], ['[data-carousel-add]', 'Add a slide']]) {
+    const v = await evaluate(clipOf(sel));
+    expect(v === 'ok', `7 slides at 375: ${name} is fully in view (${v})`);
+  }
+  await shot('strip-7-375-first');
+  await send('Emulation.clearDeviceMetricsOverride', {});
+  await sleep(300);
+
   // ── A full 10-slide carousel round-trips.
   for (const i of [7, 8, 9]) { await evaluate(`(switchInstagramSlide(${i}), true)`); await evaluate(setText(`EXTRA ${i + 1}`)); }
   await evaluate(`(switchInstagramSlide(0), true)`);
@@ -166,7 +202,7 @@ try {
   expect(await evaluate(`[7, 8, 9].every(i => instagramSlideStates[i].lines[0] === 'EXTRA ' + (i + 1))`) && await evaluate(`${linesOf(0)} === ${JSON.stringify(JSON.stringify(pillsFor(1)))}`), 'ten: a 10-slide carousel comes back after a reload');
 
   // ── Ten buttons fit a phone: the strip scrolls inside itself, the page never does.
-  for (const width of [375, 1024]) {
+  for (const width of [375, 1024, 1280]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 812, deviceScaleFactor: 1, mobile: width < 768 });
     await sleep(400);
     const fit = await evaluate(`(() => { const sw = document.querySelector('.carousel-slide-switcher'); const r = sw.getBoundingClientRect(); return { page: document.scrollingElement.scrollWidth, w: innerWidth, left: Math.round(r.left), right: Math.round(r.right) }; })()`);
@@ -174,6 +210,11 @@ try {
       await evaluate(`(document.querySelector('[data-carousel-slide="9"]').click(), true)`);
       const seen = await evaluate(`(() => { const sw = document.querySelector('.carousel-slide-switcher').getBoundingClientRect(); const b = document.querySelector('[data-carousel-slide="9"]').getBoundingClientRect(); return b.left >= sw.left - 1 && b.right <= sw.right + 1; })()`);
       expect(await evaluate('activeInstagramSlide === 9') && seen, 'ten at 375: opening slide 10 scrolls its button into view');
+    }
+    // Nothing in the bar is pushed out of the dock or the canvas card (seen at 1024 with 10 slides).
+    for (const [sel, name] of [['#carousel-slide-previous', 'Previous'], ['#carousel-slide-next', 'Next'], ['.fu-slide-menu__btn', 'the slide menu']]) {
+      const v = await evaluate(clipOf(sel));
+      expect(v === 'ok', `ten at ${width}: ${name} is fully in view (${v})`);
     }
     await shot(`strip-10-${width}`);
     expect(fit.page <= fit.w + 1 && fit.left >= -1 && fit.right <= fit.w + 1, `ten at ${width}: the slide strip stays on screen (${JSON.stringify(fit)})`);
@@ -189,6 +230,14 @@ try {
   expect(await evaluate(`[0,1,2,3,4].every(i => JSON.stringify(instagramSlideStates[i].lines) === JSON.stringify(${JSON.stringify(Array.from({ length: 5 }, (_, i) => pillsFor(i + 1)))}[i]))`), 'old draft: its 5 slides are restored');
   expect(await evaluate(`[5,6,7,8,9].every(i => instagramSlideIsBlank(instagramSlideStates[i]))`), 'old draft: slides 6-10 from the design open before are emptied');
   expect(await evaluate(`JSON.stringify(${shownButtons}) === '[0,1,2,3,4]'`), 'old draft: the strip shows 5 slides');
+
+  // ── A reply that skips slot 3: the earlier design on slide 4 is cleared, with "Put it back".
+  expect(await evaluate(`!instagramSlideIsBlank(instagramSlideStates[3])`), 'gap: slide 4 holds an earlier design before the brief');
+  await evaluate(`(() => { document.querySelector('.fu-brief [data-brief="edit"]')?.click(); document.querySelector('.fu-brief__launch')?.click(); const b = document.getElementById('fu-brief-input'); b.focus(); b.value = ${JSON.stringify('cover: skip a slot\nslide 1: two\nslide 2: three\nslide 3: five')}; b.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.fu-brief-dock [data-brief="go"]').click(); return true; })()`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__result').hidden && !document.querySelector('.fu-brief').classList.contains('is-busy') && /Gap Run/.test(JSON.stringify(instagramSlideStates[4].lines))`, 20000), 'gap: the second brief is ready');
+  expect(await evaluate(`instagramSlideIsBlank(instagramSlideStates[3])`), `gap: the skipped slide 4 no longer holds the earlier design (${await evaluate(linesOf(3))})`);
+  expect(await evaluate(`[1, 2, 4].every(i => instagramSlideStates[i].lines[1] === 'Slot ' + (i + 1))`), 'gap: slides 2, 3 and 5 hold the new copy');
+  expect(await evaluate(`/Slide 4 still held an earlier design/.test(document.querySelector('.fu-brief__note--act')?.textContent || '')`), `gap: the panel says slide 4 was cleared (${await evaluate(`document.querySelector('.fu-brief__note--act')?.textContent || ''`)})`);
 
   expect(!errors.length, `no page errors (${errors.slice(0, 3).join(' | ')})`);
 } catch (error) {

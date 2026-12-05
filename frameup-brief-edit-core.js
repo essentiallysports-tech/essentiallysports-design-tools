@@ -255,14 +255,18 @@
         const fewer = Number.isFinite(asked) && asked > split.parts.length ? (asked > cap && split.parts.length === cap ? `A carousel holds ${cap} slides, so it's ${cap}, not ${asked}. ` : `Each slide needs at least ${RANK_MIN} teams, so it's ${split.parts.length} slides, not ${asked}. `) : '';
         return done(splitOps(split.parts), `${fewer}Split the ranking over a carousel of ${split.parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], n - 1)} on slide ${split.parts.length}. Same title on each.`, 'slides');
       }
-      const want = Number.isFinite(asked) ? asked : Math.max(2, C.slidesFor(design));
+      // Asked for more than the carousel holds: use its limit (as the grid does).
+      const cap = maxSlides();
+      const want = Number.isFinite(asked) ? Math.min(asked, cap) : Math.max(2, C.slidesFor(design));
+      const capped = Number.isFinite(asked) && asked > cap;
       const split = C.splitList(design, want);
       if (!split.ok) {
         if (split.reason === 'too-few') return no(`${n} ${unit} are too few to split into ${split.parts} slides: each slide needs at least ${split.min}.`);
         if (split.reason === 'too-many') return no(`${n} ${unit} at ${split.max} a slide need ${split.need} slides, and the carousel holds ${split.maxSlides}.`);
         return null;
       }
-      const lead = split.raised ? `A slide holds at most ${limits.max} entries, so it's ${split.parts.length} slides, not ${want}: ` : `Split it into ${split.parts.length} slides: `;
+      const lead = split.raised ? `A slide holds at most ${limits.max} entries, so it's ${split.parts.length} slides, not ${capped ? asked : want}: `
+        : capped ? `A carousel holds ${cap} slides, so it's ${split.parts.length}, not ${asked}: ` : `Split it into ${split.parts.length} slides: `;
       return done(splitOps(split.parts), `${lead}${word} ${where(split.parts, split.sizes)}. Same template and title on each; every row once, in order.`, 'slides');
     }
 

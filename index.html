@@ -2758,6 +2758,24 @@
     background: var(--text-primary);
     color: var(--white);
   }
+  /* The numbers scroll inside their own strip; Previous, Add, Next and the
+     slide menu beside the pager stay fixed. The pager never grows past its
+     bar (a full 10-slide carousel at 1024px pushed the arrows out). */
+  .carousel-slide-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: inherit;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .carousel-slide-strip::-webkit-scrollbar { display: none; }
+  html:root body .canvas-bottom-actions .carousel-workspace-nav:not(.view-hidden) { max-width: 100%; min-width: 0; }
+  html:root body .canvas-bottom-actions .carousel-workspace-nav:not(.view-hidden) .carousel-slide-switcher { min-width: 0; max-width: 100%; overflow: visible; }
+  html:root body .canvas-bottom-actions .carousel-workspace-nav :is(.carousel-slide-arrow, .carousel-slide-add, .fu-slide-menu, .fu-slide-clear, .fu-slide-dup) { flex-shrink: 0; }
   /* Slides not in use are hidden (renderCarouselSlideButtons). */
   .carousel-slide-button[hidden] { display: none !important; }
   .carousel-slide-add { display: inline-flex; align-items: center; justify-content: center; }
@@ -9373,8 +9391,10 @@ body[data-current-page="faq"] .faq-cta-art img {
             <div class="carousel-workspace-nav view-hidden" data-page="instagram" aria-label="Social media carousel slides">
               <div class="carousel-slide-switcher">
                 <button class="carousel-slide-button carousel-slide-arrow carousel-slide-previous" id="carousel-slide-previous" type="button" aria-label="Previous slide"></button>
-                <!-- Slides 2..MAX_INSTAGRAM_SLIDES and the add button are made by renderCarouselSlideButtons(). -->
-                <button class="carousel-slide-button is-active" type="button" data-carousel-slide="0" aria-label="Slide 1" aria-current="true">1</button>
+                <!-- Only the numbers scroll; Previous, Add and Next stay put. Slides 2..MAX_INSTAGRAM_SLIDES and the add button are made by renderCarouselSlideButtons(). -->
+                <div class="carousel-slide-strip">
+                  <button class="carousel-slide-button is-active" type="button" data-carousel-slide="0" aria-label="Slide 1" aria-current="true">1</button>
+                </div>
                 <button class="carousel-slide-button carousel-slide-arrow carousel-slide-next" id="carousel-slide-next" type="button" aria-label="Next slide"></button>
               </div>
             </div>
@@ -13170,6 +13190,7 @@ function initUI() {
   // Download
 document.getElementById('download-btn').addEventListener('click', requestExport);
   renderCarouselSlideButtons();
+  window.addEventListener('resize', () => requestAnimationFrame(keepActiveSlideInView), { passive: true });
   document.querySelector('.carousel-slide-switcher')?.addEventListener('click', event => {
     const slideButton = event.target.closest('[data-carousel-slide]');
     if (slideButton) { switchInstagramSlide(Number(slideButton.dataset.carouselSlide)); return; }
@@ -21564,6 +21585,15 @@ function renderCarouselSlideButtons() {
   const switcher = document.querySelector('.carousel-slide-switcher');
   const next = document.getElementById('carousel-slide-next');
   if (!switcher || !next) return;
+  // The numbers sit in their own scroller, so on a narrow bar Previous, Add,
+  // Next and the slide menu beside the pager never scroll out of view.
+  let strip = switcher.querySelector('.carousel-slide-strip');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'carousel-slide-strip';
+    switcher.insertBefore(strip, next);
+    switcher.querySelectorAll('[data-carousel-slide]').forEach(button => strip.appendChild(button));
+  }
   for (let index = 0; index < instagramSlideStates.length; index += 1) {
     if (switcher.querySelector(`[data-carousel-slide="${index}"]`)) continue;
     const button = document.createElement('button');
@@ -21572,7 +21602,7 @@ function renderCarouselSlideButtons() {
     button.dataset.carouselSlide = String(index);
     button.setAttribute('aria-label', `Slide ${index + 1}`);
     button.textContent = String(index + 1);
-    switcher.insertBefore(button, next);
+    strip.appendChild(button);
   }
   if (!switcher.querySelector('[data-carousel-add]')) {
     const add = document.createElement('button');
@@ -21582,7 +21612,7 @@ function renderCarouselSlideButtons() {
     add.setAttribute('aria-label', 'Add a slide');
     add.title = 'Add a slide';
     add.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-    switcher.insertBefore(add, next);
+    switcher.insertBefore(add, next); // outside the strip: always in view
   }
   updateCarouselContentDots();
 }
@@ -22998,14 +23028,19 @@ function updateInstagramSlideNavigation() {
   if (previousButton) previousButton.disabled = activeInstagramSlide === 0;
   if (nextButton) nextButton.disabled = activeInstagramSlide === instagramSlideStates.length - 1;
   updateCarouselContentDots(); // also hides unused slides and sets Next
-  // A narrow bar scrolls the strip: keep the open slide's button in view.
-  const switcher = document.querySelector('.carousel-slide-switcher');
-  const activeButton = switcher?.querySelector(`[data-carousel-slide="${activeInstagramSlide}"]`);
-  if (switcher && activeButton && switcher.scrollWidth > switcher.clientWidth) {
-    const box = switcher.getBoundingClientRect();
+  keepActiveSlideInView();
+}
+
+// A narrow bar scrolls the numbers: keep the open slide's button in view
+// (after a switch, and when the window is resized).
+function keepActiveSlideInView() {
+  const strip = document.querySelector('.carousel-slide-strip');
+  const activeButton = strip?.querySelector(`[data-carousel-slide="${activeInstagramSlide}"]`);
+  if (strip && activeButton && strip.scrollWidth > strip.clientWidth) {
+    const box = strip.getBoundingClientRect();
     const at = activeButton.getBoundingClientRect();
-    if (at.left < box.left) switcher.scrollLeft -= box.left - at.left + 32;
-    else if (at.right > box.right) switcher.scrollLeft += at.right - box.right + 32;
+    if (at.left < box.left) strip.scrollLeft -= box.left - at.left + 16;
+    else if (at.right > box.right) strip.scrollLeft += at.right - box.right + 16;
   }
 }
 

@@ -478,6 +478,22 @@ const BRIEF = [
   eq(eight.ops.find(op => op.op === 'slides')?.slides.length, 7, 'ten: slides 2-8 come with the patch');
   // 60 rows at 5 a slide need 12: the reply names the real limit.
   ok(/the carousel holds 10\./.test(E.localPatch('split it into 12 slides', ranked(60), {}).reply), 'ten: 60 rows say the carousel holds 10');
+  // Asked for more slides than the carousel holds, but the rows fit: capped at 10, with why.
+  const capped = E.localPatch('Split Into Twelve Slides!', ranked(30), {});
+  eq(capped.ops.find(op => op.op === 'slides')?.count, 10, 'ten: "twelve slides" on 30 rows is capped at 10 slides');
+  ok(/^A carousel holds 10 slides, so it's 10, not 12:/.test(capped.reply), 'ten: the capped reply says the carousel holds 10');
+  const fifteen = E.localPatch('split it into 15 slides', ranked(40), {});
+  eq(fifteen.ops.find(op => op.op === 'slides')?.count, 10, 'ten: "15 slides" on 40 rows is capped at 10 slides');
+  // Rows that truly need more than 10 slides: the reply gives the real count, not the asked one.
+  ok(/60 \S+ at 5 a slide need 12 slides/.test(E.localPatch('split it into 20 slides', ranked(60), {}).reply), 'ten: 60 rows asked for 20 say they need 12 slides');
+  // The server side of Edit with AI uses the same limit (prompt and later-slide cap).
+  const server = read('netlify/functions/_brief-edit.js');
+  ok(!/Math\.min\(4,/.test(server) && /maxSlides - 1/.test(server) && /2-\$\{CORE\.listRules\(\)\.maxSlides\}/.test(server), 'ten: the Edit with AI server keeps up to 9 later slides and tells the AI 2-10');
+  ok(!/CAROUSEL_SLIDES = 5/.test(read('generate.html')) && /FrameUpRules\?\.LIST\?\.maxSlides/.test(read('generate.html')), 'ten: Generate opens up to the shared slide limit as a carousel');
+  // Pasted stat lines: every player kept (no cut to 5), so a long table can go over slides.
+  const goalies = ['Ana Ruiz', 'Bea Chen', 'Cleo Park', 'Dana Moss', 'Eva Lind', 'Fay Ortiz', 'Gia Hale', 'Hana Ito'];
+  const statAsk = C.readAsk(`hockey goalie STAT LINES...\n${goalies.map((name, i) => `${name}: ${20 + i} saves, ${2 + i} goals`).join('\n')}`);
+  eq(statAsk.statRows?.rows.map(r => r.name), goalies, 'ten: 8 pasted stat lines keep all 8 players, in order');
   // Patch validation keeps up to 9 later slides and a count of up to 10.
   const opt = n => ({ template: 'cover', fields: { pills: [`Slide ${n}`] } });
   const norm = E.normalizeOps([{ op: 'slides', count: 14, slides: Array.from({ length: 12 }, (_, i) => ({ n: i + 2, ...opt(i + 2) })) }], { workspace: 'instagram', template: 'cover', fields: { pills: ['x'] } }, {});

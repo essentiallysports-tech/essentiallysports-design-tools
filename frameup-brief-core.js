@@ -1260,7 +1260,8 @@
       }
     }
     const width = rows[0]?.stats.length || 0;
-    rows = rows.filter(row => row.stats.length === width).slice(0, 5);
+    // Every row kept: a longer table is split over slides, never cut to 5.
+    rows = rows.filter(row => row.stats.length === width);
     if (rows.length < 2 || width < 1 || width > 4) return null;
     const league = leagueIn(src) || 'nba';
     const DEFAULTS = { nba: ['PTS', 'REB', 'AST', 'STL'], wnba: ['PTS', 'REB', 'AST', 'STL'], nfl: ['YDS', 'TD', 'INT', 'RTG'], mlb: ['H', 'HR', 'RBI', 'R'], nhl: ['G', 'A', 'PTS', 'SOG'] };
