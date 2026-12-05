@@ -48,6 +48,13 @@
     try { return typeof require === 'function' ? require('./social-templates-4.js') : null; } catch (error) { return null; }
   };
 
+  // The brief reader's direction test (frameup-brief-core.js), shared so the
+  // layout never prints a line the brief reader treats as a direction.
+  const briefCore = () => {
+    if (root && root.FrameUpBriefCore) return root.FrameUpBriefCore;
+    try { return typeof require === 'function' ? require('./frameup-brief-core.js') : null; } catch (error) { return null; }
+  };
+
   // ─── Canvas and zones ────────────────────────────────────────────────────
   const W = 1080;
   const H = 1350;
@@ -275,7 +282,9 @@
         if (!n) return false;
         if (n === headN || quoteNs.includes(n) || bulletNs.includes(n)) return false;
         // Directions (never printed): image notes, highlight asks, references, design notes.
-        return !/^\(?\s*(?:images?|photos?|pics?|pictures?|visuals?)\s*(?:of\b|[-–—:])|^\(?\s*(?:highlight|hightlight|colou?r|mark)\s+.+\s+in\s+|^\s*(?:references?|ref|inspo)\b|^\s*(?:the\s+)?(?:design|layout)\s+(?:should|must|needs?)\b|\bthe reference\b/i.test(line);
+        const core = briefCore();
+        if (core && core.isDirectionLine) return !core.isDirectionLine(line.trim());
+        return !/^\(\s*(?:images?|photos?|pics?|pictures?|visuals?|highlight|hightlight|colou?r|mark)\b.*\)\s*$|^\s*(?:images?|photos?|pics?|pictures?|visuals?)\s*[-–—:]|^\s*(?:highlight|hightlight)\s+.+\s+in\s+\S+(?:\s+\S+)?\s*$|^\s*(?:references?|inspo)\b|^\s*(?:the\s+)?(?:design|layout)\s+(?:should|must|needs?)\b|\bthe reference\b/i.test(line);
       }).join(' ');
       rest = clean(rest);
       if (rest && norm(rest) !== headN && !quoteNs.includes(norm(rest)) && rest.length >= 30 && rest.length <= 400) data.body = rest;

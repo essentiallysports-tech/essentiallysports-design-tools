@@ -296,7 +296,7 @@
     const hiAt = data.highlight ? T.matchRow(data.rows.map(r => r.name), data.highlight.name) : -1;
     data.rows.forEach((row, i) => {
       const band = L.rows[i];
-      if (i === hiAt) drawHighlightBand(ctx, T.FRAME.left - 12, band.y + 6, T.FRAME.right - T.FRAME.left + 24, band.h - 12, data.highlight.color, s);
+      if (i === hiAt) drawHighlightBand(ctx, T.FRAME.left, band.y + 6, T.FRAME.right - T.FRAME.left, band.h - 12, data.highlight.color, s);
       const team = teamOf(row.team);
       // Headshot box: team colour, a faint team logo, the photo on the face.
       const bx = L.shot.x * s;
@@ -794,7 +794,7 @@
     const contentH = minL.bottom - minL.top;
     const minRoomTop = minL.photos[0].y + minL.photos[0].h + 50;
     const probe = fitParagraphs(ctx, quote ? quote.split('\n') : [], minL.text.w * s, (minL.bottom - minRoomTop - attrH - attrGap) * s, 60 * s, 24 * s, boldFont, 1.14, 0.45);
-    const needH = probe.height / s + attrH + attrGap + 50 + 40;
+    const needH = probe.height / s + attrH + attrGap + 50 + 24;
     const L = T.quoteCard.layout(d.photoCount, swipeOn(), frame.top, (contentH - needH) / contentH);
     L.photos.forEach((box, i) => {
       const x = box.x * s; const y = box.y * s; const w = box.w * s; const h = box.h * s;
@@ -1734,6 +1734,7 @@
     const d = dataOf(type, target);
     const items = slotItems(type, d);
     const given = [ctx.photo, ctx.sidePhoto, ...(Array.isArray(ctx.photos) ? ctx.photos : [])].filter(p => p && p.url && !p.topic);
+    const taken = new Set(items.map(item => item.photo.src).filter(Boolean));
     const tasks = items.map(async (item, index) => {
       if (item.photo.src || !item.name) return;
       const mine = given.find(p => lastName(p.who || p.person || p.title) === lastName(item.name) && lastName(item.name));
@@ -1745,8 +1746,14 @@
       if (!photo && mine) photo = { src: mine.url, name: mine.title || item.name, focus: focusFrom(mine) };
       if (!photo) {
         try {
-          const found = (await poolSearch(item.name.replace(/\b(jr|sr|ii|iii)\.?$/i, '').trim()))[0];
-          if (found) photo = { src: found.proxyUrl || found.sourceUrl, name: found.title || item.name, focus: found.focus || null };
+          // The photo note's mood first ("Name frustrated"), then the name alone;
+          // never the photo another slot already took.
+          const who = item.name.replace(/\b(jr|sr|ii|iii)\.?$/i, '').trim();
+          const mood = type === 'quote-card' ? String(ctx.photoMood || '').replace(/[^a-z ,'-]/gi, ' ').split(',')[0].trim().slice(0, 30) : '';
+          const fresh = list => list.find(r => !taken.has(r.proxyUrl || r.sourceUrl));
+          let found = mood ? fresh(await poolSearch(`${who} ${mood}`)) : null;
+          if (!found) found = fresh(await poolSearch(who));
+          if (found) { taken.add(found.proxyUrl || found.sourceUrl); photo = { src: found.proxyUrl || found.sourceUrl, name: found.title || item.name, focus: found.focus || null }; }
         } catch (error) { photo = null; }
       }
       if (!photo || job !== autoJob || target !== state) return;

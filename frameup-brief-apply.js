@@ -78,9 +78,17 @@
       // (social-templates-4-editor.js): the data, then a photo per empty slot.
       // Quote Card: the people the slide's image note names (never printed).
       default: {
-        const people = ctx.directions?.photo?.people || option.directions?.photo?.people || [];
-        const f2 = option.template === 'quote-card' && !(f.people || []).length && people.length ? { ...option, fields: { ...f, people: people.slice(0, 2) } } : option;
-        window.ESSocialTpl4?.applyBrief(f2, ctx);
+        // The note is the person's own ask, so it wins over the plan's people.
+        const photo = option.directions?.photo || ctx.directions?.photo || null;
+        const people = photo?.people || [];
+        let f2 = option;
+        if (option.template === 'quote-card') f2 = { ...option, fields: { ...f, people: (people.length ? people : (f.people || []).length ? f.people : [f.speaker]).filter(Boolean).slice(0, 2) } };
+        // Stat Table: "(Highlight X in green)" on the slide, when the plan left it out.
+        if (option.template === 'stat-table' && !f.highlight) {
+          const want = highlightWanted(option, ctx);
+          if (want) f2 = { ...option, fields: { ...f, highlight: { row: want.row || want.name || want.text, color: want.hex || want.color } } };
+        }
+        window.ESSocialTpl4?.applyBrief(f2, photo?.mood ? { ...ctx, photoMood: photo.mood } : ctx);
         break;
       }
     }
@@ -90,8 +98,14 @@
   // From the plan's fields, the slide's directions, or the brief itself.
   function highlightWanted(option, ctx) {
     const pick = value => (Array.isArray(value) ? value.find(Boolean) : value) || null;
-    return pick(option.listicle?.highlight) || pick(option.fields?.highlight) || pick(option.directions?.highlight) || pick(ctx.directions?.highlight)
-      || pick(window.FrameUpBriefCore?.readDirections?.(String(ctx.brief || '')).highlight);
+    const own = pick(option.listicle?.highlight) || pick(option.fields?.highlight) || pick(option.directions?.highlight) || pick(ctx.directions?.highlight);
+    if (own) return own;
+    // The whole brief only when it is one slide (a note on slide 4 never
+    // colours a row on slide 2).
+    const core = window.FrameUpBriefCore;
+    const brief = String(ctx.brief || '');
+    if (!core?.readDirections || (core.readSections && core.readSections(brief).length > 1)) return null;
+    return pick(core.readDirections(brief).highlight);
   }
   function applyRowHighlight(option, ctx) {
     const T4 = window.ESSocialTemplates4;

@@ -747,7 +747,7 @@
     const top = contentTop || FRAME.top;
     const bottom = frameBottom(swipeOn);
     const n = Math.max(1, Math.min(2, photoCount));
-    const k = Number.isFinite(Number(bandK)) && Number(bandK) > 0 ? Math.max(0.4, Math.min(0.64, Number(bandK))) : 0.46;
+    const k = Number.isFinite(Number(bandK)) && Number(bandK) > 0 ? Math.max(0.4, Math.min(0.7, Number(bandK))) : 0.46;
     const bandH = Math.round((bottom - top) * k);
     const gap = 16;
     const w = (FRAME.right - FRAME.left - gap * (n - 1)) / n;
@@ -941,15 +941,27 @@
   // "Score") are skipped. -> { sides, final } or null (fewer than 2 games).
   const ROUND_WORDS = /\b(?:round|wild[\s-]?card|divisional|quarter-?finals?|semi-?finals?|finals?|championships?|bowl|series|playoffs?|cup|title game|first four|sweet (?:16|sixteen)|elite (?:8|eight)|final four|play-?in|conference finals?)\b/i;
   const HEADER_WORDS = new Set(['matchup', 'matchups', 'match', 'predicted', 'prediction', 'predictions', 'winner', 'winners', 'score', 'scores', 'result', 'results', 'pick', 'picks', 'game', 'games', 'conference', 'seed', 'seeds', 'team', 'teams', 'vs', 'final', 'projected', 'our', 'the', 'and', 'loser', 'series', 'odds', 'spread']);
-  const GAME_RE = /^\s*(?:\(?#?(\d{1,2})\)?[.)]?\s+)?(.+?)\s+(?:vs\.?|v\.?|versus|@|at)\s+(?:\(?#?(\d{1,2})\)?[.)]?\s+)?(.+?)\s*$/i;
+  const SEED = String.raw`(?:\(?#?(\d{1,2})\)?[.)]?\s+)?`;
+  // "(1) Hawks vs (8) Owls"; "@" / "at" only between two seeded teams (else
+  // "Murray 31 points at Portland" would be a game).
+  const GAME_RE = new RegExp(String.raw`^\s*${SEED}(.+?)\s+(vs\.?|v\.?|versus|@|at)\s+${SEED}(.+?)\s*$`, 'i');
+  // "#1 Hawks over #8 Owls, 102-95", "Maple U def. Cedar State 3-1", "A beats B".
+  const WIN_RE = new RegExp(String.raw`^\s*${SEED}(.+?)\s+(?:over|def\.?|defeats?|beats?|beat|tops?|edges?|downs?|outlasts?)\s+${SEED}(.+?)(?:\s*[,:(]?\s*(\d{1,3}\s*[-–—]\s*\d{1,3}(?:\s*\(?(?:\d?OT|SO|ET|pens?|aet)\)?)?|in\s+\d)\)?)?\s*$`, 'i');
   const SCORE_RE = /^\s*(\d{1,3}\s*[-–—:]\s*\d{1,3}(?:\s*\(?(?:\d?OT|SO|ET|pens?|aet)\)?)?)\s*$/i;
+  // The final round (never a side's own round): "Final", "Championship",
+  // "Super Bowl", "Title game" (not "Semifinals", "Conference Finals").
+  const FINAL_ROUND_RE = /\b(?:finals?|championship|title game|bowl|cup final)\b/i;
+  const NOT_FINAL_RE = /semi|quarter|conference|division|regional|\bround\b|wild[\s-]?card/i;
   function parseBracket(text) {
     const lines = String(text || '').replace(/\r/g, '').split('\n').map(line => line.replace(/https?:\/\/\S+/g, '').trim()).filter(Boolean);
     const rounds = []; // { name, label, side, games }
     let round = null;
     let side = '';
+    const sidesSeen = [];
     let last = null;
     const games = [];
+    let roundHeads = 0;
+    let titleSide = '';
     const sameTeam = (typed, name) => {
       const a = squashName(typed);
       const b = squashName(name);
@@ -961,10 +973,37 @@
       if (!hit) { hit = { name, label: round ? round.label : '', side, games: [] }; rounds.push(hit); }
       return hit;
     };
+    const teamOk = name => name.length <= 40 && name.split(/\s+/).length <= 5 && !SCORE_RE.test(name);
+    // "Owls - Hawks in 5", "Owls, 102-95", "Owls: Hawks 4-2": the pick and the
+    // score typed after the second team. Kept in the name when it is neither.
+    const splitTail = (game) => {
+      const m = game.b.name.match(/^(.+?)(?:\s+[-–—]\s+|\s*[,:;]\s+|\s+\()(.+?)\)?$/);
+      if (!m) return;
+      const tail = m[2];
+      const score = (tail.match(/\d{1,3}\s*[-–—]\s*\d{1,3}(?:\s*\(?(?:\d?OT|SO|ET)\)?)?/i) || tail.match(/\bin\s+\d\b/i) || [''])[0];
+      const who = tail.replace(score, '').replace(/[,;:()]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const pickA = who && sameTeam(who, game.a.name);
+      const pickB = who && sameTeam(who, m[1]);
+      if (!score && !pickA && !pickB) return;
+      if (who && !pickA && !pickB) return;
+      game.b.name = m[1].trim();
+      if (pickA || pickB) { game.winner = pickA && !pickB ? 'a' : 'b'; game.winnerText = who; }
+      if (score) game.score = score.replace(/\s*[-–—]\s*/, '-').replace(/\s+/g, ' ');
+    };
     lines.forEach(line => {
+      const won = !/[.!?]$/.test(line) ? line.match(WIN_RE) : null;
+      if (won && teamOk(won[2]) && teamOk(won[4])) {
+        last = { a: { seed: won[1] || '', name: won[2].replace(/[,:;]+$/, '') }, b: { seed: won[3] || '', name: won[4].replace(/[,:;]+$/, '') }, winner: 'a', score: won[5] ? won[5].replace(/\s*[-–—]\s*/, '-') : '', winnerText: won[2].replace(/[,:;]+$/, '') };
+        roundFor().games.push(last);
+        games.push(last);
+        return;
+      }
       const game = line.match(GAME_RE);
-      if (game && !/[.!?]$/.test(line) && game[2].length <= 40 && game[4].length <= 40 && !SCORE_RE.test(game[2])) {
-        last = { a: { seed: game[1] || '', name: game[2].replace(/[,:;]+$/, '') }, b: { seed: game[3] || '', name: game[4].replace(/[,:;]+$/, '') }, winner: '', score: '', winnerText: '' };
+      const seededAt = game && /^(?:@|at)$/i.test(game[3]) ? Boolean(game[1] && game[4]) : true;
+      if (game && seededAt && !/[.!?]$/.test(line) && game[2].length <= 40 && game[5].length <= 60 && !SCORE_RE.test(game[2])) {
+        last = { a: { seed: game[1] || '', name: game[2].replace(/[,:;]+$/, '') }, b: { seed: game[4] || '', name: game[5].replace(/[,:;]+$/, '') }, winner: '', score: '', winnerText: '' };
+        splitTail(last);
+        if (!teamOk(last.b.name)) { last = null; return; }
         roundFor().games.push(last);
         games.push(last);
         return;
@@ -979,10 +1018,16 @@
       const words = squashName(line).split(' ').filter(Boolean);
       const rest = words.filter(w => !HEADER_WORDS.has(w));
       if (ROUND_WORDS.test(line) && words.length <= 7) {
+        const name = line.replace(/\s*[:\-–—]+\s*$/, '');
         // "Predicted Super Bowl Champion" right under its round: the round's label.
-        if (round && /\bchampions?\b|\bwinners?\b/i.test(line) && !rounds.some(r => r.name === round.name && r.games.length)) { round.label = line; return; }
-        round = { name: line, label: '' };
-        side = '';
+        if (round && /\bchampions?\b|\bwinners?\b/i.test(line) && !rounds.some(r => r.name === round.name && r.games.length)) { round.label = name; return; }
+        round = { name, label: '' };
+        roundHeads += 1;
+        // A side heading above its rounds ("West" / "Quarterfinals" / ...)
+        // stays; the final round, or a round naming another side, ends it.
+        const named = sidesSeen.find(sd => new RegExp(`\\b${sd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(name));
+        if (named) side = named;
+        else if (FINAL_ROUND_RE.test(name) && !NOT_FINAL_RE.test(name)) side = '';
         last = null;
         return;
       }
@@ -990,25 +1035,37 @@
       // "Predicted Champion" under a round with no game yet: that round's label.
       if (round && !round.label && /\bchampions?\b|\bwinners?\b/i.test(line) && !rounds.some(r => r.name === round.name && r.games.length)) { round.label = line; return; }
       if (rest.length <= 3 && line.length <= 28 && !/[.!?]$/.test(line)) {
-        side = line.replace(new RegExp(`\\s*\\b(?:${[...HEADER_WORDS].join('|')})\\b\\s*`, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+        side = line.replace(new RegExp(`\\s*\\b(?:${[...HEADER_WORDS].join('|')})\\b\\s*`, 'gi'), ' ').replace(/[:\-–—]+$/, '').replace(/\s+/g, ' ').trim();
+        if (side && !sidesSeen.includes(side)) sidesSeen.push(side);
+        if (line === lines[0]) titleSide = side;
         last = null;
       }
     });
     if (games.length < 2) return null;
+    // Real bracket structure, not a schedule or a list of results: a round
+    // heading, seeds on both teams, or picks / scores on two games or more.
+    const seeded = games.some(g => g.a.seed && g.b.seed);
+    const decided = games.filter(g => g.winner || g.winnerText || g.score).length;
+    if (!roundHeads && !seeded && decided < 2) return null;
     games.forEach(g => { if (!g.winner && g.winnerText) g.winner = 'a'; });
     // Sides in the order they first appear; games with no side are the final
     // (when there are sides) or a one-sided bracket.
-    const sideNames = [...new Set(rounds.filter(r => r.side).map(r => r.side))].slice(0, 2);
+    // The brief's first line is its title, not a side, when it is the only one.
+    const named = [...new Set(rounds.filter(r => r.side && r.games.length).map(r => r.side))];
+    if (named.length === 1 && named[0] === titleSide) rounds.forEach(r => { if (r.side === titleSide) r.side = ''; });
+    const sideNames = [...new Set(rounds.filter(r => r.side && r.games.length).map(r => r.side))].slice(0, 2);
     const strip = r => ({ name: r.name, games: r.games.map(g => ({ a: g.a, b: g.b, winner: g.winner, score: g.score })) });
     if (sideNames.length) {
-      const sides = sideNames.map(name => ({ name, rounds: rounds.filter(r => r.side === name).map(strip) }));
+      const sides = sideNames.map(name => ({ name, rounds: rounds.filter(r => r.side === name && r.games.length).map(strip) }));
       const loose = rounds.filter(r => !r.side && r.games.length);
       const fin = loose[loose.length - 1];
       const final = fin ? { name: fin.name, label: fin.label, champion: (fin.games[0].winnerText || ''), games: [strip(fin).games[0]] } : null;
       return { sides, final };
     }
     const all = rounds.filter(r => r.games.length);
-    const fin = all.length > 1 && all[all.length - 1].games.length === 1 ? all[all.length - 1] : null;
+    // One side: the last round is the final only when it says so.
+    const end = all[all.length - 1];
+    const fin = all.length > 1 && end.games.length === 1 && FINAL_ROUND_RE.test(end.name) && !NOT_FINAL_RE.test(end.name) ? end : null;
     return {
       sides: [{ name: '', rounds: (fin ? all.slice(0, -1) : all).map(strip) }],
       final: fin ? { name: fin.name, label: fin.label, champion: fin.games[0].winnerText || '', games: [strip(fin).games[0]] } : null,
