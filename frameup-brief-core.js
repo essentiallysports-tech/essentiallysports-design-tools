@@ -2238,10 +2238,11 @@
       }
     }
     if (title.length < 2 || title.length > 80) return { error: 'the bracket needs a heading of 2-80 chars from the brief' };
-    const data = T4.bracket.normalizeData({ title, sides: shape.sides, final: shape.final });
+    // slides: 2 = the brief asks for the bracket over two slides (one picture).
+    const data = T4.bracket.normalizeData({ title, sides: shape.sides, final: shape.final, slides: f.slides });
     const games = data.sides.reduce((n, side) => n + side.rounds.reduce((m, r) => m + r.games.length, 0), 0) + (data.final ? 1 : 0);
     if (games < 2) return { error: 'the bracket needs at least 2 games (Team vs Team, round by round)' };
-    const fields = { title: data.title, sides: data.sides, final: data.final, span: data.span };
+    const fields = { title: data.title, sides: data.sides, final: data.final, span: data.span, ...(data.slides === 2 ? { slides: 2 } : {}) };
     return { fields, lines: T4.textLines('bracket', data) };
   }
 
@@ -2366,7 +2367,7 @@
   function bracketSpan(fields) {
     const T4 = tpl4();
     if (!T4 || !fields || typeof fields !== 'object') return 1;
-    return T4.bracket.span(T4.bracket.normalizeData({ title: fields.title || 'Bracket', sides: fields.sides, final: fields.final }));
+    return T4.bracket.span(T4.bracket.normalizeData({ title: fields.title || 'Bracket', sides: fields.sides, final: fields.final, slides: fields.slides }));
   }
   // The bracket's 2nd slide (part 1 of the same picture), or the option as is.
   function bracketPages(option) {

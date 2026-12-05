@@ -28,7 +28,7 @@ export const TEMPLATE_CLASSES = {
 export const templatesForClasses = classes => [...new Set((classes || []).flatMap(c => TEMPLATE_CLASSES[c] || [c]))];
 
 // Field keys that are settings, not printed copy.
-const NON_COPY_KEY = /^(?:colou?rs?|accents?|palette|league|logos?|logoSrc|images?|photos?|photoUrl|src|url|href|layout|variant|align|id|template|kind|type|style|slot|theme|teamId|abbr|tweets|highlight|directions|focus|size|font|tone|mode|confidence|source)$/i;
+const NON_COPY_KEY = /^(?:colou?rs?|accents?|palette|league|logos?|logoSrc|images?|photos?|photoUrl|src|url|href|layout|variant|align|id|template|kind|type|style|slot|theme|teamId|abbr|tweets|highlight|directions|focus|size|font|tone|mode|confidence|source|credit|teamColors|people)$/i;
 
 // Words that mark a direction or a doc label leaking onto a design. Generic:
 // these are how editors write directions in any brief.
@@ -65,6 +65,11 @@ export function normText(value, { stars = true } = {}) {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 const has = (hay, needle, opts) => normText(hay, opts).includes(normText(needle, opts));
+// Paired *emphasis* is a styling mark (bullets-photo stores it in its copy):
+// a line the person typed without stars still matches a printed line with it.
+// A line typed WITH stars is compared as typed.
+export const stripEmphasis = value => String(value ?? '').replace(/\*([^*\n]+)\*/g, '$1');
+const hasLine = (hay, line) => has(hay, line) || (!String(line).includes('*') && has(stripEmphasis(hay), line));
 
 export function stringsIn(value, out = [], key = '') {
   if (key && NON_COPY_KEY.test(key)) return out;
@@ -96,7 +101,28 @@ export function printedStrings(option) {
     binds.forEach(key => { if (key !== 'item' && key !== 'brief' && key !== 'photos') stringsIn(data[key], out); });
     return out.filter(s => String(s).trim());
   }
-  return stringsIn(option.fields || {}).filter(s => String(s).trim());
+  const out = stringsIn(option.fields || {});
+  if (option.template === 'bracket') out.push(...bracketLines(option.fields));
+  return out.filter(s => String(s).trim());
+}
+
+// A bracket stores each game as { a: { seed, name }, b, winner, score }: it
+// prints "(1) Panthers vs (8) Senators" and the pick with its score
+// ("Panthers in 5"), so those are the lines it shows.
+function bracketLines(fields) {
+  const out = [];
+  const team = t => (t && t.name ? `${t.seed ? `(${t.seed}) ` : ''}${t.name}` : '');
+  const game = g => {
+    if (!g || typeof g !== 'object') return;
+    const a = team(g.a), b = team(g.b);
+    if (a && b) out.push(`${a} vs ${b}`);
+    const won = g.winner === 'a' ? g.a?.name : g.winner === 'b' ? g.b?.name : '';
+    if (won && g.score) out.push(`${won} ${g.score}`);
+  };
+  const f = fields || {};
+  (Array.isArray(f.sides) ? f.sides : []).forEach(sd => (sd?.rounds || []).forEach(r => (r?.games || []).forEach(game)));
+  (f.final?.games || []).forEach(game);
+  return out;
 }
 
 // ─── Reading the reply ─────────────────────────────────────────────────────
@@ -148,11 +174,12 @@ const tweetUrlsOf = (entry, response) => {
 // The X posts the server could actually fetch.
 const fetchedKeys = response => new Set((response?.tweets || []).map(t => tweetKey(tweetUrl(t))).filter(Boolean));
 
-const directionsOf = entry => entry?.slide?.directions || entry?.option?.directions || {};
+// Slide 1's directions ride on the reply itself (response.directions).
+const directionsOf = (entry, response) => entry?.slide?.directions || entry?.option?.directions || ((entry?.n || 1) === 1 ? response?.directions : null) || {};
 
 // Who the plan MEANT to show (a weaker signal than the photos delivered).
 const plannedPeopleOf = (entry, response) => {
-  const d = directionsOf(entry);
+  const d = directionsOf(entry, response);
   const names = [...(d.photo?.people || [])];
   const n = entry?.n || 1;
   (response?.intent?.plan?.photos || []).filter(p => (Number(p.slide) || 1) === n).forEach(p => p?.who && names.push(p.who));
@@ -181,7 +208,8 @@ const deliveredPhotosOf = (entry, response) => {
 // Last name as a whole word, so "Love" is not found in "Lovett".
 const lastName = name => normText(name).split(' ').filter(Boolean).pop() || '';
 const words = text => normText(text).split(/[^a-z0-9'à-ÿ]+/i).filter(Boolean);
-const nameIn = (want, text) => { const l = lastName(want); return Boolean(l) && words(text).includes(l); };
+// A hyphenated surname ("Gilgeous-Alexander") is every part, each a whole word.
+const nameIn = (want, text) => { const l = words(lastName(want)); if (!l.length) return false; const w = words(text); return l.every(x => w.includes(x)); };
 const personFound = (want, names) => names.some(n => nameIn(want, n));
 
 const highlightOf = entry => {
@@ -235,7 +263,10 @@ export function colourFamily(value) {
 // ─── Scoring ───────────────────────────────────────────────────────────────
 // A check may be { skip: true } (it could not be judged on this run, e.g. an
 // X link the server could not fetch): skips are listed but not scored.
-export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
+// Options: tweetTexts (the X posts' words, when known); photos: false when
+// the host has no ES photo service (a local run: the photos delivered can't
+// be judged, only who the plan meant to show).
+export function scoreResponse(caseDef, response, { tweetTexts = [], photos: photoService = true } = {}) {
   const c = caseDef || {};
   const e = c.expect || {};
   const r = response || {};
@@ -256,7 +287,28 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
   const designed = slideCountOf(r);
 
   // Slide count: only slides with a design count.
-  const allowed = Array.isArray(e.slidesAllowed) && e.slidesAllowed.length ? e.slidesAllowed : (Number.isFinite(e.slides) ? [e.slides] : null);
+  const notes = (Array.isArray(r.notes) ? r.notes : []).map(String);
+  // X posts the server could not read (a local run reads none): a slide of
+  // only those posts is judged on the plan's intent. It is kept as an X post
+  // card, or left out with one plain note (then the later slides move up one).
+  const briefLinks = [...String(c.brief || '').matchAll(/https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^\s)]+/gi)].map(m => tweetKey(m[0]));
+  const fetchedAll = fetchedKeys(r);
+  const noTweetRead = briefLinks.length > 0 && !briefLinks.some(k => fetchedAll.has(k));
+  const xNotes = notes.filter(n => /\b(?:x|tweets?)\b|\bx posts?\b/i.test(n) && /could not be read|couldn'?t be read|not (?:be )?read|private|deleted|unavailable|left out|not in the carousel/i.test(n));
+  const isTweetCard = entry => Boolean(entry && TEMPLATE_CLASSES.tweet.includes(entry.option?.template));
+  const droppedTweetSlides = [];
+  if (noTweetRead) {
+    (e.perSlide || []).filter(w => Number.isFinite(w.tweets) && w.n > 1).sort((a, b) => a.n - b.n).forEach(w => {
+      const at = w.n - droppedTweetSlides.length;
+      if (!isTweetCard(bySlide.get(at))) droppedTweetSlides.push(w.n);
+    });
+  }
+  // Expected slide n -> the reply's slide number once unreadable X slides are left out.
+  const shifted = n => n - droppedTweetSlides.filter(d => d < n).length;
+  const entryFor = n => (droppedTweetSlides.includes(n) ? null : bySlide.get(shifted(n)));
+  const allowedRaw = Array.isArray(e.slidesAllowed) && e.slidesAllowed.length ? e.slidesAllowed : (Number.isFinite(e.slides) ? [e.slides] : null);
+  const allowed = allowedRaw ? allowedRaw.map(n => n - droppedTweetSlides.length) : null;
+  if (droppedTweetSlides.length) add('unread X posts: one plain note', xNotes.length === 1, xNotes.length ? `${xNotes.length} notes about the X posts that could not be read, one expected` : `slide ${droppedTweetSlides.join(', ')} (X posts that could not be read) left out with no note saying so`);
   if (allowed) {
     add('slides', allowed.includes(designed), `expected ${allowed.join(' or ')} designed slides, got ${designed}${Number(r.slideCount) && Number(r.slideCount) !== designed ? ` (the reply says ${r.slideCount})` : ''}`);
     const want = Math.max(...allowed);
@@ -275,7 +327,13 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
     add('posts', got === e.posts, `expected a post picker with ${e.posts} posts, got ${got}`);
   }
   // Every verbatim line, somewhere.
-  (e.must || []).forEach(line => add(`line: ${short(line)}`, has(allText, line), `"${short(line)}" is not printed word for word`));
+  (e.must || []).forEach(line => add(`line: ${short(line)}`, hasLine(allText, line), `"${short(line)}" is not printed word for word`));
+  // A brief that marks its own *emphasis*: no emphasis the person didn't mark.
+  const ownEmphasis = new Set([...String(c.brief || '').matchAll(/\*([^*\n]+)\*/g)].map(m => normText(m[1])));
+  if (ownEmphasis.size) {
+    const added = [...new Set([...allText.matchAll(/\*([^*\n]+)\*/g)].map(m => m[1]).filter(t => !ownEmphasis.has(normText(t))))];
+    add('no added emphasis', !added.length, `emphasis the brief didn't mark: ${added.slice(0, 3).map(t => `*${short(t, 30)}*`).join(', ')}`);
+  }
 
   // Directions and labels: on the chosen designs AND every alternative.
   const leakCheck = (sets, prefix) => {
@@ -314,12 +372,20 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
     const inventedAlt = inventedIn(printedAlts);
     add('alternatives: no invented copy', !inventedAlt.length, `copy not in the brief: ${inventedAlt.slice(0, 4).join('; ')}`);
   }
-  // A new layout that prints the same line twice (title repeated as body).
+  // Any design that prints the same line twice (a title repeated as a row or
+  // as the body). A fixed template's short repeats (a team on two rows) are
+  // fine: there a repeat counts only from 4 words up.
   const dupes = [...printed, ...printedAlts].filter(p => {
     const entry = p.alt ? alts.find(a => a.alt === p.alt) : bySlide.get(p.n);
-    if (entry?.option?.template !== 'ai-layout') return false;
+    const fixed = entry?.option?.template !== 'ai-layout';
     const seen = new Set();
-    return p.strings.some(s => { const t = normText(s, { stars: false }); if (t.length < 12) return false; if (seen.has(t)) return true; seen.add(t); return false; });
+    return p.strings.some(s => {
+      const t = normText(stripEmphasis(s), { stars: false });
+      if (t.length < 12 || (fixed && t.split(' ').length < 4)) return false;
+      if (seen.has(t)) return true;
+      seen.add(t);
+      return false;
+    });
   }).map(p => (p.alt ? `slide 1 option ${p.alt}` : `slide ${p.n}`));
   add('no line printed twice', !dupes.length, `the same line is printed twice on ${dupes.join(', ')}`);
 
@@ -327,11 +393,12 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
   const quoteClassOnly = want => (want.templates || []).length && want.templates.every(t => t === 'quote');
   let unshownTweets = [];
   (e.perSlide || []).forEach(want => {
-    const entry = bySlide.get(want.n);
+    if (droppedTweetSlides.includes(want.n)) return; // judged by the one-note check above
+    const entry = entryFor(want.n);
     const tag = `slide ${want.n}`;
     if (!entry) { add(`${tag}: designed`, false, `${tag} has no design`); return; }
-    const text = (printed.find(p => p.n === want.n)?.strings || []).join('\n');
-    if (want.templates?.length) {
+    const text = (printed.find(p => p.n === shifted(want.n))?.strings || []).join('\n');
+    if (want.templates?.length && !(Number.isFinite(want.tweets) && noTweetRead && !isTweetCard(entry))) {
       const ok = templatesForClasses(want.templates);
       add(`${tag}: template`, ok.includes(entry.option.template), `${tag} used "${entry.option.template}", expected ${want.templates.join(' / ')}`);
       // A new layout passes as a quote slide only if it prints a quote AND its speaker.
@@ -340,8 +407,12 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
         add(`${tag}: quote and speaker`, q && nameIn(q.by, text), `${tag} is a new layout without ${q ? `the speaker (${q.by})` : 'the quote'}`);
       }
     }
-    (want.lines || []).forEach(line => add(`${tag}: line ${short(line)}`, has(text, line), `"${short(line)}" is not on ${tag}`));
-    if (Number.isFinite(want.tweets)) {
+    (want.lines || []).forEach(line => add(`${tag}: line ${short(line)}`, hasLine(text, line), `"${short(line)}" is not on ${tag}`));
+    if (Number.isFinite(want.tweets) && noTweetRead && !isTweetCard(entry)) {
+      // Slide 1 can't be left out: a design of the brief's own words stands
+      // in (invented copy is checked above), and one note says the posts were not read.
+      add(`${tag}: X posts`, xNotes.length === 1, `${tag}'s X posts could not be read and ${xNotes.length ? `${xNotes.length} notes say so (one expected)` : 'no note says so'}`);
+    } else if (Number.isFinite(want.tweets)) {
       const isTweet = TEMPLATE_CLASSES.tweet.includes(entry.option.template);
       const urls = tweetUrlsOf(entry, r);
       const fetched = fetchedKeys(r);
@@ -362,10 +433,11 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
       // Shown: one delivered photo per person, or one photo naming them all.
       const photos = deliveredPhotosOf(entry, r);
       const missingShown = want.people.filter(p => !photos.some(names => personFound(p, names)));
-      add(`${tag}: photo people shown`, !missingShown.length, `${tag} photos should show ${want.people.join(' and ')}; no photo of ${missingShown.join(', ')} (photos show ${photos.map(n => n[0]).filter(Boolean).join(', ') || 'nobody'})`);
+      if (!photoService) skip(`${tag}: photo people shown`, 'this host has no ES photo service (local run), so the photos delivered are not judged');
+      else add(`${tag}: photo people shown`, !missingShown.length, `${tag} photos should show ${want.people.join(' and ')}; no photo of ${missingShown.join(', ')} (photos show ${photos.map(n => n[0]).filter(Boolean).join(', ') || 'nobody'})`);
     }
     if (want.mood) {
-      const d = directionsOf(entry);
+      const d = directionsOf(entry, r);
       const plan = (r.intent?.plan?.photos || []).filter(p => (Number(p.slide) || 1) === want.n).map(p => p.moment || p.mood || '').join(' ');
       add(`${tag}: photo mood planned`, has(`${d.photo?.mood || ''} ${plan}`, want.mood), `${tag} photo mood "${want.mood}" was not carried`);
     }
@@ -394,14 +466,13 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
   }
 
   // Notes: few, plain and true.
-  const notes = (Array.isArray(r.notes) ? r.notes : []).map(String);
   if (Number.isFinite(e.maxNotes)) add('notes count', notes.length <= e.maxNotes, `${notes.length} notes, at most ${e.maxNotes} expected`);
   const jargon = notes.filter(n => NOTE_JARGON.some(re => re.test(n)));
   add('notes plain', !jargon.length, `notes with jargon: ${jargon.map(short).join(' | ')}`);
   // Something left out is said out loud.
   const wantSlides = allowed ? Math.min(...allowed) : 0;
   if (wantSlides && designed < wantSlides) {
-    const said = notes.some(n => /\bslides?\b/i.test(n) && /(left out|dropped|not (?:be )?designed|didn'?t fit|did not fit|only|at most|max|limit|first \d+|cut)/i.test(n));
+    const said = notes.some(n => /\bslides?\b/i.test(n) && /(left out|dropped|not (?:be )?designed|didn'?t fit|did not fit|only|at most|max|limit|first \d+|cut|not in the carousel|left off)/i.test(n));
     add('dropped slides announced', said, `slides ${designed + 1}-${wantSlides} were left out with no note saying so`);
   }
   unshownTweets.forEach(t => {
@@ -410,10 +481,18 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
   });
   // A note that contradicts the reply ("slides 6-7 were left out" when they are there).
   const falseNotes = notes.filter(n => {
+    if (/\bif you want|\bwant (?:it|them|this)\b/i.test(n)) return false; // an offer, not a claim
     const m = n.match(/\bslides?\s+(\d{1,2})(?:\s*(?:-|–|to|and)\s*(\d{1,2}))?[^.]*?\b(?:left out|dropped|not designed|couldn'?t be designed|could not be designed|skipped)\b/i);
     if (!m) return false;
     const from = Number(m[1]), to = Number(m[2] || m[1]);
     return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i).every(k => bySlide.has(k));
+  });
+  // A note naming a slide the brief doesn't have ("slides 3, 4, 5" in a 4-slide brief).
+  const briefSlides = allowedRaw ? Math.max(...allowedRaw) : 0;
+  if (briefSlides) notes.forEach(n => {
+    // ("slides 3, 4, 5", "slides 2-4"; in "1-5 on slide 1, 6-10 on slide 2" the 6-10 are rows.)
+    const nums = [...n.matchAll(/\bslides?\s+(\d{1,2}(?:\s*(?:-|–|to)\s*\d{1,2})?(?:\s*(?:,|and|&)\s*\d{1,2}(?![\d\-–]))*)/gi)].flatMap(m => m[1].match(/\d{1,2}/g) || []).map(Number);
+    if (nums.some(k => k > briefSlides) && !falseNotes.includes(n)) falseNotes.push(n);
   });
   add('notes true', !falseNotes.length, `notes that contradict the reply: ${falseNotes.map(short).join(' | ')}`);
 
@@ -424,7 +503,8 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
     add('template variety', later.length < 3 || new Set(later).size > 1, `every later slide uses "${later[0]}"`);
   }
   if (alts.length) {
-    const ids = [r.options[0], ...alts.map(a => a.option)].map(o => (o?.template === 'ai-layout' ? `ai-layout:${o.structure || o.scene?.structure || o.name || ''}` : o?.template));
+    // A template in another layout (Cover stagger vs aligned) is another design.
+    const ids = [r.options[0], ...alts.map(a => a.option)].map(o => (o?.template === 'ai-layout' ? `ai-layout:${o.structure || o.scene?.structure || o.name || ''}` : `${o?.template}:${o?.layout || o?.fields?.layout || ''}`));
     add('alternatives differ', new Set(ids).size === ids.length, `slide 1's options repeat a design (${ids.join(', ')})`);
   }
 

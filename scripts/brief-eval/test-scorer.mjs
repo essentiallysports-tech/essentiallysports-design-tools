@@ -121,4 +121,47 @@ viaDirections.intent.plan.photos = [];
 viaDirections.slides.unshift({ n: 1, slot: 0, directions: { photo: { people: ['Joey Daccord', 'Philipp Grubauer'], mood: 'relieved' } } });
 ok(scoreResponse(CASE, viaDirections).pass, 'slide.directions people and mood (planned) and the design\'s own photos (shown) are read');
 
+// Live-run scorer fixes (2026-12-05).
+{
+  // Paired *emphasis* is styling: a line typed without stars still matches.
+  const em = { id: 'em', brief: 'Slide 1 - Big night\n- He has three goals in two games.', expect: { must: ['He has three goals in two games.'] } };
+  ok(scoreResponse(em, { options: [{ template: 'bullets-photo', fields: { title: 'Big night', bullets: ['He has *three goals* in two games.'] } }] }).pass, 'emphasis stars do not break a verbatim line');
+  // ... but a brief that marks its own emphasis gets no added emphasis.
+  const own = { id: 'own', brief: 'Slide 1 - Big night\n- He has *three* goals.\n- Buffalo is 9-1 at home.', expect: { must: ['Buffalo is 9-1 at home.'] } };
+  ok(failing(scoreResponse(own, { options: [{ template: 'bullets-photo', fields: { title: 'Big night', bullets: ['He has *three* goals.', 'Buffalo is *9-1* at home.'] } }] })).includes('no added emphasis'), 'emphasis the person did not mark is caught');
+  // A hyphenated surname is every part.
+  const hy = { id: 'hy', brief: 'x', expect: { quotes: [{ text: 'Q', by: 'Shai Gilgeous-Alexander' }], perSlide: [{ n: 1, templates: ['quote'] }] } };
+  ok(scoreResponse(hy, { options: [{ template: 'ai-layout', scene: { layers: [{ type: 'text', text: 'Q' }, { type: 'text', text: 'Shai Gilgeous-Alexander' }] } }] }).checks.find(c => c.name === 'slide 1: quote and speaker')?.pass, 'a hyphenated surname is found');
+  // A bracket prints its games as "(1) A vs (8) B" and the pick with its score.
+  const br = printedStrings({ template: 'bracket', fields: { title: 'T', sides: [{ name: 'East', rounds: [{ name: 'Round 1', games: [{ a: { seed: '1', name: 'Panthers' }, b: { seed: '8', name: 'Senators' }, winner: 'a', score: 'in 5' }] }] }] } });
+  ok(br.includes('(1) Panthers vs (8) Senators') && br.includes('Panthers in 5'), 'bracket games are read as printed lines');
+  // No photo service (a local run): the photos delivered are skipped, the plan still judged.
+  const noPhotos = structuredClone(GOOD); noPhotos.sidePhotos = []; noPhotos.photos = [];
+  const np = scoreResponse(CASE, noPhotos, { photos: false });
+  ok(np.pass && np.checks.some(c => c.skip && /photo people shown/.test(c.name)), 'photos shown are skipped with no photo service');
+  // An unreadable X slide left out with one note: the later slides move up.
+  const unread = structuredClone(GOOD); unread.tweets = [];
+  unread.slides = [unread.slides[0], { ...unread.slides[2], n: 3, slot: 2 }];
+  unread.notes = ["Slide 3's X post could not be read (private or deleted), so it is not in the carousel."];
+  ok(scoreResponse(CASE, unread).pass, `an unreadable X slide left out with one note passes (failing: ${failing(scoreResponse(CASE, unread)).join(', ')})`);
+  const unreadTwo = structuredClone(unread); unreadTwo.notes.push('The X post could not be read.');
+  ok(failing(scoreResponse(CASE, unreadTwo)).includes('unread X posts: one plain note'), 'two notes about the same unread X post fail');
+  const unreadSilent = structuredClone(unread); unreadSilent.notes = [];
+  ok(failing(scoreResponse(CASE, unreadSilent)).includes('unread X posts: one plain note'), 'an unreadable X slide left out without a note fails');
+  // A note naming a slide the brief doesn't have is not true.
+  const beyond = structuredClone(GOOD); beyond.notes = ['The X posts on slides 3, 5 could not be read.'];
+  ok(failing(scoreResponse(CASE, beyond)).includes('notes true'), 'a note about slide 5 of a 4-slide brief is false');
+  const rows = structuredClone(GOOD); rows.notes = ['A slide shows at most 5 entries: 1-5 on slide 1, 6-10 on slide 2.'];
+  ok(!failing(scoreResponse(CASE, rows)).includes('notes true'), 'row ranges in a split note are not slide numbers');
+  // A fixed template printing a sentence twice (title and row).
+  const twice = structuredClone(GOOD); twice.slides[2].option = { template: 'asap-template-1', fields: { title: 'Who starts in the playoffs?', rows: ['Who starts in the playoffs?'] } };
+  ok(failing(scoreResponse(CASE, twice)).includes('no line printed twice'), 'a card repeating its title as a row fails');
+  // Slide 1's directions on the reply itself count as the plan.
+  const top = structuredClone(GOOD); top.intent.plan.photos = []; top.directions = { photo: { people: ['Joey Daccord', 'Philipp Grubauer'], mood: 'relieved' } };
+  ok(!failing(scoreResponse(CASE, top)).some(n => /planned/.test(n)), 'reply.directions name slide 1\'s planned people');
+  // A Cover in another layout is another design.
+  const layouts = structuredClone(GOOD); layouts.options = [{ template: 'cover', layout: 'stagger', fields: { pills: ['The Kraken', 'Found a Goalie'] } }, { template: 'cover', layout: 'aligned', fields: { pills: ['The Kraken', 'Found a Goalie'] } }];
+  ok(!failing(scoreResponse(CASE, layouts)).includes('alternatives differ'), 'Cover stagger and aligned are two designs');
+}
+
 console.log(`brief-eval scorer: ${passed} checks passed`);

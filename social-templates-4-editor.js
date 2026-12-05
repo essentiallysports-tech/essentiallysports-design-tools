@@ -1707,7 +1707,7 @@
         }),
       });
     }
-    if (type === 'bracket') return T.bracket.normalizeData({ title: f.title, sides: f.sides, final: f.final, part: Number(f.part) || 0 });
+    if (type === 'bracket') return T.bracket.normalizeData({ title: f.title, sides: f.sides, final: f.final, part: Number(f.part) || 0, slides: f.slides });
     if (type === 'question') return T.question.normalizeData({ title: f.title || '', body: f.body || '', question: f.question });
     if (type === 'bullets-photo') return T.bulletsPhoto.normalizeData({ title: f.title, bullets: f.bullets });
     if (type === 'three-up') return T.threeUp.normalizeData({ title: f.title, panels: (f.panels || []).map(p => ({ name: p.name, caption: p.caption })) });
@@ -1798,7 +1798,7 @@
     if (type === 'power-rankings') return { title: d.title, league: d.league, rows: d.rows.map(r => ({ rank: Number(r.rank), team: teamOf(r.team)?.short || r.name, change: r.change || '-' })) };
     if (type === 'quote-card') return { title: d.title, quote: d.quote, speaker: d.speaker, context: d.context, people: d.people };
     if (type === 'multi-panel') return { title: d.title, sections: d.sections.map(sec => ({ head: sec.head, sub: sec.sub, lines: sec.lines })) };
-    if (type === 'bracket') return { title: d.title, sides: d.sides, final: d.final, part: d.part };
+    if (type === 'bracket') return { title: d.title, sides: d.sides, final: d.final, part: d.part, ...(d.slides === 2 ? { slides: 2 } : {}) };
     if (type === 'question') return { title: d.title, body: d.body, question: d.question };
     return null;
   }

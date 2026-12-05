@@ -318,8 +318,10 @@ function slideMap(copy, homeOf, sections) {
 }
 
 // Model notes the person sees: plain, few, and never about how the brief was
-// read (slide numbers, labels, links, posts, ids) — those were wrong or jargon.
-const NOTE_NOISE = /\b(?:label(?:l)?ed|labels?|designed as slide|slide numbers?|numbered|numbering|posts? is|this is post|copy ids?|json|fields?|template limits?|instructions?|treated as|read as|interpreted|essentiallysports links|es links|links? (?:are|is) (?:not )?read|reference link|the brief (?:has|holds) one slide|only one slide|x posts?|tweets?|links?|on (?:one|a single|each|a) slide|per slide|one slide|split (?:it|them|the (?:list|table|rows))|\d+\s*\+\s*\d+|\d+[- ]char(?:acter)?s?|character limit|new layout|options?|alternatives?)\b/i;
+// read (slide numbers, labels, links, posts, ids) — those were wrong or jargon —
+// nor what the design visibly does with their words (pills, a split, "word for
+// word", the photo they attached filling its slot): that is filler.
+const NOTE_NOISE = /\b(?:label(?:l)?ed|labels?|designed as slide|slide numbers?|numbered|numbering|posts? is|this is post|copy ids?|json|fields?|template limits?|instructions?|treated as|read as|interpreted|essentiallysports links|es links|links? (?:are|is) (?:not )?read|reference link|the brief (?:has|holds) one slide|only one slide|x posts?|tweets?|links?|on (?:one|a single|each|a) slide|per slide|one slide|split (?:it|them|the (?:list|table|rows))|\d+\s*\+\s*\d+|\d+[- ]char(?:acter)?s?|character limit|new layout|options?|alternatives?|pills?|split (?:over|into|across)|word for word|unchanged|as written|image pool|photo slot|slots?|(?:you|your) (?:attached|uploaded|own) photo|attached photo|photo you attached|no photo (?:area|slot)|rather than (?:a|an|the)|footer line)\b/i;
 function cleanNotes(notes) {
   return (Array.isArray(notes) ? notes : []).map(n => CORE.clean(typeof n === 'string' ? n : n?.text)).filter(n => n && n.length <= 220 && !NOTE_NOISE.test(n)).slice(0, MAX_NOTES);
 }
@@ -426,9 +428,19 @@ function applyHighlight(design, wishes) {
   const names = design.fields.rows.map(r => String(r?.entity ?? r?.name ?? r?.team ?? ''));
   for (const wish of wishes) {
     const at = matchRow(names, wish.text);
-    if (at >= 0) { design.fields = { ...design.fields, highlight: { row: names[at], color: wish.color || '' } }; break; }
+    const by = at >= 0 ? at : rowByCell(design.fields.rows, wish.text);
+    if (by >= 0) { design.fields = { ...design.fields, highlight: { row: names[by], color: wish.color || '' } }; break; }
   }
   return design;
+}
+// A wish that names the row by another of its cells ("highlight the Heat
+// guard": the one row whose team cell is "Heat"). A whole word cell, not a
+// number, on exactly one row.
+function rowByCell(rows, wanted) {
+  const want = new Set(nameWords(wanted));
+  const hit = rows.map(r => ['subtitle', 'metric1', 'metric2', 'team'].map(k => String(r?.[k] ?? '')).filter(c => c && !/\d/.test(c))
+    .some(c => { const w = nameWords(c); return w.length && w.join('').length >= 3 && w.every(x => want.has(x)); }));
+  return hit.filter(Boolean).length === 1 ? hit.indexOf(true) : -1;
 }
 // The index of the row a name means, or -1. Whole words, accents folded; a
 // word may differ by one or two letters ("Mathew" / "Matthew"). An exact word
@@ -533,10 +545,14 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     }
     if (sk.quote && !title && lines.length <= 2) out.push([{ template: 'long-quote', why: 'Their words, as said', uses: [], built: 'structure', fields: { text: sk.quote.text } }]);
   }
-  if (title && !lines.length && !sk.tweets.length) {
-    if (sk.question) out.push([{ template: 'question', why: 'Your closing question', uses: [], built: 'structure', fields: { question: title, text: title } }]);
-    const pills = CORE.chunkWords(title, 20, 4);
-    if (pills.length && squash(pills.join(' ')) === squash(title)) out.push([{ template: 'cover', why: 'The slide title over a photo', uses: [], built: 'structure', fields: { pills } }]);
+  // A slide of one line: its title alone, or one untitled line under a bare
+  // "SLIDE 2" label (live: 4 of 8 one-sentence slides were left out, "could
+  // not be made from their words"). The line itself is the slide.
+  const statement = title && !lines.length ? title : (!title && lines.length === 1 && !sk.quote ? CORE.clean(lines[0]) : '');
+  if (statement && !sk.tweets.length) {
+    if (sk.question) out.push([{ template: 'question', why: 'Your closing question', uses: [], built: 'structure', fields: { question: statement, text: statement } }]);
+    const pills = CORE.chunkWords(statement, 20, 4);
+    if (pills.length && squash(pills.join(' ')) === squash(statement)) out.push([{ template: 'cover', why: 'The slide title over a photo', uses: [], built: 'structure', fields: { pills } }]);
   }
   return withTweetPart(out, sk, tweets);
 }
@@ -561,6 +577,86 @@ function splitEven(list, max) {
   return out;
 }
 
+// ─── Copy as typed ─────────────────────────────────────────────────────────
+// The model re-cases and re-punctuates the person's words when it fits them
+// to a design (live: "The pass rush has 24 sacks in that stretch." came back
+// as pills "The Pass Rush" / "Has 24 Sacks" / "In That Stretch"; "THE
+// EXPANSION DRAFT, TEAM BY TEAM" lost its comma). The checks compare words
+// only, so such a design passed. Every copy field that is a run of the
+// person's words takes those words back exactly as typed (case, punctuation,
+// quotes), from the slide's own lines first, then the brief. Paired *emphasis*
+// is a styling mark: kept when the person marked it, dropped when the person
+// marks their own emphasis elsewhere but not there, kept when the brief marks none.
+const VERBATIM_SKIP_KEY = /^(?:colou?rs?|accents?|palette|league|logos?|logoSrc|images?|photos?|photoUrl|src|url|href|layout|variant|align|id|template|kind|type|style|slot|theme|teamId|abbr|tweets|highlight|focus|size|font|tone|mode|winner|seed|rank|score|credit|teamColors|people|directions)$/i;
+const tokenKey = tok => norm(String(tok).replace(/\*/g, '')).replace(/[^a-z0-9]+/g, '');
+function asTyped(leaf, sources, { briefStars = false, split = false } = {}) {
+  const raw = String(leaf ?? '');
+  const toks = raw.trim().split(/\s+/).filter(Boolean);
+  if (!toks.length) return raw;
+  const keys = toks.map(tokenKey);
+  // (A lone dash or bullet token can't be matched one to one: left as is.)
+  if (keys.some(k => !k) || (keys.length === 1 && keys[0].length <= 3)) return raw;
+  for (const src of sources) {
+    const stoks = String(src || '').trim().split(/\s+/).filter(Boolean);
+    const skeys = stoks.map(tokenKey);
+    for (let i = 0; i + keys.length <= skeys.length; i += 1) {
+      if (!keys.every((k, j) => skeys[i + j] === k)) continue;
+      const typed = stoks.slice(i, i + keys.length);
+      // The run's outer edges: a leading bullet / quote mark or a trailing
+      // label colon / closing quote is not part of the words (kept only when
+      // the field has it too); sentence marks after the last word stay.
+      const edge = /^[^\p{L}\p{N}*]*/u;
+      const tail = /[^\p{L}\p{N}*]*$/u;
+      const firstLead = typed[0].match(edge)[0];
+      if (firstLead && !toks[0].startsWith(firstLead)) typed[0] = typed[0].slice(firstLead.length);
+      const last = typed.length - 1;
+      const srcTail = typed[last].match(tail)[0];
+      const leafTail = toks[last].replace(/\*+$/, '').match(tail)[0];
+      if (srcTail && srcTail !== leafTail) {
+        let keep = '';
+        // (A comma after the last word is the line's own only where one line
+        // is cut into pieces, like a Cover's pills; after a row's name it is a separator.)
+        for (const ch of srcTail) { if ((split ? /[.!?…%,;:]/ : /[.!?…%]/).test(ch) || leafTail.includes(ch)) keep += ch; else break; }
+        typed[last] = typed[last].slice(0, typed[last].length - srcTail.length) + keep;
+      }
+      const srcStars = typed.some(t => t.includes('*'));
+      const leafStars = toks.some(t => t.includes('*'));
+      if (srcStars || !leafStars || briefStars) return typed.join(' ');
+      // The model's emphasis on a brief that marks none: kept, on the typed words.
+      // (A star may sit inside the token's punctuation: "*8 or more blocks*."
+      // closes before the full stop, so the stars go around the word itself.)
+      return typed.map((t, j) => {
+        const pre = (toks[j].match(/^[^\p{L}\p{N}*]*(\*+)/u) || ['', ''])[1];
+        const post = (toks[j].match(/(\*+)[^\p{L}\p{N}*]*$/u) || ['', ''])[1];
+        if (!pre && !post) return t;
+        const m = t.match(/^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/u);
+        return m ? `${m[1]}${pre}${m[2]}${post}${m[3]}` : `${pre}${t}${post}`;
+      }).join(' ');
+    }
+  }
+  return raw;
+}
+function restoreTyped(fields, sources, opts = {}) {
+  const briefStars = /\*[^*\n]+\*/.test(sources.join('\n'));
+  const walk = (value, key = '', split = false) => {
+    if (key && VERBATIM_SKIP_KEY.test(key)) return value;
+    if (typeof value === 'string') return asTyped(value, sources, { briefStars, split, ...opts });
+    if (Array.isArray(value)) return value.map(v => walk(v, '', /^(?:pills|lines)$/i.test(key)));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
+    return value;
+  };
+  const out = walk(fields || {});
+  // Cover pills cut from one line: restored punctuation may push a pill past
+  // its 20 characters; then the line itself is cut again at word boundaries.
+  if (Array.isArray(out.pills) && out.pills.some(p => String(p).length > 20)) {
+    const whole = squash(out.pills.join(' '));
+    const line = sources.find(src => squash(src) === whole);
+    const again = line ? CORE.chunkWords(line, 20, 4) : [];
+    if (again.length) out.pills = again;
+  }
+  return out;
+}
+
 // ─── Validation (hard constraints only) ────────────────────────────────────
 // A "Label:" printed on a design ("HEADLINE: JUNE 2026", "LEFT:").
 // Side labels count too ("PLAYER A:", "LEFT SIDE:", "BEFORE:"; live zoo 2026-11-30).
@@ -581,6 +677,27 @@ function holds(text, item) {
   return want.length > 0 && want.length <= 6 && want.every(word => have.has(word)) && ['stat', 'left', 'right'].includes(item.role);
 }
 
+// A bracket stores each game as { a: { seed, name }, b, winner, score }; it
+// prints "(1) Panthers vs (8) Senators" with the pick and score beside it, so
+// a brief line "(1) Panthers vs (8) Senators  Panthers in 5" is on it.
+function bracketLines(design) {
+  if (design?.template !== 'bracket' || !design.fields) return [];
+  const out = [];
+  const team = t => (t && t.name ? `${t.seed ? `(${t.seed}) ` : ''}${t.name}` : '');
+  const game = g => {
+    if (!g || typeof g !== 'object') return;
+    const a = team(g.a);
+    const b = team(g.b);
+    const won = g.winner === 'a' ? g.a?.name : g.winner === 'b' ? g.b?.name : '';
+    if (a && b) out.push(`${a} vs ${b}${won ? ` ${won}${g.score ? ` ${g.score}` : ''}` : ''}`, `${a} vs ${b}`);
+    if (won) out.push(`${won}${g.score ? ` ${g.score}` : ''}`);
+  };
+  const f = design.fields;
+  (Array.isArray(f.sides) ? f.sides : []).forEach(sd => (sd?.rounds || []).forEach(r => (r?.games || []).forEach(game)));
+  (f.final?.games || []).forEach(game);
+  return out;
+}
+
 // The bullet card's rows wrap and its type steps down, but not forever: a
 // card with more words than this would spill out of the frame.
 const CARD_FIT_CHARS = 620;
@@ -590,7 +707,7 @@ const CARD_FIT_CHARS = 620;
 // are looked for across both halves.
 function designProblems(design, plan, n, { partner = null } = {}) {
   const problems = [];
-  const text = [...stringsIn(design.fields), ...(partner ? stringsIn(partner.fields) : [])].join('\n');
+  const text = [...stringsIn(design.fields), ...bracketLines(design), ...(partner ? [...stringsIn(partner.fields), ...bracketLines(partner)] : [])].join('\n');
   const flat = squash(text);
   // Instructions are never printed. (A table's column header or a line the
   // brief writes as a whole line of a slide is the person's copy even when
@@ -735,6 +852,8 @@ function sourceOf(plan, n) {
 // its own copy line even when the model filed it as a label. Labels FrameUp
 // strips ("SLIDE 2 –", "Cover:"), photo notes, wishes and any other line the
 // model calls a direction stay blocking.
+// Words that make a short line a direction or a doc label, never a heading.
+const HEADING_NOT_COPY = /\b(?:slide|post|cover|headline|title|pic|pics|picture|image|img|photo|ref|reference|highlight|colou?r|make|design|note|frames?|layout|mood|caption|swipe|tweet|link)\b|^\(|\)$/i;
 function blockingInstructions(plan) {
   const sks = plan?.read?.skeleton?.slides || [];
   if (!sks.length) return plan.instructions;
@@ -743,8 +862,17 @@ function blockingInstructions(plan) {
   sks.forEach(sk => {
     if (sk.table) [sk.table.rankHeader, ...(sk.table.headers || [])].map(key).filter(Boolean).forEach(k => lines.add(k));
     (sk.groups || []).forEach(g => { const k = key(g.title); if (k) lines.add(k); });
+    // A short heading line of the slide with lines under it ("Semifinal 1",
+    // "Round 1", "Final") that the model filed as a label is the person's
+    // section title, not a direction (live: the draw's round names were cut).
+    const own = [sk.title, ...sk.items].map(x => CORE.clean(x || ''));
+    own.forEach((line, i) => {
+      const words = line.split(' ').filter(Boolean);
+      if (!line || words.length > 4 || i === own.length - 1 || /[:→=@#]|https?:|\/\/|--/.test(line) || HEADING_NOT_COPY.test(line)) return;
+      lines.add(key(line));
+    });
   });
-  return plan.instructions.filter(i => !lines.has(key(i.text)));
+  return plan.instructions.filter(i => !(lines.has(key(i.text)) && (i.kind === 'label' || sks.some(sk => sk.table || sk.groups))));
 }
 // Field keys that are never printed copy (logo lookups, layout ids, colours,
 // generated ranks, a highlight target that names a printed row).
@@ -882,6 +1010,45 @@ function layoutMisses(plan, n, scene) {
     ? sk.groups.flatMap(g => [g.title, ...g.lines])
     : [...(sk?.table ? sk.table.rows.flatMap(r => r.cells) : []), ...plan.copy.filter(c => c.slide === n && ['headline', 'title', 'subhead', 'bullet', 'text', 'quote'].includes(c.role)).map(c => c.text)];
   return want.filter(line => { const w = wordsOf(line); return w.length && w.some(x => !have.has(x)); });
+}
+
+// A new layout's own literal words that are not the person's (live: a
+// kicker pill "CHIEFS DEFENSE" over "Opponents are converting just 29% of
+// third downs."). -> the scene without those layers. Bound data is the
+// person's copy (checked by layoutMisses); a short number or mark (a row
+// index, "/") is the layout's own.
+function dropInventedLayers(plan, n, scene, data = null) {
+  if (!scene || !Array.isArray(scene.layers)) return { scene, dropped: [] };
+  const have = new Set(squash(`${sourceOf(plan, n)}\n${slideText(plan, n)}`).trim().split(' '));
+  const dropped = [];
+  // The server's own guess bound in (the subject or team the layout names):
+  // printed only when the slide's words name it.
+  const guessed = layer => {
+    const key = typeof layer?.bind === 'string' ? layer.bind.split('.')[0] : '';
+    if (!data || !['subject', 'team'].includes(key)) return false;
+    const words = wordsOf(data[key]);
+    return words.length > 0 && words.some(w => !have.has(w));
+  };
+  const invented = layer => {
+    if (guessed(layer)) return true;
+    if (!layer || typeof layer.text !== 'string' || layer.bind || !(layer.type || layer.role)) return false;
+    const words = wordsOf(layer.text);
+    if (!words.length || (/^[\d\s.,:%+\-#()/|]+$/.test(layer.text) && layer.text.trim().length <= 3)) return false;
+    return words.some(w => !have.has(w));
+  };
+  // A line the layout prints twice (a caps headline, then the same words as
+  // body; live: slide 7's one sentence both ways): shown once, the first time.
+  const seen = new Set();
+  const repeat = layer => {
+    if (!layer || typeof layer.text !== 'string' || !(layer.type || layer.role)) return false;
+    const key = squash(layer.text).trim();
+    if (key.split(' ').length < 4) return false;
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  };
+  const layers = scene.layers.filter(layer => { if (invented(layer) || repeat(layer)) { dropped.push(layer.text || layer.bind); return false; } return true; });
+  return { scene: dropped.length ? { ...scene, layers } : scene, dropped };
 }
 
 // ─── The plan's own reading, checked (hard constraints, no re-reading) ─────
@@ -1144,4 +1311,4 @@ function withSlides(plan, slides) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

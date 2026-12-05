@@ -407,6 +407,13 @@ function checkOption(workspace, raw, ctx, index) {
   // (_brief-edit.js ctx.edit): there the person asked for the change.
   const checked = own.generate ? GEN.checkFields(template, fields) : CORE.checkFields(workspace, template, fields, { brief: ctx.edit ? '' : ctx.brief });
   if (checked.error) return { errors: [`option ${index + 1} (${template}): ${checked.error}`] };
+  // A line printed twice (a one-line slide's sentence as the title AND its
+  // row, live): the design says nothing more, and it reads as a mistake.
+  {
+    const seen = new Set();
+    const twice = (checked.lines || []).map(line => squash(String(line).replace(/\*/g, '')).trim()).find(line => line.split(' ').length >= 4 && (seen.has(line) || !seen.add(line)));
+    if (twice) return { errors: [`option ${index + 1} (${template}): the line "${cut(twice, 60)}" is printed twice; use each line once`] };
+  }
   // Links only to ES articles research actually returned.
   const badLink = (checked.links || []).find(url => !ctx.urls?.has(url));
   if (badLink) return { errors: [`option ${index + 1} (${template}): the link ${badLink} is not one of the ES articles given; use only those links`] };
@@ -475,13 +482,16 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   let cost = 0;
   const notes = [];
   const leadsBySlide = new Map();
+  const briefLines = String(brief || '').split('\n').map(line => line.trim()).filter(Boolean);
   // A slide's own X posts (a tweet card shows that slide's links, not slide 1's).
   const slideTweets = n => slideTweetsOf(plan, n, ctx.tweets);
   const check = (item, n, index) => {
     if (!leadsBySlide.has(n)) leadsBySlide.set(n, n === 1 ? ctx.leads : new Map());
     // (A slide that links X posts shows only its own: none readable, no tweet card.)
     const mine = slideTweets(n);
-    return checkOption(workspace, item, { ...ctx, leads: leadsBySlide.get(n), ...(mine ? { tweets: mine } : {}) }, index);
+    // The person's words exactly as typed (case, punctuation), never re-cased.
+    const typed = item?.fields && typeof item.fields === 'object' ? { ...item, fields: PLAN.restoreTyped(item.fields, [...PLAN.slideCopy(plan, n).map(c => c.text).filter(t => t && String(brief).includes(t)), ...briefLines]) } : item;
+    return checkOption(workspace, typed, { ...ctx, leads: leadsBySlide.get(n), ...(mine ? { tweets: mine } : {}) }, index);
   };
   let { kept, failed } = PLAN.validate(plan, check);
   const slideOneKept = () => kept.filter(k => k.n === 1 && k.part !== 2).length;
@@ -536,10 +546,13 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     // The second half of a section on 2 slides (a bracket) runs on right after it.
     const second = kept.find(x => x.n === n && x.part === 2);
     const more = [...(card ? [head] : []), ...(second ? [dressed(second, n)] : [])];
-    return { n, slot: n - 1, title, option: card || head, ...(more.length ? { more } : {}) };
+    // The slide's other designs that passed (a carousel of one template varies with them).
+    const alts = kept.filter(x => x.n === n && x.part !== 2 && x !== k && x.option.template !== k.option.template).map(x => dressed(x, n));
+    return { n, slot: n - 1, title, option: card || head, ...(more.length ? { more } : {}), ...(alts.length ? { alts } : {}) };
   }).filter(Boolean);
   // Slide 1 in two halves: the second half is the next carousel slide.
-  const firstSecond = kept.find(x => x.n === 1 && x.part === 2);
+  // (Not a bracket: FrameUp's own bracket spreads one picture over two slides itself.)
+  const firstSecond = kept.find(x => x.n === 1 && x.part === 2 && x.option.template !== 'bracket');
   if (firstSecond) slides.unshift({ n: 1.5, slot: 1, title: '', option: { ...dressed(firstSecond, 1), continues: true } });
   // (A doc of several posts is told once, from the code's own read: design().)
   return { options, slides, notes, cost, missing };
@@ -1125,12 +1138,26 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     // structure (owner: "create a new template based on the data").
     // Later carousel slides the same way: a slide no fixed template holds
     // gets one new layout (one structure), designed beside slide 1's.
+    // FrameUp's own design of a section passes every check (the same check the fill below runs).
+    const fallbackHolds = sk => {
+      const mine = sk.tweets.map(u => tweets.find(t => t.link === u)).filter(Boolean);
+      return PLAN.fallbackDesigns(sk, { tweets: mine }).some(way => way.every(d => checkOption(workspace, d, { ...ctx, brief: words0, leads: new Map(), ...(sk.tweets.length ? { tweets: mine } : {}) }, 0).option));
+    };
     const need = workspace === 'instagram' && layouts ? plan.slides.map(sl => sl.n).filter((n, i, all) => all.indexOf(n) === i).filter(n => (n === 1
       ? PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)
       : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n)))
       // A section the model planned nothing for, that FrameUp's own fill can hold: no extra AI call.
       // (Not grouped sections: a new layout holds groups better than bullet cards.)
       .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(plan.slides.find(sl => sl.n === n)?.added && !sk?.groups && PLAN.fallbackDesigns(sk).length); })
+      // A later slide the plan said a fixed template holds, whose designs all
+      // broke a rule (a sentence too long for the Cover's pills): FrameUp's own
+      // design of its words, when one holds them, not a new layout (no AI cost,
+      // nothing added to the slide).
+      .filter(n => { if (n === 1) return true; const sk = skeleton?.slides.find(x => x.n === n); const sl = plan.slides.find(x => x.n === n); return !(sl && sl.fit === 'good' && sk && !sk.groups && fallbackHolds(sk)); })
+      // A later slide of more entries than one card shows (8 picks): FrameUp's
+      // own list spreads them over slides of at most LIST.perSlide; a new
+      // layout would crowd them all on one card (live: 8 rows on a timeline).
+      .filter(n => { if (n === 1) return true; const sk = skeleton?.slides.find(x => x.n === n); return !(sk && !sk.groups && !sk.tweets.length && (sk.items.length - (sk.title ? 0 : 1)) > CORE.listRules().perSlide && fallbackHolds(sk)); })
       // A slide of only X posts none of which could be read: no new layout of
       // its title alone (it is left out, with one plain note), never a stand-in.
       .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(n > 1 && sk?.tweetsOnly && !sk.tweets.some(u => tweets.some(t => t.link === u))); }) : [];
@@ -1143,7 +1170,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       cost += m.cost;
       // A new layout that leaves out a line of the slide (a group's title,
       // a bullet) is not used: FrameUp's own fill keeps every line instead.
-      m.options = m.options.filter(o => !PLAN.layoutMisses(plan, n, o.scene).length);
+      m.options = m.options.filter(o => !PLAN.layoutMisses(plan, n, o.scene).length)
+        // (Words the layout made up itself are taken off: only the person's words print.)
+        .map(o => { const clean = PLAN.dropInventedLayers(plan, n, o.scene, o.layoutData); return clean.dropped.length ? { ...o, scene: clean.scene } : o; });
       if (!m.options.length) return;
       if (n === 1) {
         slideOneSides = m.sides;
@@ -1156,6 +1185,13 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       const title = (PLAN.slideCopy(plan, n).find(c => c.role === 'headline' || c.role === 'title') || PLAN.slideCopy(plan, n)[0] || {}).text || '';
       planSlides = [...planSlides.filter(x => x.n !== n), { n, slot: n - 1, title, option: { ...m.options[0], id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 } }].sort((a, b) => a.n - b.n);
     });
+    // A carousel's first slide is its cover: a question there is the post's
+    // headline, so a Cover of the same words leads the Closing Question
+    // (that template is for the last slide asking the audience).
+    if (skeleton && skeleton.slides.length > 1 && options[0]?.template === 'question') {
+      const i = options.findIndex(o => o.template === 'cover');
+      if (i > 0) options = [options[i], ...options.filter((_, j) => j !== i)];
+    }
     // A comparison leads with a design that keeps both sides (a two-person
     // template or a two-sided new layout), never a single hero.
     if (PLAN.isComparison(plan, 1) && options.length && !PLAN.sidedOption(options[0])) {
@@ -1579,15 +1615,42 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       slides.push({ n: sk.n, slot: sk.n - 1, title: sk.title, option: { ...dress(parts[0]), id: `brief-${clock.now().toString(36)}-s${sk.n}`, rank: 0 }, more: parts.slice(1).map(dress) });
     });
   }
+  // A carousel is not one template throughout: when 3+ later slides all use
+  // the same design, every other one takes another design that holds the
+  // same words (the plan's own second design for that slide, else FrameUp's
+  // own: the bullet card for the photo card and back), never a design that
+  // drops or adds a line. X post cards and run-on parts are left as they are.
+  if (workspace === 'instagram' && skeleton) {
+    const later = slides.filter(x => x.n > 1 && x.option && !/^twitter-/.test(x.option.template) && !(x.more || []).length && !x.option.continues);
+    const first = later[0]?.option.template;
+    if (later.length >= 3 && first && later.every(x => x.option.template === first)) {
+      later.forEach((x, i) => {
+        if (i % 2 === 0) return;
+        const sk = skeleton.slides.find(k => k.n === x.n);
+        const own = sk ? PLAN.fallbackDesigns(sk).filter(way => way.length === 1).map(way => way[0]) : [];
+        for (const alt of [...(x.alts || []), ...own]) {
+          if (!alt || alt.template === first || alt.template === 'cover') continue;
+          const res = alt.label ? { option: alt } : checkOption(workspace, alt, { ...ctx, brief: words0, leads: new Map() }, 0);
+          if (!res.option) continue;
+          x.option = { ...res.option, source: x.option.source, built: alt.built || x.option.built, id: x.option.id, rank: 0 };
+          break;
+        }
+      });
+    }
+  }
   const carousel = numberSlides(slides, { workspace, directionsFor, skeleton });
   slides.length = 0;
   slides.push(...carousel.slides);
   // A lost slide of only X posts that could not be read: one note says both.
   const unread = n => { const sk = skeleton?.slides.find(x => x.n === n); return Boolean(sk?.tweetsOnly && sk.tweets.every(u => !tweets.some(t => t.link === u))); };
-  const unreadLost = lostSlides.filter(unread);
-  const otherLost = lostSlides.filter(n => !unread(n));
+  // Notes name the brief's own slide numbers: a slide FrameUp split in two
+  // (5 X posts -> 3 + 2) is still one slide of the brief ("sLIDE 4", not "4, 5").
+  const briefNo = n => n - (skeleton?.slides || []).filter(x => x.n <= n && Number(x.part) > 1).length;
+  const asBrief = list => [...new Set(list.map(briefNo))];
+  const unreadLost = asBrief(lostSlides.filter(unread));
+  const otherLost = asBrief(lostSlides.filter(n => !unread(n)));
   if (unreadLost.length) {
-    const urls = unreadLost.flatMap(n => skeleton.slides.find(x => x.n === n).tweets);
+    const urls = lostSlides.filter(unread).flatMap(n => skeleton.slides.find(x => x.n === n).tweets);
     // (The general "could not be read" note is replaced when it only covers these.)
     if (tweetLinks.length - tweets.length <= urls.length) { const i = notes.findIndex(x => /X posts? could not be read|The X post could not be read/.test(x)); if (i >= 0) notes.splice(i, 1); }
     notes.push(unreadLost.length === 1
@@ -1616,6 +1679,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // template (option.carousel: the later slides, rows in order, same title).
   // Not when the brief is itself a carousel (its slides are its own).
   if (workspace === 'instagram' && !totalSlides) {
+    // A bracket the brief asks to spread over two slides ("over 2 frames"):
+    // one picture across two slides, however few its rounds.
+    if (skeleton?.slides?.[0]?.twoSlides) options = options.map(option => (option.template === 'bracket' ? { ...option, fields: { ...option.fields, slides: 2, span: 2 } } : option));
     options = options.map(option => CORE.paginate(option, workspace));
     const lead = options[0];
     // (Only a list split 5 a slide is told this way; a bracket has its own note.)
@@ -1626,6 +1692,14 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       const spans = parts.map(part => { const list = CORE.listRowsOf(part) || []; const span = CORE.rankSpan(list, at); at += list.length; return span; });
       if (rows > CORE.listRules().perSlide && spans.every(Boolean)) notes.push(`A slide shows at most ${CORE.listRules().perSlide} entries, so your ${rows} are a carousel of ${parts.length}: ${spans.map((span, i) => `${span} on slide ${i + 1}`).join(', ')}.`);
     }
+  }
+  // A table's footnote ("*Includes one team event", under a starred value
+  // like "11*"): the Ranked List and Rankings Table have no line for it, so
+  // the person is told where it went instead of losing it without a word.
+  if (workspace === 'instagram' && /\S\*(?=\s|$)/m.test(words0) && options[0] && CORE.listRowsOf(options[0])) {
+    const shown = squash([options[0], ...(options[0].carousel || []).map(c => c.option)].map(o => JSON.stringify(o?.fields || {})).join(' '));
+    const foot = words0.split('\n').map(line => line.trim()).find(line => /^\*\s*\S/.test(line) && !/\*$/.test(line) && !shown.includes(squash(line.replace(/^\*\s*/, ''))));
+    if (foot) notes.push(`The list design has no line for your footnote "${cut(foot, 70)}", so it is not on the slide. Add it to the caption.`);
   }
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);

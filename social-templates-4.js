@@ -861,6 +861,7 @@
       sides,
       final: final && final.games.length ? final : null,
       part: Number(source.part) === 1 ? 1 : 0,
+      ...(Number(source.slides) === 2 ? { slides: 2 } : {}),
     };
     out.span = bracketSpan(out);
     if (out.span === 1) out.part = 0;
@@ -891,7 +892,8 @@
     if (right) right.rounds.slice().reverse().forEach((round, k) => cols.push({ kind: 'round', side: 1, r: right.rounds.length - 1 - k, round, dir: -1 }));
     return cols;
   }
-  const bracketSpan = data => (bracketColumns(data).length > 4 ? 2 : 1);
+  // (A brief that asks for the bracket over two slides gets two: slides: 2.)
+  const bracketSpan = data => { const n = bracketColumns(data).length; return n > 4 || (Number(data?.slides) === 2 && n >= 2) ? 2 : 1; };
   // Column boxes on the full picture (W = 1080 x span). On two slides each
   // slide holds whole columns (never a card cut by the seam): the left side
   // on slide 1, the final and the right side on slide 2 (or the final on
@@ -953,7 +955,16 @@
   const FINAL_ROUND_RE = /\b(?:finals?|championship|title game|bowl|cup final)\b/i;
   const NOT_FINAL_RE = /semi|quarter|conference|division|regional|\bround\b|wild[\s-]?card/i;
   function parseBracket(text) {
-    const lines = String(text || '').replace(/\r/g, '').split('\n').map(line => line.replace(/https?:\/\/\S+/g, '').trim()).filter(Boolean);
+    // A sheet paste: "Round 1<TAB>Pick" is the round with a column header
+    // after it; "(1) A vs (8) B<TAB>A in 5" is the game with its pick.
+    const headerCell = cell => { const w = squashName(cell).split(' ').filter(Boolean); return w.length > 0 && w.every(x => HEADER_WORDS.has(x)); };
+    const untab = line => {
+      if (!/\t/.test(line)) return line;
+      const cells = line.split(/\t+/).map(c => c.trim()).filter(Boolean);
+      while (cells.length > 1 && headerCell(cells[cells.length - 1])) cells.pop();
+      return cells.join('\t');
+    };
+    const lines = String(text || '').replace(/\r/g, '').split('\n').map(line => untab(line.replace(/https?:\/\/\S+/g, '').trim())).filter(Boolean);
     const rounds = []; // { name, label, side, games }
     let round = null;
     let side = '';
@@ -977,7 +988,7 @@
     // "Owls - Hawks in 5", "Owls, 102-95", "Owls: Hawks 4-2": the pick and the
     // score typed after the second team. Kept in the name when it is neither.
     const splitTail = (game) => {
-      const m = game.b.name.match(/^(.+?)(?:\s+[-–—]\s+|\s*[,:;]\s+|\s+\()(.+?)\)?$/);
+      const m = game.b.name.match(/^(.+?)(?:\t+|\s+[-–—]\s+|\s*[,:;]\s+|\s+\()(.+?)\)?$/);
       if (!m) return;
       const tail = m[2];
       const score = (tail.match(/\d{1,3}\s*[-–—]\s*\d{1,3}(?:\s*\(?(?:\d?OT|SO|ET)\)?)?/i) || tail.match(/\bin\s+\d\b/i) || [''])[0];
@@ -1035,7 +1046,8 @@
       // "Predicted Champion" under a round with no game yet: that round's label.
       if (round && !round.label && /\bchampions?\b|\bwinners?\b/i.test(line) && !rounds.some(r => r.name === round.name && r.games.length)) { round.label = line; return; }
       if (rest.length <= 3 && line.length <= 28 && !/[.!?]$/.test(line)) {
-        side = line.replace(new RegExp(`\\s*\\b(?:${[...HEADER_WORDS].join('|')})\\b\\s*`, 'gi'), ' ').replace(/[:\-–—]+$/, '').replace(/\s+/g, ' ').trim();
+        // (A side keeps its own name as typed: "Eastern Conference", not "Eastern".)
+        side = line.replace(new RegExp(`\\s*\\b(?:${[...HEADER_WORDS].filter(w => w !== 'conference').join('|')})\\b\\s*`, 'gi'), ' ').replace(/[:\-–—]+$/, '').replace(/\s+/g, ' ').trim();
         if (side && !sidesSeen.includes(side)) sidesSeen.push(side);
         if (line === lines[0]) titleSide = side;
         last = null;

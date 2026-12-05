@@ -45,6 +45,9 @@ const tidyUrl = url => String(url).replace(/[.,;:!?]+$/, '');
 function cleanBrief(value) {
   return String(value || '')
     .replace(/<[^>]*>/g, ' ')
+    // Invisible characters a doc pastes (zero-width space / joiners, BOM,
+    // soft hyphen): "\u200bCOVER:" is still a label, never printed.
+    .replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, '')
     .replace(/\r\n?/g, '\n')
     .replace(/[^\S\n\t]+/g, ' ')
     .replace(/ *\n */g, '\n')
@@ -100,7 +103,8 @@ const toNum = value => {
 
 // ─── Directions (never printed) ────────────────────────────────────────────
 const PHOTO_WORD = '(?:images?|img|photos?|pics?|pictures?|visuals?|graphics?|headshots?)';
-const PHOTO_LABEL_RE = new RegExp(`^\\s*[([]?\\s*${PHOTO_WORD}\\s*(?:[:\\-–—]+)\\s*(.*?)\\s*[)\\]]?\\s*$`, 'i');
+// ("pic idea: the two of them", "photo note - Rodgers": a qualifier word may sit before the colon.)
+const PHOTO_LABEL_RE = new RegExp(`^\\s*[([]?\\s*${PHOTO_WORD}\\s*(?:(?:idea|ideas|note|notes|direction|suggestion|vibe|wanted|needed)\\s*)?(?:[:\\-–—]+)\\s*(.*?)\\s*[)\\]]?\\s*$`, 'i');
 const PHOTO_OF_RE = new RegExp(`^\\s*[([]?\\s*(?:use\\s+(?:an?\\s+)?|add\\s+(?:an?\\s+)?)?${PHOTO_WORD}\\s+(?:of|showing|with)\\s+(.*?)\\s*[)\\]]?\\s*$`, 'i');
 const PHOTO_BRACKET_RE = new RegExp(`[([]\\s*((?:use\\s+(?:an?\\s+)?)?${PHOTO_WORD}\\b[^)\\]]*)[)\\]]`, 'gi');
 const COLOUR = '(?:#[0-9a-f]{3,8}|[a-z]+(?:[\\s-][a-z]+)?)';
@@ -154,7 +158,7 @@ const isColour = text => {
   return words.length <= 3 && (COLOR_WORDS.has(last) || /colou?rs?$/.test(last));
 };
 const titleCaseAllCaps = text => (/[a-z]/.test(text) ? text : String(text).toLowerCase().replace(/(^|[\s'’\-.(])([a-z])/g, (m, a, b) => a + b.toUpperCase()));
-const GROUP_WORDS = /^(?:both|them|the\s+two|the\s+pair|all|all\s+of\s+them|everyone|each|the\s+duo|the\s+players|him|her|them\s+both|both\s+of\s+them)$/i;
+const GROUP_WORDS = /^(?:both|them|the\s+two|(?:the\s+)?two\s+of\s+them|the\s+two\s+(?:men|women|players|coaches|stars)|the\s+pair|all|all\s+of\s+them|everyone|each|the\s+duo|the\s+players|him|her|them\s+both|both\s+of\s+them)$/i;
 const MOOD_WORDS = /\b(?:not\s+happy|unhappy|happy|sad|upset|angry|mad|smiling|smile|laughing|celebrat\w*|frustrated|dejected|emotional|crying|serious|intense|hug\w*|together|on\s+court|on\s+the\s+field|action|portrait|close[- ]up|draft\s+night|press\s+conference|presser|walking|shaking\s+hands)\b/i;
 
 // "BOTH (CELEBRATING)", "Ray Okafor and Tom Diaz", "X celebrating" ->
@@ -167,6 +171,9 @@ function readPhoto(rest) {
   const brackets = [...text.matchAll(/[([]([^)\]]+)[)\]]/g)].map(m => clean(m[1]));
   text = clean(text.replace(/[([][^)\]]*[)\]]/g, ' '));
   if (brackets.length) mood = brackets.join(', ');
+  // "the two of them arguing", "both, fuming": the group, then its mood.
+  const group = text.match(/^((?:the\s+)?two\s+of\s+them|both(?:\s+of\s+them)?|them\s+both|the\s+(?:two|pair|duo))\b[\s,;–—-]*(.+)$/i);
+  if (group && group[2]) { mood = clean([group[2], mood].filter(Boolean).join(', ')); text = clean(group[1]); }
   // A trailing mood after the names: "Jokic celebrating", "both on draft night".
   const split = text.match(/^(.*?)(?:\s*[,;–—-]\s*|\s+)((?:looking|who\s+(?:is|are)|while|on|at|during|after|before|in|celebrat\w*|smil\w*|laugh\w*|not\s|hug\w*|walk\w*|shak\w*|crying|upset|angry|happy|sad|dejected|frustrated)\b.*)$/i);
   if (split && split[1] && !/^(?:on|at|in)$/i.test(split[1])) {
@@ -193,21 +200,28 @@ function addPhoto(dir, photo) {
   dir.photo.both = dir.photo.both || photo.both;
 }
 function readHighlight(text) {
-  const m = String(text || '').match(HIGHLIGHT_RE);
+  // ("colour Aberg's row blue pls": a trailing please / thanks is not the colour.)
+  const asked = String(text || '').replace(/[\s,]+(?:pls|plz|please|thanks|thx|ty|if possible)[.!]*\s*$/i, '');
+  // "make Ferrari's row red": a row named with its colour.
+  const made = asked.match(new RegExp(`^\\s*[([]?\\s*(?:please\\s+)?(?:make|turn|paint|shade)\\s+(?:the\\s+)?(.+?)(?:['’]s)?\\s+(?:row|line|entry)\\s+(?:in\\s+)?(${COLOUR})\\s*[)\\]]?\\s*$`, 'i'));
+  if (made && isColour(made[2])) return { text: clean(made[1]), color: made[2].toLowerCase() };
+  const m = asked.match(HIGHLIGHT_RE);
   if (!m) return null;
   const verb = m[1].toLowerCase();
   let target = clean(m[2]).replace(/^(?:the\s+(?:row|line|name)\s+(?:for|of)\s+)/i, '');
   let color = clean(m[3] || '');
   const bracketed = /^\s*[([]/.test(text);
-  // "colour X" / "mark X" is a wish only with the colour asked for ("mark X
-  // in gold"): "Mark Andrews in purple and black" is copy about a player.
-  if (!/^highlight/.test(verb) && !color) return null;
   // "highlight X green" (no "in"): the last word is the colour, never across
   // a list ("X and Y black" names no single target).
   if (!color && !/(?:\s|^)(?:and|or|&|,)(?:\s|$)|,/.test(target)) {
     const tail = target.match(/^(.*\S)\s+(\S+)$/);
     if (tail && isColour(tail[2])) { target = clean(tail[1]); color = tail[2]; }
   }
+  // "Aberg's row" / "the Ferrari line": the row it names.
+  target = target.replace(/(?:['’]s)?\s+(?:row|line|entry|name)$/i, '').replace(/^the\s+/i, '') || target;
+  // "colour X" / "mark X" is a wish only with the colour asked for ("mark X
+  // in gold"): "Mark Andrews in purple and black" is copy about a player.
+  if (!/^highlight/.test(verb) && !color) return null;
   if (color && !isColour(color)) return null;
   if (!target || target.split(' ').length > 8) return null;
   // "Highlight" as an ordinary word in copy ("Highlights from the win"): needs a colour or brackets.
@@ -278,6 +292,10 @@ function readLine(line) {
   if (!footnote && (DESIGN_NOTE_RE.test(bare) || NOTE_LABEL_RE.test(bare))) { dir.notes.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
   if (ASK_RE.test(bare)) { dir.asks.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
   if (others.length) dir.reference = dir.reference || others[0];
+  // A link with a few words that only point at it ("look we want → <link>",
+  // "mood board: <link>", "this one = <link>"): the words label the link, a
+  // reference, never copy.
+  if (others.length && bare.split(' ').length <= 6 && (/[→⟶➜➡=:>»|\-–—]\s*$/.test(bare) || REF_NAMES_DESIGN.test(bare))) return { text: '', dir, tweets, others };
   return { text: rest, dir, tweets, others };
 }
 // What a "Reference:" line names when it points at a design, not copy.
@@ -332,7 +350,10 @@ function readTable(lines) {
     const width = Math.max(...wide.map(c => c.length));
     const at = split.findIndex(c => c && c.length >= 2);
     const head = split[at];
-    const headIsHeader = head && !head.some(c => /\d/.test(c)) && split.slice(at + 1).some(c => c && c.some(x => /\d/.test(x)));
+    // A header row holds no value: a header may carry a digit ("3P%", "Top-10s")
+    // but is never a number or a rank itself.
+    const isValue = c => RANK_CELL.test(c) || /^[#$]?[-+]?[\d.,:/]+[%*]?$/.test(c);
+    const headIsHeader = head && !head.some(isValue) && split.slice(at + 1).some(c => c && c.some(x => /\d/.test(x)));
     const body = (headIsHeader ? split.slice(at + 1) : split.slice(at)).filter(c => c && c.length >= 2);
     if (body.length >= 2) {
       const ranked = body.every(c => RANK_CELL.test(c[0]));
@@ -350,7 +371,8 @@ function readTable(lines) {
     let width = 0;
     for (let w = 2; w <= 7 && start + w < list.length; w += 1) {
       if (RANK_CELL.test(list[start + w])) { width = w; break; }
-      if (/\d/.test(list[start + w])) break;
+      // (A header may carry a digit, "Top-10s" / "3P%"; a value ends the header run.)
+      if (/^[#$]?[-+]?[\d.,:/]+[%*]?$/.test(list[start + w])) break;
     }
     if (!width) continue;
     const headers = list.slice(start + 1, start + width);

@@ -230,7 +230,7 @@ const F1 = [
   eq(plan.slides.find(sl => sl.n === 3).designs[0].fields.highlight, { row: 'Charlles Leclerc', color: 'yellow' }, 'reader: the highlight wish lands on the row it names (spelling as printed)');
   eq(plan.slides.find(sl => sl.n === 2).directions.photo.people, ['Lewis Hamilton'], 'reader: slide 2 carries its photo direction');
   ok(plan.photos.some(p => p.slide === 2 && p.who === 'Lewis Hamilton'), 'reader: a photo note becomes a photo for its slide');
-  eq(plan.notes, ['Podium totals are as written.', 'A third note.'], 'reader: notes about labels / links are dropped; at most 2');
+  eq(plan.notes, ['A third note.', 'A fourth note.'], 'reader: notes about labels / links (and filler like "as written") are dropped; at most 2');
 
   // More than 10 sections: slide 11+ copy is left out, never merged into slide 10.
   const long = Array.from({ length: 12 }, (_, i) => `SLIDE ${i + 1} - Point number ${i + 1} about the Celtics`).join('\n');
@@ -860,6 +860,79 @@ const CORE10 = require(path.join(root, 'frameup-brief-core.js'));
     notes: ['On slide 2 the first line is not printed on the Quote Card; it is context.'] });
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
   ok(!body.notes.some(n => /Quote Card/.test(n)), `notes: none about a Quote Card nobody is shown (${body.notes.join(' / ')})`);
+}
+
+// ─── 11. Live eval classes (synthetic briefs; never the eval cases) ────────
+{
+  // Copy as typed: the model's re-cased / re-punctuated run of the person's
+  // words is put back exactly as typed.
+  eq(PLAN.restoreTyped({ pills: ['The Bullpen Was', 'Perfect Again'] }, ['The bullpen was perfect again.']).pills, ['The bullpen was', 'perfect again.'], 'typed: pills keep the brief\'s case and full stop');
+  eq(PLAN.restoreTyped({ pills: ['The Trade Deadline', 'Team By Team'] }, ['THE TRADE DEADLINE, TEAM BY TEAM']).pills, ['THE TRADE DEADLINE,', 'TEAM BY TEAM'], 'typed: a comma inside a headline cut into pills stays');
+  eq(PLAN.restoreTyped({ a: { name: 'Jalen Hurts' }, rows: [{ entity: 'Saquon Barkley' }] }, ['Jalen Hurts: 280 YDS', '1. Saquon Barkley, Eagles']), { a: { name: 'Jalen Hurts' }, rows: [{ entity: 'Saquon Barkley' }] }, 'typed: a label colon or a row separator is never added to a name');
+  eq(PLAN.restoreTyped({ bullets: ['He has *two* sacks.', 'Denver is *7-2* at home.'] }, ['- He has *two* sacks.', '- Denver is 7-2 at home.']).bullets, ['He has *two* sacks.', 'Denver is 7-2 at home.'], 'typed: a brief that marks its own emphasis loses the model\'s added emphasis');
+  eq(PLAN.restoreTyped({ bullets: ['Denver is *7-2* at home'] }, ['- Denver is 7-2 at home.']).bullets, ['Denver is *7-2* at home.'], 'typed: with no emphasis in the brief the template\'s emphasis stays');
+  eq(PLAN.restoreTyped({ bullets: ['He has three games with *8 or more blocks*.'] }, ['He has three games with 8 or more blocks.']).bullets, ['He has three games with *8 or more blocks*.'], 'typed: emphasis closing before the full stop keeps its closing star');
+  eq(PLAN.restoreTyped({ pills: ['Title Race', 'Two Players', 'One Year-End', 'No. 1'] }, ['Title Race: Two Players, One Year-End No. 1']).pills.join(' '), 'Title Race: Two Players, One Year-End No. 1', 'typed: a colon inside a headline cut into pills stays');
+  {
+    const plan = { slides: [{ n: 7 }], copy: [{ slide: 7, role: 'line', text: 'The defensive coordinator has turned down two head-coaching interviews.' }], photos: [] };
+    const scene = { layers: [{ type: 'text', role: 'headline', text: 'THE DEFENSIVE COORDINATOR HAS TURNED DOWN TWO HEAD-COACHING INTERVIEWS.' }, { type: 'text', role: 'body', text: 'The defensive coordinator has turned down two head-coaching interviews.' }] };
+    eq(PLAN.dropInventedLayers(plan, 7, scene).scene.layers.map(l => l.role), ['headline'], 'layout: a line printed twice (caps, then as body) is shown once');
+  }
+  eq(PLAN.restoreTyped({ pills: ['A Long Season Finally', 'Ends Tonight For', 'The Whole Franchise'] }, ['A long season finally ends tonight for the whole franchise, again.']).pills.join(' '), 'A long season finally ends tonight for the whole franchise,', 'typed: a pill run inside a longer line takes only its own words');
+}
+{
+  // A new layout's own words are taken off; the person's words stay.
+  const doc = 'SLIDE 1\nTHE RAPTORS ARE SURGING\nSLIDE 2\nToronto has won nine of its last ten.';
+  const plan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'THE RAPTORS ARE SURGING' }, { id: 'c2', slide: 2, role: 'headline', text: 'Toronto has won nine of its last ten.' }], slides: [] }, doc, { skeleton: S.readSkeleton(doc) });
+  const res = PLAN.dropInventedLayers(plan, 2, { layers: [{ type: 'pill', role: 'kicker', text: 'RAPTORS OFFENSE' }, { type: 'text', role: 'headline', text: 'TORONTO HAS WON NINE OF ITS LAST TEN.' }, { type: 'text', bind: 'subject' }, { type: 'text', text: '2' }] }, { subject: 'Toronto Raptors Basketball' });
+  eq(res.dropped, ['RAPTORS OFFENSE', 'subject'], 'layout: an invented kicker and a guessed subject are taken off');
+  eq(res.scene.layers.map(l => l.text || l.bind), ['TORONTO HAS WON NINE OF ITS LAST TEN.', '2'], 'layout: the slide\'s own line and a short index stay');
+}
+{
+  // A one-line section under a bare label is a slide of its own (never lost).
+  const sk = S.readSkeleton('SLIDE 1\nTHE JETS ARE BACK\nSLIDE 2\nNew York has won four straight road games.').slides[1];
+  const ways = PLAN.fallbackDesigns(sk);
+  ok(ways.some(w => w[0].template === 'cover' && w[0].fields.pills.join(' ') === 'New York has won four straight road games.'), `fill: an untitled one-line slide gets a Cover of its words (${JSON.stringify(ways)})`);
+  // A table header may carry a digit; it is still the header.
+  const tab = S.readSkeleton('Best Free-Throw Shooters\nRank\tPlayer\tFT%\n1\tAlex Cole\t94.1\n2\tBen Ito\t92.0\n3\tCal Diaz\t91.5').slides[0].table;
+  eq([tab.rankHeader, tab.headers, tab.rows[0]], ['Rank', ['Player', 'FT%'], { rank: '1', cells: ['Alex Cole', '94.1'] }], 'table: "FT%" is a header, not a row');
+  const one = S.readSkeleton(['Most Top-5 Finishes', 'Rank', 'Driver', 'Top-5s', '1', 'Ana Ruiz', '14', '2', 'Bo Lin', '12', '3', 'Cy Moss', '9'].join('\n')).slides[0].table;
+  eq(one && [one.headers, one.rows.length], [['Driver', 'Top-5s'], 3], 'table: one cell a line with a "Top-5s" header is read');
+}
+{
+  // Highlight wishes in everyday words.
+  const hl = t => S.readSkeleton(`${t}\nx\ny`).slides[0].dir.highlight;
+  eq(hl("colour Ruiz's row green pls"), [{ text: 'Ruiz', color: 'green' }], 'highlight: "colour X\'s row green pls"');
+  eq(hl("make Haas's row purple"), [{ text: 'Haas', color: 'purple' }], 'highlight: "make X\'s row purple"');
+  eq(hl('make it pop'), [], 'highlight: "make it pop" is no highlight');
+  // A wish naming the row by another cell ("the Suns guard").
+  const d = PLAN.applyHighlight({ template: 'listicle-type-1', fields: { rows: [{ entity: 'Ann Lee', metric1: 'Lakers', metric2: '1' }, { entity: 'Bo Kim', metric1: 'Suns', metric2: '2' }] } }, [{ text: 'the Suns guard', color: 'orange' }]);
+  eq(d.fields.highlight, { row: 'Bo Kim', color: 'orange' }, 'highlight: the one row whose team cell the wish names');
+  // A link labelled with a few pointing words is a reference, not copy.
+  const ref = S.readSkeleton('SLIDE 1 - WHO GETS THE LAST SPOT?\nthis vibe → https://example.com/look/123\nSLIDE 2 - THE CASE\nA line.').slides[0];
+  eq([ref.items, Boolean(ref.dir.reference)], [[], true], 'reference: "this vibe → <link>" is never printed');
+  // "pic idea: the two of them": both people the slide names.
+  eq(S.readSkeleton('Kerr and Curry Disagree\npic idea: the two of them arguing').slides[0].dir.photo.both, true, 'photo: "the two of them" means both');
+  // Invisible characters a doc pastes.
+  eq(S.cleanBrief('\u200bCOVER: A\ufeff B\u00ad'), 'COVER: A B', 'clean: zero-width space, BOM and soft hyphen are dropped');
+}
+{
+  // A short heading line the model filed as a label is the person's copy.
+  const doc = 'Grand Slam picks\nQuarterfinal A\nAna Ruiz vs Bo Lin\nQuarterfinal B\nCy Moss vs Di Park';
+  const plan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Grand Slam picks' }], instructions: [{ text: 'Quarterfinal A', kind: 'label' }, { text: 'pic idea: both', kind: 'photo' }], slides: [] }, doc, { skeleton: S.readSkeleton(doc) });
+  eq(PLAN.blockingInstructions(plan).map(i => i.text), ['pic idea: both'], 'labels: a section heading is copy; a photo note still blocks');
+  // A bracket pasted from a sheet: tab columns, the side's own name, two slides when asked.
+  const brief = 'Cup Predictions\nNorth Division\nRound 1\tPick\n(1) Hawks vs (4) Owls\tHawks in 5\n(2) Bears vs (3) Wolves\tWolves in 7\nSouth Division\nRound 1\tPick\n(1) Lions vs (4) Foxes\tLions in 4\n(2) Rams vs (3) Elk\tRams in 6\nCup Final\nHawks vs Lions\tHawks in 6';
+  const r = CORE10.checkFields('instagram', 'bracket', { title: 'Cup Predictions', slides: 2 }, { brief });
+  ok(!r.error, `bracket: read (${r.error || ''})`);
+  eq([r.fields.sides.map(x => x.name), r.fields.sides[0].rounds[0].name, r.fields.sides[0].rounds[0].games[0]], [['North Division', 'South Division'], 'Round 1', { a: { seed: '1', name: 'Hawks' }, b: { seed: '4', name: 'Owls' }, winner: 'a', score: 'in 5' }], 'bracket: tab picks split off, header cells dropped, side names as typed');
+  eq([r.fields.span, CORE10.paginate({ template: 'bracket', fields: r.fields }).carousel?.length], [2, 1], 'bracket: asked for two slides, one picture over two');
+  eq(CORE10.checkFields('instagram', 'bracket', { title: 'Cup Predictions' }, { brief }).fields.span, 1, 'bracket: not asked, three columns stay on one slide');
+}
+{
+  // A design that prints the same sentence twice (title and row) is refused.
+  const res = T.checkOption('instagram', { template: 'asap-template-1', fields: { title: 'Denver has won six straight games.', rows: ['Denver has won six straight games.'] } }, { brief: 'Denver has won six straight games.', corpus: '', leads: new Map(), tweets: [], urls: new Set() }, 0);
+  ok(!res.option && /printed twice/.test(res.errors.join(' ')), `check: a line printed twice is refused (${JSON.stringify(res.errors)})`);
 }
 
 console.log(`brief plan iq tests: ${passed} passed`);

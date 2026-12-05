@@ -9,7 +9,11 @@
 // Flags: --verbose (every failing check), --json (print the summary as JSON),
 // --strict (exit 1 when any product check fails; the default exits 1 only
 // when the corpus itself is broken or the run crashed), --tweet-map file.json
-// (live: swap the corpus's fake X links for reachable posts).
+// (live: swap the corpus's fake X links for reachable posts),
+// --no-photo-service (the host has no ES photo service, e.g. a local shim
+// with ownPhoto: the photos delivered are skipped, not failed; on by default
+// for localhost / 127.0.0.1), --rescore report.json (score the replies a
+// --keep-replies run kept again with the current scorer: no AI, no cost).
 import fs from 'node:fs';
 import path from 'node:path';
 import { CASES, CLASS_TAGS } from './cases.mjs';
@@ -49,7 +53,11 @@ const mapTweets = c => {
 const picked = CASES.filter(c => (!only.length || only.includes(c.id)) && (!klass || (c.classes || []).includes(klass))).slice(0, max);
 if (!picked.length) { console.log('No cases match.'); process.exit(1); }
 
-if (liveUrl) await runLive(liveUrl.replace(/\/$/, ''));
+const isLocalHost = u => /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(u || ''));
+const scoreOpts = base => ({ photos: !(flag('no-photo-service') || isLocalHost(base)) });
+const rescoreFile = opt('rescore');
+if (rescoreFile) await runLive(null, rescoreFile);
+else if (liveUrl) await runLive(liveUrl.replace(/\/$/, ''));
 else runOffline();
 
 // ─── Offline ───────────────────────────────────────────────────────────────
@@ -96,7 +104,22 @@ function runOffline() {
 }
 
 // ─── Live ──────────────────────────────────────────────────────────────────
-async function runLive(base) {
+async function runLive(base, rescore = null) {
+  // --rescore: the kept replies of an earlier run, scored again (no calls).
+  const kept = rescore ? (() => {
+    try { return JSON.parse(fs.readFileSync(rescore, 'utf8')); } catch (error) { console.log(`Could not read --rescore ${rescore}: ${error.message}`); return process.exit(1); }
+  })() : null;
+  if (kept) {
+    base = kept.summary?.base || '';
+    const byId = new Map((kept.results || []).filter(r => r.reply).map(r => [r.id, r]));
+    if (!byId.size) { console.log('That report kept no replies (run it with --keep-replies).'); process.exit(1); }
+    const results = picked.filter(c => byId.has(c.id)).map(c => {
+      const old = byId.get(c.id);
+      const scored = scoreResponse(mapTweets(c), old.reply, scoreOpts(base));
+      return { ...scored, sport: c.sport, classes: c.classes, status: old.status, ms: old.ms, costUsd: old.costUsd, path: old.path, notes: old.reply?.notes || [], reply: old.reply };
+    });
+    return reportLive(results, base, `rescored ${rescore}`);
+  }
   const token = process.env.BRIEF_EVAL_TOKEN;
   if (!token) { console.log('Set BRIEF_EVAL_TOKEN to a signed-in bearer token for that host.'); process.exit(1); }
   if (!flag('yes')) {
@@ -128,7 +151,7 @@ async function runLive(base) {
       } catch (error) {
         body = { error: error.name === 'TimeoutError' ? `no answer in ${timeoutMs / 1000} s` : error.message };
       }
-      const scored = scoreResponse(c, body);
+      const scored = scoreResponse(c, body, scoreOpts(base));
       results[i] = { ...scored, sport: c.sport, classes: c.classes, status, ms: Date.now() - started, costUsd: Number(body?.costUsd) || 0, path: body?.debug?.path || '', notes: body?.notes || [], reply: flag('keep-replies') ? body : undefined };
       console.log(`${scored.pass ? 'PASS' : 'FAIL'} ${pad(`${scored.passed}/${scored.total}`, 6)} ${pad(`${((Date.now() - started) / 1000).toFixed(0)}s`, 5)} ${c.id}`);
       if (verbose || !scored.pass) scored.checks.filter(x => !x.pass).slice(0, verbose ? 99 : 4).forEach(x => console.log(`       - ${x.name}: ${x.detail}`));
@@ -136,6 +159,14 @@ async function runLive(base) {
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
+  return reportLive(results, base, '');
+}
+
+function reportLive(results, base, rescored) {
+  if (rescored) results.forEach(r => {
+    console.log(`${r.pass ? 'PASS' : 'FAIL'} ${pad(`${r.passed}/${r.total}`, 6)} ${r.id}`);
+    if (verbose || !r.pass) r.checks.filter(x => !x.pass).slice(0, verbose ? 99 : 4).forEach(x => console.log(`       - ${x.name}: ${x.detail}`));
+  });
   const checksAll = results.reduce((n, r) => n + r.total, 0);
   const checksOk = results.reduce((n, r) => n + r.passed, 0);
   const casesOk = results.filter(r => r.pass).length;
@@ -143,7 +174,7 @@ async function runLive(base) {
   const byCheck = tally(results.flatMap(r => r.checks).filter(x => !x.skip), x => x.name.replace(/^(slide \d+: )?line .*/, '$1line').replace(/^slide \d+: /, 'slide: ').replace(/^(line|direction hidden): .*/, '$1'));
   const byClass = classTally(results);
   const skippedLive = results.reduce((n, r) => n + (r.skipped || 0), 0);
-  const summary = { mode: 'live', skipped: skippedLive, base, at: new Date().toISOString(), cases: results.length, casesPassed: casesOk, checks: checksAll, checksPassed: checksOk, casePassRate: pct(casesOk, results.length), checkPassRate: pct(checksOk, checksAll), costUsd: Number(cost.toFixed(4)) };
+  const summary = { mode: 'live', ...(rescored ? { rescored } : {}), skipped: skippedLive, base, at: new Date().toISOString(), cases: results.length, casesPassed: casesOk, checks: checksAll, checksPassed: checksOk, casePassRate: pct(casesOk, results.length), checkPassRate: pct(checksOk, checksAll), costUsd: Number(cost.toFixed(4)) };
   console.log('');
   console.log(`Live pass rate: ${casesOk}/${results.length} cases (${summary.casePassRate}); ${checksOk}/${checksAll} checks (${summary.checkPassRate}); AI cost $${summary.costUsd}${skippedLive ? `; ${skippedLive} check(s) skipped (e.g. X links that could not be fetched)` : ''}.`);
   writeReport(opt('out') || path.join(ROOT, 'scripts/brief-eval/reports'), summary, { byCheck, byClass, results }, 'live');
