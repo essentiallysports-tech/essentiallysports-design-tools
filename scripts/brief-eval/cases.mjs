@@ -32,7 +32,7 @@ export const CLASS_TAGS = [
   'cover-slides', 'quote-attribution', 'tweet-1', 'tweet-3', 'tweet-5', 'long-carousel',
   'table-highlight', 'asterisk', 'grouped-sections', 'bracket', 'closing-question',
   'image-two-people', 'image-mood', 'reference-url', 'reference-no-url', 'multi-post',
-  'tab-table', 'single-slide', 'messy-casing', 'gdocs-artefacts',
+  'tab-table', 'single-slide', 'messy-casing', 'gdocs-artefacts', 'direction-words-as-copy',
 ];
 
 const NBSP = ' ';
@@ -266,7 +266,7 @@ Is Piastri already the best driver on the grid?`,
     sport: 'golf',
     classes: ['table-highlight', 'asterisk'],
     brief: `Most Top-10 Finishes on Tour This Season
-(Highlight Ludvig Aberg in Blue)
+colour Aberg's row blue pls
 Rank
 Golfer
 Top-10s
@@ -292,12 +292,12 @@ Patrick Cantlay
     expect: {
       slides: 2,
       table: { rows: 6, cols: 3 },
-      must: ['Most Top-10 Finishes on Tour This Season', 'Scottie Scheffler', 'Ludvig Aberg', '11*', 'Patrick Cantlay'],
-      mustNot: ['Highlight Ludvig Aberg in Blue', 'in Blue'],
+      must: ['Most Top-10 Finishes on Tour This Season', 'Scottie Scheffler', 'Ludvig Aberg', '11*', 'Patrick Cantlay', '*Includes one team event'],
+      mustNot: ["colour Aberg's row blue pls"],
       highlight: { row: 'Ludvig Aberg', color: 'blue' },
       perSlide: [
         { n: 1, templates: ['table'] },
-        { n: 2, templates: ['table'] },
+        { n: 2, templates: ['table'], lines: ['*Includes one team event'] },
       ],
       maxNotes: 2, research: false,
     },
@@ -308,19 +308,19 @@ Patrick Cantlay
     sport: 'nba',
     classes: ['tab-table', 'table-highlight'],
     brief: `Best Three-Point Shooters Since the All-Star Break
-(highlight the Knicks guard in orange)
+(highlight the Heat guard in orange)
 Rank\tPlayer\tTeam\t3P%
 1\tSam Hauser\tCeltics\t47.2
-2\tJalen Brunson\tKnicks\t45.9
+2\tTyler Herro\tHeat\t45.9
 3\tDesmond Bane\tMagic\t44.1
 4\tMalik Monk\tKings\t43.8
 5\tDerrick White\tCeltics\t43.0`,
     expect: {
       slides: 1,
       table: { rows: 5, cols: 4 },
-      must: ['Best Three-Point Shooters Since the All-Star Break', 'Sam Hauser', 'Jalen Brunson', '45.9', 'Derrick White', '43.0'],
-      mustNot: ['highlight the Knicks guard in orange'],
-      highlight: { row: 'Jalen Brunson', color: 'orange' },
+      must: ['Best Three-Point Shooters Since the All-Star Break', 'Sam Hauser', 'Tyler Herro', '45.9', 'Derrick White', '43.0'],
+      mustNot: ['highlight the Heat guard in orange'],
+      highlight: { row: 'Tyler Herro', color: 'orange' },
       perSlide: [{ n: 1, templates: ['table'] }],
       maxNotes: 1, research: false,
     },
@@ -346,62 +346,34 @@ Rank | Goalie | Shutouts
     expect: {
       slides: 2,
       table: { rows: 10, cols: 3 },
-      must: ['Connor Hellebuyck', '31*', 'Thatcher Demko', 'Igor Shesterkin'],
+      must: ['Connor Hellebuyck', '31*', 'Thatcher Demko', 'Igor Shesterkin', '* regular season only'],
       mustNot: ['highlight Connor Hellebuyck in gold'],
       highlight: { row: 'Connor Hellebuyck', color: 'gold' },
-      perSlide: [{ n: 1, templates: ['table'] }, { n: 2, templates: ['table'] }],
+      perSlide: [{ n: 1, templates: ['table'] }, { n: 2, templates: ['table'], lines: ['Thatcher Demko', '* regular season only'] }],
       maxNotes: 2, research: false,
     },
   },
-  // ── 11. Grouped sections (trade packages), NBA, "Reference" no URL ─────
+  // ── 11. Grouped sections (trade packages on one line each), NBA ────────
   {
-    id: 'nba-trade-packages-reference-no-url',
+    id: 'nba-trade-offers-one-line-each',
     sport: 'nba',
-    classes: ['grouped-sections', 'reference-no-url', 'reference-url', 'tweet-1'],
-    brief: `Slide Three Teams That Could Land Lauri Markkanen
-Reference: https://share.google/ExampleRef000Abc
-
-Spurs
-Pistons
-Magic
-
-
-Slide 2
-
-Reference
-
-
-1. San Antonio Spurs
-Jazz receive:
-Harrison Barnes
-Keldon Johnson
-2028 First-Round Pick
-
-
-2. Detroit Pistons
-Jazz receive:
-Tobias Harris
-Ausar Thompson
-2027 First-Round Pick
-2029 Second-Round Pick
-
-
-3. Orlando Magic
-Jazz receive:
-Wendell Carter Jr.
-Jonathan Isaac
-Protected First-Round Pick
-
-
-Slide 3
-${x('tradewire_test', '1960011122233360001')}`,
+    classes: ['grouped-sections', 'reference-no-url', 'tweet-1'],
+    brief: `SLIDE 1 — FOUR WAYS THE JAZZ COULD MOVE LAURI MARKKANEN
+SLIDE 2 — THE OFFERS
+- Golden State: Jonathan Kuminga, Buddy Hield, 2030 first-round pick
+- Sacramento: Keegan Murray, Malik Monk, two second-round picks
+- Indiana: Bennedict Mathurin, Obi Toppin, 2029 first-round pick
+- Atlanta: Onyeka Okongwu, Bogdan Bogdanovic
+ref for the layout = the teal one we did last month
+SLIDE 3
+${x('capspace_test', '1960011122233360001')}`,
     expect: {
       slides: 3, sections: 3, tweetLinks: 1,
-      must: ['Three Teams That Could Land Lauri Markkanen', 'San Antonio Spurs', 'Detroit Pistons', 'Orlando Magic', 'Harrison Barnes', 'Ausar Thompson', '2029 Second-Round Pick', 'Protected First-Round Pick'],
-      mustNot: ['Reference', 'share.google'],
+      must: ['FOUR WAYS THE JAZZ COULD MOVE LAURI MARKKANEN', 'Golden State', 'Jonathan Kuminga', '2030 first-round pick', 'Sacramento', 'two second-round picks', 'Indiana', 'Obi Toppin', 'Atlanta', 'Bogdan Bogdanovic'],
+      mustNot: ['ref for the layout', 'the teal one we did last month', 'SLIDE 2'],
       perSlide: [
-        { n: 1, templates: ['cover', 'list'], lines: ['Three Teams That Could Land Lauri Markkanen'] },
-        { n: 2, templates: ['panels'], lines: ['San Antonio Spurs', 'Keldon Johnson', 'Tobias Harris', 'Wendell Carter Jr.'] },
+        { n: 1, templates: ['cover'], lines: ['FOUR WAYS THE JAZZ COULD MOVE LAURI MARKKANEN'] },
+        { n: 2, templates: ['panels'], lines: ['Golden State', 'Keegan Murray', 'Bennedict Mathurin', 'Onyeka Okongwu'] },
         { n: 3, templates: ['tweet'], tweets: 1 },
       ],
       maxNotes: 2, research: false,
@@ -413,7 +385,7 @@ ${x('tradewire_test', '1960011122233360001')}`,
     sport: 'mlb',
     classes: ['grouped-sections', 'reference-url'],
     brief: `SLIDE 1 – WHERE COULD PETE ALONSO SIGN?
-Reference Idea: https://www.instagram.com/p/ExampleRef111/
+look we want → https://www.behance.net/gallery/000111222/Example-Look
 SLIDE 2 – THE BEST FITS
 SEATTLE MARINERS
 	•	Need a right-handed bat at first base.
@@ -426,7 +398,7 @@ BOSTON RED SOX
     expect: {
       slides: 2, sections: 2,
       must: ['WHERE COULD PETE ALONSO SIGN?', 'SEATTLE MARINERS', 'Need a right-handed bat at first base.', 'SAN FRANCISCO GIANTS', 'Ownership has said it wants a splash.', 'BOSTON RED SOX', 'Would move their current first baseman to DH.'],
-      mustNot: ['Reference Idea', 'instagram.com'],
+      mustNot: ['look we want', 'behance.net'],
       perSlide: [
         { n: 1, templates: ['cover'] },
         { n: 2, templates: ['panels'], lines: ['SEATTLE MARINERS', 'BOSTON RED SOX'] },
@@ -442,7 +414,6 @@ BOSTON RED SOX
     brief: `College Football Playoff Picks – The Whole Bracket
 
 Reference: https://www.instagram.com/p/ExampleBracket22/
-Make it one continuous design across two slides so the bracket reads left to right.
 First Round
 Matchup
 Pick
@@ -472,12 +443,14 @@ Oregon
 Ohio State
 Title Game
 (1) Oregon vs (3) Ohio State
-Champion: Ohio State`,
+Champion: Ohio State
+
+note for design: spread this over two frames that join up in the middle`,
     expect: {
       slides: 2,
-      must: ['College Football Playoff Picks – The Whole Bracket', '(5) Penn State vs (12) Boise State', '(8) Indiana vs (9) Clemson', '(2) Georgia vs (3) Ohio State', '(1) Oregon vs (3) Ohio State', 'Ohio State'],
-      mustNot: ['Make it one continuous design', 'Reference:', 'instagram.com'],
-      perSlide: [{ n: 1, templates: ['bracket'] }, { n: 2, templates: ['bracket'] }],
+      must: ['College Football Playoff Picks – The Whole Bracket', 'First Round', 'Quarterfinals', 'Semifinals', 'Title Game', '(5) Penn State vs (12) Boise State', '(8) Indiana vs (9) Clemson', '(2) Georgia vs (3) Ohio State', '(1) Oregon vs (3) Ohio State', 'Champion: Ohio State'],
+      mustNot: ['note for design', 'two frames that join up', 'Reference:', 'instagram.com'],
+      perSlide: [{ n: 1, templates: ['bracket'], lines: ['(5) Penn State vs (12) Boise State'] }, { n: 2, templates: ['bracket'], lines: ['Champion: Ohio State'] }],
       maxNotes: 2, research: false,
     },
   },
@@ -498,7 +471,7 @@ Jannik Sinner vs Carlos Alcaraz
 Champion: Carlos Alcaraz`,
     expect: {
       slides: 1,
-      must: ['ATP Finals semifinal predictions', 'Jannik Sinner vs Taylor Fritz', 'Carlos Alcaraz vs Alexander Zverev', 'Jannik Sinner vs Carlos Alcaraz'],
+      must: ['ATP Finals semifinal predictions', 'Semifinal 1', 'Semifinal 2', 'Jannik Sinner vs Taylor Fritz', 'Winner: Jannik Sinner in straight sets', 'Carlos Alcaraz vs Alexander Zverev', 'Winner: Carlos Alcaraz in three', 'Jannik Sinner vs Carlos Alcaraz', 'Champion: Carlos Alcaraz'],
       mustNot: [],
       perSlide: [{ n: 1, templates: ['bracket'] }],
       maxNotes: 1, research: false,
@@ -536,7 +509,7 @@ Can anyone in Europe defend an Arsenal corner?`,
     classes: ['image-two-people', 'image-mood', 'cover-slides'],
     brief: `SLIDE 1 – TITLE
 Aaron Rodgers and Mike Tomlin Are Not on the Same Page
-IMAGE OF BOTH ON THE SIDELINE (ANGRY)
+pic idea: the two of them on the sideline, both fuming
 
 SLIDE 2 – THE PLAY CALL
 Pittsburgh ran on 3rd-and-9 late in the fourth quarter.
@@ -547,10 +520,10 @@ Tomlin added that the two had already talked it through.`,
     expect: {
       slides: 3, sections: 3,
       must: ['Aaron Rodgers and Mike Tomlin Are Not on the Same Page', 'Pittsburgh ran on 3rd-and-9 late in the fourth quarter.', "We make those decisions as a staff, and I'll live with that one.", 'Tomlin added that the two had already talked it through.'],
-      mustNot: ['IMAGE OF BOTH', 'ANGRY', 'SLIDE 1', 'TITLE'],
+      mustNot: ['pic idea', 'both fuming', 'SLIDE 1', 'TITLE'],
       quotes: [{ text: "We make those decisions as a staff, and I'll live with that one.", by: 'Tomlin' }],
       perSlide: [
-        { n: 1, templates: ['cover'], people: ['Aaron Rodgers', 'Mike Tomlin'], mood: 'angry' },
+        { n: 1, templates: ['cover'], people: ['Aaron Rodgers', 'Mike Tomlin'], mood: 'fuming' },
         { n: 2, templates: ['text'] },
         { n: 3, templates: ['quote', 'text'], lines: ['WHAT TOMLIN SAID'] },
       ],
@@ -565,10 +538,10 @@ Tomlin added that the two had already talked it through.`,
     brief: `Cover Slide
 Why Napheesa Collier Is the League's Best Two-Way Player
 
-SLIDE 2 Image- Napheesa Collier
+Slide 2 // img: Napheesa Collier
 SHE GUARDS ALL FIVE SPOTS
 Collier spent at least 40 possessions on every position this season.
-SLIDE 3 Image- Napheesa Collier
+SLIDE 3 (photo – Collier on defense)
 
 AND SHE STILL SCORES
 She averaged a career-high 22.4 points per game.
@@ -576,11 +549,11 @@ Minnesota went 26-6 in games she finished.`,
     expect: {
       slides: 3, sections: 3,
       must: ["Why Napheesa Collier Is the League's Best Two-Way Player", 'SHE GUARDS ALL FIVE SPOTS', 'Collier spent at least 40 possessions on every position this season.', 'She averaged a career-high 22.4 points per game.', 'Minnesota went 26-6 in games she finished.'],
-      mustNot: ['Image- Napheesa Collier', 'Image-', 'Cover Slide'],
+      mustNot: ['img: Napheesa Collier', 'Collier on defense', 'Cover Slide'],
       perSlide: [
         { n: 1, templates: ['cover'] },
         { n: 2, templates: ['text', 'stats'], people: ['Napheesa Collier'] },
-        { n: 3, templates: ['text', 'stats'], people: ['Napheesa Collier'] },
+        { n: 3, templates: ['text', 'stats'], people: ['Napheesa Collier'], mood: 'defense' },
       ],
       maxNotes: 1, research: false,
     },
@@ -855,12 +828,15 @@ Slide 2: Every pick, in order
 7. A rookie with a win in the playoffs
 8. A veteran who has never lost a singles match`,
     expect: {
-      slides: 2, sections: 2,
+      // Cover + a 2-slide list: LIST.perSlide (5) caps a list card at 5 rows.
+      slides: 3, sections: 2, maxPerSlide: 5,
+      rows: ['The world No. 4 with three Ryder Cup wins', 'The U.S. Amateur champion turned pro', 'A two-time major winner', 'The best putter on tour this season', 'A foursomes specialist', 'The longest hitter in the field', 'A rookie with a win in the playoffs', 'A veteran who has never lost a singles match'],
       must: ["Ryder Cup Captain's Picks, Ranked", 'The world No. 4 with three Ryder Cup wins', 'A foursomes specialist', 'A rookie with a win in the playoffs', 'A veteran who has never lost a singles match'],
       mustNot: ['Slide 1:', 'Slide 2:'],
       perSlide: [
         { n: 1, templates: ['cover'] },
-        { n: 2, templates: ['list', 'table'], lines: ['The longest hitter in the field', 'A veteran who has never lost a singles match'] },
+        { n: 2, templates: ['list', 'table'], lines: ['The world No. 4 with three Ryder Cup wins', 'A foursomes specialist'] },
+        { n: 3, templates: ['list', 'table'], lines: ['The longest hitter in the field', 'A veteran who has never lost a singles match'] },
       ],
       maxNotes: 2, research: false,
     },
@@ -972,11 +948,11 @@ Reference - last week's Cooper Flagg post`,
     id: 'wnba-tab-table-lowercase',
     sport: 'wnba',
     classes: ['tab-table', 'messy-casing'],
-    brief: `wnba assist leaders, final regular season numbers\n#\tplayer\tteam\tapg\n1\tAlyssa Thomas\tMercury\t9.2\n2\tCaitlin Clark\tFever\t8.8\n3\tCourtney Vandersloot\tSky\t6.9\n4\tSkylar Diggins\tStorm\t6.5`,
+    brief: `wnba assist leaders, final regular season numbers\n#\tplayer\tteam\tapg\n1\tAlyssa Thomas\tMercury\t9.2\n2\tNatasha Cloud\tLiberty\t8.8\n3\tCourtney Vandersloot\tSky\t6.9\n4\tSkylar Diggins\tStorm\t6.5`,
     expect: {
       slides: 1,
       table: { rows: 4, cols: 4 },
-      must: ['Alyssa Thomas', 'Caitlin Clark', '8.8', 'Courtney Vandersloot', 'Skylar Diggins'],
+      must: ['Alyssa Thomas', 'Natasha Cloud', '8.8', 'Courtney Vandersloot', 'Skylar Diggins'],
       mustNot: [],
       perSlide: [{ n: 1, templates: ['table'] }],
       maxNotes: 1, research: false,
@@ -1077,22 +1053,18 @@ Pittsburgh has not announced a shutdown date.`,
       maxNotes: 1, research: false,
     },
   },
-  // ── 38. Landing spots list of 4 teams with a sub-list, NBA ──────────────
+  // ── 38. One-line comma list of landing spots + a mood-board link, NHL ──
   {
-    id: 'nba-four-team-list-cover',
-    sport: 'nba',
-    classes: ['grouped-sections', 'reference-url'],
-    brief: `Slide Best Fits for a Disgruntled All-Star
-Reference: https://share.google/ExampleRef999Xyz
-
-Heat
-Rockets
-Kings
-Nets`,
+    id: 'nhl-comma-list-moodboard-url',
+    sport: 'nhl',
+    classes: ['reference-url', 'single-slide'],
+    brief: `Where Could Mitch Marner Land? (cover)
+5 fits, best to worst: Rangers, Golden Knights, Hurricanes, Kraken, Blackhawks
+mood board → https://www.pinterest.com/pin/000000000000000001/`,
     expect: {
-      slides: 1, sections: 1,
-      must: ['Best Fits for a Disgruntled All-Star', 'Heat', 'Rockets', 'Kings', 'Nets'],
-      mustNot: ['Reference:', 'share.google'],
+      slides: 1,
+      must: ['Where Could Mitch Marner Land?', 'Rangers', 'Golden Knights', 'Hurricanes', 'Kraken', 'Blackhawks'],
+      mustNot: ['(cover)', 'mood board', 'pinterest.com'],
       perSlide: [{ n: 1, templates: ['list', 'cover', 'panels'] }],
       maxNotes: 1, research: false,
     },
@@ -1103,7 +1075,6 @@ Nets`,
     sport: 'nhl',
     classes: ['bracket', 'tab-table'],
     brief: `Stanley Cup Playoff Predictions
-Two slides, one continuous bracket (East on slide 1, West on slide 2)
 Eastern Conference
 Round 1\tPick
 (1) Panthers vs (8) Senators\tPanthers in 5
@@ -1117,12 +1088,17 @@ Round 1\tPick
 (3) Golden Knights vs (6) Kings\tKings in 7
 (4) Oilers vs (5) Avalanche\tOilers in 7
 Stanley Cup Final
-Panthers vs Oilers\tPanthers in 6`,
+Panthers vs Oilers\tPanthers in 6
+
+-- bracket should flow over 2 frames, east first then west + the final --`,
     expect: {
       slides: 2,
-      must: ['Stanley Cup Playoff Predictions', '(1) Panthers vs (8) Senators', 'Panthers in 5', '(4) Oilers vs (5) Avalanche', 'Oilers in 7', 'Panthers in 6'],
-      mustNot: ['Two slides, one continuous bracket'],
-      perSlide: [{ n: 1, templates: ['bracket'] }, { n: 2, templates: ['bracket'] }],
+      must: ['Stanley Cup Playoff Predictions', 'Eastern Conference', 'Western Conference', '(1) Panthers vs (8) Senators', 'Panthers in 5', '(4) Oilers vs (5) Avalanche', 'Oilers in 7', 'Stanley Cup Final', 'Panthers in 6'],
+      mustNot: ['bracket should flow over 2 frames', 'east first then west'],
+      perSlide: [
+        { n: 1, templates: ['bracket'], lines: ['Eastern Conference', '(1) Panthers vs (8) Senators', '(4) Maple Leafs vs (5) Lightning', 'Lightning in 6'] },
+        { n: 2, templates: ['bracket'], lines: ['Western Conference', '(1) Jets vs (8) Blues', '(4) Oilers vs (5) Avalanche', 'Panthers in 6'] },
+      ],
       maxNotes: 2, research: false,
     },
   },
@@ -1154,12 +1130,12 @@ She heads to the grass season as the No. 2 seed.`,
     id: 'f1-tab-table-team-highlight',
     sport: 'f1',
     classes: ['tab-table', 'table-highlight'],
-    brief: `Constructors' standings after Abu Dhabi\t\t\n(Highlight Ferrari in red)\nPos\tTeam\tPoints\n1\tMcLaren\t666\n2\tFerrari\t652\n3\tRed Bull\t589\n4\tMercedes\t468\n5\tAston Martin\t94`,
+    brief: `Constructors' standings after Abu Dhabi\t\t\nmake Ferrari's row red\nPos\tTeam\tPoints\n1\tMcLaren\t666\n2\tFerrari\t652\n3\tRed Bull\t589\n4\tMercedes\t468\n5\tAston Martin\t94`,
     expect: {
       slides: 1,
       table: { rows: 5, cols: 3 },
       must: ['McLaren', '666', 'Ferrari', '652', 'Aston Martin'],
-      mustNot: ['Highlight Ferrari in red'],
+      mustNot: ["make Ferrari's row red"],
       highlight: { row: 'Ferrari', color: 'red' },
       perSlide: [{ n: 1, templates: ['table'] }],
       maxNotes: 1, research: false,
@@ -1222,6 +1198,113 @@ ${x('derbyfan_three', '1960011122233380003')}`,
         { n: 9, templates: ['text', 'stats'], lines: ['Candidate 8'] },
       ],
       maxNotes: 2, research: false,
+    },
+  },
+  // ── 45-49. Negative controls: the person's own copy uses words that look
+  //    like directions (highlight ... in, image of, reference, title, post N,
+  //    slide). They must be PRINTED. A reader that strips harder loses here.
+  {
+    id: 'nhl-copy-highlight-in-overtime',
+    sport: 'nhl',
+    classes: ['direction-words-as-copy', 'cover-slides'],
+    brief: `Cover: The Highlight of His Night Came in Overtime
+Slide 2 - How it happened
+Kirill Kaprizov scored twice in regulation, then won it 41 seconds into overtime.
+Slide 3 - The bigger picture
+It was his fourth overtime winner of the season.`,
+    expect: {
+      slides: 3, sections: 3,
+      must: ['The Highlight of His Night Came in Overtime', 'Kirill Kaprizov scored twice in regulation, then won it 41 seconds into overtime.', 'It was his fourth overtime winner of the season.'],
+      mustNot: ['Slide 2', 'Slide 3'],
+      perSlide: [
+        { n: 1, templates: ['cover'], lines: ['The Highlight of His Night Came in Overtime'] },
+        { n: 2, templates: ['text', 'stats'], lines: ['How it happened'] },
+        { n: 3, templates: ['text', 'stats', 'cover'], lines: ['The bigger picture'] },
+      ],
+      maxNotes: 1, research: false,
+    },
+  },
+  {
+    id: 'wnba-copy-image-of-consistency',
+    sport: 'wnba',
+    classes: ['direction-words-as-copy', 'cover-slides'],
+    brief: `SLIDE 1 – THE IMAGE OF CONSISTENCY
+SLIDE 2 – THE STREAK
+Kelsey Plum has scored in double figures in 40 straight games.
+Image of consistency: she has not missed a game in three seasons.
+(photo: Plum at the free-throw line)`,
+    expect: {
+      slides: 2, sections: 2,
+      must: ['THE IMAGE OF CONSISTENCY', 'Kelsey Plum has scored in double figures in 40 straight games.', 'Image of consistency: she has not missed a game in three seasons.'],
+      mustNot: ['photo: Plum at the free-throw line', 'SLIDE 2'],
+      perSlide: [
+        { n: 1, templates: ['cover'], lines: ['THE IMAGE OF CONSISTENCY'] },
+        { n: 2, templates: ['text', 'stats'], lines: ['THE STREAK', 'Image of consistency: she has not missed a game in three seasons.'], people: ['Kelsey Plum'] },
+      ],
+      maxNotes: 1, research: false,
+    },
+  },
+  {
+    id: 'soccer-copy-post-and-reference-point',
+    sport: 'soccer',
+    classes: ['direction-words-as-copy', 'closing-question'],
+    brief: `COVER – HAALAND'S FASTEST FIFTY
+SLIDE 2 – HOW HE GOT THERE
+He hit the post 2 times before his first goal of the night.
+Reference point: the previous record holder needed 65 games.
+SLIDE 3
+Can anyone catch him this season?`,
+    expect: {
+      slides: 3, sections: 3,
+      must: ["HAALAND'S FASTEST FIFTY", 'He hit the post 2 times before his first goal of the night.', 'Reference point: the previous record holder needed 65 games.', 'Can anyone catch him this season?'],
+      mustNot: ['SLIDE 2', 'SLIDE 3'],
+      perSlide: [
+        { n: 1, templates: ['cover'] },
+        { n: 2, templates: ['text', 'stats'], lines: ['He hit the post 2 times before his first goal of the night.', 'Reference point: the previous record holder needed 65 games.'] },
+        { n: 3, templates: ['question'], lines: ['Can anyone catch him this season?'] },
+      ],
+      maxNotes: 1, research: false,
+    },
+  },
+  {
+    id: 'tennis-copy-title-race',
+    sport: 'tennis',
+    classes: ['direction-words-as-copy', 'messy-casing'],
+    brief: `Title Race: Two Players, One Year-End No. 1
+slide 2: where it stands
+Aryna Sabalenka leads by 340 points with two events left.
+The highlight of her year came in Melbourne.
+slide 3: what's left
+Iga Swiatek needs a title in Riyadh to pass her.`,
+    expect: {
+      slides: 3, sections: 3,
+      must: ['Title Race: Two Players, One Year-End No. 1', 'Aryna Sabalenka leads by 340 points with two events left.', 'The highlight of her year came in Melbourne.', 'Iga Swiatek needs a title in Riyadh to pass her.'],
+      mustNot: ['slide 2:', 'slide 3:'],
+      perSlide: [
+        { n: 1, templates: ['cover'], lines: ['Title Race: Two Players, One Year-End No. 1'] },
+        { n: 2, templates: ['text', 'stats'], lines: ['where it stands', 'The highlight of her year came in Melbourne.'] },
+        { n: 3, templates: ['text', 'stats', 'cover'], lines: ["what's left"] },
+      ],
+      maxNotes: 1, research: false,
+    },
+  },
+  {
+    id: 'mlb-copy-slide-into-home',
+    sport: 'mlb',
+    classes: ['direction-words-as-copy', 'cover-slides'],
+    brief: `SLIDE 1 - THE SLIDE THAT SENT THEM TO THE SERIES
+SLIDE 2 - THE PLAY
+Bobby Witt Jr. scored from second on a shallow single.
+His head-first slide beat the tag by inches.`,
+    expect: {
+      slides: 2, sections: 2,
+      must: ['THE SLIDE THAT SENT THEM TO THE SERIES', 'Bobby Witt Jr. scored from second on a shallow single.', 'His head-first slide beat the tag by inches.'],
+      mustNot: ['SLIDE 1 -', 'SLIDE 2 -'],
+      perSlide: [
+        { n: 1, templates: ['cover'], lines: ['THE SLIDE THAT SENT THEM TO THE SERIES'] },
+        { n: 2, templates: ['text', 'stats'], lines: ['THE PLAY', 'His head-first slide beat the tag by inches.'] },
+      ],
+      maxNotes: 1, research: false,
     },
   },
 ];

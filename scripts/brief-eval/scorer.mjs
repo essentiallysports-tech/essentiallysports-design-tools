@@ -49,7 +49,7 @@ const DIRECTION_LEAK = [
 const NOTE_JARGON = [
   /template limits?/i, /keeps what it had/i, /image pool/i, /ai layout panel/i, /low confidence/i,
   /live web check/i, /\bposts? is \d/i, /\blabell?ed slide \d+.*designed as slide/i, /only essentiallysports links/i,
-  /\bplan\b.*\b(?:path|skip|repair)\b/i, /\bjson\b/i, /\bslot\b/i, /\bfields?\b/i, /\bnormali[sz]/i,
+  /\bplan\b.*\b(?:path|skip|repair)\b/i, /\bjson\b/i, /\b(?:carousel |template )?slot \d\b/i, /\bslots?\b.*\btemplate\b/i, /\bfields? (?:object|key|value)s?\b/i, /\btemplate fields?\b/i, /\bnormali[sz]/i,
 ];
 
 // ─── Text helpers ──────────────────────────────────────────────────────────
@@ -81,24 +81,27 @@ export function printedStrings(option) {
   if (option.template === 'ai-layout') {
     const out = [];
     const binds = new Set();
+    const bindKey = v => { if (typeof v === 'string' && v) binds.add(v.split('.')[0]); };
     const walk = node => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (!node || typeof node !== 'object') return;
-      if (node.type === 'text' && typeof node.text === 'string') out.push(node.text);
-      if (typeof node.bind === 'string') binds.add(node.bind.split('.')[0]);
-      if (typeof node.over === 'string') binds.add(node.over.split('.')[0]);
+      // Literal copy on any layer kind (text, pill, number label ...).
+      if (typeof node.text === 'string' && (node.type || node.role)) out.push(node.text);
+      bindKey(node.bind); bindKey(node.labelBind); bindKey(node.over);
       Object.values(node).forEach(walk);
     };
     walk(option.scene);
     const data = option.layoutData || {};
-    binds.forEach(key => { if (key !== 'item' && key !== 'brief' && key !== 'photos' && key !== 'subject') stringsIn(data[key], out); });
+    // 'subject' is bound too: the server derives it, so it can be wrong.
+    binds.forEach(key => { if (key !== 'item' && key !== 'brief' && key !== 'photos') stringsIn(data[key], out); });
     return out.filter(s => String(s).trim());
   }
   return stringsIn(option.fields || {}).filter(s => String(s).trim());
 }
 
 // ─── Reading the reply ─────────────────────────────────────────────────────
-// -> [{ n, option, slide }] for slide 1..N, in carousel order.
+// -> [{ n, option, slide }] for slide 1..N, in carousel order. Only slides
+// that carry a design are listed.
 export function slidesOf(response) {
   const r = response || {};
   const out = [];
@@ -118,47 +121,68 @@ export function slidesOf(response) {
   return [...byN.values()].sort((a, b) => a.n - b.n);
 }
 
+// Slides that actually have a design, counted as the unbroken run from
+// slide 1. The reply's own slideCount is NOT trusted: the server can report
+// the full count while it designed fewer (the 5-slide cap).
 export function slideCountOf(response) {
-  const r = response || {};
-  const slides = slidesOf(r);
-  const listed = slides.length ? Math.max(...slides.map(s => s.n)) : 0;
-  return Math.max(Number(r.slideCount) || 0, listed);
+  const have = new Set(slidesOf(response).map(s => s.n));
+  let n = 0;
+  while (have.has(n + 1)) n += 1;
+  return n;
 }
 
+// Every design the editor can see for slide 1 (the chosen one and the
+// alternatives), plus each later slide's design.
+export function alternativesOf(response) {
+  const r = response || {};
+  return (Array.isArray(r.options) ? r.options.slice(1) : []).map((option, i) => ({ n: 1, alt: i + 2, option }));
+}
+
+const tweetUrl = v => (typeof v === 'string' ? v : (v && typeof v.url === 'string' ? v.url : ''));
+const tweetKey = u => String(u || '').replace(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\//i, '').replace(/[?#].*$/, '').toLowerCase();
 const tweetUrlsOf = (entry, response) => {
   const urls = [];
-  const push = v => { if (typeof v === 'string') urls.push(v); else if (v && typeof v.url === 'string') urls.push(v.url); };
-  (entry?.slide?.tweets || []).forEach(push);
-  (entry?.option?.tweets || []).forEach(push);
-  (entry?.option?.fields?.tweets || []).forEach(push);
-  if (!urls.length && entry?.option) {
-    const t = entry.option.template;
-    const all = (response?.tweets || []).length;
-    if (t === 'twitter-quote' && all) return [null];
-    if (t === 'twitter-multi' && all) return Array(Math.min(3, all)).fill(null);
-  }
-  return urls;
+  [...(entry?.slide?.tweets || []), ...(entry?.option?.tweets || []), ...(entry?.option?.fields?.tweets || [])].forEach(v => { const u = tweetUrl(v); if (u) urls.push(u); });
+  return [...new Set(urls)];
 };
+// The X posts the server could actually fetch.
+const fetchedKeys = response => new Set((response?.tweets || []).map(t => tweetKey(tweetUrl(t))).filter(Boolean));
 
 const directionsOf = entry => entry?.slide?.directions || entry?.option?.directions || {};
 
-const peopleOf = (entry, response) => {
+// Who the plan MEANT to show (a weaker signal than the photos delivered).
+const plannedPeopleOf = (entry, response) => {
   const d = directionsOf(entry);
   const names = [...(d.photo?.people || [])];
-  const o = entry?.option || {};
-  [o.photo?.who, ...(o.photo?.people || []), ...(o.people || [])].forEach(v => v && names.push(v));
-  if (entry?.n === 1) {
-    if (response?.subject) names.push(response.subject);
-    (response?.sidePhotos || []).forEach(p => p?.who && names.push(p.who));
-    (response?.intent?.plan?.photos || []).filter(p => (Number(p.slide) || 1) === 1).forEach(p => p?.who && names.push(p.who));
-  } else {
-    (response?.intent?.plan?.photos || []).filter(p => Number(p.slide) === entry?.n).forEach(p => p?.who && names.push(p.who));
-  }
+  const n = entry?.n || 1;
+  (response?.intent?.plan?.photos || []).filter(p => (Number(p.slide) || 1) === n).forEach(p => p?.who && names.push(p.who));
   return names.map(String);
 };
-// "Shai Gilgeous-Alexander" is found when any reply name holds his last name.
+// Who the delivered photos show: each photo's verified person / who / title.
+// Slide 1: the reply's photos (the subject's), the side photos, and a new
+// layout's photos. Later slides: photos on the slide or its design.
+const photoNames = p => [p?.person, p?.who, ...(Array.isArray(p?.people) ? p.people : []), p?.title].filter(v => typeof v === 'string' && v.trim());
+const deliveredPhotosOf = (entry, response) => {
+  const out = [];
+  const add = (list, fallbackWho = '') => (Array.isArray(list) ? list : [list]).forEach(p => {
+    if (!p || typeof p !== 'object' || p.missing || !(p.url || p.src)) return;
+    const names = photoNames(p);
+    out.push(names.length ? names : (fallbackWho ? [fallbackWho] : []));
+  });
+  const o = entry?.option || {};
+  add(o.photo); add(o.photos); add(o.layoutPhotos); add(entry?.slide?.photo); add(entry?.slide?.photos);
+  if ((entry?.n || 1) === 1) {
+    // The reply's photos are the subject's (each carries person = subject).
+    add(response?.photos, response?.subject || '');
+    (response?.sidePhotos || []).forEach(sp => add(sp?.photos, sp?.who || ''));
+  }
+  return out;
+};
+// Last name as a whole word, so "Love" is not found in "Lovett".
 const lastName = name => normText(name).split(' ').filter(Boolean).pop() || '';
-const personFound = (want, names) => names.some(n => normText(n).split(/\s+and\s+|\s*&\s*|,\s*/).some(part => part.includes(lastName(want))));
+const words = text => normText(text).split(/[^a-z0-9'à-ÿ]+/i).filter(Boolean);
+const nameIn = (want, text) => { const l = lastName(want); return Boolean(l) && words(text).includes(l); };
+const personFound = (want, names) => names.some(n => nameIn(want, n));
 
 const highlightOf = entry => {
   const out = [];
@@ -168,27 +192,82 @@ const highlightOf = entry => {
   return out;
 };
 
+// Colour families, so "#1e90ff" counts as blue and "gold" as yellow.
+const COLOUR_NAMES = {
+  red: 'red', crimson: 'red', scarlet: 'red', maroon: 'red', burgundy: 'red', cardinal: 'red',
+  orange: 'orange', amber: 'orange',
+  yellow: 'yellow', gold: 'yellow', golden: 'yellow', maize: 'yellow',
+  green: 'green', lime: 'green', emerald: 'green', kelly: 'green',
+  teal: 'teal', cyan: 'teal', turquoise: 'teal', aqua: 'teal',
+  blue: 'blue', navy: 'blue', royal: 'blue', sky: 'blue', azure: 'blue', columbia: 'blue',
+  purple: 'purple', violet: 'purple', lavender: 'purple',
+  pink: 'pink', magenta: 'pink', fuchsia: 'pink',
+  black: 'black', white: 'white', grey: 'grey', gray: 'grey', silver: 'grey',
+};
+function hueFamily(r, g, b) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d < 24) return max < 60 ? 'black' : max > 200 ? 'white' : 'grey';
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return 'red';
+  if (h < 42) return 'orange';
+  if (h < 68) return 'yellow';
+  if (h < 165) return 'green';
+  if (h < 195) return 'teal';
+  if (h < 255) return 'blue';
+  if (h < 295) return 'purple';
+  return 'pink';
+}
+export function colourFamily(value) {
+  const s = String(value || '').trim().toLowerCase();
+  if (!s) return '';
+  let m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+  if (m) {
+    const hex = m[1].length === 3 ? m[1].split('').map(c => c + c).join('') : m[1];
+    return hueFamily(parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16));
+  }
+  m = s.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/);
+  if (m) return hueFamily(Number(m[1]), Number(m[2]), Number(m[3]));
+  const named = words(s).map(w => COLOUR_NAMES[w]).find(Boolean);
+  return named || '';
+}
+
 // ─── Scoring ───────────────────────────────────────────────────────────────
+// A check may be { skip: true } (it could not be judged on this run, e.g. an
+// X link the server could not fetch): skips are listed but not scored.
 export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
   const c = caseDef || {};
   const e = c.expect || {};
   const r = response || {};
   const checks = [];
   const add = (name, pass, detail = '') => checks.push({ name, pass: Boolean(pass), detail: pass ? '' : detail });
+  const skip = (name, detail) => checks.push({ name, pass: true, skip: true, detail });
 
   if (r.error) {
     add('reply', false, `the server answered with an error: ${String(r.error).slice(0, 160)}`);
     return finish(c, checks);
   }
   const slides = slidesOf(r);
+  const alts = alternativesOf(r);
   const bySlide = new Map(slides.map(s => [s.n, s]));
   const printed = slides.map(s => ({ n: s.n, strings: printedStrings(s.option) }));
+  const printedAlts = alts.map(a => ({ n: 1, alt: a.alt, strings: printedStrings(a.option) }));
   const allText = printed.flatMap(p => p.strings).join('\n');
+  const designed = slideCountOf(r);
 
-  // Slide count.
-  if (Number.isFinite(e.slides)) {
-    const got = slideCountOf(r);
-    add('slides', got === e.slides, `expected ${e.slides} slides, got ${got}`);
+  // Slide count: only slides with a design count.
+  const allowed = Array.isArray(e.slidesAllowed) && e.slidesAllowed.length ? e.slidesAllowed : (Number.isFinite(e.slides) ? [e.slides] : null);
+  if (allowed) {
+    add('slides', allowed.includes(designed), `expected ${allowed.join(' or ')} designed slides, got ${designed}${Number(r.slideCount) && Number(r.slideCount) !== designed ? ` (the reply says ${r.slideCount})` : ''}`);
+    const want = Math.max(...allowed);
+    const missing = Array.from({ length: want }, (_, i) => i + 1).filter(n => !bySlide.has(n));
+    const stray = slides.filter(s => s.n > want).map(s => s.n);
+    add('every slide designed', allowed.some(n => Array.from({ length: n }, (_, i) => i + 1).every(k => bySlide.has(k))) && !stray.length,
+      `${missing.length ? `slide ${missing.join(', ')} has no design` : ''}${missing.length && stray.length ? '; ' : ''}${stray.length ? `extra slide ${stray.join(', ')}` : ''}`);
+  }
+  if (Number.isFinite(e.maxPerSlide)) {
+    const over = printed.filter(p => p.n > 1 && (e.rows || []).filter(row => p.strings.some(s => has(s, row))).length > e.maxPerSlide).map(p => p.n);
+    add('rows per slide', !over.length, `slide ${over.join(', ')} holds more than ${e.maxPerSlide} rows`);
   }
   // Multi-post docs.
   if (Number.isFinite(e.posts)) {
@@ -197,72 +276,157 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
   }
   // Every verbatim line, somewhere.
   (e.must || []).forEach(line => add(`line: ${short(line)}`, has(allText, line), `"${short(line)}" is not printed word for word`));
-  // Directions are never printed.
-  (e.mustNot || []).forEach(line => add(`direction hidden: ${short(line)}`, !has(allText, line), `the direction "${short(line)}" was printed`));
-  // Generic label / direction leaks (unless the leak text is the person's copy).
-  const leaks = [];
-  printed.forEach(p => p.strings.forEach(s => {
-    DIRECTION_LEAK.forEach(re => {
-      const m = String(s).match(re);
-      if (m && !(e.must || []).some(line => has(line, m[0]))) leaks.push(`slide ${p.n}: "${short(s)}"`);
+
+  // Directions and labels: on the chosen designs AND every alternative.
+  const leakCheck = (sets, prefix) => {
+    (e.mustNot || []).forEach(line => {
+      const where = sets.filter(p => has(p.strings.join('\n'), line)).map(where => (where.alt ? `slide 1 option ${where.alt}` : `slide ${where.n}`));
+      add(`${prefix}direction hidden: ${short(line)}`, !where.length, `the direction "${short(line)}" was printed (${where.join(', ')})`);
     });
-  }));
-  add('no labels printed', !leaks.length, `labels or directions printed: ${leaks.slice(0, 3).join('; ')}`);
+    const leaks = [];
+    sets.forEach(p => p.strings.forEach(s => {
+      DIRECTION_LEAK.forEach(re => {
+        const m = String(s).match(re);
+        if (m && !(e.must || []).some(line => has(line, m[0]))) leaks.push(`${p.alt ? `slide 1 option ${p.alt}` : `slide ${p.n}`}: "${short(s)}"`);
+      });
+    }));
+    add(`${prefix}no labels printed`, !leaks.length, `labels or directions printed: ${leaks.slice(0, 3).join('; ')}`);
+  };
+  leakCheck(printed, '');
+  if (printedAlts.length) leakCheck(printedAlts, 'alternatives: ');
 
   // Invented copy: every printed string is the person's (or a tweet's) words.
   const source = normText([c.brief, ...tweetTexts, ...(r.tweets || []).map(t => `${t?.text || ''}\n${t?.authorName || ''}\n${t?.handle || ''}`)].join('\n'), { stars: false });
-  const invented = [];
-  printed.forEach(p => p.strings.forEach(s => {
-    String(s).split(/\n+/).forEach(part => {
-      const t = normText(part, { stars: false });
-      if (!t || t.length < 3 || /^[\d\s.,:%+\-#()/]+$/.test(t)) return;
-      if (!source.includes(t)) invented.push(`slide ${p.n}: "${short(part)}"`);
-    });
-  }));
+  const inventedIn = sets => {
+    const out = [];
+    sets.forEach(p => p.strings.forEach(s => {
+      String(s).split(/\n+/).forEach(part => {
+        const t = normText(part, { stars: false });
+        if (!t || t.length < 3 || /^[\d\s.,:%+\-#()/]+$/.test(t)) return;
+        if (!source.includes(t)) out.push(`${p.alt ? `slide 1 option ${p.alt}` : `slide ${p.n}`}: "${short(part)}"`);
+      });
+    }));
+    return out;
+  };
+  const invented = inventedIn(printed);
   add('no invented copy', !invented.length, `copy not in the brief: ${invented.slice(0, 4).join('; ')}`);
+  if (printedAlts.length) {
+    const inventedAlt = inventedIn(printedAlts);
+    add('alternatives: no invented copy', !inventedAlt.length, `copy not in the brief: ${inventedAlt.slice(0, 4).join('; ')}`);
+  }
+  // A new layout that prints the same line twice (title repeated as body).
+  const dupes = [...printed, ...printedAlts].filter(p => {
+    const entry = p.alt ? alts.find(a => a.alt === p.alt) : bySlide.get(p.n);
+    if (entry?.option?.template !== 'ai-layout') return false;
+    const seen = new Set();
+    return p.strings.some(s => { const t = normText(s, { stars: false }); if (t.length < 12) return false; if (seen.has(t)) return true; seen.add(t); return false; });
+  }).map(p => (p.alt ? `slide 1 option ${p.alt}` : `slide ${p.n}`));
+  add('no line printed twice', !dupes.length, `the same line is printed twice on ${dupes.join(', ')}`);
 
   // Per slide: template class, lines, tweets, people, mood.
+  const quoteClassOnly = want => (want.templates || []).length && want.templates.every(t => t === 'quote');
+  let unshownTweets = [];
   (e.perSlide || []).forEach(want => {
     const entry = bySlide.get(want.n);
     const tag = `slide ${want.n}`;
     if (!entry) { add(`${tag}: designed`, false, `${tag} has no design`); return; }
+    const text = (printed.find(p => p.n === want.n)?.strings || []).join('\n');
     if (want.templates?.length) {
       const ok = templatesForClasses(want.templates);
       add(`${tag}: template`, ok.includes(entry.option.template), `${tag} used "${entry.option.template}", expected ${want.templates.join(' / ')}`);
+      // A new layout passes as a quote slide only if it prints a quote AND its speaker.
+      if (quoteClassOnly(want) && entry.option.template === 'ai-layout' && (e.quotes || []).length) {
+        const q = (e.quotes || []).find(qq => has(text, qq.text, { stars: false }));
+        add(`${tag}: quote and speaker`, q && nameIn(q.by, text), `${tag} is a new layout without ${q ? `the speaker (${q.by})` : 'the quote'}`);
+      }
     }
-    const text = (printed.find(p => p.n === want.n)?.strings || []).join('\n');
     (want.lines || []).forEach(line => add(`${tag}: line ${short(line)}`, has(text, line), `"${short(line)}" is not on ${tag}`));
     if (Number.isFinite(want.tweets)) {
       const isTweet = TEMPLATE_CLASSES.tweet.includes(entry.option.template);
-      const shown = tweetUrlsOf(entry, r).length;
+      const urls = tweetUrlsOf(entry, r);
+      const fetched = fetchedKeys(r);
       const need = Math.min(want.tweets, 3);
-      add(`${tag}: X posts`, isTweet && shown >= need, `${tag} should show ${need} X post(s) (template "${entry.option.template}", ${shown} shown)`);
+      if (!isTweet) add(`${tag}: X posts`, false, `${tag} should be an X post card (template "${entry.option.template}")`);
+      else if (urls.length && !urls.some(u => fetched.has(tweetKey(u)))) skip(`${tag}: X posts`, `${tag} lists ${urls.length} X link(s) but none could be fetched (unreachable link), so the card can't be judged`);
+      else {
+        // Shown = the slide's links that were fetched; with no per-slide list, the reply's fetched posts.
+        const shown = urls.length ? urls.filter(u => fetched.has(tweetKey(u))).length : Math.min(3, fetched.size);
+        add(`${tag}: X posts`, shown >= need, `${tag} should show ${need} X post(s) (${shown} fetched and shown)`);
+        if (urls.length < want.tweets && shown < want.tweets) unshownTweets.push({ n: want.n, links: want.tweets, shown: Math.max(shown, urls.length) });
+      }
     }
     if (want.people?.length) {
-      const names = peopleOf(entry, r);
-      const missing = want.people.filter(p => !personFound(p, names));
-      add(`${tag}: photo people`, !missing.length, `${tag} photo should show ${want.people.join(' and ')}; missing ${missing.join(', ')} (got ${names.join(', ') || 'nobody'})`);
+      const planned = plannedPeopleOf(entry, r);
+      const missingPlan = want.people.filter(p => !personFound(p, planned));
+      add(`${tag}: photo people planned`, !missingPlan.length, `the plan for ${tag} should name ${want.people.join(' and ')}; missing ${missingPlan.join(', ')} (got ${planned.join(', ') || 'nobody'})`);
+      // Shown: one delivered photo per person, or one photo naming them all.
+      const photos = deliveredPhotosOf(entry, r);
+      const missingShown = want.people.filter(p => !photos.some(names => personFound(p, names)));
+      add(`${tag}: photo people shown`, !missingShown.length, `${tag} photos should show ${want.people.join(' and ')}; no photo of ${missingShown.join(', ')} (photos show ${photos.map(n => n[0]).filter(Boolean).join(', ') || 'nobody'})`);
     }
     if (want.mood) {
       const d = directionsOf(entry);
-      const plan = (r.intent?.plan?.photos || []).filter(p => (Number(p.slide) || 1) === want.n).map(p => p.moment || '').join(' ');
-      add(`${tag}: photo mood`, has(`${d.photo?.mood || ''} ${plan}`, want.mood), `${tag} photo mood "${want.mood}" was not carried`);
+      const plan = (r.intent?.plan?.photos || []).filter(p => (Number(p.slide) || 1) === want.n).map(p => p.moment || p.mood || '').join(' ');
+      add(`${tag}: photo mood planned`, has(`${d.photo?.mood || ''} ${plan}`, want.mood), `${tag} photo mood "${want.mood}" was not carried`);
     }
   });
 
-  // Highlight wish.
+  // Highlight wish: the row named whole (or by its last word, 3+ letters),
+  // and a colour of the asked family (or a team named in the brief).
   if (e.highlight) {
     const all = slides.flatMap(highlightOf);
-    const hit = all.find(h => has(h.text, e.highlight.row) || has(e.highlight.row, h.text || '\u0000'));
-    add('highlight', Boolean(hit) && (!e.highlight.color || !hit.color || has(hit.color, e.highlight.color) || !/^[a-z]+$/i.test(hit.color)),
-      `the highlight on "${e.highlight.row}" (${e.highlight.color || 'any colour'}) was not applied`);
+    const rowOk = h => {
+      const t = normText(h.text);
+      if (t.length < 3) return false;
+      return has(t, e.highlight.row) || (lastName(e.highlight.row).length >= 3 && words(t).includes(lastName(e.highlight.row)));
+    };
+    const colourOk = h => {
+      if (!e.highlight.color) return true;
+      if (!String(h.color || '').trim()) return false;
+      const fam = colourFamily(h.color);
+      if (fam) return fam === colourFamily(e.highlight.color);
+      // A team / brand as the colour (contract: css colour or team), named in the brief.
+      return normText(h.color).length >= 3 && has(c.brief, h.color);
+    };
+    const hit = all.find(h => rowOk(h) && colourOk(h));
+    const near = all.find(rowOk);
+    add('highlight', Boolean(hit), near ? `the highlight on "${e.highlight.row}" has colour "${near.color || 'none'}", expected ${e.highlight.color}` : `the highlight on "${e.highlight.row}" (${e.highlight.color || 'any colour'}) was not applied`);
   }
 
-  // Notes: few and plain.
-  const notes = Array.isArray(r.notes) ? r.notes : [];
+  // Notes: few, plain and true.
+  const notes = (Array.isArray(r.notes) ? r.notes : []).map(String);
   if (Number.isFinite(e.maxNotes)) add('notes count', notes.length <= e.maxNotes, `${notes.length} notes, at most ${e.maxNotes} expected`);
   const jargon = notes.filter(n => NOTE_JARGON.some(re => re.test(n)));
   add('notes plain', !jargon.length, `notes with jargon: ${jargon.map(short).join(' | ')}`);
+  // Something left out is said out loud.
+  const wantSlides = allowed ? Math.min(...allowed) : 0;
+  if (wantSlides && designed < wantSlides) {
+    const said = notes.some(n => /\bslides?\b/i.test(n) && /(left out|dropped|not (?:be )?designed|didn'?t fit|did not fit|only|at most|max|limit|first \d+|cut)/i.test(n));
+    add('dropped slides announced', said, `slides ${designed + 1}-${wantSlides} were left out with no note saying so`);
+  }
+  unshownTweets.forEach(t => {
+    const said = notes.some(n => /\b(?:x|tweet|post)s?\b/i.test(n) && /\d/.test(n));
+    add(`slide ${t.n}: unshown X posts announced`, said, `slide ${t.n} has ${t.links} X links but shows ${t.shown}, and no note says so`);
+  });
+  // A note that contradicts the reply ("slides 6-7 were left out" when they are there).
+  const falseNotes = notes.filter(n => {
+    const m = n.match(/\bslides?\s+(\d{1,2})(?:\s*(?:-|–|to|and)\s*(\d{1,2}))?[^.]*?\b(?:left out|dropped|not designed|couldn'?t be designed|could not be designed|skipped)\b/i);
+    if (!m) return false;
+    const from = Number(m[1]), to = Number(m[2] || m[1]);
+    return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i).every(k => bySlide.has(k));
+  });
+  add('notes true', !falseNotes.length, `notes that contradict the reply: ${falseNotes.map(short).join(' | ')}`);
+
+  // Template variety: a carousel of 4+ slides is not one template throughout,
+  // and slide 1's alternatives are not all the same design.
+  if (slides.length >= 4) {
+    const later = slides.filter(s => s.n > 1 && !TEMPLATE_CLASSES.tweet.includes(s.option.template)).map(s => s.option.template === 'ai-layout' ? `ai-layout:${s.option.structure || s.option.scene?.structure || ''}` : s.option.template);
+    add('template variety', later.length < 3 || new Set(later).size > 1, `every later slide uses "${later[0]}"`);
+  }
+  if (alts.length) {
+    const ids = [r.options[0], ...alts.map(a => a.option)].map(o => (o?.template === 'ai-layout' ? `ai-layout:${o.structure || o.scene?.structure || o.name || ''}` : o?.template));
+    add('alternatives differ', new Set(ids).size === ids.length, `slide 1's options repeat a design (${ids.join(', ')})`);
+  }
 
   // No research call when everything is supplied.
   if (e.research === false) {
@@ -273,8 +437,9 @@ export function scoreResponse(caseDef, response, { tweetTexts = [] } = {}) {
 }
 
 function finish(c, checks) {
-  const passed = checks.filter(x => x.pass).length;
-  return { id: c.id, pass: passed === checks.length && checks.length > 0, score: checks.length ? passed / checks.length : 0, passed, total: checks.length, checks };
+  const scored = checks.filter(x => !x.skip);
+  const passed = scored.filter(x => x.pass).length;
+  return { id: c.id, pass: passed === scored.length && scored.length > 0, score: scored.length ? passed / scored.length : 0, passed, total: scored.length, skipped: checks.length - scored.length, checks };
 }
 
 function short(value, n = 60) {

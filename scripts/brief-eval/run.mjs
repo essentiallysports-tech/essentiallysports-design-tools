@@ -8,7 +8,8 @@
 //
 // Flags: --verbose (every failing check), --json (print the summary as JSON),
 // --strict (exit 1 when any product check fails; the default exits 1 only
-// when the corpus itself is broken or the run crashed).
+// when the corpus itself is broken or the run crashed), --tweet-map file.json
+// (live: swap the corpus's fake X links for reachable posts).
 import fs from 'node:fs';
 import path from 'node:path';
 import { CASES, CLASS_TAGS } from './cases.mjs';
@@ -20,6 +21,7 @@ const flag = name => argv.includes(`--${name}`);
 const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
 const verbose = flag('verbose');
 const liveUrl = opt('live');
+if (flag('live') && !liveUrl) { console.log('--live needs the host to test, e.g. --live https://<host>. Nothing was run.'); process.exit(1); }
 const only = (opt('only') || '').split(',').filter(Boolean);
 const klass = opt('class');
 const max = Number(opt('max')) || Infinity;
@@ -31,6 +33,19 @@ if (corpusProblems.length) {
   corpusProblems.forEach(p => console.log(`  - ${p}`));
   process.exit(1);
 }
+// --tweet-map file.json: { "<corpus X link>": "<reachable X link>" } swaps the
+// corpus's fake links for real posts on a live run, so tweet cards can be judged.
+const tweetMap = (() => {
+  const file = opt('tweet-map');
+  if (!file) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { console.log(`Could not read --tweet-map ${file}: ${error.message}`); process.exit(1); }
+})();
+const mapTweets = c => {
+  if (!tweetMap) return c;
+  let brief = c.brief;
+  Object.entries(tweetMap).forEach(([from, to]) => { brief = brief.split(from).join(to); });
+  return { ...c, brief };
+};
 const picked = CASES.filter(c => (!only.length || only.includes(c.id)) && (!klass || (c.classes || []).includes(klass))).slice(0, max);
 if (!picked.length) { console.log('No cases match.'); process.exit(1); }
 
@@ -43,23 +58,26 @@ function runOffline() {
   const global = globalChecks(P);
   const results = picked.map(c => {
     const checks = caseChecks(c, P);
-    const passed = checks.filter(x => x.pass).length;
-    return { id: c.id, sport: c.sport, classes: c.classes, pass: passed === checks.length, passed, total: checks.length, checks };
+    const scored = checks.filter(x => !x.skip);
+    const passed = scored.filter(x => x.pass).length;
+    return { id: c.id, sport: c.sport, classes: c.classes, pass: passed === scored.length, passed, total: scored.length, skipped: checks.length - scored.length, checks };
   });
   const checksAll = results.reduce((n, r) => n + r.total, 0);
   const checksOk = results.reduce((n, r) => n + r.passed, 0);
   const casesOk = results.filter(r => r.pass).length;
-  const globalOk = global.filter(g => g.pass).length;
-  const byCheck = tally(results.flatMap(r => r.checks), x => x.name.replace(/ \d+( read| speaker)$/, ' $1').replace(/^quote \d+/, 'quote'));
+  const globalScored = global.filter(g => !g.skip);
+  const globalOk = globalScored.filter(g => g.pass).length;
+  const skippedAll = results.reduce((n, r) => n + r.skipped, 0) + (global.length - globalScored.length);
+  const byCheck = tally(results.flatMap(r => r.checks).filter(x => !x.skip), x => x.name.replace(/ \d+( read| speaker)$/, '$1').replace(/^quote \d+/, 'quote'));
   const byClass = classTally(results);
-  const summary = { mode: 'offline', cases: results.length, casesPassed: casesOk, checks: checksAll, checksPassed: checksOk, casePassRate: pct(casesOk, results.length), checkPassRate: pct(checksOk, checksAll), global: { passed: globalOk, total: global.length } };
+  const summary = { mode: 'offline', cases: results.length, casesPassed: casesOk, checks: checksAll, checksPassed: checksOk, casePassRate: pct(casesOk, results.length), checkPassRate: pct(checksOk, checksAll), global: { passed: globalOk, total: globalScored.length }, skipped: skippedAll };
 
   if (flag('json')) { console.log(JSON.stringify({ summary, global, byCheck, byClass, results }, null, 2)); return exit(summary); }
   console.log('Design from a brief: offline eval (no AI)');
   console.log(`Corpus: ${CASES.length} cases, ${new Set(CASES.map(c => c.sport)).size} sports, ${CLASS_TAGS.length} brief classes (corpus checks pass).`);
   console.log('');
-  console.log(`Shared contract: ${globalOk}/${global.length}`);
-  global.forEach(g => console.log(`  ${g.pass ? 'ok  ' : 'FAIL'} ${g.name}${g.pass ? '' : ` - ${g.detail}`}`));
+  console.log(`Shared contract: ${globalOk}/${globalScored.length}`);
+  global.forEach(g => console.log(`  ${g.skip ? 'skip' : g.pass ? 'ok  ' : 'FAIL'} ${g.name}${g.skip || !g.pass ? ` - ${g.detail}` : ''}`));
   console.log('');
   console.log('By check:');
   Object.entries(byCheck).sort((a, b) => a[1].rate - b[1].rate).forEach(([name, t]) => console.log(`  ${pad(`${t.ok}/${t.all}`, 7)} ${pad(pct(t.ok, t.all), 7)} ${name}`));
@@ -72,7 +90,7 @@ function runOffline() {
     if (verbose || !r.pass) r.checks.filter(x => !x.pass).slice(0, verbose ? 99 : 3).forEach(x => console.log(`       - ${x.name}: ${x.detail}`));
   });
   console.log('');
-  console.log(`Offline pass rate: ${casesOk}/${results.length} cases (${summary.casePassRate}); ${checksOk}/${checksAll} checks (${summary.checkPassRate}); contract ${globalOk}/${global.length}.`);
+  console.log(`Offline pass rate: ${casesOk}/${results.length} cases (${summary.casePassRate}); ${checksOk}/${checksAll} checks (${summary.checkPassRate}); contract ${globalOk}/${globalScored.length}${skippedAll ? `; ${skippedAll} check(s) skipped (not judged)` : ''}.`);
   writeReport(opt('out'), summary, { global, byCheck, byClass, results }, 'offline');
   return exit(summary);
 }
@@ -93,7 +111,7 @@ async function runLive(base) {
   const worker = async () => {
     while (next < picked.length) {
       const i = next++;
-      const c = picked[i];
+      const c = mapTweets(picked[i]);
       const started = Date.now();
       let body = null;
       let status = 0;
@@ -114,6 +132,7 @@ async function runLive(base) {
       results[i] = { ...scored, sport: c.sport, classes: c.classes, status, ms: Date.now() - started, costUsd: Number(body?.costUsd) || 0, path: body?.debug?.path || '', notes: body?.notes || [], reply: flag('keep-replies') ? body : undefined };
       console.log(`${scored.pass ? 'PASS' : 'FAIL'} ${pad(`${scored.passed}/${scored.total}`, 6)} ${pad(`${((Date.now() - started) / 1000).toFixed(0)}s`, 5)} ${c.id}`);
       if (verbose || !scored.pass) scored.checks.filter(x => !x.pass).slice(0, verbose ? 99 : 4).forEach(x => console.log(`       - ${x.name}: ${x.detail}`));
+      if (verbose) scored.checks.filter(x => x.skip).forEach(x => console.log(`       ~ skipped ${x.name}: ${x.detail}`));
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
@@ -121,11 +140,12 @@ async function runLive(base) {
   const checksOk = results.reduce((n, r) => n + r.passed, 0);
   const casesOk = results.filter(r => r.pass).length;
   const cost = results.reduce((n, r) => n + r.costUsd, 0);
-  const byCheck = tally(results.flatMap(r => r.checks), x => x.name.replace(/^(slide \d+: )?line .*/, '$1line').replace(/^slide \d+: /, 'slide: ').replace(/^(line|direction hidden): .*/, '$1'));
+  const byCheck = tally(results.flatMap(r => r.checks).filter(x => !x.skip), x => x.name.replace(/^(slide \d+: )?line .*/, '$1line').replace(/^slide \d+: /, 'slide: ').replace(/^(line|direction hidden): .*/, '$1'));
   const byClass = classTally(results);
-  const summary = { mode: 'live', base, at: new Date().toISOString(), cases: results.length, casesPassed: casesOk, checks: checksAll, checksPassed: checksOk, casePassRate: pct(casesOk, results.length), checkPassRate: pct(checksOk, checksAll), costUsd: Number(cost.toFixed(4)) };
+  const skippedLive = results.reduce((n, r) => n + (r.skipped || 0), 0);
+  const summary = { mode: 'live', skipped: skippedLive, base, at: new Date().toISOString(), cases: results.length, casesPassed: casesOk, checks: checksAll, checksPassed: checksOk, casePassRate: pct(casesOk, results.length), checkPassRate: pct(checksOk, checksAll), costUsd: Number(cost.toFixed(4)) };
   console.log('');
-  console.log(`Live pass rate: ${casesOk}/${results.length} cases (${summary.casePassRate}); ${checksOk}/${checksAll} checks (${summary.checkPassRate}); AI cost $${summary.costUsd}.`);
+  console.log(`Live pass rate: ${casesOk}/${results.length} cases (${summary.casePassRate}); ${checksOk}/${checksAll} checks (${summary.checkPassRate}); AI cost $${summary.costUsd}${skippedLive ? `; ${skippedLive} check(s) skipped (e.g. X links that could not be fetched)` : ''}.`);
   writeReport(opt('out') || path.join(ROOT, 'scripts/brief-eval/reports'), summary, { byCheck, byClass, results }, 'live');
   return exit(summary);
 }
@@ -158,11 +178,12 @@ function writeReport(dir, summary, data, mode) {
   md.push(`- When: ${new Date().toISOString()}${summary.base ? `\n- Host: ${summary.base}` : ''}`);
   md.push(`- Cases passing: ${summary.casesPassed}/${summary.cases} (${summary.casePassRate})`);
   md.push(`- Checks passing: ${summary.checksPassed}/${summary.checks} (${summary.checkPassRate})`);
+  if (summary.skipped) md.push(`- Checks skipped (not judged, not counted): ${summary.skipped}`);
   if (summary.costUsd != null) md.push(`- AI cost: $${summary.costUsd}`);
   md.push('');
   if (data.global) {
     md.push('## Shared contract', '', '| Check | Result |', '|---|---|');
-    data.global.forEach(g => md.push(`| ${g.name} | ${g.pass ? 'pass' : `FAIL: ${esc(g.detail)}`} |`));
+    data.global.forEach(g => md.push(`| ${g.name} | ${g.skip ? `skipped: ${esc(g.detail)}` : g.pass ? 'pass' : `FAIL: ${esc(g.detail)}`} |`));
     md.push('');
   }
   md.push('## By check', '', '| Check | Passing |', '|---|---|');
@@ -173,6 +194,7 @@ function writeReport(dir, summary, data, mode) {
   data.results.forEach(r => {
     md.push(`### ${r.pass ? 'PASS' : 'FAIL'} ${r.id} (${r.passed}/${r.total})${r.path ? ` · ${r.path}` : ''}${r.costUsd ? ` · $${r.costUsd}` : ''}`);
     r.checks.filter(x => !x.pass).forEach(x => md.push(`- ${esc(x.name)}: ${esc(x.detail)}`));
+    r.checks.filter(x => x.skip).forEach(x => md.push(`- skipped ${esc(x.name)}: ${esc(x.detail)}`));
     if (r.notes?.length) md.push(`- notes shown: ${r.notes.map(n => `"${esc(n)}"`).join(' ')}`);
     md.push('');
   });

@@ -25,7 +25,7 @@ const short = (s, n = 56) => { const t = String(s ?? '').replace(/\s+/g, ' ').tr
 // ─── Loading the product code ──────────────────────────────────────────────
 export function loadProduct() {
   const quiet = [console.error, console.warn, console.log];
-  const out = { CORE: null, PLAN: null, RULES: null, cleanBrief: null, serverMaxSlides: null, clientMaxBrief: null, loadErrors: [] };
+  const out = { CORE: null, PLAN: null, RULES: null, INTENT: null, BRIEF_TEST: null, cleanBrief: null, serverMaxSlides: null, clientMaxBrief: null, loadErrors: [] };
   try { out.CORE = require(path.join(ROOT, 'frameup-brief-core.js')); } catch (error) { out.loadErrors.push(`frameup-brief-core.js: ${error.message}`); }
   try { out.RULES = require(path.join(ROOT, 'frameup-rules.js')); } catch (error) { out.loadErrors.push(`frameup-rules.js: ${error.message}`); }
   console.error = () => {}; console.warn = () => {};
@@ -35,9 +35,11 @@ export function loadProduct() {
     const realAuth = require(authPath);
     require.cache[authPath].exports = { ...realAuth, authConfig: () => ({ url: 'https://db.example.supabase.co', publishableKey: 'pk' }), verifyEsUser: async () => ({ ok: true, user: { id: 'eval', email: 'eval@essentiallysports.com' } }) };
   } catch (error) { /* the plan reader may still load */ }
+  try { out.INTENT = require(path.join(fnDir, '_brief-intent.js')); } catch (error) { out.loadErrors.push(`_brief-intent.js: ${error.message}`); }
   try { out.PLAN = require(path.join(fnDir, '_brief-plan.js')); } catch (error) { out.loadErrors.push(`_brief-plan.js: ${error.message}`); }
   try {
     const Brief = require(path.join(fnDir, 'brief-design.js'));
+    out.BRIEF_TEST = Brief._test || null;
     out.cleanBrief = Brief._test?.cleanBrief || null;
     if (Number.isFinite(Brief._test?.MAX_SLIDES)) out.serverMaxSlides = Brief._test.MAX_SLIDES;
   } catch (error) { out.loadErrors.push(`brief-design.js: ${error.message}`); }
@@ -60,8 +62,23 @@ export function loadProduct() {
   return out;
 }
 
-// A deterministic post splitter, if a lane has added one.
-const postReader = P => ['readPosts', 'splitPosts', 'postsIn', 'readDocPosts'].map(k => P.CORE?.[k] || P.PLAN?.[k]).find(f => typeof f === 'function') || null;
+// A deterministic post splitter, if a lane has added one. The shared
+// contract only fixes the reply (posts: [{ index, title, slides }]), not a
+// function name, so any exported function whose name says it reads or
+// splits posts counts (brief-core, the plan reader, or brief-design _test).
+// Not found = the post checks are SKIPPED with a note (a live run checks
+// response.posts instead), never a hard fail on a naming guess.
+const POST_FN = /^(?:read|split|find|parse)(?:Doc)?Posts?$|^posts(?:In|Of|From)$|^(?:readDocPosts|splitDoc)$/;
+export const postReader = P => {
+  for (const mod of [P.CORE, P.PLAN, P.BRIEF_TEST]) {
+    if (!mod) continue;
+    const key = Object.keys(mod).find(k => POST_FN.test(k) && typeof mod[k] === 'function');
+    if (key) return mod[key];
+  }
+  return null;
+};
+const postList = got => (Array.isArray(got) ? got : (got?.posts || []));
+const postText = post => (typeof post === 'string' ? post : (post?.text || post?.brief || post?.body || (Array.isArray(post?.slides) ? post.slides.map(s => (typeof s === 'string' ? s : s?.text || '')).join('\n') : '')));
 
 // ─── Corpus integrity (the harness's own data) ─────────────────────────────
 export function checkCorpus(cases, CLASS_TAGS) {
@@ -71,7 +88,7 @@ export function checkCorpus(cases, CLASS_TAGS) {
     const e = c.expect || {};
     if (!c.id || ids.has(c.id)) problems.push(`${c.id}: missing or duplicate id`);
     ids.add(c.id);
-    const lines = [...(e.must || []), ...(e.mustNot || []), ...(e.perSlide || []).flatMap(s => s.lines || []), ...(e.quotes || []).map(q => q.text), ...(e.highlight ? [] : [])];
+    const lines = [...(e.must || []), ...(e.mustNot || []), ...(e.rows || []), ...(e.perSlide || []).flatMap(s => s.lines || []), ...(e.quotes || []).map(q => q.text), ...(e.highlight ? [] : [])];
     lines.forEach(line => { if (!has(c.brief, line)) problems.push(`${c.id}: "${short(line)}" is not in the brief`); });
     (e.must || []).forEach(line => (e.mustNot || []).forEach(no => { if (has(line, no)) problems.push(`${c.id}: must line "${short(line)}" contains the direction "${short(no)}"`); }));
     if (!Number.isFinite(e.slides)) problems.push(`${c.id}: no slide count`);
@@ -110,7 +127,8 @@ export function globalChecks(P) {
     const t = ig[id];
     add(`template ${id} declared`, Boolean(t && (t.use || t.shape)), `TEMPLATES.instagram['${id}'] is ${t ? 'missing use/shape' : 'not declared'}`);
   });
-  add('post reader exists', Boolean(postReader(P)), 'no deterministic post splitter (readPosts / splitPosts) in brief-core or the plan');
+  if (postReader(P)) add('post reader exists', true, '');
+  else checks.push({ name: 'post reader exists', pass: true, skip: true, detail: 'no exported post splitter found (a function named like readPosts / splitPosts); post checks are skipped offline and scored on a live run' });
   return checks;
 }
 
@@ -119,7 +137,10 @@ export function caseChecks(c, P) {
   const e = c.expect || {};
   const checks = [];
   const add = (name, pass, detail) => checks.push({ name, pass: Boolean(pass), detail: pass ? '' : detail });
+  const skip = (name, detail) => checks.push({ name, pass: true, skip: true, detail });
   const guard = (name, fn) => { try { fn(); } catch (error) { add(name, false, `threw: ${error.message}`); } };
+  // Read what the SERVER reads: its cleanup first (tabs, length cap ...).
+  const clean = P.cleanBrief ? P.cleanBrief(c.brief) : c.brief;
   const { CORE, PLAN } = P;
   const multi = (c.classes || []).includes('multi-post');
   const posts = postReader(P);
@@ -127,14 +148,12 @@ export function caseChecks(c, P) {
   // The server reads the whole brief (no silent cut).
   guard('nothing truncated', () => {
     if (!P.cleanBrief) return add('nothing truncated', false, 'cleanBrief could not be loaded');
-    const clean = P.cleanBrief(c.brief);
     const lost = (e.must || []).filter(line => !has(clean, line));
     add('nothing truncated', !lost.length, `${lost.length} line(s) cut off by the server (e.g. "${short(lost[0])}"); brief is ${c.brief.length} chars, kept ${clean.length}`);
   });
 
   // Sheet columns survive the server's cleanup.
   if ((c.classes || []).includes('tab-table') && e.table) guard('tab columns kept', () => {
-    const clean = P.cleanBrief ? P.cleanBrief(c.brief) : c.brief;
     const t = CORE.readTable(clean);
     const width = t?.rows?.[0] ? t.rows[0].cells.length + 1 : 0;
     add('tab columns kept', t && t.rows.length === e.table.rows && width === e.table.cols, `after the server's cleanup the table reads as ${t ? `${t.rows.length} rows x ${width} cols` : 'no table'}; expected ${e.table.rows} x ${e.table.cols}`);
@@ -142,23 +161,21 @@ export function caseChecks(c, P) {
 
   // Posts in a multi-post doc.
   if (Number.isFinite(e.posts)) guard('posts found', () => {
-    if (!posts) return add('posts found', false, 'no post reader yet');
-    const got = posts(c.brief);
-    const n = Array.isArray(got) ? got.length : (got?.posts?.length || 0);
+    if (!posts) return skip('posts found', 'no exported post splitter; checked on a live run');
+    const n = postList(posts(clean)).length;
     add('posts found', n === e.posts, `found ${n} posts, expected ${e.posts}`);
   });
 
   // The text one post / one slide set reads as (for the direction and line checks).
   let readText = null;
   guard('read', () => {
-    let source = c.brief;
+    let source = clean;
     if (multi) {
       if (!posts) return;
-      const got = posts(c.brief);
-      const list = Array.isArray(got) ? got : (got?.posts || []);
+      const list = postList(posts(clean));
       const pick = Math.max(1, Number(c.request?.post) || 1);
       const post = list.find(p => Number(p?.index) === pick) || list[pick - 1];
-      source = typeof post === 'string' ? post : (post?.text || post?.brief || '');
+      source = postText(post);
       if (!source) return;
     }
     const sections = CORE.readSections(source);
@@ -170,19 +187,22 @@ export function caseChecks(c, P) {
     add('directions removed', !leaked.length, `still in the copy: ${leaked.map(l => `"${short(l, 40)}"`).join(', ')}`);
     const lost = (e.must || []).filter(line => !has(readText, line));
     add('lines kept', !lost.length, `dropped by the read: ${lost.slice(0, 3).map(l => `"${short(l, 40)}"`).join(', ')}`);
+  } else if (multi && !posts) {
+    skip('directions removed', 'no exported post splitter, so the chosen post cannot be read on its own offline');
+    skip('lines kept', 'no exported post splitter, so the chosen post cannot be read on its own offline');
   } else if (multi) {
-    add('directions removed', false, 'no post reader yet, so the chosen post cannot be read on its own');
+    add('directions removed', false, 'the post splitter returned no text for the chosen post');
   }
 
   // Every X link is read.
   if (Number.isFinite(e.tweetLinks)) guard('X links read', () => {
-    const n = CORE.linksIn(c.brief).tweets.length;
+    const n = CORE.linksIn(clean).tweets.length;
     add('X links read', n === e.tweetLinks, `read ${n} of ${e.tweetLinks} X links`);
   });
 
   // Quotes and who said them.
   (e.quotes || []).forEach((q, i) => guard(`quote ${i + 1}`, () => {
-    const found = CORE.readQuotes(c.brief).find(r => normText(r.text) === normText(q.text));
+    const found = CORE.readQuotes(clean).find(r => normText(r.text) === normText(q.text));
     const by = normText(q.by).split(' ').pop();
     add(`quote ${i + 1} read`, Boolean(found), `the quote "${short(q.text, 40)}" was not read whole`);
     if (found) add(`quote ${i + 1} speaker`, normText(found.name).includes(by), `speaker read as "${found.name || 'nobody'}", expected ${q.by}`);
@@ -190,12 +210,19 @@ export function caseChecks(c, P) {
 
   // Pasted tables: size, highlight row, asterisk markers.
   if (e.table) guard('table read', () => {
-    const t = CORE.readTable(c.brief);
+    const t = CORE.readTable(clean);
     const width = t?.rows?.[0] ? t.rows[0].cells.length + 1 : 0;
     add('table read', t && t.rows.length === e.table.rows && width === e.table.cols, `read as ${t ? `${t.rows.length} rows x ${width} cols` : 'no table'}; expected ${e.table.rows} x ${e.table.cols}`);
     if (t && e.highlight) add('highlight row exists', t.rows.some(r => r.cells.some(cell => has(cell, e.highlight.row) || has(e.highlight.row, cell))), `no row holds "${e.highlight.row}"`);
-    const starred = (e.must || []).filter(line => /\*/.test(line) && !/\*\w[^*]*\*/.test(line));
+    const starred = (e.must || []).filter(line => /\*/.test(line) && !/\*\w[^*]*\*/.test(line) && !/^\s*\*\s*\S/.test(line));
     if (t && starred.length) add('asterisk kept', starred.every(s => t.rows.some(r => r.cells.some(cell => cell.includes(s)))), `the marker ${starred.join(', ')} was dropped from the table`);
+    // The footnote that explains a marker ("* regular season only") is the person's copy too.
+    const footnotes = (e.must || []).filter(line => /^\s*\*\s*\S/.test(line) && !/\*\s*$/.test(line));
+    if (footnotes.length) {
+      const kept = JSON.stringify(t || {}) + '\n' + (readText || '');
+      const lostNote = footnotes.filter(f => !has(kept, f));
+      add('footnote kept', !lostNote.length, `the footnote ${lostNote.map(f => `"${short(f, 40)}"`).join(', ')} was dropped by the read`);
+    }
   });
 
   // The carousel holds the brief.
@@ -207,7 +234,7 @@ export function caseChecks(c, P) {
   // The plan reader keeps every slide, its directions and its X links.
   if (PLAN?.normalisePlan) guard('plan keeps slides', () => {
     const plan = idealPlan(c, CORE);
-    const words = c.brief.replace(/https?:\/\/\S+/g, ' ');
+    const words = clean.replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').trim() || clean;
     const got = PLAN.normalisePlan(plan, words);
     if (!got) return add('plan keeps slides', false, 'normalisePlan refused a well-formed plan');
     add('plan keeps copy', !got.notCopy.length, `verbatim copy refused: ${got.notCopy.slice(0, 2).map(x => `"${short(x.text, 40)}"`).join(', ')}`);
@@ -239,9 +266,17 @@ export function caseChecks(c, P) {
   });
 
   // Nothing to look up.
+  // The real gate is brief-design's webJob: intent.needs.length on the
+  // cleaned brief with its links taken out (words0).
   if (e.research === false) guard('no research needed', () => {
-    const ask = CORE.readAsk(c.brief);
-    add('no research needed', !ask.needsResearch, `the code read this as ${ask.format} and wants a web check`);
+    const words0 = clean.replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').trim() || clean;
+    if (P.INTENT?.readIntent) {
+      const intent = P.INTENT.readIntent(words0);
+      add('no research needed', !(intent.needs || []).length, `the server reads this as ${intent.format} and would run a web check for: ${(intent.needs || []).join(', ')}`);
+    } else {
+      const ask = CORE.readAsk(words0);
+      add('no research needed', !ask.needsResearch, `the code read this as ${ask.format} and wants a web check`);
+    }
   });
   return checks;
 }
