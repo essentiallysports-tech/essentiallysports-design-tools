@@ -742,7 +742,8 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   // (reel-maker.js moved on: DIRECTOR, UX4, CLIPS, CLAY, DESIGN, SIMPLE lanes.)
   const later = { 'generate-assistant.js': '|gentype1|genedit1|genphoto1|genvar1|genmix1|genall1', 'frameup-brief.js': '|qotdai1', 'reel-maker.js': '|director1|ux4|clips2|clips3|clips4|clips5|clay1|design1|simple1|simple2' };
   // Keys from a later day (frameup-brief.js 20261203-grid1: Power Rankings Grid edits; 20261204-split1/split2/audit1/nlyt1/tmpl1: lists split 5 a slide, template audits).
-  const laterDays = { 'frameup-brief.js': '|20261203-grid1|20261204-split1|20261204-split2|20261204-audit1|20261204-nlyt1|20261204-tmpl1|20261205-merge1' };
+  // (20261205-iq1: the brief-IQ integration, frameup-brief.js and frameup-layout-ai.js, whose -core gained the new templates' direction filter.)
+  const laterDays = { 'frameup-brief.js': '|20261203-grid1|20261204-split1|20261204-split2|20261204-audit1|20261204-nlyt1|20261204-tmpl1|20261205-merge1|20261205-iq1', 'frameup-layout-ai.js': '|20261205-iq1' };
   for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=(?:20261201-(?:busy1${later[file] || ''})${laterDays[file] || ''})"`), `${page} ${file}`);
 });
 

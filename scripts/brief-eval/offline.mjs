@@ -69,8 +69,9 @@ export function loadProduct() {
 // Not found = the post checks are SKIPPED with a note (a live run checks
 // response.posts instead), never a hard fail on a naming guess.
 const POST_FN = /^(?:read|split|find|parse)(?:Doc)?Posts?$|^posts(?:In|Of|From)$|^(?:readDocPosts|splitDoc)$/;
+// (The server's splitter first: its post numbers are the ones the picker sends.)
 export const postReader = P => {
-  for (const mod of [P.CORE, P.PLAN, P.BRIEF_TEST]) {
+  for (const mod of [P.PLAN?.STRUCT, P.CORE, P.PLAN, P.BRIEF_TEST]) {
     if (!mod) continue;
     const key = Object.keys(mod).find(k => POST_FN.test(k) && typeof mod[k] === 'function');
     if (key) return mod[key];
@@ -272,6 +273,10 @@ export function caseChecks(c, P) {
     const words0 = clean.replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').trim() || clean;
     if (P.INTENT?.readIntent) {
       const intent = P.INTENT.readIntent(words0);
+      // brief-design.js: a brief whose structure already supplies its data
+      // (STRUCT.readSkeleton(...).supplied) runs no web check (instagram).
+      const supplied = Boolean(P.PLAN?.STRUCT?.readSkeleton?.(clean)?.supplied);
+      if (supplied) intent.needs = [];
       add('no research needed', !(intent.needs || []).length, `the server reads this as ${intent.format} and would run a web check for: ${(intent.needs || []).join(', ')}`);
     } else {
       const ask = CORE.readAsk(words0);

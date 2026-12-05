@@ -157,6 +157,26 @@ const T0 = Brief0._test;
   eq(S.pickPost(posts, 3).title, 'THIRD STORY', 'posts: the post asked for');
   eq(S.pickPost(posts, 9).index, 1, 'posts: an unknown index designs the first');
   eq(S.splitPosts('Post 4\nCover: ONE STORY\nSLIDE 1 - a\nSLIDE 2 - b').length, 1, 'posts: one "Post 4" marker is one post');
+  {
+    // "Design: <words>" labels the words on the design (printed, label dropped); an instruction after it is a note.
+    const a = S.readSkeleton('design - Rockets Win 7 Straight\nCaption: Can anyone stop them?');
+    eq(a.slides[0].title, 'Rockets Win 7 Straight', 'design label: the words on the design are printed without the label');
+    eq(a.slides[0].dir.notes, [], 'design label: plain words are not a note');
+    const b = S.readSkeleton('SLIDE 1 - THE STREAK\nDesign: use a dark background\nSLIDE 2 - WHY');
+    ok(b.slides[0].dir.notes.length === 1 && !b.slides[0].items.length, 'design label: an instruction after "Design:" is a note, never printed');
+    const c = S.readSkeleton('On the design: Knights Clinch The Division\nLayout: two columns');
+    ok(c.slides[0].title === 'Knights Clinch The Division' && c.slides[0].dir.notes.length === 1, 'design label: "On the design:" words printed, "Layout:" note kept as a note');
+  }
+  {
+    // A doc heading above "Post 1" is the doc's name, not a post: post 2 is the brief's own Post 2.
+    const doc = ['Rugby Roundup: Round 9', '', 'post 1', 'Cover - THE PACK IS ROLLING', 'Slide 2 - the set piece', 'They won 14 of 15 lineouts.', 'POST 2.', 'cover: A FLY-HALF IN FORM', 'slide 2 - the kicking', 'He landed 9 from 10 at goal.'].join('\n');
+    const got = S.splitPosts(doc);
+    eq(got.map(p => p.title), ['THE PACK IS ROLLING', 'A FLY-HALF IN FORM'], 'posts: the doc heading above post 1 is not a post of its own');
+    eq(S.pickPost(got, 2).title, 'A FLY-HALF IN FORM', 'posts: post 2 is the brief\'s own Post 2');
+    ok(!/Rugby Roundup/.test(got[0].text), 'posts: the doc heading is not printed on post 1');
+    // A real first section before the marker (a cover and a slide) stays a post.
+    eq(S.splitPosts(['COVER: A STORY WITH NO MARKER', 'SLIDE 2 - a point', 'POST 2', 'COVER: ANOTHER', 'SLIDE 2 - b'].join('\n')).length, 2, 'posts: an unmarked first post with slides is kept');
+  }
   eq(S.cleanBrief('x'.repeat(13000)).length, 12000, 'cleanBrief: 12000 characters');
   eq(S.readSkeleton(Array.from({ length: 12 }, (_, i) => `SLIDE ${i + 1} - point number ${i + 1}`).join('\n')).over, 2, 'structure: 12 slides -> 2 over the carousel\'s 10');
 }
@@ -513,13 +533,14 @@ const reset = () => { planQueue = []; planCalls = []; webCalls = 0; T.STATS.at =
   ok(/FrameUp read the brief's structure/.test(planCalls[0].messages[0].content) && /Take number 11/.test(planCalls[0].messages[0].content), 'e2e: the planner sees the structure and the X posts\' words');
   eq(body.options[0].template, 'cover', 'e2e: slide 1 as planned');
   const shape = body.slides.map(sl => [sl.n, sl.slot, sl.option.template]);
-  eq(shape, [[2, 1, 'bullets-photo'], [3, 2, 'twitter-multi'], [4, 3, 'asap-template-1'], [5, 4, 'asap-template-1'], [6, 5, 'twitter-multi'], [7, 6, 'twitter-multi'], [8, 7, 'cover']], 'e2e: every section kept in order; 8 lines on two cards; 4 X posts on two cards');
+  eq(shape, [[2, 1, 'bullets-photo'], [3, 2, 'twitter-multi'], [4, 3, 'asap-template-1'], [5, 4, 'asap-template-1'], [6, 5, 'twitter-multi'], [7, 6, 'twitter-multi'], [8, 7, 'question']], 'e2e: every section kept in order; 8 lines on two cards; 4 X posts on two cards');
   eq(body.slideCount, 8, 'e2e: 8 slides (more than the old 5)');
   eq(body.slides[1].option.tweets.map(t => t.text), ['Take number 11', 'Take number 22'], 'e2e: each tweet card carries its own slide\'s posts');
   eq(body.slides[1].tweets.length, 2, 'e2e: the slide lists its X links');
   eq(body.slides[1].option.fields.headline, 'FANS REACT', 'e2e: the tweet card\'s headline is the slide\'s own title');
   eq([...body.slides[2].option.fields.rows, ...body.slides[3].option.fields.rows], BULLETS, 'e2e: all 8 lines, word for word, none cut');
-  eq(body.slides[6].option.fields.pills.join(' '), 'WILL IT BRING A TITLE?', 'e2e: the closing question word for word');
+  // (With the Question template in the catalogue, a closing question gets it, not a Cover.)
+  eq(body.slides[6].option.fields.question, 'WILL IT BRING A TITLE?', 'e2e: the closing question word for word, on the Question template');
   ok(body.notes.length <= 2 && !body.notes.some(n => /labeled/.test(n)), `e2e: at most 2 plain notes (${body.notes.join(' / ')})`);
   ok(JSON.stringify(body.slides.map(sl => sl.option.fields)).indexOf('http') < 0, 'e2e: no link is printed');
 }

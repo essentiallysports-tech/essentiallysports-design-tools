@@ -1329,7 +1329,11 @@
     lines.forEach(line => {
       const m = line.match(POST_RE);
       if (m) {
-        if (cur.lines.some(l => clean(l)) || posts.length) posts.push(cur);
+        // A doc's own heading above its first "POST 1" (one or two short
+        // lines, no slide or cover) names the doc, not a post of its own.
+        const filled = cur.lines.map(clean).filter(Boolean);
+        const heading = !posts.length && filled.length <= 2 && filled.every(l => l.length <= 90 && !SLIDE_RE.test(l) && !COVER_RE.test(l) && !/https?:\/\//.test(l));
+        if ((filled.length && !heading) || posts.length) posts.push(cur);
         cur = { n: Number(m[1]), head: clean(m[2]), lines: [] };
         return;
       }

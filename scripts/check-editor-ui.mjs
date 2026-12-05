@@ -212,7 +212,8 @@ const AUDIT = String.raw`(() => {
         }
       }
       // 3. Clipped text.
-      if (text && !e.closest('[aria-hidden=true]')) {
+      // (Text inside a closed <details> is not shown, so it cannot be cut off.)
+      if (text && !e.closest('[aria-hidden=true]') && !e.closest('details:not([open]) > :not(summary)')) {
         const ell = el => getComputedStyle(el).textOverflow === 'ellipsis' || +getComputedStyle(el).webkitLineClamp > 0 || /line-clamp|ellipsis|truncate/.test(el.className);
         const ox = s.overflowX, oy = s.overflowY;
         if ((ox === 'hidden' || ox === 'clip') && e.scrollWidth > e.clientWidth + 1 && !ell(e)) add('clipped-text', name(e) + ' cut off horizontally (' + e.scrollWidth + ' > ' + e.clientWidth + ')');

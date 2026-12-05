@@ -54,6 +54,20 @@
     verified: Boolean(tweet.verified),
   });
 
+  // A slide's own X posts: the server puts them on the option (a tweet card
+  // on slide 4 shows slide 4's links); else the slide's links pick from the
+  // fetched posts; else every fetched post (a one-slide brief).
+  function slideTweets(option, ctx) {
+    if (Array.isArray(option.tweets) && option.tweets.some(t => t && (t.text || t.url))) return option.tweets.filter(Boolean);
+    const all = Array.isArray(ctx.tweets) ? ctx.tweets.filter(Boolean) : [];
+    const links = Array.isArray(ctx.slideTweets) ? ctx.slideTweets : null;
+    if (!links || !links.length) return all;
+    const id = url => (String(url || '').match(/status(?:es)?\/(\d+)/) || [])[1] || String(url || '');
+    const want = new Set(links.map(id));
+    const mine = all.filter(t => want.has(id(t.url)));
+    return mine.length ? mine : all;
+  }
+
   function fillOwnSocial(option, ctx) {
     const f = option.fields || {};
     switch (option.template) {
@@ -62,13 +76,13 @@
         call('syncAsapTemplate1Controls');
         break;
       case 'twitter-quote': {
-        const tweet = (ctx.tweets || [])[0] || {};
+        const tweet = slideTweets(option, ctx)[0] || {};
         state.tweetQuote = { ...createTweetQuoteDefaults(), ...tweetCard(tweet), headline: f.headline || '' };
         call('syncTweetQuoteFields');
         break;
       }
       case 'twitter-multi': {
-        const list = (ctx.tweets || []).slice(0, 4).map(tweetCard);
+        const list = slideTweets(option, ctx).slice(0, 4).map(tweetCard);
         state.multiTweets = [0, 1, 2, 3].map(i => list[i] || null);
         state.multiTweetHeadline = f.headline || '';
         call('syncMultiTweetFields');
@@ -389,7 +403,11 @@
       const slot = Number.isInteger(slide.slot) && slide.slot >= 1 && slide.slot <= room ? slide.slot : i + 1;
       call('switchInstagramSlide', slot);
       try {
-        await step(() => serial(() => applyNow(slide.option, ctxFor(i))));
+        // The slide's own directions (photo people and mood, highlight) and
+        // X links from the server plan (shared contract): never printed, honoured.
+        const base = ctxFor(i) || {};
+        const ctx = { ...base, ...(slide.directions ? { directions: slide.directions } : {}), ...(Array.isArray(slide.tweets) && slide.tweets.length ? { slideTweets: slide.tweets } : {}) };
+        await step(() => serial(() => applyNow(slide.option, ctx)));
         filled += 1;
         out?.slots.push(slot);
       } catch (error) { out?.missed.push(slot); /* that slide keeps what it had */ }

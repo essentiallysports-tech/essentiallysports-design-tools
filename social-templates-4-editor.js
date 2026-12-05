@@ -215,11 +215,17 @@
   // opts.rule false: no rule (a template with no headline).
   function drawFrame(ctx, W, H, s, title, opts = {}) {
     const showTitle = opts.showTitle !== false;
+    // opts.markLeft: SM-02, the ES mark moves top-left with the swipe button
+    // and the headline sits right of it (48px gap), as the listicles do. The
+    // four list-look templates above keep it top-right (owner decision
+    // 2026-11-30); Quote Card, Multi-Panel, Bracket and Question follow SM-02.
+    const markLeft = opts.markLeft === true;
+    const drawMark = () => drawEsLogoMark(ctx, markLeft ? 50 * s : W - 50 * s - Math.round(122 * s), 50 * s, Math.round(122 * s), Math.round(104 * s), markLeft ? 'left' : 'right');
     call('ensureStatTemplateFonts');
     ctx.clearRect(0, 0, W, H);
     drawListicleTexture(ctx, W, H, s);
     if (opts.rule === false) {
-      drawEsLogoMark(ctx, W - 50 * s - Math.round(122 * s), 50 * s, Math.round(122 * s), Math.round(104 * s), 'right');
+      drawMark();
       return { ruleY: 154, top: 188 };
     }
     // Headline top-left, ES mark top-right, with or without the swipe button:
@@ -237,11 +243,12 @@
       ctx.textBaseline = 'alphabetic';
       ctx.font = headFont(fit.size);
       const ascent = ctx.measureText(fit.lines[0] || 'A').actualBoundingBoxAscent || fit.capAscent;
-      if (showTitle) fit.lines.forEach((line, i) => ctx.fillText(line, 50 * s, 50 * s + ascent + i * fit.lineHeight));
+      const titleX = markLeft ? 50 + markW + 48 : 50;
+      if (showTitle) fit.lines.forEach((line, i) => ctx.fillText(line, titleX * s, 50 * s + ascent + i * fit.lineHeight));
       ctx.restore();
       titleBottom = 50 + fit.renderedHeight / s;
     }
-    drawEsLogoMark(ctx, W - 50 * s - Math.round(122 * s), 50 * s, Math.round(122 * s), Math.round(104 * s), 'right');
+    drawMark();
     const frame = T.frameFor(titleBottom);
     ctx.save();
     ctx.strokeStyle = T.COLORS.rule;
@@ -782,7 +789,7 @@
     photoDraws.length = 0;
     const d = dataOf('quote-card');
     const hasTitle = Boolean(String(d.title || '').trim());
-    const frame = drawFrame(ctx, W, H, s, d.title, { rule: hasTitle });
+    const frame = drawFrame(ctx, W, H, s, d.title, { rule: hasTitle, markLeft: swipeOn() });
     const quote = String(d.quote || '').trim();
     const speaker = String(d.speaker || '').trim().toUpperCase();
     const context = String(d.context || '').trim().toUpperCase();
@@ -846,7 +853,7 @@
   function drawMultiPanelPost(ctx, W, H, s) {
     photoDraws.length = 0;
     const d = dataOf('multi-panel');
-    const frame = drawFrame(ctx, W, H, s, d.title);
+    const frame = drawFrame(ctx, W, H, s, d.title, { markLeft: swipeOn() });
     const L = T.multiPanel.layout(d.sections.length, swipeOn(), frame.top);
     const headOf = card => Math.round(Math.max(MULTI_FRAME.headMin, Math.min(MULTI_FRAME.headMax, card.h * MULTI_FRAME.headK)));
     const textW = card => (card.w - MULTI_FRAME.pad * 2 - MULTI_FRAME.bullet) * s;
@@ -946,7 +953,7 @@
     const d = dataOf('bracket');
     const part = d.span === 2 ? d.part : 0;
     // The rule runs on across the seam so the two slides read as one picture.
-    const frame = drawFrame(ctx, W, H, s, d.title, { showTitle: part === 0, ruleFrom: part === 1 ? 0 : T.FRAME.left, ruleTo: d.span === 2 && part === 0 ? 1080 : T.FRAME.right });
+    const frame = drawFrame(ctx, W, H, s, d.title, { markLeft: swipeOn(), showTitle: part === 0, ruleFrom: part === 1 ? 0 : T.FRAME.left, ruleTo: d.span === 2 && part === 0 ? 1080 : T.FRAME.right });
     const L = T.bracket.layout(d, swipeOn(), frame.top);
     const ink = T.COLORS.ink;
     ctx.save();
@@ -1097,7 +1104,7 @@
     photoDraws.length = 0;
     const d = dataOf('question');
     const hasTitle = Boolean(String(d.title || '').trim());
-    const frame = drawFrame(ctx, W, H, s, d.title, { rule: hasTitle });
+    const frame = drawFrame(ctx, W, H, s, d.title, { rule: hasTitle, markLeft: swipeOn() });
     const L = T.question.layout(swipeOn(), frame.top, Boolean(d.body));
     let top = L.top;
     if (d.body) {

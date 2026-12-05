@@ -165,6 +165,29 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
     await ctx.FrameUpBriefApply.applyNow({ template: 'listicle-type-1', fields: {}, listicle: { highlight: { row: 'Nobody Here', color: 'red' } } }, { workspace: 'instagram', brief: 'x' });
     eq(ctx.state.listicleData.rows.map(r => r.highlight), ['', '', ''], 'a highlight that names no row changes nothing');
   }
+  {
+    // Integration (2026-12-05): a later slide's own directions from the server plan reach the page.
+    const { ctx } = makeEditor('listicle-type-2', { listicleType2Data: { title: 'T', rows: rows.map(r => ({ ...r })) } });
+    const slots = [];
+    ctx.switchInstagramSlide = slot => slots.push(slot);
+    const out = {};
+    const n = await ctx.FrameUpBriefApply.applySlides([{ n: 2, slot: 1, option: { template: 'listicle-type-2', fields: {}, listicle: {} }, directions: { highlight: [{ text: 'Rui Okafor', color: 'teal' }] } }], () => ({ workspace: 'instagram', brief: 'SLIDE 1 - a\nSLIDE 2 - b' }), task => task(), out);
+    eq(n, 1, 'applySlides: the slide is filled');
+    eq(ctx.state.listicleType2Data.rows.map(r => r.highlight), ['', '', '#0FA3A3'], 'applySlides: the slide\'s own highlight direction colours its row');
+    eq([...out.slots], [1], 'applySlides: the slot is recorded');
+  }
+  {
+    // A tweet card shows its own slide's posts: option.tweets first, else the slide's links.
+    const posts = [1, 2, 3, 4].map(i => ({ url: `https://x.com/a${i}/status/10${i}`, authorName: `A${i}`, handle: `a${i}`, text: `post ${i}` }));
+    const { ctx } = makeEditor('twitter-multi', { multiTweets: [null, null, null, null] });
+    ctx.createTweetQuoteDefaults = () => ({});
+    await ctx.FrameUpBriefApply.applyNow({ template: 'twitter-multi', fields: { headline: 'H' }, tweets: posts.slice(2) }, { workspace: 'instagram', brief: 'x', tweets: posts });
+    eq([...ctx.state.multiTweets].filter(Boolean).map(t => t.text), ['post 3', 'post 4'], 'tweet card: the option\'s own posts win over the brief-wide list');
+    const two = makeEditor('twitter-multi', { multiTweets: [null, null, null, null] }).ctx;
+    two.createTweetQuoteDefaults = () => ({});
+    await two.FrameUpBriefApply.applyNow({ template: 'twitter-multi', fields: { headline: 'H' } }, { workspace: 'instagram', brief: 'x', tweets: posts, slideTweets: ['https://twitter.com/a2/status/102?s=20', 'https://x.com/a4/status/104'] });
+    eq([...two.state.multiTweets].filter(Boolean).map(t => t.text), ['post 2', 'post 4'], 'tweet card: the slide\'s links pick its posts from the fetched list');
+  }
   // Generate's own listicle check keeps a highlight that names a row.
   const Gen = require(path.join(ROOT, 'netlify/functions/es-generate.js'));
   const check = Gen.checkFields || Gen._test?.checkFields;
@@ -181,6 +204,6 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
 }
 
 // ─── 4. Wiring ─────────────────────────────────────────────────────────────
-ok(/<script src="frameup-brief\.js\?v=(?:20261204-audit1|20261204-tmpl1|20261205-merge1)"><\/script>/.test(read('index.html')), 'index.html: frameup-brief.js at 20261204-audit1 (it loads -core / -apply at its own key)');
+ok(/<script src="frameup-brief\.js\?v=(?:20261204-audit1|20261204-tmpl1|20261205-merge1|20261205-iq1)"><\/script>/.test(read('index.html')), 'index.html: frameup-brief.js at 20261204-audit1 (it loads -core / -apply at its own key)');
 
 console.log(`social template audit: ${passed} checks passed`);

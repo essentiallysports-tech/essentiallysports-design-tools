@@ -1055,6 +1055,7 @@
       // A reply for one post may leave the list out: the picker keeps the last one.
       posts: Array.isArray(data.posts) && data.posts.length ? data.posts.filter(item => item && Number.isInteger(item.index)) : postIndex != null && before ? before.posts : [],
       post: Number.isInteger(data.post) ? data.post : postIndex,
+      directions: data.directions && typeof data.directions === 'object' ? data.directions : null,
     };
     // Which path designed it (plan-reason / plan-fast / fallback-versus / legacy), for QA.
     try { root.dataset.briefPath = data.debug?.path || ''; } catch (error) { /* no root */ }
@@ -1142,6 +1143,8 @@
       // A design from the canvas keeps an empty photo slot empty (no team graphic).
       photoFallback: !session.fromCanvas,
       factsText: session.article?.title || '',
+      // Slide 1's directions from the server plan (highlight, photo people and mood): never printed, honoured.
+      ...(session.directions ? { directions: session.directions } : {}),
     };
   }
 
@@ -1299,7 +1302,9 @@
     for (const item of todo) {
       if (session !== mine || signal?.aborted || mine.slideThumbs[item.slot]) continue;
       try {
-        const ctx = slideCtx(item.at, Number.isInteger(mine.listCarousel) ? mine.listCarousel : 0);
+        const base = slideCtx(item.at, Number.isInteger(mine.listCarousel) ? mine.listCarousel : 0);
+        // (The same directions and X links the slide was filled with.)
+        const ctx = { ...base, ...(item.directions ? { directions: item.directions } : {}), ...(Array.isArray(item.tweets) && item.tweets.length ? { slideTweets: item.tweets } : {}) };
         const shot = await api.thumb(item.option, ctx, SLIDE_W);
         if (session !== mine || !shot || mine.slideThumbs[item.slot]) continue;
         mine.slideThumbs[item.slot] = shot.dataUrl;
@@ -1393,7 +1398,9 @@
   // filled with (i: the slide's place in the list the server sent).
   function slideCtx(i, index = 0) {
     const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex];
-    return { ...ctxFor(index), photo: p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null, palette: 0 };
+    // (Slide 1's directions stay on slide 1: a later slide gets its own from the plan.)
+    const { directions, ...base } = ctxFor(index);
+    return { ...base, photo: p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null, palette: 0 };
   }
 
   // A warning about the words (e.g. too long) is stale once the words

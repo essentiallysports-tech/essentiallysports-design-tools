@@ -352,4 +352,11 @@ const check = (template, fields, brief) => Core.checkFields('instagram', templat
   }
 }
 
+{
+  // A doc heading above "post 1" names the doc, not a post (the page and the server count posts the same way).
+  const doc = ['Rugby Roundup: Round 9', '', 'post 1', 'Cover - THE PACK IS ROLLING', 'Slide 2 - the set piece', 'They won 14 of 15 lineouts.', 'POST 2', 'cover: A FLY-HALF IN FORM', 'slide 2 - the kicking', 'He landed 9 from 10 at goal.'].join('\n');
+  eq(Core.readPosts(doc).map(p => p.title), ['THE PACK IS ROLLING', 'A FLY-HALF IN FORM'], 'readPosts: a doc heading above post 1 is not a post');
+  eq(Core.readPosts('A long opening paragraph about the week.\nA second line.\nA third line of copy.\nPOST 2\nCover: NEXT').length, 2, 'readPosts: real copy above the first marker stays a post');
+}
+
 console.log(`test-brief-templates-iq: ${passed} checks passed`);

@@ -296,7 +296,8 @@ const listOf = (n, rows = NFL7) => ({ template: 'listicle-type-2', why: `The top
   ok(!I.isPunt(body.options[0].why) && !/swap in|editors confirm/i.test(JSON.stringify(body)), 'punt note: the "swap in ... once the editors confirm" note never ships');
   ok(body.options.every(o => ['high', 'medium', 'low'].includes(o.confidence)), 'every option carries a confidence');
   ok(I.isPunt('Use this once the lineup is set') && !I.isPunt('Check the names before posting.'), 'punt gate: hand-backs caught, real advice kept');
-  eq(T.cleanBrief('x'.repeat(2500)).length, 2000, 'briefs are kept up to 2,000 characters (the box allows 2,000)');
+  // (Raised to 12,000 so a multi-post doc fits; the box allows 12,000 too.)
+  eq(T.cleanBrief('x'.repeat(12500)).length, 12000, 'briefs are kept up to 12,000 characters (the box allows 12,000)');
 }
 
 {
@@ -478,11 +479,12 @@ const CORE_ASK_BULLETS = () => require(path.join(root, 'frameup-brief-core.js'))
   eq(body.slides[0].option.fields.title, 'The Brothers Are Her Biggest Fans', 'carousel: the AI\'s slide keeps the slide title word for word');
   ok(/"slides"/.test(aiCalls[0].messages[0].content), 'carousel: the writer is asked for the later slides in the same call');
   reset();
-  const six = Array.from({ length: 6 }, (_, i) => `SLIDE ${i + 1} - SIMONE BILES MOMENT NUMBER ${i + 1}\n• Simone Biles won gold in event ${i + 1}.\n• It was her medal number ${i + 1} at the Games.`).join('\n');
+  // (The carousel holds 10 slides since 2026-12-05: an 11-section brief loses only slide 11, and says so.)
+  const eleven = Array.from({ length: 11 }, (_, i) => `SLIDE ${i + 1} - SIMONE BILES MOMENT NUMBER ${i + 1}\n• Simone Biles won gold in event ${i + 1}.\n• It was her medal number ${i + 1} at the Games.`).join('\n');
   mySpend = 25;
-  const over = await call({ mode: 'design', workspace: 'instagram', brief: six });
-  eq(over.body.slides.length, 4, 'carousel: slides 2-5 only (5 in all)');
-  ok(over.body.notes.some(n => /6 slides and the carousel holds 5/.test(n)), 'carousel: says the rest were left out');
+  const over = await call({ mode: 'design', workspace: 'instagram', brief: eleven });
+  eq(over.body.slides.length, 9, 'carousel: slides 2-10 only (10 in all)');
+  ok(over.body.notes.some(n => /carousel holds 10 slides, so slide 11\b/.test(n)), `carousel: says slide 11 was left out (${over.body.notes.join(' / ')})`);
 }
 
 {

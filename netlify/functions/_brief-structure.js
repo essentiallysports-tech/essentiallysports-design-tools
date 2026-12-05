@@ -128,6 +128,11 @@ const DESIGN_NOTE_RE = new RegExp([
   `.*\\bslides?\\b.*\\b(?:make|makes|form|forms|span|spans|together|continuous|connected|flow|one\\s+(?:picture|image|piece))\\b)`,
 ].join('|'), 'i');
 const NOTE_LABEL_RE = /^\s*[([]?\s*(?:note|notes|nb|n\.b\.|fyi|design|layout|colou?r|font|bg|caption idea|design idea)\s*:\s*/i;
+// "Design: <words>" / "On the graphic: <words>": the words on the design.
+// ("Graphic: X" stays a photo note.)
+const DESIGN_COPY_LABEL_RE = /^\s*(?:design|on\s+the\s+(?:design|graphic)|text\s+on\s+(?:the\s+)?(?:design|graphic))\s*[:\-–]\s*(\S.*)$/i;
+// What a designer instruction starts with ("use…", "make…", "dark…", "no…").
+const INSTRUCTION_START_RE = /^\s*(?:please\s+)?(?:make|use|keep|add|put|show|place|try|go|center|centre|align|stack|split|match|follow|avoid|no|don'?t|do\s+not|dark|light|bold|bright|clean|minimal|simple|big|bigger|small|smaller|same|similar|like|as|with|in)\b/i;
 // A request for something the brief does not give ("pull their latest numbers",
 // "find a quote from him", "latest numbers please", "headshots for each"):
 // a direction (research or photos), never printed, and a gap to fill.
@@ -264,6 +269,12 @@ function readLine(line) {
   // "Note: Stats as of Dec. 4" (a footnote with a date or number, often the
   // line that explains a "*") is printed; other notes are for the designer.
   const footnote = /^\s*(?:note|nb|n\.b\.)\s*:/i.test(bare) && /\d/.test(bare);
+  // "Design: Chiefs are 9-0" (a Design: / Caption: brief) labels the words
+  // ON the design: the words are printed, the label is not. It is a note only
+  // when what follows reads as an instruction (a designer word or an
+  // imperative: "Design: dark background", "Layout: use two columns").
+  const onDesign = bare.match(DESIGN_COPY_LABEL_RE);
+  if (!footnote && onDesign && onDesign[1] && !DESIGN_NOTE_RE.test(onDesign[1]) && !new RegExp(`\\b${DESIGN_WORD}\\b`, 'i').test(onDesign[1]) && !INSTRUCTION_START_RE.test(onDesign[1])) return { text: onDesign[1], cut: true, dir, tweets, others };
   if (!footnote && (DESIGN_NOTE_RE.test(bare) || NOTE_LABEL_RE.test(bare))) { dir.notes.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
   if (ASK_RE.test(bare)) { dir.asks.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
   if (others.length) dir.reference = dir.reference || others[0];
@@ -551,7 +562,15 @@ function splitPosts(text) {
   const push = () => { if (cur.lines.some(l => clean(l))) posts.push(cur); };
   lines.forEach(line => {
     const h = readHeader(line);
-    if (h && h.kind === 'post') { push(); cur = { marker: line.trim(), lines: [], sawSlide: false, sawCover: false }; if (h.rest) cur.lines.push(h.rest); return; }
+    if (h && h.kind === 'post') {
+      // A doc's own heading above its first "POST 1" (one or two short lines,
+      // no slide, no cover) names the whole doc, not a post of its own: it is
+      // left out, so "post 2" is the brief's own Post 2.
+      const filled = cur.lines.map(clean).filter(Boolean);
+      const heading = !posts.length && !cur.marker && !cur.sawSlide && !cur.sawCover && filled.length <= 2 && filled.every(l => l.length <= 90 && !/https?:\/\//.test(l));
+      if (!heading) push();
+      cur = { marker: line.trim(), lines: [], sawSlide: false, sawCover: false }; if (h.rest) cur.lines.push(h.rest); return;
+    }
     if (h && h.kind === 'cover' && cur.sawSlide) { push(); cur = { marker: '', lines: [], sawSlide: false, sawCover: false }; }
     if (h && h.kind === 'cover') cur.sawCover = true;
     if (h && h.kind === 'slide') cur.sawSlide = true;
