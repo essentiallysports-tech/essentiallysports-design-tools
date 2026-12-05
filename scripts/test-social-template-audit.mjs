@@ -123,6 +123,63 @@ const has = (brief, value) => Core.shortlist(brief, 'instagram').some(item => it
   }
 }
 
+// ─── 5. Brief templates (2026-12-05): row highlight, 4 tweets, quote people ─
+{
+  const T4 = require(path.join(ROOT, 'social-templates-4.js'));
+  const makeEditor = (postType, extra = {}) => {
+    const synced = [];
+    const ctx = {
+      console, setTimeout, clearTimeout, Promise,
+      requestAnimationFrame: fn => setTimeout(fn, 0),
+      FrameUpBriefCore: Core,
+      ESSocialTemplates4: T4,
+      FrameUpSpec: { SUPPORTED: ['listicle-type-1', 'listicle-type-2'], apply: async () => {}, ready: async () => {}, brand: () => {} },
+      activeWorkspace: 'instagram',
+      state: { postType, ...extra },
+      document: { readyState: 'complete', fonts: { ready: Promise.resolve() }, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+      addEventListener: () => {},
+      render: () => {},
+      syncListicleControls: () => synced.push(1), syncListicleType2Controls: () => synced.push(2), syncMultiTweetFields: () => synced.push(3),
+      switchInstagramPostType: () => {}, activateWorkspace: () => {}, call: () => {},
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(read('frameup-brief-apply.js'), ctx, { filename: 'frameup-brief-apply.js' });
+    return { ctx, synced };
+  };
+  const rows = ['Owen Larch', 'Matthias Kepler', 'Rui Okafor'].map((entity, i) => ({ rank: String(i + 1), entity, subtitle: 'Team', highlight: '' }));
+  {
+    // The person's spelling differs from the row ("Mathias"): the row still matches.
+    const { ctx, synced } = makeEditor('listicle-type-2', { listicleType2Data: { title: 'T', rows: rows.map(r => ({ ...r })) } });
+    await ctx.FrameUpBriefApply.applyNow({ template: 'listicle-type-2', fields: {}, listicle: {} }, { workspace: 'instagram', brief: 'Top 3 keepers\n1. Owen Larch\n2. Matthias Kepler\n3. Rui Okafor\n(highlight Mathias Kepler in teal)' });
+    eq(ctx.state.listicleType2Data.rows.map(r => r.highlight), ['', '#0FA3A3', ''], 'the brief\'s highlight colours the matched row only');
+    ok(synced.includes(2), 'the ranked list panel re-syncs');
+  }
+  {
+    const { ctx } = makeEditor('listicle-type-1', { listicleData: { title: 'T', rows: rows.map(r => ({ ...r })) } });
+    await ctx.FrameUpBriefApply.applyNow({ template: 'listicle-type-1', fields: {}, listicle: { highlight: { row: 'rui okafor', color: '#123456' } } }, { workspace: 'instagram', brief: 'x' });
+    eq(ctx.state.listicleData.rows.map(r => r.highlight), ['', '', '#123456'], 'a plan highlight (hex) lands on its row');
+  }
+  {
+    const { ctx } = makeEditor('listicle-type-1', { listicleData: { title: 'T', rows: rows.map(r => ({ ...r })) } });
+    await ctx.FrameUpBriefApply.applyNow({ template: 'listicle-type-1', fields: {}, listicle: { highlight: { row: 'Nobody Here', color: 'red' } } }, { workspace: 'instagram', brief: 'x' });
+    eq(ctx.state.listicleData.rows.map(r => r.highlight), ['', '', ''], 'a highlight that names no row changes nothing');
+  }
+  // Generate's own listicle check keeps a highlight that names a row.
+  const Gen = require(path.join(ROOT, 'netlify/functions/es-generate.js'));
+  const check = Gen.checkFields || Gen._test?.checkFields;
+  if (check) {
+    const out = check('listicle-type-2', { title: 'Top three', rows: rows.map(r => ({ rank: r.rank, entity: r.entity, subtitle: 'Team' })), highlight: { row: 'Kepler', color: 'green' } });
+    eq(out.listicle?.highlight, { row: 'Matthias Kepler', color: '#13A538' }, 'es-generate keeps the highlight on the matched entity');
+  }
+  // Stat Table's checker keeps it too.
+  const st = Core.checkFields('instagram', 'stat-table', { title: 'Leaders tonight', columns: ['PTS'], rows: [{ name: 'Ada Brooks', stats: ['31'] }, { name: 'Cy Moreno', stats: ['22'] }], highlight: { row: 'cy moreno', color: 'Orange' } });
+  eq(st.fields.highlight, { row: 'Cy Moreno', color: '#F26B1D' }, 'stat table: the highlight names its row, colour as a hex');
+  // Multiple Tweets takes up to 4 posts.
+  ok(/data-multi-tweet="3"/.test(read('index.html')), 'index.html: a 4th tweet slot');
+  ok(/slice\(0, 4\)\.map\(tweetCard\)/.test(read('frameup-brief-apply.js')), 'apply: up to 4 posts on Multiple Tweets');
+}
+
 // ─── 4. Wiring ─────────────────────────────────────────────────────────────
 ok(/<script src="frameup-brief\.js\?v=(?:20261204-audit1|20261204-tmpl1|20261205-merge1)"><\/script>/.test(read('index.html')), 'index.html: frameup-brief.js at 20261204-audit1 (it loads -core / -apply at its own key)');
 

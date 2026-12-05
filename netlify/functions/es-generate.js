@@ -149,13 +149,13 @@ const TEMPLATES = {
     label: 'Rankings Table',
     use: 'A ranked TABLE: a title plus 3-10 rows, each a name and two short values (e.g. QB | Coach | Seasons, Team | Record | Win %). Use for any top-N, record or ranking with columns.',
     photo: false,
-    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "entityHeader": "max 14", "metric1Header": "max 14", "metric2Header": "max 14", "rows": [{"rank": "1", "entity": "max 26 chars", "metric1": "max 14", "metric2": "max 14", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order)}',
+    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "entityHeader": "max 14", "metric1Header": "max 14", "metric2Header": "max 14", "rows": [{"rank": "1", "entity": "max 26 chars", "metric1": "max 14", "metric2": "max 14", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order), "highlight": {"row": "only when the brief asks to highlight one row: its entity", "color": "the colour the brief names"} (leave out otherwise)}',
   },
   'listicle-type-2': {
     label: 'Ranked List',
     use: 'A ranked LIST of people or teams: a title plus 3-10 rows, each a name and one subtitle (their team or one fact). Use for top-N lists without number columns.',
     photo: false,
-    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "rows": [{"rank": "1", "entity": "max 26 chars", "subtitle": "max 28 chars", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order)}',
+    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "rows": [{"rank": "1", "entity": "max 26 chars", "subtitle": "max 28 chars", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order), "highlight": {"row": "only when the brief asks to highlight one row: its entity", "color": "the colour the brief names"} (leave out otherwise)}',
   },
   'stats-double-ent': {
     label: 'Head-to-Head Stats',
@@ -306,6 +306,9 @@ function checkFields(postType, fields = {}) {
       } : {};
       if (table && Object.values(headers).some(value => !value)) return { error: 'listicle-type-1 needs three headers of max 14 chars' };
       const listicle = { title: titleLines.join('\n'), ...headers, rows };
+      // "Highlight X in green": the row the brief names, matched to a row.
+      const highlight = fields.highlight && BRIEF_CORE?.checkHighlight ? BRIEF_CORE.checkHighlight(fields.highlight, rows.map(row => row.entity)) : null;
+      if (highlight) listicle.highlight = highlight;
       return { lines: [], fields: listicle, listicle };
     }
     default:
