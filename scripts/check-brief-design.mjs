@@ -6,7 +6,9 @@
 //   a brief opens the best option in the editor as ONE undo step (Undo
 //   restores the old design, Redo brings the brief design back), in under 8 s
 //   with a 2.5 s server; three options show as thumbnails, best first;
-//   picking another option, Rewrite (shorter), Swap photo and Export work;
+//   picking another option, Rewrite (shorter) and Swap photo work; Export is the
+//   editor's own row (none in the panel); a carousel shows its slides; a doc
+//   with several posts shows a post picker;
 //   an X post brief fills the tweet card from the link's data (no sample
 //   numbers); free mode notes it; errors (500, 429) show a calm message with
 //   Try again; the learning rows are queued (brief-design on open,
@@ -83,6 +85,8 @@ const api = async (req, url, body) => {
     if (/shorten/i.test(said)) return { status: 200, delay: 300, body: { ok: true, reply: 'Shortened the headline.', ops: [{ op: 'text', fields: { pills: ['LeBron 41'] }, lines: ['LeBron 41'], listicle: null }], kind: 'copy', engine: 'ai', tier: 'fast', copy: 'edit', costUsd: 0.004, ms: 300 } };
     // A misbehaving server: a style ask that rewrites the words. The page refuses it.
     if (/pop/i.test(said)) return { status: 200, delay: 200, body: { ok: true, reply: 'More punch.', ops: [{ op: 'text', fields: { pills: ['Huge Night'] }, lines: ['Huge Night'], listicle: null }], kind: 'copy', engine: 'ai', tier: 'fast', costUsd: 0.004, ms: 200 } };
+    // Edit with AI on a later slide of a carousel: a line-break change to that slide (same words).
+    if (body.design?.template === 'quote' && /tidy the quote lines/i.test(said)) return { status: 200, delay: 200, body: { ok: true, reply: 'Moved the line break.', ops: [{ op: 'reflow', lines: ['They', 'Are The Reason I Play'] }], kind: 'style', engine: 'ai', tier: 'fast', costUsd: 0.002, ms: 200 } };
     if (/score/i.test(said)) return { status: 200, delay: 200, body: { ok: false, reply: "The Cover can't hold the final score. Team Record / Score can: switch?", ops: [], kind: 'none', offer: { label: 'Switch to Team Record / Score', why: "The Cover can't hold the final score. Team Record / Score can: switch?", ops: [{ op: 'template', template: 'team-record', label: 'Team Record / Score', fields: { record: '120-112', subline: 'LAKERS BEAT THE SUNS' }, lines: ['120-112', 'LAKERS BEAT THE SUNS'], listicle: null, layout: 'default' }] }, engine: 'ai', tier: 'reason', costUsd: 0.02, ms: 200 } };
     return { status: 200, delay: 200, body: { ok: false, reply: 'Nothing changed.', ops: [], kind: 'none', engine: 'ai', tier: 'fast', costUsd: 0.003, ms: 200 } };
   }
@@ -120,6 +124,11 @@ const api = async (req, url, body) => {
     // A Head-to-Head with a verified photo of each player (QA-EDITOR: sidePhotos).
     const fields = { headline: 'Mahomes vs Allen', a: { name: 'Patrick Mahomes', stats: [{ value: '320', label: 'YDS' }, { value: '3', label: 'TD' }, { value: '1', label: 'INT' }, { value: '110', label: 'RTG' }] }, b: { name: 'Josh Allen', stats: [{ value: '290', label: 'YDS' }, { value: '2', label: 'TD' }, { value: '0', label: 'INT' }, { value: '105', label: 'RTG' }] } };
     return { status: 200, delay: 300, body: { options: withIds([{ template: 'stats-double-ent', label: 'Head-to-Head Stats', why: 'Both players, the same four stats', layout: 'default', fields, lines: [], listicle: null, sport: 'NFL', team: '', warnings: [], source: 'ai' }]), photos: [{ url: '/__qa/photo/lebron-1.svg?who=mahomes', title: 'Patrick Mahomes', verified: true }], sidePhotos: [{ slot: 'right', who: 'Josh Allen', photos: [{ url: '/__qa/photo/lebron-2.svg?who=allen', title: 'Josh Allen', verified: true }] }], tweets: [], subject: 'Patrick Mahomes', notes: [], engine: 'ai', ms: 300, costUsd: 0.002 } };
+  }
+  if (mode === 'posts') {
+    // A doc with two posts: the server designs one and lists both (the post picker).
+    const chosen = Number.isInteger(body.post) ? body.post : 0;
+    return { status: 200, delay: 300, body: { options: withIds([{ ...COVER_OPTION, warnings: [] }, RECORD_OPTION]), photos: [{ url: '/__qa/photo/lebron-1.svg', title: 'LeBron James' }], tweets: [], subject: 'LeBron James', notes: [], engine: 'ai', ms: 300, costUsd: 0.002, posts: [{ index: 0, title: 'The comeback', slides: [] }, { index: 1, title: 'The final score', slides: [] }], post: chosen } };
   }
   if (mode === 'tweet') return { status: 200, delay: 800, body: { options: withIds([TWEET_OPTION, COVER_OPTION]), photos: [], tweets: [TWEET], subject: 'LeBron James', notes: [], engine: 'ai', ms: 800, costUsd: 0.0011 } };
   if (mode === 'free') {
@@ -352,6 +361,10 @@ try {
   expect((await canvasBox()).split(',')[0] === canvasBefore.split(',')[0], 'ready: the canvas does not move');
   expect(await evaluate(`/Player Stat Line/.test(document.querySelector('.fu-brief__launch').textContent) && /Option 1 of 3/.test(document.querySelector('.fu-brief__launch').textContent)`), 'ready: the strip names the template and the option');
   expect(await evaluate(`[...document.querySelectorAll('.fu-brief__act')].filter(b => !b.hidden).every(b => b.querySelector('.fu-brief__act-text')?.textContent.trim())`), 'ready: every action has a text label');
+  // Panel UX (owner, 2026-12-05): the result first, one Export (the editor's own row), no "Ready" heading, at most two notes.
+  expect(await evaluate(`!document.querySelector('.fu-brief-dock [data-brief="export"]') && !/Ready/.test(document.querySelector('.fu-brief__result').textContent)`), 'ready: no second Export in the panel and no "Ready" heading');
+  expect(await evaluate(`(() => { const r = document.querySelector('.fu-brief__result'); const alts = document.querySelector('.fu-brief__alts'); const sent = document.querySelector('.fu-brief__sent'); return alts.getBoundingClientRect().top < document.querySelector('.fu-brief__edit').getBoundingClientRect().top && sent.getBoundingClientRect().top > r.getBoundingClientRect().top; })()`), 'ready: alternatives first, then Edit with AI, the brief under the result');
+  expect(await evaluate(`/Alternatives/.test(document.querySelector('#fu-brief-opts-label').textContent) && !/Options/.test(document.querySelector('.fu-brief__launch-cta').textContent + document.querySelector('.fu-brief__result').textContent)`), 'ready: "Alternatives" names the variants; "Options" is not used');
   const readyMs = Number(await evaluate(`document.querySelector('.fu-brief').dataset.readyMs || 0`));
   expect(readyMs > 0 && readyMs < 8000, `ready in under 8 s (took ${readyMs} ms with a 2.5 s server)`);
   expect(calls[0]?.mode === 'design' && calls[0]?.workspace === 'instagram' && /LeBron/.test(calls[0]?.brief || ''), 'request: mode design, workspace, brief');
@@ -359,7 +372,8 @@ try {
   expect(await evaluate(`state.postType === 'player-stat-line' && state.playerStatLineData.lastName === 'JAMES' && state.playerStatLineData.stats[0].value === '41'`), 'ready: the best option (Player Stat Line) is in the editor');
   expect(await evaluate(`document.querySelectorAll('.fu-brief__opt').length === 3 && document.querySelector('.fu-brief__opt[aria-checked="true"]')?.dataset.option === '0' && /Best match/.test(document.querySelector('.fu-brief__opt').textContent)`), 'ready: three options, best first and selected');
   expect(await waitFor(`[...document.querySelectorAll('.fu-brief__thumb')].every(img => img.getAttribute('src') && img.naturalWidth > 0)`, 25000), 'ready: all three thumbnails render (the hidden renderer)');
-  expect(await evaluate(`/Player Stat Line/.test(document.querySelector('.fu-brief__why').textContent) && /Three stats/.test(document.querySelector('.fu-brief__why').textContent)`), 'ready: the template and its one-line reason');
+  // The picked alternative's name is on its preview; the line under the previews says why (not the name again).
+  expect(await evaluate(`/Player Stat Line/.test(document.querySelector('.fu-brief__opt[aria-checked="true"]').textContent) && /Three stats/.test(document.querySelector('.fu-brief__why').textContent) && !/Player Stat Line/.test(document.querySelector('.fu-brief__why').textContent)`), 'ready: the picked alternative is named on its preview, its one-line reason under the previews');
   expect(await evaluate(`Boolean(state.photo) && /LeBron/.test(state.photoName)`), 'ready: the checked ES photo is on the design');
   let rows = await queued();
   expect(rows.some(r => r.action === 'brief-design' && r.meta.template === 'player-stat-line' && r.meta.ws === 'instagram' && r.meta.rank === 0), 'learning: a brief-design row is queued on open');
@@ -378,7 +392,8 @@ try {
   expect(await waitFor(`state.postType === 'cover' && JSON.stringify(state.lines) === '["LeBron James","Drops 41","On The Suns"]'`, 8000), 'try another: the Cover option opens');
   await waitFor(idle, 8000);
   expect(await evaluate(`document.querySelector('.fu-brief__opt[aria-checked="true"]')?.dataset.option === '1'`), 'try another: its thumbnail is selected');
-  expect(await evaluate(`[...document.querySelectorAll('.fu-brief__note')].some(n => /6 words/.test(n.textContent))`), 'notes: the option warning shows as a small note');
+  expect(await evaluate(`[...document.querySelectorAll('.fu-brief__note')].some(n => /6 words/.test(n.textContent) && !n.hidden)`), 'notes: the option warning shows as a small note');
+  expect(await evaluate(`[...document.querySelectorAll('.fu-brief__note')].filter(n => !n.hidden).length <= 2`), 'notes: at most two show');
 
   // Rewrite: shorter.
   await evaluate(`document.querySelector('[data-brief="rewrite"]').click(), true`);
@@ -448,8 +463,8 @@ try {
   expect(await waitFor(`state.postType === 'team-record' && state.teamRecordData.record === '120-112'`, 8000), 'pick: the third option opens');
   await waitFor(idle, 8000);
 
-  // Export: the learning row and the export record.
-  await evaluate(`document.querySelector('[data-brief="export"]').click(), true`);
+  // Export (the editor's own Export row, above the panel): the learning row and the export record.
+  await evaluate(`window.downloadImage(), true`);
   await sleep(1500);
   rows = await queued();
   const exportRow = rows.find(r => r.action === 'brief-export');
@@ -519,6 +534,50 @@ try {
   await evaluate(`document.querySelector('[data-brief-note="putback"]').click(), true`);
   expect(await waitFor(`instagramSlideStates[3].lines[0] === 'OLD SLIDE FOUR' && instagramSlideStates[4].postType === 'asap-template-1' && activeInstagramSlide === 0`, 6000), 'carousel: "Put them back" restores slides 4-5 and returns to slide 1');
   expect(await waitFor(`/earlier slides are back/.test(document.querySelector('.fu-brief__note--act')?.textContent || '')`, 3000), 'carousel: the note confirms it');
+  // The slide strip: every slide of the brief, slide 1 open; a click opens a slide.
+  expect(await evaluate(`(() => { const s = [...document.querySelectorAll('.fu-brief__slide')]; return !document.querySelector('.fu-brief__slides').hidden && s.length === 3 && s[0].getAttribute('aria-current') === 'true' && /Slide 2 of 3/.test(s[1].getAttribute('aria-label')); })()`), 'slide strip: three slides, slide 1 open');
+  expect(await waitFor(`[...document.querySelectorAll('.fu-brief__slide-img')].every(i => i.getAttribute('src') && i.naturalWidth > 0)`, 20000), 'slide strip: every slide has a preview');
+  expect(await evaluate(`/3 slides/.test(document.querySelector('.fu-brief__launch').textContent) && /slide 1/i.test(document.querySelector('#fu-brief-opts-label').textContent)`), 'slide strip: the strip says 3 slides; the alternatives are slide 1\'s');
+  await evaluate(`document.querySelector('.fu-brief__slide[data-slide="2"]').click(), true`);
+  expect(await waitFor(`activeInstagramSlide === 2 && document.querySelector('.fu-brief__slide[data-slide="2"]').getAttribute('aria-current') === 'true'`, 4000), 'slide strip: a click opens that slide');
+  // Slide 3 open: slide 1's alternatives fold to one line, Rewrite and Swap photo step aside.
+  expect(await evaluate(`document.querySelector('.fu-brief__opts').hidden && !document.querySelector('[data-brief="slide-one"]').hidden && document.querySelector('[data-brief="rewrite"]').closest('.fu-brief__menu-wrap').hidden && /slide 3 only/i.test(document.querySelector('.fu-brief__edit-tip').textContent)`), 'slide strip: on slide 3 the alternatives fold, Rewrite steps aside, Edit with AI says it changes slide 3 only');
+  await sweep('slides', { widths: [1440, 1024, 375] });
+  // Edit with AI on slide 3 changes slide 3 only: slide 1's option, its preview and the slide itself stay.
+  const slideOneBefore = await evaluate(`JSON.stringify({ o: window.FrameUpBrief.session().options[window.FrameUpBrief.session().current], t: window.FrameUpBrief.session().thumbs[window.FrameUpBrief.session().current] || '', s: designSignature(instagramSlideStates[0]) })`);
+  calls = [];
+  await evaluate(`window.FrameUpBriefEdit.run('tidy the quote lines'), true`);
+  expect(await waitFor(`document.querySelectorAll('.fu-brief__edit-item').length === 1 && /^Slide 3:/.test(document.querySelector('.fu-brief__edit-said').textContent) && activeInstagramSlide === 2`, 8000), 'slide edit: the edit is listed as slide 3\'s and slide 3 stays open');
+  const slideEditCall = calls.find(c => c.mode === 'edit');
+  expect(slideEditCall && slideEditCall.design?.template === 'quote' && slideEditCall.fromCanvas === true && Array.isArray(slideEditCall.options) && !slideEditCall.options.length, 'slide edit: the request carries slide 3\'s design and no slide 1 alternatives');
+  expect(await evaluate(`instagramSlideStates[2].postType === 'quote'`), 'slide edit: slide 3 is still the quote');
+  expect(await evaluate(`JSON.stringify({ o: window.FrameUpBrief.session().options[window.FrameUpBrief.session().current], t: window.FrameUpBrief.session().thumbs[window.FrameUpBrief.session().current] || '', s: designSignature(instagramSlideStates[0]) })`) === slideOneBefore, 'slide edit: slide 1\'s option, its preview and the slide itself are unchanged');
+  await evaluate(`document.querySelector('.fu-brief__edit-undo').click(), true`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit-item') && activeInstagramSlide === 2 && instagramSlideStates[2].postType === 'quote'`, 6000), 'slide edit: Undo takes it back on slide 3');
+  await waitFor(idle, 8000);
+  await evaluate(`document.querySelector('.fu-brief__opt[data-option="1"]').click(), true`);
+  expect(await waitFor(`activeInstagramSlide === 0 && state.postType === 'cover' && instagramSlideStates[2].postType === 'quote'`, 8000), 'slide strip: picking an alternative goes back to slide 1 and leaves slide 3 as it was');
+  await waitFor(idle, 8000);
+
+  // ── A doc with two posts: the post picker, and choosing one runs it again.
+  mode = 'posts';
+  calls = [];
+  await typeBrief('POST 1\nThe comeback\nPOST 2\nThe final score');
+  await submit();
+  expect(await waitFor(resultShown, 15000), 'posts: ready');
+  expect(await evaluate(`(() => { const p = document.querySelector('.fu-brief__posts'); const o = [...document.querySelectorAll('.fu-brief__post-select option')]; return !p.hidden && o.length === 2 && o[0].textContent === 'Post 1 · The comeback' && o[0].selected; })()`), 'posts: the picker lists both posts, the first chosen');
+  await sweep('posts', { widths: [1440, 375] });
+  calls = [];
+  await evaluate(`(() => { const s = document.querySelector('.fu-brief__post-select'); s.value = '1'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  expect(await waitFor(resultShown + ` && document.querySelector('.fu-brief__post-select').value === '1'`, 15000) && calls[0]?.post === 1 && /POST 2/.test(calls[0]?.brief || ''), 'posts: choosing post 2 runs the same brief again with post: 1');
+  // Edit, then Design again: the chosen post stays chosen.
+  calls = [];
+  await evaluate(`document.querySelector('.fu-brief__sent [data-brief="edit"]').click(), true`);
+  await sleep(200);
+  await submit();
+  expect(await waitFor(resultShown + ` && document.querySelector('.fu-brief__post-select').value === '1'`, 15000) && calls[0]?.post === 1, 'posts: Design again keeps post 2');
+  // The one-line brief shows content, not the "POST 1" label.
+  expect(await evaluate(`(() => { const lead = document.querySelector('.fu-brief__sent-lead'); return Boolean(lead) && getComputedStyle(lead).display === 'none' && /The comeback/.test(document.querySelector('.fu-brief__sent-text').textContent); })()`), 'posts: the one-line brief starts at its first content line');
 
   // ── Head-to-Head: each player's verified photo on his side (sidePhotos).
   mode = 'h2h';
@@ -613,32 +672,35 @@ try {
   await submit();
   expect(await waitFor(`!document.querySelector('.fu-brief__error').hidden && /few words/.test(document.querySelector('.fu-brief__error-text').textContent)`, 3000), 'empty brief: asks for a few words, no request');
 
-  // ── A 2,000-character brief: the composer grows, then scrolls inside; the
+  // ── A 12,000-character brief (the limit): the composer grows, then scrolls inside; the
   // brief you sent is there in full (preview, Show all); Edit brief and Cancel.
   mode = 'ok';
-  const LONG = ('LeBron James drops 41 points, 12 assists and 9 rebounds as the Lakers beat the Suns 120-112 on Sunday night. Make it about the numbers, keep the headline short, use the team colours, and swap in the final list once the editors confirm it. ').repeat(12).slice(0, 2000);
+  const LONG = ('LeBron James drops 41 points, 12 assists and 9 rebounds as the Lakers beat the Suns 120-112 on Sunday night. Make it about the numbers, keep the headline short, use the team colours, and swap in the final list once the editors confirm it. ').repeat(60).slice(0, 12000);
   await evaluate(`(document.querySelector('.fu-brief__sent:not([hidden]) [data-brief="edit"]')?.click(), true)`);
   await sleep(150);
+  await typeBrief(LONG.slice(0, 2000));
+  await sleep(150);
+  expect(await evaluate(`document.querySelector('.fu-brief__count').hidden`), 'brief counter: calm, hidden while the brief is far from the limit');
   await typeBrief(LONG);
   await sleep(250);
   expect(await evaluate(`(() => { const i = document.getElementById('fu-brief-input'); const max = parseFloat(getComputedStyle(i).maxHeight); return !document.querySelector('.fu-brief__composer').hidden && i.offsetHeight <= max + 2 && i.offsetHeight > 100 && i.scrollHeight > i.clientHeight; })()`), 'long brief: the composer grows to its max height, then scrolls inside');
-  expect(await evaluate(`/2,000 \\/ 2,000/.test(document.querySelector('.fu-brief__count').textContent)`), 'long brief: the counter shows 2,000 / 2,000');
+  expect(await evaluate(`!document.querySelector('.fu-brief__count').hidden && /12,000 \\/ 12,000/.test(document.querySelector('.fu-brief__count').textContent)`), 'long brief: near the limit the counter shows 12,000 / 12,000');
   await sweep('long-compose', { widths: [1440, 1024, 375] });
   calls = [];
   const canvasLong = await canvasBox();
   await submit();
   expect(await waitFor(resultShown, 15000), 'long brief: ready');
-  expect((calls[0]?.brief || '').length >= 1990, 'long brief: the whole brief is sent');
+  expect((calls[0]?.brief || '').length >= 11990, 'long brief: the whole brief is sent');
   expect((await canvasBox()).split(',')[0] === canvasLong.split(',')[0], 'long brief: the canvas does not move');
   await sleep(200);
-  expect(await evaluate(`(() => { const t = document.querySelector('.fu-brief__sent-text'); return !document.querySelector('.fu-brief__sent').hidden && t.textContent.length >= 1990 && t.clientHeight < t.scrollHeight && !document.querySelector('[data-brief="more"]').hidden; })()`), 'long brief: the brief you sent is previewed, with Show all');
+  expect(await evaluate(`(() => { const t = document.querySelector('.fu-brief__sent-text'); return !document.querySelector('.fu-brief__sent').hidden && t.textContent.length >= 11990 && t.clientHeight < t.scrollHeight && !document.querySelector('[data-brief="more"]').hidden; })()`), 'long brief: the brief you sent is previewed, with Show all');
   await evaluate(`document.querySelector('[data-brief="more"]').click(), true`);
   await sleep(200);
   expect(await evaluate(`(() => { const t = document.querySelector('.fu-brief__sent-text'); return t.scrollHeight <= t.clientHeight + 1 && document.querySelector('[data-brief="more"]').getAttribute('aria-expanded') === 'true'; })()`), 'long brief: Show all shows all of it');
   await sweep('long-result', { widths: [1440, 1024, 375] });
   await evaluate(`document.querySelector('.fu-brief__sent [data-brief="edit"]').click(), true`);
   await sleep(200);
-  expect(await evaluate(`!document.querySelector('.fu-brief__composer').hidden && document.activeElement?.id === 'fu-brief-input' && document.getElementById('fu-brief-input').value.length >= 1990 && !document.querySelector('[data-brief="discard"]').hidden && /Design again/.test(document.querySelector('[data-brief="go"]').textContent)`), 'long brief: Edit brief opens the composer with the brief, focused, Cancel and Design again');
+  expect(await evaluate(`!document.querySelector('.fu-brief__composer').hidden && document.activeElement?.id === 'fu-brief-input' && document.getElementById('fu-brief-input').value.length >= 11990 && !document.querySelector('[data-brief="discard"]').hidden && /Design again/.test(document.querySelector('[data-brief="go"]').textContent)`), 'long brief: Edit brief opens the composer with the brief, focused, Cancel and Design again');
   await evaluate(`document.querySelector('[data-brief="discard"]').click(), true`);
   await sleep(150);
   expect(await evaluate(`document.querySelector('.fu-brief__composer').hidden && !document.querySelector('.fu-brief__sent').hidden && !document.querySelector('.fu-brief__result').hidden`), 'long brief: Cancel puts the sent brief and the result back');
@@ -679,9 +741,9 @@ try {
   await waitFor(idle, 8000);
   await sleep(400);
   expect(await evaluate(`(() => { const b = document.querySelector('.fu-brief'); const p = document.getElementById('widget-preview-pane'); return b && b.nextElementSibling === p && b.getBoundingClientRect().height > 0 && b.classList.contains('is-widget'); })()`), 'newsletter: over an HTML widget the box sits above its preview');
-  expect(await evaluate(`document.querySelector('[data-brief="export"]').textContent.trim() === 'Copy HTML' && !document.querySelector('[data-brief="restore"]').hidden`), 'newsletter: Copy HTML and Restore for the widget');
+  expect(await evaluate(`!document.querySelector('.fu-brief-dock [data-brief="export"]') && Boolean(document.getElementById('widget-copy-btn')) && !document.querySelector('[data-brief="restore"]').hidden`), 'newsletter: the widget is copied from the editor\'s own Copy HTML (no second one in the panel); Restore shows');
   await sweep('nl-widget');
-  await evaluate(`document.querySelector('[data-brief="export"]').click(), true`);
+  await evaluate(`document.getElementById('widget-copy-btn').click(), true`);
   await sleep(600);
   rows = await queued();
   expect(rows.some(r => r.action === 'brief-export' && r.meta.template === 'list' && r.meta.ws === 'newsletter'), 'newsletter: copying the widget logs the learning row');

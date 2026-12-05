@@ -181,6 +181,7 @@
   let controller = null;
   let status = { tone: '', text: '' };
   let offer = null;
+  let paintedFor = null;
   let seq = 0;
 
   const session = () => window.FrameUpBrief?.session?.() || null;
@@ -193,6 +194,15 @@
     const s = session();
     const option = optionNow();
     if (!s || !option) return null;
+    // Another slide of the carousel is open: the edit is about that slide,
+    // read from the canvas (slide 1's option is never touched).
+    const scope = Brief()?.slideScope?.() || null;
+    if (scope) {
+      const read = readCanvas();
+      if (!read?.option) return null;
+      const photo = read.photos?.[0] || null;
+      return { design: { ...clone(read.option), workspace: s.ws, subject: read.subject || s.subject || '', tweets: (read.tweets || []).map(t => ({ text: t.text })), photo }, fromCanvas: true, slot: scope.slot, number: scope.number };
+    }
     const design = { ...clone(option), workspace: s.ws, subject: s.subject || '', tweets: (s.tweets || []).map(t => ({ text: t.text })) };
     const photo = s.photos[s.photoIndex];
     design.photo = photo ? { url: photo.url, title: photo.title || '', sourceUrl: photo.sourceUrl || '' } : null;
@@ -261,6 +271,7 @@
       box, form: box.querySelector('form'), input: box.querySelector('textarea'), go: box.querySelector('.fu-brief__edit-go'),
       chips: box.querySelector('.fu-brief__chips'), status: box.querySelector('.fu-brief__edit-status'),
       offer: box.querySelector('.fu-brief__edit-offer'), offerText: box.querySelector('.fu-brief__edit-offer-text'), offerBtn: box.querySelector('[data-edit="offer"]'),
+      tip: box.querySelector('.fu-brief__edit-tip'),
       log: box.querySelector('.fu-brief__edit-log'), history: box.querySelector('.fu-brief__edit-history'), newBrief: box.querySelector('[data-edit="new-brief"]'),
     };
     els.form.addEventListener('submit', event => { event.preventDefault(); run(els.input.value); });
@@ -295,11 +306,18 @@
     box.hidden = !s || !option || html;
     if (box.hidden) return;
     if (!els || els.box !== box) build(box);
+    // A new design (a new brief, or the canvas): no status or offer left over from the last one.
+    syncSession(s);
     const list = historyOf(s).filter(entry => !entry.undone);
     const { design } = designNow() || {};
-    const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3) });
+    // Another slide is open: the edit changes that slide only, and says so.
+    const number = Brief()?.slideScope?.()?.number || 0;
+    els.tip.textContent = number ? `Changes slide ${number} only` : 'Your words stay as written';
+    const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas || number ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3) });
     els.chips.innerHTML = chips.map(text => `<button type="button" class="fu-brief__chip-btn" data-chip="${esc(text)}">${esc(text)}</button>`).join('');
-    els.status.hidden = !status.text;
+    // Said once: a done edit's reply is in the list already, so the status line steps aside.
+    const newest = list[list.length - 1];
+    els.status.hidden = !status.text || (status.tone !== 'busy' && status.tone !== 'warn' && Boolean(newest) && [newest.reply, Core().summary(newest.ops, newest.instruction)].includes(status.text));
     els.status.dataset.tone = status.tone || 'info';
     els.status.innerHTML = status.tone === 'busy' ? `<span class="fu-brief__spinner" aria-hidden="true"></span><span>${esc(status.text)}</span>` : esc(status.text);
     els.offer.hidden = !offer;
@@ -308,7 +326,7 @@
     els.history.innerHTML = list.slice().reverse().map(entry => `
       <li class="fu-brief__edit-item" data-id="${entry.id}">
         <span class="fu-brief__edit-item-text">
-          <span class="fu-brief__edit-said">${esc(Core().summary(entry.ops, entry.instruction))}</span>
+          <span class="fu-brief__edit-said">${entry.slot != null ? `Slide ${entry.slot + 1}: ` : ''}${esc(Core().summary(entry.ops, entry.instruction))}</span>
           ${entry.reply ? `<span class="fu-brief__edit-reply">${esc(entry.reply)}</span>` : ''}
         </span>
         <button type="button" class="fu-brief__btn is-quiet fu-brief__edit-undo" data-undo="${entry.id}" aria-label="Undo: ${esc(entry.instruction)}">${ICON.undo}<span>Undo</span></button>
@@ -318,33 +336,45 @@
     els.input.setAttribute('aria-busy', String(busy));
   }
   const setStatus = (tone, text) => { status = { tone, text }; paint(); };
+  // A new design (a new brief, or the canvas): no status or offer left over from the last one.
+  function syncSession(s) {
+    if (s === paintedFor) return;
+    paintedFor = s;
+    if (!busy) { status = { tone: '', text: '' }; offer = null; }
+  }
 
   // ─── Run one edit ────────────────────────────────────────────────────────
   async function run(raw) {
     const instruction = clean(raw).slice(0, MAX);
     const s = session();
     if (!instruction || !s || busy || Brief()?.busy?.()) return;
+    syncSession(s);
     const now = designNow();
-    if (!now) return;
-    const { design, fromCanvas } = now;
+    if (!now) {
+      if (Brief()?.slideScope?.()) setStatus('info', 'Edit with AI can’t read this slide’s design. Change it with the editor’s own fields.');
+      return;
+    }
+    const { design, fromCanvas, slot = null } = now;
     offer = null;
     els.input.value = instruction;
     // LAYOUT-AI lane: an AI layout edits its own scene (frameup-layout-ai.js editPatchFor).
-    if (design.template === 'ai-layout') { await runLayout(instruction, design, fromCanvas); return; }
+    if (design.template === 'ai-layout' && slot == null) { await runLayout(instruction, design, fromCanvas); return; }
     // 1. Local: no AI. A list spread over the carousel: a split or "top 5"
     // works on every row of it, not just this slide's.
-    const whole = wholeList(design);
+    const whole = slot == null ? wholeList(design) : null;
     const listed = whole && Core().listEdit ? Core().listEdit(instruction, whole) : null;
     if (listed) {
       if (!listed.ops.length) { setStatus('info', listed.reply); return; }
-      await applyPatch({ instruction, design, fromCanvas, patch: { ops: listed.ops, reply: listed.reply, engine: 'rules', ...(listed.trim ? { trim: true } : {}) }, whole });
+      await applyPatch({ instruction, design, fromCanvas, patch: { ops: listed.ops, reply: listed.reply, engine: 'rules', ...(listed.trim ? { trim: true } : {}) }, whole, slot });
       return;
     }
-    const local = Core().localPatch(instruction, design, { teams: editorTeams(), pillFits, options: s.fromCanvas ? [] : s.options.map(o => ({ template: o.template, label: o.label })), current: s.current });
+    // On another slide the alternatives are not this slide's: none are offered.
+    const alts = s.fromCanvas || slot != null ? [] : s.options.map(o => ({ template: o.template, label: o.label }));
+    const local = Core().localPatch(instruction, design, { teams: editorTeams(), pillFits, options: alts, current: s.current });
     const needsServer = local?.ops.some(op => op.op === 'photo' && !(op.next && s.photos.length > 1));
     if (local && !needsServer) {
       if (!local.ops.length) { setStatus('info', local.reply); return; }
-      await applyPatch({ instruction, design, fromCanvas, patch: { ops: local.ops, reply: local.reply, engine: 'rules', ...(local.trim ? { trim: true } : {}) } });
+      await applyPatch({ instruction, design, fromCanvas, patch: { ops: local.ops, reply: local.reply, engine: 'rules', ...(local.trim ? { trim: true } : {}) }, slot });
       return;
     }
     // 2. The server.
@@ -358,7 +388,7 @@
     try {
       data = await Brief().post({
         mode: 'edit', workspace: s.ws, brief: s.brief || '', instruction, fromCanvas,
-        design: forServer(design), options: s.fromCanvas ? [] : s.options.map(o => ({ template: o.template, label: o.label })), current: s.current,
+        design: forServer(design), options: alts, current: slot == null ? s.current : -1,
         history: historyOf(s).filter(e => !e.undone).slice(-4).map(e => ({ instruction: e.instruction, reply: e.reply })),
       }, controller.signal);
     } catch (error) {
@@ -373,12 +403,12 @@
     controller = null;
     if (session() !== s) return;
     const ms = Math.round(performance.now() - started);
-    if (data.offer) offer = { ...data.offer, instruction };
+    if (data.offer) offer = { ...data.offer, instruction, slot };
     if (!data.ops?.length) {
       setStatus(data.offer ? 'info' : 'warn', [data.reply, ...(data.notes || [])].filter(Boolean).join(' ') || 'Nothing changed.');
       return;
     }
-    await applyPatch({ instruction, design, fromCanvas, patch: data, ms });
+    await applyPatch({ instruction, design, fromCanvas, patch: data, ms, slot });
   }
 
   // LAYOUT-AI lane: Edit with AI on an AI layout. Simple asks are done in the
@@ -412,14 +442,14 @@
   }
 
   // Applies one checked patch as one undo step and records it.
-  async function applyPatch({ instruction, design, fromCanvas, patch, ms = 0, whole = null }) {
+  async function applyPatch({ instruction, design, fromCanvas, patch, ms = 0, whole = null, slot = null }) {
     const s = session();
     const E = Core();
     const ops = patch.ops || [];
     if (ops.some(op => op.op === 'undo')) {
       // "Merge the slides": the last split, wherever it sits in the list.
       const wantsSplit = ops.some(op => op.op === 'undo' && op.what === 'slides');
-      const live = historyOf(s).filter(e => !e.undone);
+      const live = historyOf(s).filter(e => !e.undone && e.slot == null);
       const last = wantsSplit ? live.filter(e => e.slidesBefore).pop() : live.pop();
       if (!last) { setStatus('info', wantsSplit ? 'There is no split to undo here. To change slides yourself, use the slide picker under the canvas.' : 'There is no AI edit to undo yet.'); return; }
       await undoEntry(last.id);
@@ -428,6 +458,7 @@
     // "Top 5 only" on a list (frameup-brief-edit-core.js listPatch, rules
     // only): the rows asked for are dropped, nothing is reworded.
     const mode = patch.trim && patch.engine === 'rules' ? 'edit' : E.copyMode(instruction);
+    if (slot != null) { await applySlidePatch({ instruction, design, fromCanvas, patch, ms, slot, mode }); return; }
     const index = s.current >= 0 ? s.current : 0;
     const before = { option: clone(s.options[index]), photoIndex: s.photoIndex, current: index };
     const entry = { id: `e${++seq}`, instruction, reply: patch.reply || '', ops: [], engine: patch.engine || 'ai', before, ms };
@@ -503,6 +534,63 @@
     }
   }
 
+  // Edit with AI on another slide of the carousel: that slide alone, one
+  // undo step, in the same edit list (marked with its slide).
+  async function applySlidePatch({ instruction, design, fromCanvas, patch, ms, slot, mode }) {
+    const s = session();
+    const E = Core();
+    const ops = patch.ops || [];
+    if (ops.some(op => op.op === 'undo')) {
+      const last = historyOf(s).filter(e => !e.undone && e.slot === slot).pop();
+      if (!last) { setStatus('info', 'There is no AI edit on this slide to undo yet.'); return; }
+      await undoEntry(last.id);
+      return;
+    }
+    if (ops.some(op => op.op === 'option' || op.op === 'slides')) {
+      setStatus('info', 'Alternatives and splitting into slides work from slide 1. Open slide 1 and ask again.');
+      return;
+    }
+    const entry = { id: `e${++seq}`, instruction, reply: patch.reply || '', ops: [], engine: patch.engine || 'ai', before: { option: clone(design), slot }, slot, ms };
+    busy = true;
+    setStatus('busy', 'Applying…');
+    try {
+      entry.sigBefore = signature();
+      // A photo op: the next checked photo after the one on this slide, or the one the server found.
+      let photo = design.photo || null;
+      ops.filter(op => op.op === 'photo').forEach(op => {
+        if (op.next && s.photos.length > 1) {
+          const at = s.photos.findIndex(p => p.url === photo?.url);
+          photo = s.photos[(at + 1) % s.photos.length];
+        }
+        if (op.photo?.url) {
+          photo = op.photo;
+          if (!s.photos.some(p => p.url === op.photo.url)) s.photos.push(op.photo);
+        }
+      });
+      const after = E.applyEditPatch(design.template, design, ops.filter(op => op.op !== 'photo'));
+      const kept = E.copyCheck({ before: design, after, mode, fromCanvas, own: [], sameTemplate: design.template === after.template });
+      if (!kept.ok) throw Object.assign(new Error(`That would change your words ("${kept.missing[0]}"), so nothing changed. Ask to change the text if you want it reworded.`), { copy: true });
+      const next = { ...after };
+      delete next.workspace; delete next.subject; delete next.tweets; delete next.photo; delete next.listSlides; delete next.carousel;
+      await Brief().applySlideEdit(next, { slot, ops, photo });
+      entry.ops = ops;
+      entry.after = { option: { ...clone(next), photo }, slot };
+      entry.before.option.photo = design.photo || null;
+      entry.sigAfter = signature();
+      historyOf(s).push(entry);
+      busy = false;
+      els.input.value = '';
+      grow();
+      const extra = (patch.notes || []).filter(Boolean).join(' ');
+      setStatus('good', `${entry.reply || 'Done.'}${extra ? ` ${extra}` : ''}`);
+      Brief()?.announce?.(`${entry.reply || 'Done.'} Undo is in the edit list.`);
+      track(entry, patch);
+    } catch (error) {
+      busy = false;
+      setStatus('warn', error.message || 'That edit could not be applied.');
+    }
+  }
+
   function track(entry, patch) {
     try {
       const s = session();
@@ -516,7 +604,9 @@
     if (!now) return;
     const chosen = offer;
     offer = null;
-    applyPatch({ instruction: chosen.label, design: now.design, fromCanvas: now.fromCanvas, patch: { ops: chosen.ops, reply: `${chosen.label.replace(/^Switch to /, 'Switched to ')}.`, engine: 'ai' } });
+    // An offer made for another slide is not applied to this one.
+    if ((now.slot ?? null) !== (chosen.slot ?? null)) { setStatus('info', 'That suggestion was for another slide. Ask again here.'); return; }
+    applyPatch({ instruction: chosen.label, design: now.design, fromCanvas: now.fromCanvas, patch: { ops: chosen.ops, reply: `${chosen.label.replace(/^Switch to /, 'Switched to ')}.`, engine: 'ai' }, slot: now.slot ?? null });
   }
 
   // ─── Carousel slides: kept so Undo can put them back ─────────────────────
@@ -551,7 +641,9 @@
     const k = list.findIndex(entry => entry.id === id && !entry.undone);
     if (k < 0 || busy) return;
     const entry = list[k];
-    const live = list.filter(e => !e.undone);
+    if (entry.slot != null) { await undoSlideEntry(entry, list); return; }
+    // Slide 1's edits (another slide's edits have their own undo).
+    const live = list.filter(e => !e.undone && e.slot == null);
     const newest = live[live.length - 1] === entry;
     busy = true;
     setStatus('busy', 'Undoing…');
@@ -595,9 +687,37 @@
       setStatus('warn', error.message || 'That edit could not be undone.');
     }
   }
+  // An edit made on another slide: the editor's own Undo when it is the
+  // newest there and nothing changed since, else that slide goes back to
+  // just before it (that slide's later edits go with it).
+  async function undoSlideEntry(entry, list) {
+    const same = list.filter(e => !e.undone && e.slot === entry.slot);
+    const newest = same[same.length - 1] === entry;
+    busy = true;
+    setStatus('busy', 'Undoing…');
+    try {
+      if (newest && entry.sigAfter && Brief()?.slideScope?.()?.slot === entry.slot && signature() === entry.sigAfter && typeof undoDesign === 'function') {
+        undoDesign();
+        Brief()?.paint?.();
+      } else {
+        same.slice(same.indexOf(entry) + 1).forEach(e => { e.undone = true; });
+        const back = clone(entry.before.option);
+        const photo = back.photo || null;
+        delete back.photo;
+        await Brief().applySlideEdit(back, { slot: entry.slot, photo });
+      }
+      entry.undone = true;
+      busy = false;
+      setStatus('good', `Undid "${Core().summary(entry.ops, entry.instruction)}".`);
+      Brief()?.announce?.('Undone.');
+    } catch (error) {
+      busy = false;
+      setStatus('warn', error.message || 'That edit could not be undone.');
+    }
+  }
   function restoreSession(snapshot) {
     const s = session();
-    if (!s || !snapshot) return;
+    if (!s || !snapshot || snapshot.slot != null) return;
     s.options[snapshot.current] = clone(snapshot.option);
     if (Number.isInteger(snapshot.photoIndex)) s.photoIndex = snapshot.photoIndex;
     delete s.thumbs[snapshot.current];
@@ -628,7 +748,7 @@
   }
 
   window.FrameUpBriefEdit = Object.freeze({
-    paint, focus, run, readCanvas, canEditCanvas, designNow,
+    paint, focus, run, readCanvas, canEditCanvas, designNow, busy: () => busy,
     history: () => historyOf(session()).map(e => ({ id: e.id, instruction: e.instruction, reply: e.reply, ops: e.ops, undone: Boolean(e.undone), engine: e.engine })),
     undo: id => undoEntry(id),
     status: () => ({ ...status }),
