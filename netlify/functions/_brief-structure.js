@@ -480,10 +480,13 @@ const VALUE_CELL = /^[#$£€]?[-+]?\d[\d.,:/-]*\s*(?:%|[a-z]{1,4})?[*†‡§¹
 const RANK_LEAD = /^(?:#|t-?|=)?(\d{1,3})[.)]\s+(?=\S)/i;
 function readShapedRows(list) {
   const splitters = [
-    // Commas: short cells only (a sentence with commas is never a row).
-    line => { const cells = line.split(/\s*,\s*/); return cells.length >= 2 && cells.every(c => c && c.length <= 40 && c.split(' ').length <= 6) ? cells : null; },
+    // Commas: short cells only (a sentence with commas is never a row). A
+    // thousands comma ("2,005") is part of its number, never a cell break.
+    line => { const cells = line.split(/\s*,(?!\d{3}(?!\d))\s*/); return cells.length >= 2 && cells.every(c => c && c.length <= 40 && c.split(' ').length <= 6) ? cells : null; },
     // A name, then its value after a dash or a colon.
     line => { const m = line.match(/^(.{2,60}?)\s*(?:\s[—–-]\s|:\s|\s[—–-]{1,2}(?=\s*\S))\s*(.{1,30})$/); return m && !/[.!?]$/.test(m[1]) ? [m[1], m[2]] : null; },
+    // A ranked name, then its number at the end ("1. Saquon Barkley 2,005").
+    (line, ranked) => { if (!ranked) return null; const m = line.match(/^(.*[A-Za-z].*?)\s+([#$£€]?[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[#$£€]?[-+]?\d+(?:\.\d+)?%?)$/); return m && !/[.!?,:;—–-]$/.test(m[1]) && m[1].split(' ').length <= 6 ? [m[1], m[2]] : null; },
   ];
   let best = null;
   splitters.forEach(split => {
@@ -491,7 +494,7 @@ function readShapedRows(list) {
       const text = stripBullet(line);
       const rank = text.match(RANK_LEAD);
       const body = rank ? text.slice(rank[0].length) : text;
-      const cells = split(body);
+      const cells = split(body, Boolean(rank));
       return cells ? { rank: rank ? text.match(/^(?:#)?((?:t-?|=)?\d{1,3})/i)[1] : '', cells: cells.map(c => clean(c)) } : null;
     });
     for (let i = 0; i < rows.length; i += 1) {

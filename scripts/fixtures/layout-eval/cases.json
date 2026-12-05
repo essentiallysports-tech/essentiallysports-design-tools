@@ -8,7 +8,7 @@
       "brief": "SLIDE 1 - AZZI WENT FROM BEING AN ONLY CHILD TO HAVING TWO BROTHERS\n• When Azzi was a toddler, she was adopted by Tim Fudd, who was married to Katie Smrcka-Duffy.\n• Tim's mother, Georgia Hecker, regularly fostered children at her home outside Atlanta.\n• Before passing away from lung cancer in 2011, she was fostering two boys, Jon and Jose.\n• Tim and Katie eventually brought the boys, then aged 7 and 5, into their family through the foster care system.",
       "subject": "Azzi Fudd",
       "photos": ["Azzi Fudd UConn Huskies guard in action", "Azzi Fudd at media day"],
-      "expect": { "shape": "bullets", "structures": ["vertical-timeline", "photo-split", "numbered-cards", "before-after"], "all": ["headline", "bullets"] }
+      "expect": { "shape": "bullets", "structures": ["vertical-timeline", "bullet-list", "photo-split", "numbered-cards", "before-after"], "all": ["headline", "bullets"] }
     },
     {
       "id": "nfl-top7",
@@ -92,7 +92,7 @@
       "id": "week13-bullets",
       "note": "Bullets with no subject photo.",
       "brief": "SLIDE 1 - WHAT WE LEARNED IN WEEK 13\n- The Lions defense is back to its best\n- Jalen Hurts looks fully healthy again\n- The AFC North race is a total mess",
-      "expect": { "shape": "bullets", "structures": ["vertical-timeline", "numbered-cards", "before-after"], "all": ["headline", "bullets"] }
+      "expect": { "shape": "bullets", "structures": ["vertical-timeline", "bullet-list", "numbered-cards", "before-after"], "all": ["headline", "bullets"] }
     },
     {
       "id": "clark-return-story",

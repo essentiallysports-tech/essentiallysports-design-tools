@@ -77,6 +77,20 @@ await ev(`(() => { const email='qa@essentiallysports.com'; let h=0x811c9dc5; for
 const fails = [];
 let checks = 0;
 const ok = (cond, what) => { checks += 1; if (!cond) fails.push(what); };
+
+// Edit with AI on a layout built with the brief's lines (data.lines): an
+// asked-for copy edit is accepted, the lines follow it (review, 2026-12-05).
+{
+  const brief = 'THE COMEBACK\nThey trailed by 24 at halftime.\nThe bench outscored the starters 40-12.\nThey won by 3.';
+  const lines = brief.split('\n');
+  const data = LAYOUT.dataFrom({ brief, ask: { headline: lines[0], bullets: lines.slice(1) }, lines });
+  const sc = LAYOUT.compile(LAYOUT.fallbackSpec('bullet-list', data), data, {}).scene;
+  const target = sc.layers.find(l => l.slot === 'bullets.0.text');
+  const said = 'They trailed by 24 at the break.';
+  const out = await LAYOUT_AI.edit({ instruction: 'say at the break, not at halftime', copyMode: 'edit', scene: sc, data, deps: { aiCall: async () => ({ text: JSON.stringify({ ops: [{ op: 'text', id: target.id, text: said }] }), cost: 0 }) } });
+  const printed = (out.body.scene?.layers || []).some(l => l.text === said);
+  ok(printed && (out.body.data?.lines || []).includes(said), `a copy edit on a layout with the brief's lines is accepted (${out.body.reply || out.body.error || ''})`);
+}
 async function open(query) {
   await send('Page.navigate', { url: `${base}/index.html${query}#instagram` });
   for (let t = 0; t < 40000; t += 200) {

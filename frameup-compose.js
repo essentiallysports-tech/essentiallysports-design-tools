@@ -212,7 +212,14 @@
 
   // ─── Small text helpers ─────────────────────────────────────────────────
   const clean = value => String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[‐-―−]/g, '-').replace(/\s+/g, ' ').trim();
-  const upper = value => clean(value).toUpperCase();
+  // Caps as typed: a name particle the person typed ("McDavid") and an
+  // acronym's plural ("MVPs") keep their small letters (same as the layout core).
+  const upper = value => {
+    const t = clean(value);
+    let u = t.toUpperCase();
+    for (const m of t.matchAll(/\bMc(?=[A-Z])|\b[A-Z]{2,}(s)\b/g)) u = `${u.slice(0, m.index)}${m[0]}${u.slice(m.index + m[0].length)}`;
+    return u;
+  };
   const words = value => clean(value).split(' ').filter(Boolean);
   const squashed = value => clean(value).toLowerCase();
   const digitsIn = text => (String(text || '').replace(/,/g, '').match(/\d+(?:\.\d+)?/g) || []);

@@ -67,7 +67,8 @@ test('a quote the plan left out (dropped, filed as an instruction, or as the spe
     assert.deepEqual(d.bullets.map(b => L.norm(b.text)), LINES.map(L.norm), `${variant}: the layout gets all four lines in the brief's order`);
     assert.equal(d.quotes.length, 0, `${variant}: the quote is not a second, separate block`);
     assert.ok(d.bullets[3].quote, `${variant}: the quote line is marked as the quote`);
-    assert.deepEqual(L.structuresFor(d, 2).sort(), ['photo-split', 'vertical-timeline'].sort());
+    // (A quote story is not a sequence: a list, never a dotted timeline.)
+    assert.deepEqual(L.structuresFor(d, 2).sort(), ['bullet-list', 'photo-split'].sort());
   }
 });
 test('the code read (readAsk) never puts the quote in both lists', () => {
@@ -309,6 +310,130 @@ test('the server check runs the QA pass: a polished scene, its fixes, no problem
   assert.ok(r.ok, r.errors.map(e => e.msg).join(' | '));
   assert.ok(r.polished.includes('list-rhythm') && r.polished.includes('one-marker'));
   assert.ok(!r.scene.layers.some(l => l.ordinal));
+});
+
+
+// ── Review round (2026-12-05): synthetic briefs of other sports and shapes ──
+const S = require('../netlify/functions/_brief-structure.js');
+const planOf = (brief, copy, instructions = []) => PLAN.normalisePlan({ structure: 'single', posts: 1, post: 1, copy: copy.map((c, i) => ({ id: `c${i + 1}`, slide: 1, ...c })), instructions, photos: [], sides: [], research: [], slides: [{ n: 1, fit: 'good', designs: [] }], notes: [] }, brief);
+const dataOfPlan = (plan, extra = {}) => { const input = PLAN.layoutInput(plan, 1); return L.dataFrom({ brief: PLAN.slideText(plan, 1), ask: { ...CORE.readAsk(''), ...input.ask }, lines: input.versus ? null : PLAN.slideOwnLines(plan, 1), ...extra }); };
+const RINK = ['THE REMATCH IS SET', 'Mia Okafor and Lena Brandt meet again in March in Oslo.', 'Okafor told reporters:', '"Last time was luck. This time I take the title."', 'Brandt only laughed.'].join('\n');
+const RINK_LINES = RINK.split('\n');
+test('a ":" lead-in before a quote always prints (dropped, an instruction, or swallowed by a speaker), in its place', () => {
+  const base = [{ role: 'headline', text: RINK_LINES[0] }, { role: 'subhead', text: RINK_LINES[1] }, { role: 'quote', text: RINK_LINES[3] }, { role: 'text', text: RINK_LINES[4] }];
+  const variants = {
+    speaker: [planOf(RINK, [...base.slice(0, 3), { role: 'speaker', text: 'Okafor' }, base[3]])],
+    instruction: [planOf(RINK, base, [{ text: 'Okafor told reporters:', kind: 'note' }])],
+    wholeSpeaker: [planOf(RINK, [...base.slice(0, 3), { role: 'speaker', text: 'Okafor told reporters' }, base[3]])],
+  };
+  for (const [name, [plan]] of Object.entries(variants)) {
+    assert.ok(PLAN.slideOwnLines(plan, 1).includes('Okafor told reporters:'), `${name}: the lead-in is one of the slide's lines`);
+    const d = dataOfPlan(plan);
+    assert.deepEqual(d.bullets.map(b => L.norm(b.text)), RINK_LINES.slice(1).map(L.norm), `${name}: every line in the brief's order`);
+    assert.ok(d.bullets[2].quote && !d.bullets[2].by, `${name}: the quote follows its lead-in, no second speaker tag`);
+  }
+});
+test('a restored middle line sits in its place in the plan\'s copy (never pushed to the end)', () => {
+  const brief = 'THE COMEBACK\nThey trailed by 24 at halftime.\nThe bench outscored the starters 40-12.\nThey won by 3.';
+  const plan = planOf(brief, [{ role: 'headline', text: 'THE COMEBACK' }, { role: 'bullet', text: 'They trailed by 24 at halftime.' }, { role: 'bullet', text: 'They won by 3.' }]);
+  assert.deepEqual(plan.copy.map(c => c.text), brief.split('\n'));
+});
+test('a ranking with thousands separators keeps each name and value whole; a split row fails validate', () => {
+  const brief = 'MOST PASSING YARDS IN 2023\n1. Tua Tagovailoa 4,624\n2. Jared Goff 4,575\n3. Dak Prescott 4,516\n4. Josh Allen 4,306';
+  const table = S.readSkeleton(brief).slides[0].table;
+  assert.deepEqual(table.rows.map(r => [r.rank, ...r.cells]), [['1', 'Tua Tagovailoa', '4,624'], ['2', 'Jared Goff', '4,575'], ['3', 'Dak Prescott', '4,516'], ['4', 'Josh Allen', '4,306']]);
+  const plan = planOf(brief, [{ role: 'title', text: 'MOST PASSING YARDS IN 2023' }, ...brief.split('\n').slice(1).map(text => ({ role: 'text', text }))]);
+  const d = dataOfPlan(plan);
+  assert.deepEqual(d.rows.map(r => [r.name, r.value]), [['Tua Tagovailoa', '4,624'], ['Jared Goff', '4,575'], ['Dak Prescott', '4,516'], ['Josh Allen', '4,306']]);
+  assert.equal(d.lines.length, 5, 'the rows are lines too');
+  const good = scene(L.fallbackSpec('ranked-photo-list', d), d);
+  assert.ok(L.validate(clone(good), d).ok, L.validate(clone(good), d).errors.map(e => e.msg).join(' | '));
+  const bad = clone(good);
+  bad.layers.filter(l => /^rows\.\d+\.value$/.test(l.slot || '')).forEach(l => { l.text = l.text.split(',')[1]; });
+  bad.layers.filter(l => /^rows\.\d+\.name$/.test(l.slot || '')).forEach(l => { l.text = `${l.text} 4`; });
+  assert.ok(L.validate(bad, d).errors.some(e => /brief's line/.test(e.msg)), 'a name / value split at the comma is caught');
+});
+test('stats: never read from the headline, never joined into a body, bars only for numbers of one kind', () => {
+  const brief = "KORDA'S 2024 IN NUMBERS\n7 LPGA wins\n$4.4M in earnings\n1 major\n3 top-10s";
+  const d = L.dataFrom({ brief, ask: { headline: "KORDA'S 2024 IN NUMBERS", bullets: [], quotes: [], stats: [{ value: '7', label: 'LPGA wins' }, { value: '$4.4M', label: 'in earnings' }, { value: '1', label: 'major' }, { value: '3', label: 'top-10s' }] }, lines: brief.split('\n') });
+  assert.ok(!d.stats.some(st => st.value === '2024'), 'no stat from the headline');
+  assert.equal(d.body, '', 'the stat lines are not printed again as a body');
+  assert.ok(!L.structuresFor(d, 3).includes('stat-bars'), 'wins, dollars and majors are not one scale');
+  assert.ok(L.STRUCTURE_BY_ID['stat-bars'].fits({ stats: [{ value: '41', label: 'HR' }, { value: '120', label: 'RBI' }, { value: '99', label: 'R' }] }), 'a stat line in caps abbreviations still charts');
+  for (const st of L.structuresFor(d, 2)) { const sc = scene(L.fallbackSpec(st, d), d); assert.ok(L.validate(clone(sc), d).ok, `${st}: ${L.validate(clone(sc), d).errors.map(e => e.msg).join(' | ')}`); }
+  const sc = scene(L.fallbackSpec('hero-stat', d), d);
+  sc.layers.push({ type: 'text', role: 'body', text: '7 LPGA wins $4.4M in earnings 1 major 3 top-10s', x: 50, y: 900, w: 900, h: 100, font: 'body', size: 40, free: true });
+  assert.ok(L.validate(sc, d).errors.some(e => e.rule === 'repeat'), 'a layer that repeats other layers\' lines fails');
+});
+test('quotes keep visible quotation marks and typed case on every structure; a caps quote pill comes off', () => {
+  const brief = ['WHAT DID SHE SAY?', 'After the final, the coach was asked about the penalty miss.', 'She took a long pause.', 'Then she answered:', '"We win together and we lose together. Nobody walks alone."'].join('\n');
+  const lines = brief.split('\n');
+  const d = L.dataFrom({ brief, ask: { headline: lines[0], bullets: lines.slice(1, 4), quotes: [{ text: 'We win together and we lose together. Nobody walks alone.' }] }, lines });
+  const spec = L.fallbackSpec('photo-split', { ...d, photos: [photo] });
+  const dp = { ...d, photos: [photo] };
+  const sc = scene(spec, dp);
+  // The model's version: the quote in a white caps pill on the navy panel, no marks.
+  const q = sc.layers.find(l => l.slot === 'bullets.3.text');
+  Object.assign(q, { font: 'pill', box: { color: '#FFFFFF' }, color: '#000000', text: L.norm(q.text).toUpperCase() });
+  sc.layers = sc.layers.filter(l => !(l.marker && /“/.test(l.text || '')));
+  const p = L.polish(sc, dp);
+  const q2 = p.scene.layers.find(l => l.slot === 'bullets.3.text');
+  assert.ok(!q2.box && q2.font !== 'pill', 'no caps pill for a two-sentence quote');
+  assert.ok(/^“We win together/.test(q2.text) && /alone\.”$/.test(q2.text), q2.text);
+  const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const bg = p.scene.layers.find(l => l.type === 'background').fill.colors.at(-1);
+  assert.equal(q2.color, lum(bg) > 0.5 ? '#000000' : '#FFFFFF', `the words take the colour that reads on the panel (${bg})`);
+  assert.ok(L.validate(clone(p.scene), dp).ok, L.validate(clone(p.scene), dp).errors.map(e => e.msg).join(' | '));
+});
+test('a dotted timeline only for a sequence; facts and quote stories get a list', () => {
+  const facts = L.dataFrom({ brief: 'WHY THE PACERS ARE DIFFERENT\nThey play the fastest pace in the league.\nTyrese Haliburton leads the East in assists.\nTheir bench scores 45 a night.', ask: { headline: 'WHY THE PACERS ARE DIFFERENT', bullets: ['They play the fastest pace in the league.', 'Tyrese Haliburton leads the East in assists.', 'Their bench scores 45 a night.'] } });
+  assert.ok(!L.structuresFor(facts, 4).includes('vertical-timeline'));
+  assert.ok(L.structuresFor(facts, 2).includes('bullet-list'));
+  const story = L.dataFrom({ brief: 'HOW IT UNFOLDED\nIn the first round, she lost the opening set.\nThen she broke serve twice.\nFinally she closed it out on her third match point.', ask: { headline: 'HOW IT UNFOLDED', bullets: ['In the first round, she lost the opening set.', 'Then she broke serve twice.', 'Finally she closed it out on her third match point.'] } });
+  assert.equal(L.structuresFor(story, 1)[0], 'vertical-timeline');
+});
+test('dated steps plus a quote keep their timeline (the quote is an undated step)', () => {
+  const lines = ['2016: Drafted by the Bucks', '2019: First MVP', '2021: Won the title', '"I never forgot where I came from."'];
+  const d = L.dataFrom({ brief: `THE RISE\n${lines.join('\n')}`, ask: { headline: 'THE RISE', bullets: lines.slice(0, 3), quotes: [{ text: 'I never forgot where I came from.' }] } });
+  assert.equal(d.timeline.length, 4);
+  assert.deepEqual(d.timeline.map(t => t.date), ['2016', '2019', '2021', '']);
+  const { scene: sc, issues } = L.compile(L.fallbackSpec('vertical-timeline', d), d, { palette });
+  assert.deepEqual(issues, []);
+  assert.ok(L.validate(clone(sc), d).ok, L.validate(clone(sc), d).errors.map(e => e.msg).join(' | '));
+});
+test('hierarchy: a stat line is a hero number, a kicker that repeats the headline goes, typed "Mc" and "MVPs" survive caps', () => {
+  const brief = 'CALE MAKAR\n90 points from a defenceman\nOnly the third blueliner in NHL history to do it';
+  const plan = planOf(brief, [{ role: 'headline', text: 'CALE MAKAR' }, { role: 'stat', text: '90 points from a defenceman' }, { role: 'subhead', text: 'Only the third blueliner in NHL history to do it' }]);
+  const d = dataOfPlan(plan, { photos: [photo] });
+  assert.deepEqual(d.stats.map(st => [st.value, st.label]), [['90', 'points from a defenceman']]);
+  assert.equal(L.structuresFor(d, 1)[0], 'hero-stat');
+  const sc = scene(L.fallbackSpec('hero-stat', d), d);
+  assert.ok(L.validate(clone(sc), d).ok, L.validate(clone(sc), d).errors.map(e => e.msg).join(' | '));
+  const k = L.dataFrom({ brief: 'NIKOLA JOKIC JUST POSTED HIS 30TH TRIPLE-DOUBLE OF THE SEASON', ask: { headline: '' }, subject: 'Nikola Jokic', photos: [photo] });
+  const ks = scene(L.fallbackSpec('photo-split', k), k);
+  ks.layers.push({ type: 'pill', role: 'kicker', bind: 'subject', slot: 'subject', text: 'NIKOLA JOKIC', x: 50, y: 300, h: 60, maxW: 500, color: '#FFFFFF', bg: '#033162' });
+  assert.ok(!L.polish(ks, k).scene.layers.some(l => l.role === 'kicker'), 'the kicker only repeated the headline');
+  const caps = L.compile({ layers: [{ type: 'background', fill: { colors: ['$bg'] } }, { type: 'text', role: 'headline', bind: 'headline', x: 50, y: 300, w: 980, h: 200, font: 'display', size: 90 }] }, L.dataFrom({ brief: 'CONNOR McDAVID HAS 3 MVPs', ask: { headline: 'CONNOR McDAVID HAS 3 MVPs' } })).scene;
+  assert.equal(caps.layers.find(l => l.role === 'headline').text, 'CONNOR McDAVID HAS 3 MVPs');
+});
+test('an asked-for copy edit on a layout built with the brief\'s lines is accepted (the lines follow the edit)', () => {
+  const d = hartData({ photos: [] });
+  const sc = L.validate(scene(timelineSpec(), d), d).scene;
+  const before = L.validate(clone(sc), d).errors.length;
+  const next = clone(sc); const nd = clone(d);
+  const layer = next.layers.find(l => l.slot === 'bullets.1.text');
+  layer.text = 'Brunson argued that Hart had more responsibilities at home.';
+  L.setSlot(nd, 'bullets.1.text', layer.text);
+  assert.ok(L.validate(clone(next), nd).errors.length <= before, L.validate(clone(next), nd).errors.map(e => e.msg).join(' | '));
+  assert.ok(nd.lines.includes('Brunson argued that Hart had more responsibilities at home.'));
+});
+test('a saved team layout takes a plain item as its repeat prototype (never the quote)', () => {
+  const lines = ['"We are not done yet."', 'The captain said it after the semi-final.', 'They play the final on Sunday.'];
+  const d = L.dataFrom({ brief: `NOT DONE\n${lines.join('\n')}`, ask: { headline: 'NOT DONE', bullets: lines.slice(1), quotes: [{ text: 'We are not done yet.' }] }, photos: [photo] });
+  assert.ok(d.bullets[0].quote);
+  const t = L.slotify(scene(L.fallbackSpec('photo-split', d), d), { name: 'x' });
+  const rep = t.spec.layers.find(l => l.type === 'repeat' && l.over === 'bullets');
+  assert.ok(rep && !rep.layers.some(l => l.role === 'quote') && !rep.layers.some(l => /“/.test(l.text || '')), JSON.stringify(rep && rep.layers.map(l => [l.role, l.text])));
 });
 
 for (const t of tests) {

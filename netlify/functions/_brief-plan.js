@@ -302,6 +302,8 @@ function normalisePlan(parsed, brief, opts = {}) {
 // (Tables, grouped sections and X-post slides keep their own reading.)
 const STOP_WORDS = new Set('the and but for with from that this was were are has had have who what when his her their they them you your our its into over after before about than then just also not all out off one two'.split(' '));
 const QUOTED_LINE = /^\s*["“'‘].{8,}["”'’]\s*[.!?]?\s*$/;
+// A line ending in ":" right before a quoted line: the quote's lead-in.
+const leadsQuote = (lines, i) => /:\s*$/.test(String(lines[i] || '')) && QUOTED_LINE.test(String(lines[i + 1] || ''));
 function restoreDropped(plan) {
   if (!plan || !plan.read?.skeleton?.slides?.length || plan.read.skeleton.unsure) return plan;
   let added = 0;
@@ -315,18 +317,24 @@ function restoreDropped(plan) {
     // A whole quoted sentence filed as the speaker / caption: the quote.
     mine().forEach(c => { if (['speaker', 'caption'].includes(c.role) && QUOTED_LINE.test(c.text) && wordsOf(c.text).length >= 4) c.role = 'quote'; });
     const lines = [sk.title, ...(sk.items || [])].map(line => CORE.clean(line)).filter(Boolean);
-    lines.forEach(line => {
+    lines.forEach((line, li) => {
       const quoted = QUOTED_LINE.test(line);
       const words = wordsOf(line);
+      // A lead-in right before a quote ("Fury told reporters:") is copy: the
+      // quote's attribution, printed as typed, never a label, an instruction
+      // or a speaker name that absorbs the whole line (review, 2026-12-05).
+      const lead = leadsQuote(lines, li);
       if (words.length < 2 || !source.includes(norm(line))) return;
-      if (!quoted && CORE.isDirectionLine && CORE.isDirectionLine(line)) return;
+      if (!quoted && !lead && CORE.isDirectionLine && CORE.isDirectionLine(line)) return;
       const told = plan.instructions.find(i => { const t = norm(i.text); return t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)); });
-      if (told && !quoted) return;
+      if (told && !quoted && !lead) return;
       // (A bare lead-in such as "Left:" is a label, not a line.)
-      if (/^[^:]{1,40}:\s*$/.test(line) && words.length <= 3) return;
+      if (!lead && /^[^:]{1,40}:\s*$/.test(line) && words.length <= 3) return;
       // Held: its words are in the slide's copy (one item, or spread over several
-      // as stats are), its sides' names or its photo directions.
-      const have = new Set([...mine().map(c => c.text), ...(plan.sides || []).filter(x => x.slide === n).map(x => x.name), ...(plan.photos || []).filter(x => x.slide === n).map(x => x.who)].flatMap(wordsOf));
+      // as stats are), its sides' names or its photo directions. (A lead-in is
+      // held only by printed copy: a speaker "Fury" does not hold "Fury told reporters:".)
+      const printedCopy = lead ? mine().filter(c => !['speaker', 'name', 'caption'].includes(c.role)) : mine();
+      const have = new Set([...printedCopy.map(c => c.text), ...(lead ? [] : [...(plan.sides || []).filter(x => x.slide === n).map(x => x.name), ...(plan.photos || []).filter(x => x.slide === n).map(x => x.who)])].flatMap(wordsOf));
       // (Lost: most of its own words are nowhere in the copy. A line the model
       // trimmed to a headline, or spread over stats, is held.)
       const key = words.filter(w => w.length > 2 && !STOP_WORDS.has(w));
@@ -335,7 +343,15 @@ function restoreDropped(plan) {
       if (told) plan.instructions = plan.instructions.filter(i => i !== told);
       const text = line.replace(LABEL_LEAD, '');
       const role = quoted ? 'quote' : (line === CORE.clean(sk.title) && !mine().some(c => ['headline', 'title'].includes(c.role)) ? 'headline' : 'bullet');
-      plan.copy.push({ id: `k${added += 1}`, role, slide: n, text, restored: true });
+      // In its place: after the slide's last copy item that comes earlier in
+      // the brief (never pushed to the end, which reorders the slide's copy).
+      const item = { id: `k${added += 1}`, role, slide: n, text, restored: true };
+      const at = t => source.indexOf(norm(t));
+      const here = at(line);
+      let pos = -1;
+      plan.copy.forEach((c, k) => { if (c.slide === n && at(c.text) >= 0 && at(c.text) < here) pos = k; });
+      if (pos < 0) pos = plan.copy.findIndex(c => c.slide === n && at(c.text) > here) - 1;
+      if (pos < -1 || here < 0) plan.copy.push(item); else plan.copy.splice(pos + 1, 0, item);
     });
   });
   return plan;
@@ -1088,7 +1104,8 @@ function layoutInput(plan, n = 1) {
   const sideWho = versus ? { left: whoOf('left', 0), right: whoOf('right', 1) } : null;
   const quotes = of('quote').map((text, i) => ({ text, name: of('speaker')[i] || '' }));
   // "38 PTS" -> { value: 38, label: PTS } (a stat the person wrote, split for the number layouts).
-  const stats = of('stat').map(text => { const m = String(text).match(/^\s*([$£€]?[\d.,]+[%kKmM+]?)\s+(.{1,18})$/) || String(text).match(/^\s*(.{1,18}?)\s+([$£€]?[\d.,]+[%kKmM+]?)\s*$/); return m ? (/\d/.test(m[1]) ? { value: m[1], label: m[2] } : { value: m[2], label: m[1] }) : null; }).filter(Boolean);
+  // (A stat line that starts with its number is a big value and its label: "100 assists in a season".)
+  const stats = of('stat').map(text => { const m = String(text).match(/^\s*([$£€]?[\d.,]+[%kKmM+]?)\s+(.{1,36})$/) || String(text).match(/^\s*(.{1,18}?)\s+([$£€]?[\d.,]+[%kKmM+]?)\s*$/); return m ? (/\d/.test(m[1]) ? { value: m[1], label: m[2] } : { value: m[2], label: m[1] }) : null; }).filter(Boolean);
   const sides = states ? [{ label: sideOf('left').name, text: left.join(' ') }, { label: sideOf('right').name, text: right.join(' ') }] : [];
   const headline = of('headline')[0] || of('title')[0] || '';
   // A pasted table goes to the layout as its rows (rank text as typed), never as bullets.
@@ -1155,7 +1172,12 @@ function slideOwnLines(plan, n) {
   if (!sk) return [];
   const told = plan.instructions.map(i => norm(i.text));
   const tableWords = new Set(sk.table ? squash([...(sk.table.headers || []), sk.table.rankHeader || '', ...sk.table.rows.flatMap(r => [r.rank, ...r.cells])].join(' ')).trim().split(' ') : []);
-  return [sk.title, ...sk.items].filter(Boolean).filter(line => QUOTED_LINE.test(line) || !(CORE.isDirectionLine && CORE.isDirectionLine(CORE.clean(line)))).filter(line => !told.some(t => t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)))).filter(line => !wordsOf(line).every(w => tableWords.has(w))).map(line => line.replace(LABEL_LEAD, ''));
+  const all = [sk.title, ...sk.items].filter(Boolean);
+  // (A quote's lead-in always prints, whatever the plan filed it as.)
+  const lead = new Set(all.filter((line, i) => leadsQuote(all.map(CORE.clean), i)));
+  // A table's rows are lines too (as typed: "1. Saquon Barkley 2,005"), so a
+  // row read wrong (a name or value split at a thousands comma) fails validate.
+  return all.filter(line => lead.has(line) || QUOTED_LINE.test(line) || !(CORE.isDirectionLine && CORE.isDirectionLine(CORE.clean(line)))).filter(line => lead.has(line) || !told.some(t => t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)))).filter(line => !sk.table || (sk.table.rows.length <= 8 && /\d/.test(line) && /[A-Za-z]{2}/.test(line)) || !wordsOf(line).every(w => tableWords.has(w))).map(line => line.replace(LABEL_LEAD, ''));
 }
 
 // A new layout's own literal words that are not the person's (live: a

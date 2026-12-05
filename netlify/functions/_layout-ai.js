@@ -267,7 +267,7 @@ async function design({ brief, research = null, rows = null, photos = null, subj
         const reply = await deps.aiCall({ feature: FEATURE, system: systemPrompt(), messages, json: true, maxTokens: MAX_TOKENS.design, timeoutMs: designMs, track: { ...track, task: FEATURE }, workspace: 'instagram' });
         cost += Number(reply?.cost) || 0;
         spec = extractJson(reply?.text);
-        if (spec) result = check(spec, data, { palette, swipe, structure });
+        if (spec) result = check(spec, data, { palette, swipe, structure, soft: true });
         // One repair turn with the exact errors, if there is time.
         if (result && !result.ok && clock.now() - started < Math.min(LIMITS.repairBy, budget - 9000)) {
           const left = budget - (clock.now() - started);
@@ -278,7 +278,7 @@ async function design({ brief, research = null, rows = null, photos = null, subj
           });
           cost += Number(fix?.cost) || 0;
           const spec2 = extractJson(fix?.text);
-          const result2 = spec2 ? check(spec2, data, { palette, swipe, structure }) : null;
+          const result2 = spec2 ? check(spec2, data, { palette, swipe, structure, soft: true }) : null;
           if (result2 && (result2.ok || result2.errors.length < result.errors.length)) { spec = spec2; result = result2; repaired = true; }
         }
       } catch (e) { error = String(e?.message || e).slice(0, 160); }
@@ -298,11 +298,18 @@ async function design({ brief, research = null, rows = null, photos = null, subj
       scene: result.scene, source, repaired, ok: result.ok, errors: result.errors.slice(0, 8), warnings: result.warnings.slice(0, 6), fixes: (result.fixes || []).length, ms: clock.now() - t0, error,
     };
   };
-  const layouts = (await Promise.all(picks.map(one))).filter(Boolean).filter(l => l.ok);
+  const made = (await Promise.all(picks.map(one))).filter(Boolean);
+  const layouts = made.filter(l => l.ok);
+  // Why a layout did not make it (logged in the reply, never silent).
+  const dropped = [...picks.filter(id => !made.some(l => l.structure === id)).map(id => ({ structure: id, why: 'no version could be built' })), ...made.filter(l => !l.ok).map(l => ({ structure: l.structure, source: l.source, why: (l.errors[0]?.msg || 'check').slice(0, 160) }))];
   // dataModel: the same data the page re-checks edits and the critic's ops against.
-  return { layouts, data: summary(data, shape), dataModel: data, structures: picks, photos: data.photos, palette, notes, ms: clock.now() - started, costUsd: Number(cost.toFixed(5)) };
+  return { layouts, dropped, data: summary(data, shape), dataModel: data, structures: picks, photos: data.photos, palette, notes, ms: clock.now() - started, costUsd: Number(cost.toFixed(5)) };
 }
-function check(spec, data, { palette, swipe, structure }) {
+// soft: the server's estimated-metric 'balance' problem is a warning (the
+// page's real-measure tidy pass decides), so it never pays for a repair turn
+// on its own (review, 2026-12-05: layout cost had doubled). The code's own
+// stand-in is checked hard.
+function check(spec, data, { palette, swipe, structure, soft = false }) {
   const s = { ...spec, structure: spec.structure || structure };
   if (!Array.isArray(s.layers)) return { ok: false, errors: [{ rule: 'schema', msg: 'no "layers" array' }], warnings: [], scene: null };
   const { scene, issues } = LAYOUT.compile(s, data, { palette, swipe });
@@ -315,8 +322,9 @@ function check(spec, data, { palette, swipe, structure }) {
   const p = LAYOUT.polish(v.scene, data);
   const v2 = LAYOUT.validate(p.scene, data);
   const polished = v2.ok ? p.scene : v.scene;
-  const left = v2.ok ? p.problems : LAYOUT.polish(v.scene, data, { checkOnly: true }).problems;
-  return { ok: !left.length, errors: left, warnings: v.warnings, fixes: [...(v.fixes || []), ...(v2.ok ? p.fixes : [])], scene: polished, polished: v2.ok ? p.fixes : [], ...(v2.ok ? {} : { polishBroke: v2.errors.slice(0, 3) }) };
+  const all = v2.ok ? p.problems : LAYOUT.polish(v.scene, data, { checkOnly: true }).problems;
+  const left = soft ? all.filter(e => e.rule !== 'balance') : all;
+  return { ok: !left.length, errors: left, warnings: [...v.warnings, ...all.filter(e => !left.includes(e))], fixes: [...(v.fixes || []), ...(v2.ok ? p.fixes : [])], scene: polished, polished: v2.ok ? p.fixes : [], ...(v2.ok ? {} : { polishBroke: v2.errors.slice(0, 3) }) };
 }
 // What the page needs to know about the data (ranking, the panel labels).
 function summary(data, shape) {

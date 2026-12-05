@@ -90,12 +90,20 @@
   const clean = value => String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[‐-―−]/g, '-').replace(/\s+/g, ' ').trim();
   // Word-for-word comparison: casing, line breaks, curly quotes and dashes never count.
   const norm = value => clean(value).toLowerCase().replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s*([,.;:!?])\s*$/g, '').trim();
-  const words = value => norm(value).replace(/[^a-z0-9' ]+/g, ' ').split(' ').filter(Boolean);
+  // (A grouped number is one word: "2,005" never reads as "2" and "005".)
+  const words = value => norm(value).replace(/(\d),(?=\d{3}(?!\d))/g, '$1').replace(/[^a-z0-9' ]+/g, ' ').split(' ').filter(Boolean);
   const digitsIn = text => (String(text || '').replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+(?:\.\d+)?/g) || []);
   const PLACEHOLDER_RE = /\b(?:lorem|ipsum|tbd|tba|placeholder|your (?:headline|text|name)|name here|insert|xx+|\?\?+|swap in|coming soon|n\/a)\b|\[[^\]]*\]|\{\{|\}\}/i;
   const STOP = new Set('a an the and or but of in on at to for with from by as is are was were be been it its his her their this that into over after before about than then them they he she we you our your up out off all just so very also had has have who when'.split(' '));
   const keyWords = text => words(text).filter(w => w.length > 2 && !STOP.has(w));
-  const upper = value => clean(value).toUpperCase();
+  // Caps as typed: a name particle the person typed ("McDavid") and an
+  // acronym's plural ("MVPs") keep their small letters.
+  const upper = value => {
+    const t = clean(value);
+    let u = t.toUpperCase();
+    for (const m of t.matchAll(/\bMc(?=[A-Z])|\b[A-Z]{2,}(s)\b/g)) u = `${u.slice(0, m.index)}${m[0]}${u.slice(m.index + m[0].length)}`;
+    return u;
+  };
   const titleCase = value => clean(value).toLowerCase().replace(/(^|[\s(-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
   const num = value => {
     const m = String(value ?? '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
@@ -202,6 +210,12 @@
       if (qAt < 0) { const lead = data.bullets.map(b => /:\s*$/.test(b.text)).lastIndexOf(true); pos = lead >= 0 ? lead + 1 : -1; }
       if (pos < 0 || pos >= data.bullets.length) data.bullets.push(item); else data.bullets.splice(pos, 0, item);
     });
+    // A lead-in that already names the speaker ("Fury told reporters:") is the
+    // attribution: no second "Fury" tag under the quote.
+    data.bullets.forEach((b, i) => {
+      const lead = data.bullets[i - 1];
+      if (b.quote && b.by && lead && /:\s*$/.test(lead.text) && words(b.by).some(w => words(lead.text).includes(w))) delete b.by;
+    });
     data.quotes = [];
   }
 
@@ -245,8 +259,11 @@
     // Stat pairs the brief reader doesn't know ("20 SB, 146 R"): number + a short caps label.
     if (!data.bullets.length && !data.quotes.length && !(a.table?.rows?.length) && !(rows && rows.length) && !(research?.items?.length)) {
       const seen = new Set(data.stats.map(st => `${st.value}|${st.label}`));
-      [...text.matchAll(/(?:^|[\s,:;(])(\d[\d,]*(?:\.\d+)?%?)\s+([A-Z]{1,4})\b(?![a-z])/g)].forEach(m => {
-        if (/^(?:AM|PM|ET|PT|CT|MT|OT|VS|NFL|NBA|MLB|NHL|WNBA|MLS|UFC|PGA|NCAA)$/.test(m[2])) return;
+      // (Never from the headline: "SCHEFFLER'S 2024 IN NUMBERS" is not a stat "2024 IN".)
+      const headN = norm(data.headline);
+      const scan = text.split('\n').filter(line => !headN || norm(line) !== headN).join('\n');
+      [...scan.matchAll(/(?:^|[\s,:;(])(\d[\d,]*(?:\.\d+)?%?)\s+([A-Z]{1,4})\b(?![a-z])/g)].forEach(m => {
+        if (/^(?:AM|PM|ET|PT|CT|MT|OT|VS|NFL|NBA|MLB|NHL|WNBA|MLS|UFC|PGA|NCAA)$/.test(m[2]) || STOP.has(m[2].toLowerCase())) return;
         const key = `${m[1]}|${m[2]}`;
         if (seen.has(key)) return;
         seen.add(key);
@@ -256,9 +273,14 @@
     }
     // Dated steps: the brief's timeline, or bullets that each start with a date.
     data.timeline = readTimelineItems(a.timeline || []);
-    if (!data.timeline.length && data.bullets.length >= 3) {
-      const dated = readTimelineItems(data.bullets.map(b => b.text));
-      if (dated.length === data.bullets.length) data.timeline = dated;
+    // (A folded quote is undated: it stays a step, in its place, with no date pill.)
+    const plain = data.bullets.filter(b => !b.quote);
+    if (!data.timeline.length && plain.length >= 3) {
+      const dated = readTimelineItems(plain.map(b => b.text));
+      if (dated.length === plain.length) {
+        let k = 0;
+        data.timeline = data.bullets.map(b => (b.quote ? { date: '', text: b.text, quote: true, ...(b.by ? { by: b.by } : {}) } : dated[k++]));
+      }
     }
     // Rankings: rows handed in (the brief server's researched list), a pasted table, else the research.
     if (Array.isArray(rows) && rows.length) {
@@ -314,6 +336,8 @@
         const n = norm(line);
         if (!n) return false;
         if (n === headN || quoteNs.includes(n) || bulletNs.includes(n)) return false;
+        // A line that is one of the stats prints as that stat, never again as body.
+        if (data.stats.some(st => n === norm(`${st.value} ${st.label}`) || n === norm(`${st.label} ${st.value}`) || (st.label && n.includes(norm(st.value)) && n.includes(norm(st.label)) && words(line).length <= words(`${st.value} ${st.label}`).length + 2))) return false;
         // Directions (never printed): image notes, highlight asks, references, design notes.
         const core = briefCore();
         if (core && core.isDirectionLine) return !core.isDirectionLine(line.trim());
@@ -344,22 +368,52 @@
     if (data.stats?.length >= 3) return 'stats';
     if (data.record) return 'result';
     if (data.bullets?.length >= 2) return 'bullets';
+    if (data.stats?.length === 1 && data.bullets?.length === 1) return 'hero-stat';
     if (data.stats?.length) return 'hero-stat';
     if (data.sides?.length === 2) return 'before-after';
     return 'story';
+  }
+
+  // A list that is a sequence (a dotted rule tells the reader "chronology"):
+  // most of its lines open on a date, a step or a time marker ("2019 -",
+  // "First,", "In the second round", "Then", "After the game"). Facts,
+  // reasons, win conditions and quote stories are not (review, 2026-12-05).
+  const SEQ_LEAD = /^\s*(?:(?:19|20)\d\d\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d|(?:step|week|game|day|round|stage|part|phase|leg|match)\s+\d|(?:when|as\s+an?\s+(?:child|kid|toddler|teen(?:ager)?|rookie|freshman)|at\s+(?:age\s+)?\d{1,2}\b|first(?:ly)?|second(?:ly)?|third(?:ly)?|then|next|later|finally|eventually|afterwards?|after(?:\s+that)?|before|during|meanwhile|by\s+(?:halftime|the\s+end)|at\s+halftime|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day|in\s+(?:the\s+)?(?:(?:first|second|third|fourth|final|last|opening|closing|\d+(?:st|nd|rd|th))\s+(?:round|quarter|half|period|set|inning|minute|game|week|lap)|(?:19|20)\d\d)|(?:the\s+)?(?:next|following)\s+(?:day|week|month|year|season|game|morning))\b)/i;
+  function isSequence(items) {
+    const list = (items || []).filter(b => b && !b.quote).map(b => clean(b.text || b));
+    if (list.length < 2) return false;
+    const hits = list.filter(t => SEQ_LEAD.test(t)).length;
+    return hits >= 2 && hits * 2 >= list.length;
+  }
+
+  // Stats that a bar chart can compare: 3+ numbers of one kind (one unit,
+  // one measure: the same label for different people, or one per person).
+  // "7 PGA Tour wins / $29.2M in earnings / 1 Olympic gold" are not: bars
+  // on one scale would mean nothing (review, 2026-12-05).
+  function comparableStats(stats) {
+    const list = (stats || []).filter(st => !Number.isNaN(num(st.value)));
+    if (list.length < 3) return false;
+    const unit = v => { const t = clean(v); return `${(t.match(/^[#$£€]/) || [''])[0]}|${(t.match(/(%|[kmb]\b|[a-z]+)$/i) || [''])[0].toLowerCase()}`; };
+    if (new Set(list.map(st => unit(st.value))).size !== 1) return false;
+    const label = st => keyWords(st.label).join(' ');
+    const whos = list.map(st => norm(st.who)).filter(Boolean);
+    // (A player's stat line in short caps labels, "55 HR, 130 RBI", reads as one chart.)
+    const statLine = list.every(st => /^[A-Z+/%]{1,4}$/.test(clean(st.label)));
+    return statLine || new Set(list.map(label)).size === 1 || (whos.length === list.length && new Set(whos).size === list.length);
   }
 
   // The modern layout library. `guide` is what the designer is told; `fits`
   // says when a structure can hold the data; `build` (fallbackSpec) is the
   // code's own version of it (free mode, tests, the stubbed contact sheet).
   const STRUCTURES = [
-    { id: 'vertical-timeline', name: 'Vertical timeline', shapes: ['timeline', 'bullets'], about: 'Steps down a vertical rule: a dot and (when dated) a date pill per step, the text beside it. Headline on top.', guide: 'Headline block from y=214. A 6px rule at x~120 from under the headline to ~y=1180; one node per item, evenly spaced; item text starts at x~170, full remaining width. Give every step the same rhythm; the first or last node may be the accent.', fits: d => (d.timeline?.length || d.bullets?.length || 0) >= 2 },
-    { id: 'numbered-cards', name: 'Numbered cards', shapes: ['bullets', 'timeline', 'stats', 'schedule', 'story'], about: 'A grid of 2-6 cards, each with a big ordinal (1, 2, 3...) and its line.', guide: '2 columns (or 1 column for long lines), 24px gutters, cards with a subtle panel colour, the ordinal large in the accent, text body/condensed. Headline above the grid.', fits: d => (d.bullets?.length || d.timeline?.length || d.schedule?.length || 0) >= 2 },
+    { id: 'vertical-timeline', name: 'Vertical timeline', shapes: ['timeline', 'bullets'], about: 'Steps down a vertical rule: a dot and (when dated) a date pill per step, the text beside it. Headline on top.', guide: 'Headline block from y=214. A 6px rule at x~120 from under the headline to ~y=1180; one node per item, evenly spaced; item text starts at x~170, full remaining width. Give every step the same rhythm; the first or last node may be the accent.', fits: d => (d.timeline?.length || 0) >= 2 || ((d.bullets?.length || 0) >= 2 && isSequence(d.bullets)) },
+    { id: 'bullet-list', name: 'Bullet list', shapes: ['bullets', 'story'], about: 'The headline on top, then the lines as a clean list: an accent square per line (a quote line gets its quotation mark), the words in typed case. For facts, reasons and stories that are not a sequence.', guide: 'Headline block from y=214 (pill boxes or display type). The list under it to ~y=1190: one accent square (18-24px) at x=50 on each line\'s first line, the text at x~90, full remaining width, equal gaps. A quote line: a large accent quotation mark instead of the square. No vertical rule, no numbers.', fits: d => (d.bullets?.length || 0) >= 2 },
+    { id: 'numbered-cards', name: 'Numbered cards', shapes: ['bullets', 'timeline', 'stats', 'schedule', 'story'], about: 'A grid of 2-6 cards, each with a big ordinal (1, 2, 3...) and its line.', guide: '2 columns (or 1 column for long lines), 24px gutters, cards with a subtle panel colour, the ordinal large in the accent, text body/condensed. Headline above the grid.', fits: d => (d.bullets?.length || d.timeline?.length || d.schedule?.length || 0) >= 2 || (!d.bullets?.length && !d.quotes?.length && (d.stats?.length || 0) >= 2) },
     { id: 'photo-split', name: 'Photo split', shapes: ['bullets', 'story', 'quote', 'timeline'], about: 'The subject photo fills one side (or the top half); the headline and the bullets sit on a clean colour panel on the other.', guide: 'Photo 0..540 wide full height (or full width, top 0..600). Panel colour on the other side; headline in pill boxes or display type; bullets as a list with accent markers. Never place words on the busy photo without a mist.', fits: d => Boolean(d.photos?.[0]?.url) && ((d.bullets?.length || 0) >= 1 || d.headline || d.quotes?.length) },
     { id: 'ranked-photo-list', name: 'Ranked list with photos', shapes: ['ranked'], about: 'Numbered rows: rank square, round photo, name, team, value right-aligned.', guide: 'Headline from y=214. Rows share the space down to ~y=1210 (min 100px each); rank square in a team/accent colour, photo circle, name in display caps, team in condensed, value right-aligned in the accent. Hairline between rows.', fits: d => d.rows?.length >= 3 },
     { id: 'podium', name: 'Top 3 podium + list', shapes: ['ranked'], about: 'The top three as big photo cards in a row, the rest as a compact numbered list below.', guide: 'Three cards (photo, rank, name) side by side, the #1 card taller or highlighted. The remaining rows as a 1-2 column list under them.', fits: d => d.rows?.length >= 4 },
-    { id: 'hero-stat', name: 'Hero stat + supporting stats', shapes: ['stats', 'hero-stat', 'result', 'quote-stat'], about: 'One giant number as the focal point with its label, two or three supporting stats in a row beneath.', guide: 'The hero number 300-420px tall in the accent, its label under it; supporting stats in equal cells with dividers. One focal point: everything else smaller.', fits: d => ((d.stats?.length || 0) >= 1 || Boolean(d.record)) && !d.quotes?.length && !d.bullets?.length },
-    { id: 'stat-bars', name: 'Mini bar chart', shapes: ['stats', 'ranked', 'comparison'], about: 'Horizontal bars sized from the real numbers (the bars macro computes the lengths).', guide: 'Use the "bars" macro over stats or rows. Labels left, bars in the accent, values at the bar end. Headline above.', fits: d => (d.stats || []).filter(s => !Number.isNaN(num(s.value))).length >= 3 || (d.rows || []).filter(r => !Number.isNaN(num(r.value))).length >= 3 },
+    { id: 'hero-stat', name: 'Hero stat + supporting stats', shapes: ['stats', 'hero-stat', 'result', 'quote-stat'], about: 'One giant number as the focal point with its label, two or three supporting stats in a row beneath.', guide: 'The hero number 300-420px tall in the accent, its label under it; supporting stats in equal cells with dividers. One focal point: everything else smaller.', fits: d => ((d.stats?.length || 0) >= 1 || Boolean(d.record)) && !d.quotes?.length && (d.bullets?.length || 0) <= ((d.stats?.length || 0) === 1 ? 1 : 0) },
+    { id: 'stat-bars', name: 'Mini bar chart', shapes: ['stats', 'ranked', 'comparison'], about: 'Horizontal bars sized from the real numbers (the bars macro computes the lengths).', guide: 'Use the "bars" macro over stats or rows. Labels left, bars in the accent, values at the bar end. Headline above.', fits: d => comparableStats(d.stats) || (d.rows || []).filter(r => !Number.isNaN(num(r.value))).length >= 3 },
     { id: 'comparison-grid', name: 'Comparison grid', shapes: ['comparison', 'before-after'], about: 'Two named columns, a row per metric, values side by side, the better value highlighted.', guide: 'Names as headers (pill or display), metric labels in a centre column, values large; alternate row panels; the winner of each row in the accent.', fits: d => (d.compare?.metrics?.length || 0) >= 2 },
     { id: 'split-facts', name: 'Side by side', shapes: ['versus'], about: 'Two people (or teams) side by side: a photo of each on top, the name under it, then that side\'s own facts stacked; the headline across the top.', guide: 'Headline (bind "headline") across the top from y=214. Two equal columns (x 50..520 and 560..1030, 40px gutter, or a colour field per side). Each column: photo "subject" (left) / "subject.1" (right) in a rounded rect ~470x420, the name (bind "versus.a.name" / "versus.b.name") in display caps under it, then a repeat over "factsA" / "factsB" binding item.text in body/condensed type, 28-40px, one fact per row with an accent marker. Keep the right column\'s last fact above y=1190 (swipe zone).', fits: d => Boolean(d.versus?.a?.facts?.length && d.versus?.b?.facts?.length) },
     { id: 'versus-cards', name: 'Versus cards', shapes: ['versus'], about: 'Two stacked cards, one per side: a photo at the card\'s edge, the name large, its facts beside it; a VS mark between the cards.', guide: 'Headline on top from y=214. Card A from y~420, card B from y~820 (each ~360 tall, x 50..1030): photo "subject" / "subject.1" in the left 300px of its card (round or rect), name (bind "versus.a.name" / "versus.b.name") in display caps, the facts as a repeat over "factsA" / "factsB" (item.text) in body type. A small "VS" pill between the cards.', fits: d => Boolean(d.versus?.a?.facts?.length && d.versus?.b?.facts?.length) },
@@ -382,7 +436,7 @@
     quote: ['quote-stat', 'photo-split', 'quote-card', 'editorial-cover'],
     stats: ['hero-stat', 'stat-bars', 'numbered-cards'],
     result: ['score-hero', 'hero-stat'],
-    bullets: ['vertical-timeline', 'photo-split', 'numbered-cards', 'before-after'],
+    bullets: ['vertical-timeline', 'photo-split', 'bullet-list', 'numbered-cards', 'before-after'],
     'hero-stat': ['hero-stat', 'photo-split'],
     'before-after': ['before-after', 'photo-split', 'editorial-cover'],
     story: ['photo-split', 'editorial-cover', 'numbered-cards'],
@@ -514,6 +568,8 @@
             if (!child || typeof child !== 'object') return;
             // Per-item variants: a quote line ("onlyQuote": its quote mark) and the rest ("notQuote": a plain marker).
             if ((child.onlyQuote && !item.quote) || (child.notQuote && item.quote)) return;
+            // An undated quote step has no date pill.
+            if (item.quote && /^item\.date$/.test(String(child.bind || '')) && !clean(item.date)) return;
             const c = JSON.parse(JSON.stringify(child));
             delete c.onlyQuote; delete c.notQuote;
             // A quote line is set as the quote: role quote, the words as typed (never forced caps).
@@ -536,6 +592,7 @@
         const over = layer.over === 'rows' ? 'rows' : 'stats';
         const list = (data[over] || []).filter(it => !Number.isNaN(num(it.value)));
         if (list.length < 2) { issues.push({ rule: 'empty-slot', msg: `bars #${li + 1}: needs 2+ numbers in ${over}` }); return; }
+        if (over === 'stats' && list.length >= 3 && !comparableStats(list)) { issues.push({ rule: 'schema', msg: `bars #${li + 1}: these stats measure different things (${list.map(it => it.label).join(', ').slice(0, 80)}); one scale would mislead. Use separate stat cells instead` }); return; }
         const max = Math.max(...list.map(it => num(it.value))) || 1;
         const x = Number(layer.x) || SAFE; const y = Number(layer.y) || 400; const w = Number(layer.w) || W - SAFE * 2; const h = Number(layer.h) || 700;
         const gap = Number(layer.gap ?? 20);
@@ -1084,6 +1141,18 @@
         if (want.length && miss.length > (want.length > 10 ? 1 : 0)) errors.push({ rule: 'user-text', msg: `the brief's line "${clean(line).slice(0, 70)}" is missing: every line of the brief prints, in order` });
       });
     }
+    // No words printed twice: a layer whose text holds another layer's whole
+    // line (a body that joins the stats printed beside it) repeats the copy.
+    {
+      const said = L.map((l, i) => ({ l, i, n: words(l.type === 'number' ? `${l.prefix || ''}${l.value || ''}${l.suffix || ''} ${l.label || ''}` : String(l.text || '')).join(' ') })).filter(o => isWordy(o.l) && !o.l.marker && o.n.length >= 12);
+      said.forEach(a => said.forEach(b => {
+        if (a.i >= b.i || a.n === b.n) return;
+        const [long, short] = a.n.length >= b.n.length ? [a, b] : [b, a];
+        // (Before / after phrases read out of the headline itself are its parts by design.)
+        if (long.l.role === 'headline' && /^sides\./.test(short.l.slot || '') && !data.sidesGiven) return;
+        if (` ${long.n} `.includes(` ${short.n} `) && !errors.some(e => e.rule === 'repeat' && e.msg.includes(tag(long.l, long.i)))) errors.push({ rule: 'repeat', msg: `${tag(long.l, long.i)} repeats "${clean(short.l.text || short.l.label || '').slice(0, 40)}", already printed by ${tag(short.l, short.i)}; print each line once` });
+      }));
+    }
     readingOrder(L).forEach(e => errors.push(e));
     bound.filter(l => l.user && (l.type === 'text' || l.type === 'pill')).forEach((l, i) => {
       const hit = lookup(data, slotForLookup(l.slot));
@@ -1201,6 +1270,24 @@
     const m = String(l.slot || '').match(/^([A-Za-z]+)\.(\d+)/);
     return m ? { coll: m[1], idx: Number(m[2]) } : null;
   }
+  // Relative luminance contrast of two hex colours (WCAG ratio).
+  const lumOf = hex => { const h = normHex(hex) || '#000000'; const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const contrastOf = (a, b) => { const x = lumOf(a); const y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  // The colour under a layer's middle: the top-most solid panel or the
+  // background below it (a photo with a mist reads as dark).
+  function colourUnder(L, index, l) {
+    const px = (l.x || 0) + (l.w || l.maxW || 0) / 2; const py = (l.y || 0) + (l.h || 0) / 2;
+    for (let k = index - 1; k >= 0; k -= 1) {
+      const u = L[k];
+      if (u.type === 'background') return normHex(u.fill?.colors?.[u.fill.colors.length - 1]) || '#000000';
+      const inside = px >= (u.x || 0) && px <= (u.x || 0) + (u.w || 0) && py >= (u.y || 0) && py <= (u.y || 0) + (u.h || 0);
+      if (!inside) continue;
+      if (u.type === 'photo') return '#111111';
+      if (u.type === 'shape' && u.shape === 'gradient') return normHex(u.color) || '#111111';
+      if (u.type === 'shape' && u.shape === 'rect' && (u.opacity ?? 1) >= 0.85 && normHex(u.color)) return normHex(u.color);
+    }
+    return '#000000';
+  }
   function polish(scene, data = {}, opts = {}) {
     const out = JSON.parse(JSON.stringify(scene || {}));
     const L = Array.isArray(out.layers) ? out.layers : [];
@@ -1223,6 +1310,50 @@
     // body minimum.
     const itemField = slot => { const m = String(slot || '').match(/^(\w+)\.\d+\.(\w+)$/); return m ? `${m[1]}.${m[2]}` : ''; };
     const sentenceLists = new Set(L.filter(l => l.type === 'text' && itemField(l.slot)).filter(l => { const hit = lookup(data, l.slot); return hit.ok && hit.user && isSentence(hit.value); }).map(l => itemField(l.slot)));
+    // 1a. Quotes and sentences read as typed on every structure (a quote set
+    // as a caps pill, or a sentence in a caps box, is hard to read): the box
+    // comes off (the words take the colour that reads on what is under them),
+    // the typed case comes back, and a quote keeps visible quotation marks
+    // (typed, or added when the layout shows none). Pills stay for short
+    // headlines and labels only.
+    const quoteItem = l => { const m = String(l.slot || '').match(/^(bullets|timeline)\.(\d+)(?:\.text)?$/); return Boolean(m && data[m[1]]?.[Number(m[2])]?.quote); };
+    const isQuote = l => l.type === 'text' && (l.role === 'quote' || /^quotes\.\d+(?:\.text)?$/.test(l.slot || '') || quoteItem(l));
+    const glyph = l => l.type === 'text' && /^\s*["“”❝❞]+\s*$/.test(String(l.text || ''));
+    if (edit) L.forEach((l, li) => {
+      if (l.type !== 'text' || !l.slot || ['headline', 'label', 'name', 'number', 'kicker'].includes(l.role) && !isQuote(l)) return;
+      const hit = lookup(data, l.slot);
+      if (!hit.ok || !hit.user) return;
+      const q = isQuote(l);
+      if (!q && !isSentence(hit.value)) return;
+      if (l.box && (q || isSentence(hit.value))) {
+        const under = colourUnder(L, li, l);
+        const options = [normHex(l.color), normHex(l.box.color)].filter(Boolean);
+        if (options.length) l.color = options.sort((a, b) => contrastOf(b, under) - contrastOf(a, under))[0];
+        delete l.box;
+        if (l.font === 'pill') l.font = 'display';
+        fix('typed-case');
+      }
+      if (l.box) return;
+      if (l.font === 'pill') l.font = 'display';
+      const typed = clean(hit.value);
+      if (isAllCaps(l.text) && !isAllCaps(typed)) { l.text = typed; fix('typed-case'); }
+      l.case = 'as-is';
+      if (q && !/^["“'‘]/.test(clean(l.text))) {
+        const near = L.some(g => g !== l && glyph(g) && Math.abs((g.y || 0) - (l.y || 0)) <= 320 && (g.x || 0) <= (l.x || 0) + 120);
+        if (!near) { l.text = `“${clean(l.text).replace(/["”]+$/, '')}”`; fix('quote-marks'); }
+      }
+    });
+    // 1b. A kicker or name tag that only repeats the headline's own words
+    // ("AARON JUDGE" over "AARON JUDGE JUST HIT HIS 300TH...") goes.
+    if (edit && !data.versus) {
+      const headWords = new Set(L.filter(l => l.role === 'headline' && isWordy(l)).flatMap(l => words(l.text)));
+      L.forEach(l => {
+        if (!headWords.size || !isWordy(l) || l.role === 'headline' || !['kicker', 'label', 'name'].includes(l.role) || l.marker || l.ordinal) return;
+        if (l.slot && !['subject', 'team', 'kicker'].includes(slotBase(l.slot))) return;
+        const w = words(l.text);
+        if (w.length && w.every(x => headWords.has(x))) { l.__drop = true; fix('kicker-repeat'); }
+      });
+    }
     if (edit) L.forEach(l => {
       if (l.type !== 'text') return;
       if (l.slot && !l.box && !['headline', 'label', 'name', 'number', 'kicker'].includes(l.role)) {
@@ -1253,13 +1384,16 @@
       if (list.some(it => it.layers.some(l => (l.type === 'photo' || (l.type === 'shape' && !isMarkerShape(l) && !isSeparator(l) && !isVRule(l)))))) return;
       // Markers placed on their own (outside the repeat) join the item beside them.
       L.forEach(l => {
-        if (itemKey(l) || !(isMarkerShape(l) || isOrdinal(l)) || owner.has(l)) return;
+        if (itemKey(l) || !(isMarkerShape(l) || isOrdinal(l) || glyph(l)) || owner.has(l)) return;
         const cy = (l.y || 0) + (l.h || 0) / 2;
-        const it = list.find(x => (l.x || 0) < (x.main.x || 0) && (x.main.x || 0) - (l.x || 0) <= 220 && cy >= (x.main.y || 0) - 40 && cy <= (x.main.y || 0) + Math.max(60, inkOf(x.main).h));
+        // A quotation-mark glyph belongs to the quote line (never the lead-in above it).
+        const quoteIts = glyph(l) ? list.filter(x => isQuote(x.main)) : [];
+        const it = quoteIts.length ? quoteIts.slice().sort((a, b) => Math.abs((a.main.y || 0) - cy) - Math.abs((b.main.y || 0) - cy))[0]
+          : list.find(x => (l.x || 0) < (x.main.x || 0) && (x.main.x || 0) - (l.x || 0) <= 220 && cy >= (x.main.y || 0) - 40 && cy <= (x.main.y || 0) + Math.max(60, inkOf(x.main).h));
         if (it) { it.layers.push(l); owner.set(l, it); }
       });
       list.forEach(it => {
-        it.markers = it.layers.filter(l => isMarkerShape(l) || isOrdinal(l));
+        it.markers = it.layers.filter(l => isMarkerShape(l) || isOrdinal(l) || glyph(l));
         it.seps = it.layers.filter(isSeparator);
         it.content = it.layers.filter(l => !it.markers.includes(l) && !it.seps.includes(l) && isWordy(l));
       });
@@ -1544,25 +1678,76 @@
         ],
       };
     },
+    // A plain list: accent squares (a quotation mark on a quote line), no rule, no numbers.
+    'bullet-list'(d) {
+      const list = d.bullets.slice(0, 7);
+      const photo = hasPhoto(d);
+      const many = list.length > 4;
+      const headTop = photo && !many ? 300 : CONTENT_TOP;
+      const headH = photo && !many ? 330 : (d.headline && d.headline.length > 40 ? 260 : 190);
+      const startY = headTop + headH + 30;
+      const step = Math.floor((1206 - startY) / list.length);
+      // (Few lines: big type that fills the page, never a short list up top.)
+      const t = listType(list, step - 20, list.length <= 3 ? 104 : 72, list.length <= 3 ? 56 : 46);
+      return {
+        structure: 'bullet-list', name: 'Bullet list', tone: 'dark', why: 'The headline, then each line of the story as a clean list.',
+        layers: [
+          { type: 'background', fill: { kind: 'linear', colors: ['$bg2', '$bg'], angle: 90 } },
+          ...(photo ? photoTop(d, many ? 200 : 260, { photoH: H }) : []),
+          pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: photo && !many ? 104 : 96, valign: photo && !many ? 'bottom' : 'top' }),
+          { type: 'repeat', over: 'bullets', x: SAFE, y: startY, dy: step, layers: [
+            { type: 'shape', shape: 'rect', x: 0, y: 14, w: 22, h: 22, color: '$accent', notQuote: true },
+            { type: 'text', role: 'label', text: '“', marker: true, onlyQuote: true, x: 0, y: 0, w: 44, h: 70, font: 'display', size: 88, minSize: 60, maxLines: 1, color: '$accent', align: 'left', valign: 'top', guard: false },
+            { type: 'text', role: 'body', bind: 'item.text', x: 48, y: 0, w: W - SAFE * 2 - 48, h: step - 16, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.case },
+          ] },
+        ],
+      };
+    },
     // A numbered list (no cards): big numerals in the accent, hairlines between rows.
     'numbered-cards'(d) {
-      const items = d.schedule?.length >= 2 ? 'schedule' : d.timeline?.length >= 2 ? 'timeline' : 'bullets';
-      const list = d[items].slice(0, 6);
+      const items = d.schedule?.length >= 2 ? 'schedule' : d.timeline?.length >= 2 ? 'timeline' : d.bullets?.length ? 'bullets' : 'stats';
+      // (Every item the brief has, up to 8: the repeat is capped to the same count.)
+      const list = d[items].slice(0, 8);
+      if (items === 'stats') {
+        // A stat list: each number big in the accent, its label beside it.
+        const photo = hasPhoto(d);
+        const headTop = photo ? 330 : CONTENT_TOP;
+        const headH = photo ? 300 : 210;
+        const top = headTop + headH + 30;
+        const rowH = Math.floor((1206 - top) / list.length);
+        const valW = Math.min(440, Math.max(...list.map(st => clean(st.value).length)) * Math.round(rowH * 0.42) + 40);
+        return {
+          structure: 'numbered-cards', name: 'Stat list', tone: photo ? 'dark' : 'paper', why: 'Each number big, its label beside it, one per row.',
+          layers: [
+            { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
+            ...(photo ? photoTop(d, 300, { photoH: H }) : []),
+            pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: 100, valign: photo ? 'bottom' : 'top', title: titleFor(d), ...(photo ? {} : { bg: '$black', ink: '$white' }) }),
+            { type: 'repeat', over: 'stats', count: list.length, x: SAFE, y: top, dy: rowH, layers: [
+              { type: 'text', role: 'number', bind: 'item.value', x: 0, y: 4, w: valW, h: rowH - 12, font: 'display', size: Math.round(Math.min(170, rowH * 0.78)), minSize: 48, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
+              { type: 'text', role: 'label', bind: 'item.label', x: valW + 24, y: 8, w: W - SAFE * 2 - valW - 24, h: rowH - 18, font: 'display', size: Math.round(Math.min(72, rowH * 0.36)), minSize: 30, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
+              { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
+            ] },
+          ],
+        };
+      }
       const photo = hasPhoto(d);
       const headTop = photo ? 330 : CONTENT_TOP;
       const headH = photo ? 300 : 210;
       const top = headTop + headH + 30;
       const rowH = Math.floor((1206 - top) / list.length);
       const t = listType(list, rowH - 20, 84, 44);
-      const ord = Math.round(Math.min(170, rowH * 0.8));
+      // Dated steps lead with their date, never an added 1, 2, 3 beside it.
+      const dated = items === 'timeline';
+      const ordSize = Math.round(Math.min(dated ? 96 : 170, rowH * (dated ? 0.5 : 0.8)));
+      const ord = dated ? Math.min(330, Math.max(...list.map(x => clean(x.date).length)) * Math.round(ordSize * 0.5) + 16) : ordSize;
       return {
         structure: 'numbered-cards', name: 'Numbered list', tone: photo ? 'dark' : 'paper', why: 'One numbered line per fact, big and clear.',
         layers: [
           { type: 'background', fill: { kind: 'solid', colors: ['$bg'] } },
           ...(photo ? photoTop(d, 300, { photoH: H }) : []),
           pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: 100, valign: photo ? 'bottom' : 'top', ...(photo ? {} : { bg: '$black', ink: '$white' }) }),
-          { type: 'repeat', over: items, x: SAFE, y: top, dy: rowH, layers: [
-            { type: 'text', role: 'number', bind: 'item.n', x: 0, y: 6, w: ord, h: rowH - 12, font: 'display', size: ord, minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
+          { type: 'repeat', over: items, count: list.length, x: SAFE, y: top, dy: rowH, layers: [
+            { type: 'text', role: 'number', bind: dated ? 'item.date' : 'item.n', x: 0, y: 6, w: ord, h: rowH - 12, font: 'display', size: ordSize, minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
             { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ord + 30, y: 8, w: W - SAFE * 2 - ord - 30, h: rowH - 18, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'middle', case: t.case },
             { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
           ] },
@@ -1689,6 +1874,8 @@
           bg, ...photoTop(d, 470, { photoH: H }),
           pillHead(d, { x: SAFE, y: CONTENT_TOP, w: W - SAFE * 2, h: 200 }, { size: 90, maxLines: 2, valign: 'top', bg: '$white', ink: '$black', title }),
           ...(stats[0] ? [{ type: 'number', bind: 'stats.0.value', labelBind: 'stats.0.label', x: SAFE, y: 560, w: W - SAFE * 2, h: 440, size: 420, labelSize: 56, color: '$white', labelColor: '$white', align: 'left' }] : []),
+          // One stat and one line of the brief: the line reads under the number.
+          ...(!rest.length && d.bullets?.length === 1 ? [{ type: 'text', role: 'body', bind: 'bullets.0.text', x: SAFE, y: 1030, w: W - SAFE * 2 - 200, h: 170, font: 'display', size: 56, minSize: 34, maxLines: 3, lineHeight: 1.05, color: '$white', align: 'left', valign: 'top', case: 'as-is' }] : []),
           ...(rest.length ? [{ type: 'shape', shape: 'rect', x: SAFE, y: 1010, w: W - SAFE * 2, h: 4, color: '$accent' }] : []),
           ...rest.map((s, k) => ({ type: 'number', bind: `stats.${k + 1}.value`, labelBind: `stats.${k + 1}.label`, x: SAFE + k * (cellW + 24), y: 1030, w: cellW - (k === rest.length - 1 && cellW > 300 ? 230 : 0), h: 180, size: 170, labelSize: 34, color: '$white', labelColor: '$white', align: 'left' })),
         ],
@@ -2101,13 +2288,28 @@
     }
     const last = parts[parts.length - 1];
     if (cur == null) return false;
+    // The brief's lines (data.lines, checked by validate) follow an asked-for
+    // copy edit: the line that held the old words now holds the new ones.
+    const follow = old => {
+      const was = clean(old); const now = clean(text);
+      if (!Array.isArray(data.lines) || !was || norm(was) === norm(now)) return;
+      data.lines = data.lines.map(line => {
+        if (norm(line) === norm(was)) return now;
+        if (was.length < 4) return line;
+        const i = line.toLowerCase().indexOf(was.toLowerCase());
+        return i >= 0 ? `${line.slice(0, i)}${now}${line.slice(i + was.length)}` : line;
+      });
+    };
     if (Array.isArray(cur)) {
       const item = cur[Number(last)];
       if (!item || typeof item !== 'object') return false;
-      item[ITEM_DEFAULT[coll] || 'text'] = clean(text);
+      const field = ITEM_DEFAULT[coll] || 'text';
+      follow(item[field]);
+      item[field] = clean(text);
       return true;
     }
     if (typeof cur !== 'object') return false;
+    follow(cur[last]);
     cur[last] = clean(text);
     return true;
   }
@@ -2136,12 +2338,20 @@
       if (!m) { out.push(l); return; }
       const [, coll, idx] = m;
       const key = coll;
-      if (!groups[key]) { groups[key] = { first: Number(idx), firstY: null, firstX: null, proto: [], items: new Set(), ys: {}, xs: {} }; out.push({ type: 'repeat', over: coll, __key: key }); }
+      if (!groups[key]) { groups[key] = { first: Number(idx), firstY: null, firstX: null, proto: [], byIdx: {}, items: new Set(), ys: {}, xs: {} }; out.push({ type: 'repeat', over: coll, __key: key }); }
       const g = groups[key];
       g.items.add(Number(idx));
       g.ys[idx] = Math.min(g.ys[idx] ?? Infinity, l.y || 0);
       g.xs[idx] = Math.min(g.xs[idx] ?? Infinity, l.x || 0);
-      if (Number(idx) === g.first) g.proto.push(l);
+      (g.byIdx[idx] = g.byIdx[idx] || []).push(l);
+    });
+    // The prototype is a plain item: a quote line's styling (role quote, its
+    // quotation mark) would put a quote mark on every item of the refilled template.
+    const quoteish = list => list.some(l => l.role === 'quote' || (l.marker && /^\s*["“”❝]+\s*$/.test(String(l.text || l.sample || ''))));
+    Object.values(groups).forEach(g => {
+      const idxs = [...g.items].sort((a, b) => a - b);
+      const pick = idxs.find(i => !quoteish(g.byIdx[i])) ?? idxs[0];
+      g.proto = g.byIdx[pick].map(l => ({ ...l, x: (l.x || 0) - (g.xs[pick] - g.xs[idxs[0]]), y: (l.y || 0) - (g.ys[pick] - g.ys[idxs[0]]) }));
     });
     out.forEach(l => {
       if (l.type !== 'repeat' || !l.__key) return;

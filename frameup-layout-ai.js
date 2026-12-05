@@ -568,11 +568,20 @@
     // (One small render first: the fonts are loaded before anything is measured.)
     if (layouts[0]?.scene) await snapshot(layouts[0].scene, 54).catch(() => null);
     const measure = realMeasure();
+    // A layout the QA pass cannot fix is dropped; when every one is, the one
+    // whose only fault is empty space stays (never a silent empty result).
+    const qaDropped = [];
+    const ready = [];
     for (const raw of layouts) {
-      // The QA pass first (real text metrics): a layout it cannot fix is dropped.
       const t = tidy(C, raw.scene, data, measure);
-      if (t.problems.length) continue;
-      const l = { ...raw, scene: t.scene };
+      if (t.problems.length) { qaDropped.push({ raw, t }); continue; }
+      ready.push({ ...raw, scene: t.scene });
+    }
+    if (!ready.length && qaDropped.length) {
+      const keep = qaDropped.filter(x => x.t.problems.every(p => p.rule === 'balance')).sort((a, b) => a.t.problems.length - b.t.problems.length)[0];
+      if (keep) ready.push({ ...keep.raw, scene: keep.t.scene, qaKept: keep.t.problems.map(p => p.msg) });
+    }
+    for (const l of ready) {
       const shot = await snapshot(l.scene, CRITIC_W);
       const measured = (shot.report.items || []).filter(i => i.overflow).map(i => `${i.role || i.type} text is cut off at ${Math.round(i.size)}px`)
         .concat((shot.report.missing || []).map(() => 'a photo did not load'));
@@ -622,7 +631,7 @@
       const score = v ? Number(v.score) : Number((heuristic * 2).toFixed(1));
       out.push({ ...d, scene, score: replaced ? Math.max(6, Number((heuristic * 2).toFixed(1))) : score, verdict: v, applied, replaced, source: replaced ? 'code-eslook' : d.source, thumb: thumb.dataUrl, heuristic, image: undefined, report: undefined });
     }
-    return { layouts: out, critic };
+    return { layouts: out, critic, qaDropped: qaDropped.length, ...(qaDropped.length ? { qaWhy: qaDropped.map(x => `${x.raw.structure || x.raw.name}: ${x.t.problems[0]?.msg || ''}`.slice(0, 160)) } : {}) };
   }
 
   // ─── Design from a brief: new layouts beside the template matches ────────
@@ -670,7 +679,7 @@
         el.setAttribute('aria-live', 'polite');
         host.appendChild(el);
       }
-      const text = failed || (result ? '' : STEP_TEXT[step] || '');
+      const text = failed || (result ? (!result.layouts?.length && result.qaDropped ? 'New layouts did not pass the layout checks this time; the template matches are ready. Try another for a fresh pair.' : '') : STEP_TEXT[step] || '');
       el.textContent = text;
       el.hidden = !text;
       el.dataset.state = failed ? 'error' : result ? 'done' : 'busy';
