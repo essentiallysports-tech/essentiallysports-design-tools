@@ -207,7 +207,8 @@ function normalisePlan(parsed, brief, opts = {}) {
   const skeleton = opts.skeleton || STRUCT.readSkeleton(brief);
   const source = norm(brief);
   // Every section's words, those past the carousel's 10 included (their copy is left out, not merged).
-  const sectionText = [...(skeleton.slides || []).map(sk => norm([sk.title, ...sk.items].join('\n'))), ...(skeleton.extra || []).map(norm)];
+  // (Slide breaks the code was not sure of: the plan's own slides stand, nothing is moved onto one section.)
+  const sectionText = skeleton.unsure ? [] : [...(skeleton.slides || []).map(sk => norm([sk.title, ...sk.items].join('\n'))), ...(skeleton.extra || []).map(norm)];
   const inSections = text => !sectionText.length || sectionText.some(t => t.includes(norm(text))) || norm(skeleton.docTitle || '').includes(norm(text));
   const copy = [];
   const notCopy = [];
@@ -317,13 +318,24 @@ function slideMap(copy, homeOf, sections) {
   return map;
 }
 
-// Model notes the person sees: plain, few, and never about how the brief was
-// read (slide numbers, labels, links, posts, ids) — those were wrong or jargon —
-// nor what the design visibly does with their words (pills, a split, "word for
-// word", the photo they attached filling its slot): that is filler.
-const NOTE_NOISE = /\b(?:label(?:l)?ed|labels?|designed as slide|slide numbers?|numbered|numbering|posts? is|this is post|copy ids?|json|fields?|template limits?|instructions?|treated as|read as|interpreted|essentiallysports links|es links|links? (?:are|is) (?:not )?read|reference link|the brief (?:has|holds) one slide|only one slide|x posts?|tweets?|links?|on (?:one|a single|each|a) slide|per slide|one slide|split (?:it|them|the (?:list|table|rows))|\d+\s*\+\s*\d+|\d+[- ]char(?:acter)?s?|character limit|new layout|options?|alternatives?|pills?|split (?:over|into|across)|word for word|unchanged|as written|image pool|photo slot|slots?|(?:you|your) (?:attached|uploaded|own) photo|attached photo|photo you attached|no photo (?:area|slot)|rather than (?:a|an|the)|footer line)\b/i;
+// Model notes the person sees: at most 2, plain and true. A note is left out
+// for WHAT it is, never for a common word in it (a true "Slide 4's quote runs
+// over two slides" stays):
+//   internal   template ids, field / copy ids, JSON, the plan's own workings;
+//   reading    how the brief was read (labels, numbering, posts);
+//   FrameUp's  what FrameUp tells the person itself, once (an unreadable X
+//              post or link, a list spread over slides);
+//   filler     what the design visibly does with the person's own words or photo.
+// Claims are then checked against the reply itself (brief-design.js): a
+// note naming a design, a name or a quoted line the reply does not have is dropped.
+const NOTE_INTERNAL = /\b(?:json|fields?|copy ids?|c\d{1,2}|template (?:ids?|limits?)|character limit|skeleton|listicle-type-\d|asap-template-\d|bullets-photo|quote-card|multi-panel|twitter-(?:quote|multi)|stats-(?:single|double)-ent|double-entity-quote|ai-layout|long-quote|team-record|player-stat-line|stat-table|power-rankings|three-up|image pool|new layout)\b/i;
+const NOTE_READING = /\b(?:label(?:l)?ed|labels?|designed as slide|slide numbers?|numbered|numbering|posts? is|this is post|treated as|read as|interpreted|the brief (?:has|holds) (?:one|a single) slide|only one slide|as the brief is one)\b/i;
+// (FrameUp says everything about X posts itself, once: a model note on them is a second, often wrong, copy.)
+const NOTE_FRAMEUP_SAYS = /\bx\s+posts?\b|\btweets?\b|\b(?:posts?|links?)\b[^.]*\b(?:could\s+not|couldn'?t|can'?t|cannot|not)\s+(?:be\s+)?(?:read|loaded|fetched|opened|found)\b|\b(?:essentiallysports|es)\s+links\b|\blinks?\s+(?:are|is)\s+(?:not\s+)?read\b|\bsplit\s+(?:it|them|the\s+(?:list|table|rows))\b|\b\d+\s*\+\s*\d+\b|\bcheck\s+(?:their|the|its)\s+links?\b/i;
+const NOTE_FILLER = /\b(?:word for word|unchanged|as written|exactly as (?:written|typed)|(?:you|your) (?:attached|uploaded|own) photo|attached photo|photo you attached|fills? the (?:main )?(?:photo )?slot|pills?)\b/i;
+const noteKind = note => (NOTE_INTERNAL.test(note) ? 'internal' : NOTE_READING.test(note) ? 'reading' : NOTE_FRAMEUP_SAYS.test(note) ? 'frameup' : NOTE_FILLER.test(note) ? 'filler' : '');
 function cleanNotes(notes) {
-  return (Array.isArray(notes) ? notes : []).map(n => CORE.clean(typeof n === 'string' ? n : n?.text)).filter(n => n && n.length <= 220 && !NOTE_NOISE.test(n)).slice(0, MAX_NOTES);
+  return (Array.isArray(notes) ? notes : []).map(n => CORE.clean(typeof n === 'string' ? n : n?.text)).filter(n => n && n.length <= 220 && !noteKind(n)).slice(0, MAX_NOTES);
 }
 
 // ─── The brief's structure, applied to the plan ────────────────────────────
@@ -377,6 +389,12 @@ function applyStructure(plan) {
         slide.fit = 'good';
       }
     }
+    // A quote and who said it: a quote design leads (the model's, else
+    // FrameUp's own Quote Card), a bullet card stays as the alternative.
+    if (quoteOnly(sk) && !slide.designs.some(d => QUOTE_TEMPLATES.has(d.template))) {
+      const own = fallbackDesigns(sk).find(way => way.length === 1 && way[0].template === 'quote-card');
+      if (own) slide.designs = [own[0], ...slide.designs];
+    } else if (quoteOnly(sk)) slide.designs = [...slide.designs.filter(d => QUOTE_TEMPLATES.has(d.template)), ...slide.designs.filter(d => !QUOTE_TEMPLATES.has(d.template))];
     if (sk.dir.highlight.length) slide.designs.forEach(d => applyHighlight(d, sk.dir.highlight));
   });
   plan.slides.sort((a, b) => a.n - b.n || (a.part || 1) - (b.part || 1));
@@ -405,6 +423,7 @@ function tweetDesign(sk, count) {
   };
 }
 const LIST_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2', 'stat-table', 'power-rankings']);
+const QUOTE_TEMPLATES = new Set(['quote-card', 'long-quote', 'quote', 'double-entity-quote']);
 // A listicle-type-1 design whose rows carry one value each (the other column
 // empty or a bare dash on every row) -> the same rows as a listicle-type-2,
 // that value as the subtitle, word for word. Anything else is returned as is.
@@ -522,7 +541,9 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     const width = Math.max(...t.rows.map(r => r.cells.length));
     const rowsOf = list => list.map((r, i) => ({ rank: r.rank || String(i + 1), cells: r.cells }));
     const chunks = splitEven(rowsOf(t.rows), 10);
-    const listTitle = title || CORE.clean(skTitleLine(sk));
+    // (An untitled list slide takes the carousel's headline, never one of its own rows.)
+    const firstIsRow = line => t.rows.some(r => r.cells[0] && squash(line).includes(squash(r.cells[0])));
+    const listTitle = title || sk.carouselTitle || (skTitleLine(sk) && !firstIsRow(skTitleLine(sk)) && !(t.headers || []).length ? CORE.clean(skTitleLine(sk)) : '');
     if (width === 1 || width === 2) {
       out.push(chunks.map(rows => withHighlight({ template: 'listicle-type-2', why: why('Your table, in your order'), uses: [], built: 'structure', fields: { title: listTitle, rows: rows.map(r => ({ rank: r.rank, entity: r.cells[0] || '', subtitle: r.cells[1] || '', team: '' })) } }, sk)));
     }
@@ -536,6 +557,9 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     out.push([{ template: 'listicle-type-2', why: why('Your list, in your order, a logo or photo a row'), uses: [], built: 'structure', fields: { title, rows: sk.names.map((name, i) => ({ rank: String(i + 1), entity: name, subtitle: '', team: name })) } }]);
   }
   const lines = sk.items;
+  // A slide that is a quote and who said it (and at most its heading): their
+  // words on a quote design, the speaker named, first.
+  if (quoteOnly(sk)) out.push([{ template: 'quote-card', why: 'Their words, with who said them', uses: [], built: 'structure', fields: { title, quote: sk.quote.text, speaker: sk.quote.speaker, context: sk.quote.context && sk.quote.context.length <= 60 ? sk.quote.context : '', people: [sk.quote.speaker] } }]);
   if (lines.length && !sk.table && !sk.groups) {
     const head = title || (lines.length > 1 ? lines[0] : '');
     const rows = title ? lines : lines.slice(1);
@@ -553,6 +577,9 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     if (sk.question) out.push([{ template: 'question', why: 'Your closing question', uses: [], built: 'structure', fields: { question: statement, text: statement } }]);
     const pills = CORE.chunkWords(statement, 20, 4);
     if (pills.length && squash(pills.join(' ')) === squash(statement)) out.push([{ template: 'cover', why: 'The slide title over a photo', uses: [], built: 'structure', fields: { pills } }]);
+    // An untitled later line (too long for a Cover's pills, or the 3rd Cover
+    // in a row): the line as the point under the carousel's own headline.
+    if (!title && !sk.question && sk.carouselTitle && statement.length >= 8 && statement.length <= 170 && squash(statement) !== squash(sk.carouselTitle)) out.push([{ template: 'bullets-photo', why: 'Your line under the carousel headline', uses: [], built: 'structure', fields: { title: CORE.clean(sk.carouselTitle), bullets: [statement] } }]);
   }
   return withTweetPart(out, sk, tweets);
 }
@@ -564,6 +591,13 @@ function withTweetPart(ways, sk, tweets = []) {
   return ways.map(parts => (parts.some(p => TWEET_TEMPLATES.has(p.template)) ? parts : [...parts, card]));
 }
 const skTitleLine = sk => sk.items[0] || '';
+// A slide whose lines are only a quote and its speaker line (a heading aside).
+function quoteOnly(sk) {
+  if (!sk?.quote?.speaker || sk.table || sk.groups || sk.tweets?.length) return false;
+  const q = squash(sk.quote.text);
+  const by = squash(sk.quote.speaker);
+  return sk.items.every(line => { const l = squash(line); return l.includes(q) || (l.includes(by) && wordsOf(line).length <= 14); });
+}
 const withHighlight = (design, sk) => (sk.dir?.highlight?.length ? applyHighlight(design, sk.dir.highlight) : design);
 // A list split into the fewest parts of at most max, as even as possible (8 -> 4 + 4).
 function splitEven(list, max) {
@@ -589,7 +623,7 @@ function splitEven(list, max) {
 // marks their own emphasis elsewhere but not there, kept when the brief marks none.
 const VERBATIM_SKIP_KEY = /^(?:colou?rs?|accents?|palette|league|logos?|logoSrc|images?|photos?|photoUrl|src|url|href|layout|variant|align|id|template|kind|type|style|slot|theme|teamId|abbr|tweets|highlight|focus|size|font|tone|mode|winner|seed|rank|score|credit|teamColors|people|directions)$/i;
 const tokenKey = tok => norm(String(tok).replace(/\*/g, '')).replace(/[^a-z0-9]+/g, '');
-function asTyped(leaf, sources, { briefStars = false, split = false } = {}) {
+function asTyped(leaf, sources, { briefStars = false, split = false, keepQuotes = true } = {}) {
   const raw = String(leaf ?? '');
   const toks = raw.trim().split(/\s+/).filter(Boolean);
   if (!toks.length) return raw;
@@ -607,16 +641,21 @@ function asTyped(leaf, sources, { briefStars = false, split = false } = {}) {
       // the field has it too); sentence marks after the last word stay.
       const edge = /^[^\p{L}\p{N}*]*/u;
       const tail = /[^\p{L}\p{N}*]*$/u;
-      const firstLead = typed[0].match(edge)[0];
-      if (firstLead && !toks[0].startsWith(firstLead)) typed[0] = typed[0].slice(firstLead.length);
       const last = typed.length - 1;
+      // A quote the person typed in quote marks keeps them wherever it is
+      // printed outside a quote field (live: Brunson's line on a bullet card
+      // lost its marks and read as ES's own voice). A quote field's design
+      // draws its own marks.
+      const quoted = keepQuotes && /^[^\p{L}\p{N}]*["“]/u.test(typed[0]) && /["”][^\p{L}\p{N}]*$/u.test(typed[last]);
+      const firstLead = typed[0].match(edge)[0];
+      if (firstLead && !toks[0].startsWith(firstLead) && !quoted) typed[0] = typed[0].slice(firstLead.length);
       const srcTail = typed[last].match(tail)[0];
       const leafTail = toks[last].replace(/\*+$/, '').match(tail)[0];
       if (srcTail && srcTail !== leafTail) {
         let keep = '';
         // (A comma after the last word is the line's own only where one line
         // is cut into pieces, like a Cover's pills; after a row's name it is a separator.)
-        for (const ch of srcTail) { if ((split ? /[.!?…%,;:]/ : /[.!?…%]/).test(ch) || leafTail.includes(ch)) keep += ch; else break; }
+        for (const ch of srcTail) { if ((split ? /[.!?…%,;:]/ : /[.!?…%]/).test(ch) || leafTail.includes(ch) || (quoted && /["”]/.test(ch))) keep += ch; else break; }
         typed[last] = typed[last].slice(0, typed[last].length - srcTail.length) + keep;
       }
       const srcStars = typed.some(t => t.includes('*'));
@@ -636,13 +675,18 @@ function asTyped(leaf, sources, { briefStars = false, split = false } = {}) {
   }
   return raw;
 }
+// The fields a quote design draws its own quote marks around (template ->
+// field keys): the person's marks stay off them, never doubled.
+const QUOTE_FIELDS = { 'quote-card': ['quote'], 'long-quote': ['text'], quote: ['lines'], 'double-entity-quote': ['quote'] };
 function restoreTyped(fields, sources, opts = {}) {
   const briefStars = /\*[^*\n]+\*/.test(sources.join('\n'));
-  const walk = (value, key = '', split = false) => {
+  const { template = '', ...rest } = opts;
+  const quoteKeys = QUOTE_FIELDS[template] || [];
+  const walk = (value, key = '', split = false, inQuote = false) => {
     if (key && VERBATIM_SKIP_KEY.test(key)) return value;
-    if (typeof value === 'string') return asTyped(value, sources, { briefStars, split, ...opts });
-    if (Array.isArray(value)) return value.map(v => walk(v, '', /^(?:pills|lines)$/i.test(key)));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
+    if (typeof value === 'string') return asTyped(value, sources, { briefStars, split, keepQuotes: !inQuote, ...rest });
+    if (Array.isArray(value)) return value.map(v => walk(v, '', /^(?:pills|lines)$/i.test(key), inQuote || quoteKeys.includes(key)));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k, false, inQuote || quoteKeys.includes(k))]));
     return value;
   };
   const out = walk(fields || {});
@@ -780,6 +824,22 @@ function designProblems(design, plan, n, { partner = null } = {}) {
     const twice = printed.find((v, i) => printed.indexOf(v) !== i);
     if (twice) problems.push({ code: 'duplicate', msg: `"${twice.trim().slice(0, 60)}" is printed twice (each line of the slide once)` });
   }
+  // A list's title is never its own rows (live: an untitled list's title
+  // was "1. Noah Kessler - 9.71\n2. Andre Baptiste - 9.74"): each line of a
+  // multi-line field is checked against the rows.
+  if (LIST_TEMPLATES.has(design.template) && Array.isArray(design.fields?.rows)) {
+    const titleLines = String(design.fields.title || '').split(/\n/).map(squash).filter(l => l.trim());
+    const rowHit = design.fields.rows.find(r => {
+      const name = squash(r?.entity ?? r?.name ?? r?.team ?? '');
+      const value = squash(r?.subtitle ?? r?.metric1 ?? (Array.isArray(r?.stats) ? r.stats[0] : '') ?? '');
+      return name.trim() && titleLines.some(l => l === name || (value.trim() && l.includes(name) && l.includes(value)));
+    });
+    if (rowHit) problems.push({ code: 'duplicate', msg: `the title repeats the row "${CORE.clean(rowHit.entity || rowHit.name || '')}" (a list's title is its heading${sk?.carouselTitle ? `, here "${sk.carouselTitle}"` : ''}, never a row)` });
+  }
+  // A heading that is a group's label line ("Wizards receive:") is never the
+  // slide's title: it reads as a cut-off sentence.
+  const head = labelTitle(design, sk);
+  if (head) problems.push({ code: 'duplicate', msg: `the title "${head}" is a label line of the slide, not its heading (use ${sk?.carouselTitle ? `the carousel headline "${sk.carouselTitle}"` : 'the slide\'s own heading'})` });
   // Fit: the bullet card.
   if (design.template === 'asap-template-1') {
     const rows = Array.isArray(design.fields.rows) ? design.fields.rows : [];
@@ -789,6 +849,23 @@ function designProblems(design, plan, n, { partner = null } = {}) {
   return problems;
 }
 
+// The design's title when it is one of the slide's label lines: a line that
+// ends with ":" ("Wizards receive:"), or a group's sub-label line. -> the title or ''.
+function labelTitle(design, sk) {
+  const title = CORE.clean(design?.fields?.title || design?.fields?.headline || '');
+  if (!title) return '';
+  if (/:\s*$/.test(title)) return title;
+  const subs = (Array.isArray(design?.fields?.sections) ? design.fields.sections : []).map(x => squash(x?.sub || '')).filter(x => x.trim());
+  return subs.includes(squash(title)) ? title : '';
+}
+// A label-line title replaced by the carousel's headline (or the slide's own
+// title) before the checks: the person's heading, never a cut-off label.
+function fixLabelTitle(design, sk) {
+  if (!labelTitle(design, sk)) return design;
+  const key = design.fields.title != null ? 'title' : 'headline';
+  const better = CORE.clean(sk?.title && !/:\s*$/.test(sk.title) ? sk.title : sk?.carouselTitle || '');
+  return better ? { ...design, fields: { ...design.fields, [key]: better } } : design;
+}
 const TWEET_TEMPLATES = new Set(['twitter-quote', 'twitter-multi']);
 const TEXT_CARDS = new Set(['asap-template-1', 'bullets-photo', 'cover', 'question', 'quote-card']);
 const TEAM_ROW_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2', 'stat-table']);
@@ -845,7 +922,8 @@ function sourceOf(plan, n) {
   const named = [...(sk.dir?.photo?.people || []), ...(plan.sides || []).filter(x => x.slide === n).map(x => x.name)];
   // (Slide 1 also owns the words written above its cover: the doc's title.)
   const docTitle = n === 1 ? (plan.read?.skeleton?.docTitle || '') : '';
-  return [docTitle, sk.title, ...sk.items, ...named, ...mine.map(t => `${t.text || ''} ${t.authorName || ''} ${t.handle || ''}`)].join('\n');
+  // (An untitled later slide may carry the carousel's headline as its heading.)
+  return [docTitle, sk.title, sk.carouselTitle || '', ...sk.items, ...named, ...mine.map(t => `${t.text || ''} ${t.authorName || ''} ${t.handle || ''}`)].join('\n');
 }
 // The plan's instructions that may never be printed: not a table's column
 // header (or its rank header) nor a group's title, which the brief writes as
@@ -1006,9 +1084,14 @@ function layoutMisses(plan, n, scene) {
   const have = new Set(squash(printed.join(' ')).trim().split(' '));
   const sk = skeletonSlide(plan, n);
   // (A table: every row's name and values, as typed.)
+  // (And every other line of the slide, whatever role the plan gave it: live,
+  // a layout printed a table's header row and footnote and none of its 6 rows.)
+  const told = plan.instructions.map(i => norm(i.text));
+  const tableWords = new Set(sk?.table ? squash([...(sk.table.headers || []), sk.table.rankHeader || '', ...sk.table.rows.flatMap(r => [r.rank, ...r.cells])].join(' ')).trim().split(' ') : []);
+  const ownLines = sk ? [sk.title, ...sk.items].filter(Boolean).filter(line => !told.some(t => t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)))).filter(line => !wordsOf(line).every(w => tableWords.has(w))).map(line => line.replace(LABEL_LEAD, '')) : [];
   const want = sk?.groups?.length >= 2
     ? sk.groups.flatMap(g => [g.title, ...g.lines])
-    : [...(sk?.table ? sk.table.rows.flatMap(r => r.cells) : []), ...plan.copy.filter(c => c.slide === n && ['headline', 'title', 'subhead', 'bullet', 'text', 'quote'].includes(c.role)).map(c => c.text)];
+    : [...(sk?.table ? sk.table.rows.flatMap(r => r.cells) : []), ...plan.copy.filter(c => c.slide === n && ['headline', 'title', 'subhead', 'bullet', 'text', 'quote'].includes(c.role)).map(c => c.text), ...ownLines];
   return want.filter(line => { const w = wordsOf(line); return w.length && w.some(x => !have.has(x)); });
 }
 
@@ -1173,6 +1256,7 @@ function validate(plan, check) {
     // The other half of a section on 2 slides (its first design).
     const other = plan.slides.find(sl => sl !== slide && sl.n === slide.n && (sl.part === 2) !== (slide.part === 2));
     const partner = other?.designs?.[0] || null;
+    slide.designs = slide.designs.map(d => fixLabelTitle(d, skeletonSlide(plan, slide.n)));
     slide.designs.forEach((design, index) => {
       const problems = designProblems(design, plan, slide.n, { partner });
       let option = null;

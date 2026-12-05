@@ -381,8 +381,11 @@ const BRIEF = [
   const namesBrief = ["NBA's All-Time 3-Point Leaders", ...PLAYERS.map(([name], i) => `${i + 1}. ${name}`)].join('\n');
   const { body } = await call({ mode: 'design', workspace: 'instagram', brief: namesBrief, layouts: false });
   const list = body.options.find(o => o.template === 'listicle-type-2');
-  ok(list && list.listicle.rows[0].headshot?.url.endsWith('/3975.png'), 'brief: the Ranked List row carries its headshot');
-  ok(list && !list.listicle.rows.slice(1).some(r => r.headshot), 'brief: no headshot where none was found');
+  // (One headshot among the rows is uneven: a list shows one kind of image or none.)
+  ok(list && !list.listicle.rows.some(r => r.headshot), 'brief: a headshot found for only one row is not shown (one kind of image a list, or none)');
+  T.deps.findHeadshot = async name => ({ ok: true, best: { name, league: 'nba', url: `https://a.espncdn.com/i/headshots/nba/players/full/${name.length}.png`, score: 100, credit: 'Headshot: ESPN', source: 'espn' } });
+  const every = (await call({ mode: 'design', workspace: 'instagram', brief: namesBrief, layouts: false })).body.options.find(o => o.template === 'listicle-type-2');
+  ok(every && every.listicle.rows.every(r => r.headshot?.url), 'brief: every row with its headshot -> the Ranked List rows carry them');
   // The page's slot rule (frameup-spec.js): ES photo, else headshot in the player slot; no team logo -> the ring.
   const spec = read('frameup-spec.js');
   ok(/const ring = !logo && head\?\.ring \? head\.ring : ''/.test(spec) && /const player = esPhoto \|\| \(!ring && head\?\.cut \? head\.cut : ''\)/.test(spec), 'page: headshot slot rule (no face twice)');

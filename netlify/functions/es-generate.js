@@ -285,7 +285,10 @@ function checkFields(postType, fields = {}) {
       const table = postType === 'listicle-type-1';
       // A one-line title that is too long is split at a word break (same words).
       const rawTitle = String(fields.title || '').split(/\n|\\n/).map(line => clean(line)).filter(Boolean);
-      const titleSource = rawTitle.length === 1 && rawTitle[0].length > 30 ? chunkWords(rawTitle[0], 30, 2) : rawTitle;
+      // Two lines are balanced: never a one-word last line ("…Most Career / Losses")
+      // when the same words fit as two even lines.
+      const oneWordTail = rawTitle.length === 2 && !/\s/.test(rawTitle[1]) && rawTitle[0].split(' ').length >= 2;
+      const titleSource = (rawTitle.length === 1 && rawTitle[0].length > 30) || oneWordTail ? (balancedTwo(rawTitle.join(' '), 30) || (rawTitle.length === 1 ? chunkWords(rawTitle[0], 30, 2) : rawTitle)) : rawTitle;
       const titleLines = (titleSource.length ? titleSource : ['']).map(line => within(line, 1, 30)).slice(0, 3);
       if (!titleLines.length || titleLines.length > 2 || titleLines.some(line => !line)) return { error: `${postType} title needs 1-2 lines of max 30 chars` };
       const rows = Array.isArray(fields.rows) ? fields.rows.map((row, index) => ({
@@ -1011,6 +1014,20 @@ async function chat(provider, messages) {
 
 // Rule-based fallback so the flow works with no AI connected. Only uses text
 // from the brief and ES articles; it never makes up numbers or quotes.
+// A line cut into two lines of at most max characters, as even as they can
+// be (same words, same order). -> [a, b] or null when no cut fits.
+function balancedTwo(text, max) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  let best = null;
+  for (let i = 1; i < words.length; i += 1) {
+    const a = words.slice(0, i).join(' ');
+    const b = words.slice(i).join(' ');
+    if (a.length > max || b.length > max) continue;
+    const score = Math.abs(a.length - b.length) + (i === words.length - 1 ? 100 : 0);
+    if (!best || score < best.score) best = { score, lines: [a, b] };
+  }
+  return best ? best.lines : null;
+}
 function chunkWords(text, maxChars, maxLines) {
   const lines = [];
   let line = '';

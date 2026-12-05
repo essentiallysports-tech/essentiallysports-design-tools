@@ -935,4 +935,105 @@ const CORE10 = require(path.join(root, 'frameup-brief-core.js'));
   ok(!res.option && /printed twice/.test(res.errors.join(' ')), `check: a line printed twice is refused (${JSON.stringify(res.errors)})`);
 }
 
+// ─── 11. Round 3: any brief's shape, not only the examples' (synthetic) ────
+{
+  // Headers in every common form: markdown, Card / Frame / Page / Panel /
+  // Graphic, word numbers, a spoken lead-in. Each brief reads as its slides.
+  const four = word => [`${word} 1`, 'Why The Owls Trust Their Kicker', `${word} 2`, 'He is 31 of 32 this year.', `${word} 3`, 'Two of them came from 55+ yards.', `${word} 4`, 'Is he the best in the league?'].join('\n');
+  ['Card', 'FRAME', 'Page', 'panel', 'Graphic', 'Part', 'Slide'].forEach(word => eq(S.readSkeleton(S.cleanBrief(four(word))).slides.length, 4, `headers: "${word} N" starts a slide`));
+  eq(S.readSkeleton(S.cleanBrief('## Card 1\n**Why The Owls Trust Their Kicker**\n\n## Card 2\nHe is 31 of 32 this year.')).slides.map(x => x.title || x.items[0]), ['Why The Owls Trust Their Kicker', 'He is 31 of 32 this year.'], 'headers: markdown "## Card N" and a **bold** title line (marks off, words kept)');
+  eq(S.readSkeleton('ok so slide one: the owls did it again\nslide two: they won 9 straight\nslide three - who stops them?').slides.map(x => x.title), ['the owls did it again', 'they won 9 straight', 'who stops them?'], 'headers: a spoken lead-in and word numbers');
+  eq(S.readSkeleton('Frame 1 — Most Saves in a Season\nAna Ruiz, Owls, 31\nBo Lin, Hawks, 29\nCy Moss, Elk, 27').slides[0].title, 'Most Saves in a Season', 'headers: a lone "Frame 1 —" opening the brief is a label');
+  const photoNote = S.readSkeleton('SLIDE 1\nThe Owls Win It All\nImage 1: Ana Ruiz celebrating\nSLIDE 2\nShe made 31 saves.');
+  eq([photoNote.slides.length, photoNote.slides[0].dir.photo?.people], [2, ['Ana Ruiz']], 'headers: "Image 1: X" under a slide stays a photo note (one "Image" line is not a section)');
+  eq(S.readSkeleton('Part 2 of the story is the defense.\nIt allowed 9 points.').slides.length, 1, 'headers: "Part 2 of the story…" is copy');
+  // Not sure of the breaks: the plan is not held to one slide.
+  const loose = S.readSkeleton('Section 1: draft well\nThey took a QB.\nSection 2: trade smart\nThey added a WR.');
+  ok(loose.unsure && /could not tell where this brief's slides start/.test(S.promptBlock(loose)) && !/Never merge, drop or reorder/.test(S.promptBlock(loose)), 'headers: unknown numbered sections -> no "1 slide, never merge" instruction');
+  const lp = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Section 1: draft well' }, { id: 'c2', slide: 2, role: 'text', text: 'They added a WR.' }], slides: [] }, 'Section 1: draft well\nThey took a QB.\nSection 2: trade smart\nThey added a WR.', { skeleton: loose });
+  eq(lp.copy.map(c => c.slide), [1, 2], 'headers: unsure breaks keep the plan\'s own slide numbers');
+  eq(S.readSkeleton('Round 1: Owls 3, Hawks 1\nRound 2: Owls 2, Elk 0').unsure, false, 'headers: rounds inside one slide are not slide breaks');
+  eq(S.readSkeleton('ATP picks\nSemifinal 1\nA vs B\nSemifinal 2\nC vs D').unsure, false, 'headers: "Semifinal 1 / 2" inside one slide are not slide breaks');
+}
+{
+  // Tables in any row format.
+  const csv = S.readTable(['Player, Club, Goals', 'Ana Ruiz, Owls FC, 14†', 'Bo Lin, Hawks, 12', 'Cy Moss, Elk SC, 11', '† two in qualifying']);
+  eq([csv.headers, csv.rows.length, csv.rows[0].cells], [['Player', 'Club', 'Goals'], 3, ['Ana Ruiz', 'Owls FC', '14†']], 'tables: comma rows with a header row and a footnote mark');
+  const num = S.readTable(['1. Ana Ruiz — 9.71', '2. Bo Lin — 9.74', '3) Cy Moss: 9.76']);
+  eq(num && num.rows.map(r => [r.rank, ...r.cells]), [['1', 'Ana Ruiz', '9.71'], ['2', 'Bo Lin', '9.74'], ['3', 'Cy Moss', '9.76']], 'tables: numbered "N. name — value" / "N) name: value" rows');
+  eq(S.readTable(['He went 3-for-4, with two doubles, and a homer.', 'Then, in the ninth, he walked.', 'It was, by far, his best game.']), null, 'tables: sentences with commas are not a table');
+  const sk = S.readSkeleton('SLIDE 1\nThe Fastest Times of 2026\nSLIDE 2\n1. Ana Ruiz — 9.71\n2. Bo Lin — 9.74\n3. Cy Moss — 9.76\nmake Bo Lin stand out in gold');
+  const s2 = sk.slides[1];
+  eq([Boolean(s2.table), s2.dir.highlight, s2.items.length, s2.carouselTitle], [true, [{ text: 'Bo Lin', color: 'gold' }], 3, 'The Fastest Times of 2026'], 'tables: a numbered list is a table, the wish is a direction, the slide takes the carousel title');
+  const own = PLAN.fallbackDesigns(s2).find(w => w[0].template === 'listicle-type-2')[0];
+  eq([own.fields.title, own.fields.highlight], ['The Fastest Times of 2026', { row: 'Bo Lin', color: 'gold' }], 'tables: an untitled list takes the carousel headline, never a row');
+  const plan = PLAN.normalisePlan({ copy: [], slides: [] }, 'SLIDE 1\nThe Fastest Times of 2026\nSLIDE 2\n1. Ana Ruiz — 9.71\n2. Bo Lin — 9.74\n3. Cy Moss — 9.76', { skeleton: S.readSkeleton('SLIDE 1\nThe Fastest Times of 2026\nSLIDE 2\n1. Ana Ruiz — 9.71\n2. Bo Lin — 9.74\n3. Cy Moss — 9.76') });
+  const rowTitle = { template: 'listicle-type-2', uses: [], fields: { title: '1. Ana Ruiz - 9.71\n2. Bo Lin - 9.74', rows: [{ rank: '1', entity: 'Ana Ruiz', subtitle: '9.71' }, { rank: '2', entity: 'Bo Lin', subtitle: '9.74' }, { rank: '3', entity: 'Cy Moss', subtitle: '9.76' }] } };
+  ok(PLAN.designProblems(rowTitle, plan, 2).some(p => p.code === 'duplicate'), 'tables: a list title made of its rows is refused (each line of the title checked)');
+}
+{
+  // Highlight wishes in any phrasing, on a row that exists.
+  const rows = 'Rank\tDriver\tWins\n1\tAna Ruiz\t9\n2\tBo Lin\t7\n3\tCy Moss\t5';
+  [['bold Bo Lin\'s row in yellow', 'yellow'], ['make Bo Lin stand out in gold', 'gold'], ['Bo Lin in gold please', 'gold'], ['highlight Bo Lin green', 'green']].forEach(([wish, color]) => {
+    const s1 = S.readSkeleton(`Most Wins\n${rows}\n${wish}`).slides[0];
+    eq([s1.dir.highlight, s1.items.some(i => /stand out|please|bold|highlight/.test(i))], [[{ text: 'Bo Lin', color }], false], `highlight: "${wish}"`);
+  });
+  eq(S.readSkeleton('Most Wins\nRank\nDriver\nWins\n1\nAna Ruiz\n9\n2\nRed Holzman\n7\n3\nLarry Brown\n5').slides[0].dir.highlight, [], 'highlight: a row named like a colour ("Larry Brown") is a row, not a wish');
+  eq(S.readSkeleton(`Most Wins\n${rows}\nBo Lin wore green all season long and loved it`).slides[0].dir.highlight, [], 'highlight: a sentence about a row is copy');
+}
+{
+  // Bare names need evidence before a Ranked List is forced.
+  eq(S.readSkeleton('SLIDE 1\nWhat Makes Him Different\nElite Arm Talent\nQuick Release\nPocket Presence\nSLIDE 2\nMore.').slides[0].names, null, 'names: Title Case traits are not names (no team, no entity title)');
+  ok(S.readSkeleton('SLIDE 1\nBest Landing Spots\nWarriors\nHawks\nSuns\nSLIDE 2\nMore.').slides[0].names, 'names: teams FrameUp knows are names');
+  ok(S.readSkeleton('SLIDE 1\nPlayers To Watch\nAna Ruiz\nBo Lin\nCy Moss\nSLIDE 2\nMore.').slides[0].names, 'names: a title that asks for entities');
+  // Mood lines, bracketed shot notes, a quote's speaker in brackets, "Note:" over a sentence.
+  const sk = S.readSkeleton('SLIDE 1\nCoach Ruiz Owns It\n(moody stadium shot at night)\nSLIDE 2\n"We got outworked on every snap, and that is on me."\n(Ana Ruiz, after the 31-10 loss)\nMood: frustrated\nSLIDE 3\nNote: She has never lost three straight games as a head coach.');
+  eq([sk.slides[0].items, sk.slides[0].dir.photo?.mood], [[], 'moody stadium shot at night'], 'directions: a bracketed shot note is a photo direction');
+  eq([sk.slides[1].quote.speaker, sk.slides[1].quote.context, sk.slides[1].items.length, sk.slides[1].dir.notes], ['Ana Ruiz', 'after the 31-10 loss', 2, ['Mood: frustrated']], 'directions: a speaker in brackets under the quote; "Mood:" is a direction');
+  eq(sk.slides[2].items, ['Note: She has never lost three straight games as a head coach.'], 'copy: "Note:" over a full sentence is printed');
+  // A quote and its speaker: a quote design leads.
+  const qp = PLAN.normalisePlan({ copy: [], slides: [{ n: 2, designs: [{ template: 'asap-template-1', uses: [], fields: { title: 'x', rows: ['y'] } }] }] }, 'x', { skeleton: sk });
+  eq(qp.slides.find(x => x.n === 2).designs.map(d => d.template), ['quote-card', 'asap-template-1'], 'quotes: a quote with its speaker leads with a quote design; the bullet card stays the alternative');
+}
+{
+  // Quote marks the person typed stay outside a quote field; a quote field gets none (the design draws them).
+  const src = ['He fired back:', '"I can deal with that, and I will."'];
+  eq(PLAN.restoreTyped({ rows: ['He fired back:', 'I can deal with that, and I will.'] }, src).rows[1], '"I can deal with that, and I will."', 'quotes: a bullet row keeps the typed quote marks');
+  eq(PLAN.restoreTyped({ quote: 'I can deal with that, and I will.' }, src, { template: 'quote-card' }).quote, 'I can deal with that, and I will.', 'quotes: a Quote Card\'s quote field takes no extra marks');
+  // A label line is never the slide title.
+  const doc = 'SLIDE 1\nThe Best Trade Fits\nSLIDE 2\n1. Owls\nThey receive:\nAna Ruiz\n2. Hawks\nThey receive:\nBo Lin';
+  const tp = PLAN.normalisePlan({ copy: [], slides: [{ n: 2, designs: [{ template: 'multi-panel', uses: [], fields: { title: 'They receive:', sections: [{ head: '1. Owls', sub: 'They receive:', lines: ['Ana Ruiz'] }, { head: '2. Hawks', sub: 'They receive:', lines: ['Bo Lin'] }] } }] }] }, doc, { skeleton: S.readSkeleton(doc) });
+  const v = PLAN.validate(tp, () => ({ option: { template: 'multi-panel' } }));
+  eq(tp.slides.find(x => x.n === 2).designs[0].fields.title, 'The Best Trade Fits', 'titles: a "They receive:" label title gives way to the carousel headline');
+  ok(v.kept.some(k => k.n === 2), 'titles: and the design then passes');
+}
+{
+  // Notes: dropped for what they are, true ones kept.
+  eq(PLAN.cleanNotes(["Slide 4's 240-character quote runs over two slides.", 'Two of the options use the same photo of her.']), ["Slide 4's 240-character quote runs over two slides.", 'Two of the options use the same photo of her.'], 'notes: true notes with common words survive');
+  eq(PLAN.cleanNotes(['The listicle-type-2 fields hold every row.', 'Slide 3 was read as slide 1.', 'The tweet on slide 2 could not be read.', 'Your attached photo fills the main slot.']), [], 'notes: internals, reading notes, what FrameUp says itself and filler are dropped');
+  // A list's row images: one kind, or none.
+  const even = T.evenRowImages([{ entity: 'Warriors', team: 'Warriors' }, { entity: 'Hawks', team: 'Hawks' }, { entity: 'Raptors', team: 'Raptors', photo: { url: 'u', title: 'Lakers Vs. Raptors' } }, { entity: 'Suns', team: 'Suns', photo: { url: 'Untitled-Design-50-13.jpg', title: 'Untitled-Design-50-13' } }]);
+  eq(even.map(r => [Boolean(r.photo), r.team]), [[false, 'Warriors'], [false, 'Hawks'], [false, 'Raptors'], [false, 'Suns']], 'rows: mixed logos and photos -> logos for all, no ES graphic');
+  const heads = T.evenRowImages([{ entity: 'Ana Ruiz', team: '', headshot: { url: 'h' } }, { entity: 'Bo Lin', team: '' }, { entity: 'Cy Moss', team: '' }]);
+  ok(heads.every(r => !r.headshot), 'rows: one headshot among the rows -> none');
+  const all = T.evenRowImages([{ entity: 'Ana Ruiz', headshot: { url: 'a' } }, { entity: 'Bo Lin', headshot: { url: 'b' } }]);
+  ok(all.every(r => r.headshot), 'rows: every row with a headshot keeps them');
+}
+
+{
+  // A title that names its own role: the role is a direction, never printed.
+  eq(S.readSkeleton('HEADLINE: "Owls Fly Again"\n"We never stopped believing in this group."\n- Ana Ruiz').slides[0].title, '"Owls Fly Again"', 'titles: "HEADLINE:" in front of a title is dropped, its own quote marks kept');
+  eq(S.readSkeleton('Who Signs Bo Lin? (cover)\nOwls, Hawks, Elk').slides[0].title, 'Who Signs Bo Lin?', 'titles: a trailing "(cover)" is a direction');
+  eq(S.readSkeleton('SLIDE 1 – Title: The Owls Are Back\nSLIDE 2\nThey won 9 straight.').slides[0].title, 'The Owls Are Back', 'titles: "Title:" after a slide header is dropped');
+  eq(S.readSkeleton('Title Town Is Back\nThe Owls won it all.').slides[0].title, 'Title Town Is Back', 'titles: a title that starts with a role word keeps it');
+}
+
+{
+  // An untitled later line too long for a Cover's pills still has a design.
+  const sk = S.readSkeleton('SLIDE 1\nTHE OWLS ARE ROLLING\nSLIDE 2\nThe head coach has quietly turned down three straight contract extension offers.');
+  const ways = PLAN.fallbackDesigns(sk.slides[1]);
+  ok(ways.some(w => w[0].template === 'bullets-photo' && w[0].fields.title === 'THE OWLS ARE ROLLING' && w[0].fields.bullets[0] === 'The head coach has quietly turned down three straight contract extension offers.'), 'statement: a long untitled line sits under the carousel headline, word for word');
+  eq(PLAN.fallbackDesigns(S.readSkeleton('THE OWLS ARE ROLLING\nThey won.').slides[0]).some(w => w[0].fields?.title === 'THE OWLS ARE ROLLING' && w[0].template === 'bullets-photo' && w[0].fields.bullets.length === 1 && w[0].fields.bullets[0] === 'THE OWLS ARE ROLLING'), false, 'statement: never the headline under itself');
+}
+
 console.log(`brief plan iq tests: ${passed} passed`);

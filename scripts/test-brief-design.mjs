@@ -283,7 +283,7 @@ const reset = () => { aiQueue = []; aiCalls = []; photoCalls = []; fetched.lengt
   const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: BRIEF });
   eq(status, 200, 'AI failure: still a design');
   eq(body.engine, 'rules', 'AI failure: engine rules');
-  ok(body.notes.some(n => /did not answer/.test(n)), 'AI failure: a note says so');
+  ok(!body.notes.some(n => /did not answer|in time/.test(n)), 'AI failure: no note about how the engine fared (nothing to act on)');
 }
 
 {

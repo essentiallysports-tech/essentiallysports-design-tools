@@ -502,6 +502,39 @@ export function scoreResponse(caseDef, response, { tweetTexts = [], photos: phot
     const later = slides.filter(s => s.n > 1 && !TEMPLATE_CLASSES.tweet.includes(s.option.template)).map(s => s.option.template === 'ai-layout' ? `ai-layout:${s.option.structure || s.option.scene?.structure || ''}` : s.option.template);
     add('template variety', later.length < 3 || new Set(later).size > 1, `every later slide uses "${later[0]}"`);
   }
+  // No 3 identical designs in a row (the photo bullet card and the bullet
+  // card are one design here; an X post card or a run-on part breaks a run).
+  if (slides.length >= 3) {
+    const kind = o => (['bullets-photo', 'asap-template-1'].includes(o.template) ? 'bullets' : o.template === 'ai-layout' ? `ai-layout:${o.structure || o.scene?.structure || Math.random()}` : o.template);
+    let prev = '';
+    let run = 0;
+    let worst = null;
+    slides.forEach(s => {
+      if (TEMPLATE_CLASSES.tweet.includes(s.option.template) || s.slide?.continues) { prev = ''; run = 0; return; }
+      const k = kind(s.option);
+      run = k === prev ? run + 1 : 1;
+      prev = k;
+      if (run >= 3 && !worst) worst = { n: s.n, k };
+    });
+    add('no 3 alike in a row', !worst, worst ? `slides ${worst.n - 2}-${worst.n} are all "${worst.k}"` : '');
+  }
+  // A quote the person typed in quote marks keeps them, or sits in a quote
+  // design's quote field (which draws its own marks): never bare words that
+  // read as ES's own voice.
+  {
+    const QUOTE_FIELD = { 'quote-card': ['quote'], 'long-quote': ['text'], quote: ['lines'], 'double-entity-quote': ['quote'] };
+    const inQuoteField = (o, q) => {
+      const keys = QUOTE_FIELD[o?.template] || [];
+      const vals = [];
+      const walk = (v, k) => { if (typeof v === 'string') { if (keys.includes(k)) vals.push(v); } else if (Array.isArray(v)) v.forEach(x => walk(x, k)); else if (v && typeof v === 'object') Object.entries(v).forEach(([kk, x]) => walk(x, keys.includes(k) ? k : kk)); };
+      walk(o?.fields || {}, '');
+      if (o?.template === 'ai-layout') stringsIn(o.layoutData?.quotes || [], vals);
+      return vals.some(v => has(v, q));
+    };
+    const typedQuotes = [...String(c.brief || '').matchAll(/["“]([^"”\n]{12,400})["”]/g)].map(m => m[1]);
+    const bare = typedQuotes.filter(q => slides.some(s => printedStrings(s.option).some(p => has(p, q))) && !slides.some(s => inQuoteField(s.option, q) || printedStrings(s.option).some(p => has(p, `"${q}"`))));
+    add('quote marks kept', !bare.length, `printed without its quote marks: ${bare.slice(0, 2).map(q => `"${short(q, 40)}"`).join(', ')}`);
+  }
   if (alts.length) {
     // A template in another layout (Cover stagger vs aligned) is another design.
     const ids = [r.options[0], ...alts.map(a => a.option)].map(o => (o?.template === 'ai-layout' ? `ai-layout:${o.structure || o.scene?.structure || o.name || ''}` : `${o?.template}:${o?.layout || o?.fields?.layout || ''}`));

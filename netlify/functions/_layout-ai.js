@@ -494,4 +494,16 @@ async function edit({ instruction, copyMode = 'none', scene: rawScene, data: raw
   return { status: 200, body: { scene: out.scene, data: out.data, reply: out.words || 'Done.', costUsd: Number(cost.toFixed(5)), ms: clock.now() - started, structural } };
 }
 
-module.exports = { ES_LOOK_MIN, EDIT_FEATURE, EDIT_LIMITS, edit, editPrompt, editUser, FEATURE, CRITIC_FEATURE, LIMITS, MAX_TOKENS, clock, systemPrompt, dataBlock, design, critic, criticPrompt, check, paletteFor, extractJson, summary, RUBRIC };
+// Whether a new layout has a structure for these words at all (no AI call):
+// the same reading design() makes (the caller's ask, else the brief's), with
+// a stand-in photo when the caller will search one. A lone sentence with no
+// number, list or photo has none.
+function canLayout(brief, { ask: givenAsk = null, subject = '', versus = null, photo = false } = {}) {
+  try {
+    const ask = givenAsk ? { ...CORE.readAsk(''), ...givenAsk } : CORE.readAsk(brief);
+    const photos = photo ? [{ url: 'probe:photo', verified: true }] : [];
+    return LAYOUT.structuresFor(LAYOUT.dataFrom({ brief, ask, subject: clean(subject || ask.subject), versus, photos }), 1).length > 0;
+  } catch (error) { return false; }
+}
+
+module.exports = { canLayout, ES_LOOK_MIN, EDIT_FEATURE, EDIT_LIMITS, edit, editPrompt, editUser, FEATURE, CRITIC_FEATURE, LIMITS, MAX_TOKENS, clock, systemPrompt, dataBlock, design, critic, criticPrompt, check, paletteFor, extractJson, summary, RUBRIC };

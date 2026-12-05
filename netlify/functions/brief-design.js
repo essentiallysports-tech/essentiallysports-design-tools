@@ -333,6 +333,27 @@ function clearTableHeaders(option, web) {
   return true;
 }
 
+// A list's rows show one kind of image, or none (live: two rows with a team
+// logo and two with unrelated game photos, one an ES graphic; one headshot
+// among ten rows). A pool photo that is an ES composite ("Untitled-Design-…")
+// or whose caption does not name the row's subject is not that row's photo.
+// Then: every row the same kind (all headshots, all photos, all logos) stays;
+// else every row with a team keeps its logo and nothing else; else no images.
+const COMPOSITE_PHOTO = /untitled[-_ ]?design|screen[-_ ]?shot|collage|thumbnail|graphic/i;
+function evenRowImages(rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const named = (photo, row) => {
+    if (!photo || photo.cutout) return Boolean(photo);
+    const caption = squash(`${photo.title || ''} ${photo.person || ''}`);
+    const subject = squash(row?.entity || '').trim().split(' ').filter(w => w.length > 2);
+    return subject.length > 0 && subject.some(w => caption.includes(` ${w} `));
+  };
+  const kept = rows.map(row => (row?.photo && (COMPOSITE_PHOTO.test(`${row.photo.title || ''} ${row.photo.url || ''}`) || !named(row.photo, row)) ? { ...row, photo: null } : row));
+  const kindOf = row => (row?.headshot ? 'headshot' : row?.photo ? 'photo' : row?.team ? 'logo' : 'none');
+  if (new Set(kept.map(kindOf)).size <= 1) return kept;
+  const bare = ({ photo, headshot, ...row }) => row;
+  return kept.every(row => row?.team) ? kept.map(bare) : kept.map(row => ({ ...bare(row), team: '' }));
+}
 function hasTeamGraphic(team, sport = '') {
   if (!team) return false;
   const key = squash(team);
@@ -490,8 +511,14 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     // (A slide that links X posts shows only its own: none readable, no tweet card.)
     const mine = slideTweets(n);
     // The person's words exactly as typed (case, punctuation), never re-cased.
-    const typed = item?.fields && typeof item.fields === 'object' ? { ...item, fields: PLAN.restoreTyped(item.fields, [...PLAN.slideCopy(plan, n).map(c => c.text).filter(t => t && String(brief).includes(t)), ...briefLines]) } : item;
-    return checkOption(workspace, typed, { ...ctx, leads: leadsBySlide.get(n), ...(mine ? { tweets: mine } : {}) }, index);
+    // (Each slide line as the whole brief line it sits in: a quote the plan
+    // copied without its marks takes them back from the typed line.)
+    const typed = item?.fields && typeof item.fields === 'object' ? { ...item, fields: PLAN.restoreTyped(item.fields, [...PLAN.slideCopy(plan, n).map(c => c.text).filter(t => t && String(brief).includes(t)).map(t => briefLines.find(line => line.includes(t)) || t), ...briefLines], { template: item.template }) } : item;
+    const res = checkOption(workspace, typed, { ...ctx, leads: leadsBySlide.get(n), ...(mine ? { tweets: mine } : {}) }, index);
+    // The person's own words, as typed: a "filler word" warning on them is
+    // nothing they can act on (the tool must not reword them).
+    if (res.option) res.option.warnings = (res.option.warnings || []).filter(w => !/filler/i.test(w));
+    return res;
   };
   let { kept, failed } = PLAN.validate(plan, check);
   const slideOneKept = () => kept.filter(k => k.n === 1 && k.part !== 2).length;
@@ -524,7 +551,21 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   const repeats = [];
   kept.filter(k => k.n === 1 && k.part !== 2).forEach(k => { (seen.has(k.option.template) ? repeats : firsts).push(k); seen.add(k.option.template); });
   const withTweets = (option, n) => { const mine = /^twitter-/.test(option.template) ? slideTweets(n) : null; return mine?.length ? { ...option, tweets: mine } : option; };
-  const options = [...firsts, ...repeats].slice(0, OPTION_COUNT).map(k => withTweets({ ...k.option, source: 'ai', planned: true, uses: k.design.uses, ...(k.design.built ? { built: k.design.built } : {}), ...(k.repaired ? { repaired: true } : {}) }, 1));
+  const addOwnAlternative = list => {
+    // Slide 1 with one design: FrameUp's own design of the same words in
+    // another template (a Question, a Quote Card) when one holds them.
+    const sk1 = plan.read?.skeleton?.slides?.[0];
+    if (list.length >= 2 || !sk1 || sk1.tweetsOnly) return list;
+    for (const way of PLAN.fallbackDesigns(sk1)) {
+      if (way.length !== 1 || list.some(o => o.template === way[0].template)) continue;
+      const res = check(way[0], 1, list.length);
+      if (res.option) return [...list, { ...res.option, source: 'rules', planned: true, built: 'structure', uses: [] }];
+    }
+    return list;
+  };
+  // (One option per template: a Cover in another layout, one word moved
+  // between pills, is no real choice. New layouts are each their own design.)
+  const options = addOwnAlternative([...firsts, ...repeats.filter(k => k.option.template === 'ai-layout')].slice(0, OPTION_COUNT).map(k => withTweets({ ...k.option, source: 'ai', planned: true, uses: k.design.uses, ...(k.design.built ? { built: k.design.built } : {}), ...(k.repaired ? { repaired: true } : {}) }, 1)));
   // Later slides: the first design that passed, in carousel order (slot 1 =
   // the second slide). A slide with none is "missing" (a new layout may hold it).
   const missing = [];
@@ -655,7 +696,9 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
   // photo keeps its slot empty (the layout gives it a colour field), so a
   // found photo is never dropped or moved to the other side.
   const photos = left || right ? [left || { missing: true, person: leftWho }, ...(right ? [right] : [])] : [];
-  const budget = LIMITS.doneBy - elapsed() - 3000;
+  // (A later slide's layout gets at most the writer's 30 s and ends 8 s
+  // before the reply's deadline: it falls back to FrameUp's own cards when late.)
+  const budget = n > 1 ? Math.min(LIMITS.aiMs, LIMITS.doneBy - elapsed() - 8000) : LIMITS.doneBy - elapsed() - 3000;
   let res = null;
   try {
     res = await LAYOUT_AI.design({
@@ -678,6 +721,8 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
     subject: input.subject,
     notes,
     options: toLayoutOptions(res),
+    // (Why none came back, for the debug trace.)
+    why: (res?.layouts || []).length ? [] : [...(res?.notes || []), ...(res ? [] : ['no reply'])].slice(0, 2),
     // What the layout was given per side (a later photo re-lays it out).
     sides: input.versus ? { leftWho, rightWho, left: Boolean(left), right: Boolean(right), input } : null,
   };
@@ -1267,7 +1312,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
         else failed.push({ item, errors: result.errors });
       });
       // One repair call for what broke, while there is time for it.
-      if (failed.length && options.length < OPTION_COUNT && clock.now() - aiStarted < LIMITS.repairBy && elapsed() < LIMITS.doneBy - LIMITS.repairMs - 2000) {
+      // (Not after a plan that ran and was not used: its plan and repair already
+      // spent the time, and a second repair would run past the deadline.)
+      if (failed.length && !plan && options.length < OPTION_COUNT && clock.now() - aiStarted < LIMITS.repairBy && elapsed() < LIMITS.doneBy - LIMITS.repairMs - 2000) {
         const repair = await deps.aiText({
           tier: BRIEF_WRITER_TIER, workspace,
           system: systemPrompt(workspace),
@@ -1291,7 +1338,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       }
     } catch (error) {
       if (!isBudgetError(error) && error?.code !== 'free-mode') console.error('brief-design AI failed:', String(error?.message || error).slice(0, 200));
-      notes.push(inFreeMode() ? '' : 'The AI did not answer in time, so the design uses your words.');
+      // (No note: how the engine fared is nothing the person can act on.)
       mode = inFreeMode() ? 'free' : 'rules';
     }
   } else {
@@ -1394,10 +1441,10 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       INTENT.rowPhotos(option.listicle.rows, { findPhotos: deps.findPhotos, sport: option.sport || intent.sport, budgetMs: Math.min(LIMITS.rowPhotoMs, timeLeft() - 1000), track: { ...track, feature: 'brief-design-photo' } }),
       headBudget > 500 && deps.findHeadshot ? INTENT.rowHeadshots(option.listicle.rows, { findHeadshot: deps.findHeadshot, league: option.sport || intent.sport, token, budgetMs: headBudget, isTeam: name => Boolean(HEADSHOTS?.resolveTeam?.(name)) }).catch(() => null) : null,
     ]);
-    const rows = res.rows.map((row, i) => (heads?.rows?.[i]?.headshot && !row.headshot ? { ...row, headshot: heads.rows[i].headshot } : row));
+    const rows = evenRowImages(res.rows.map((row, i) => (heads?.rows?.[i]?.headshot && !row.headshot ? { ...row, headshot: heads.rows[i].headshot } : row)));
     option.listicle = { ...option.listicle, rows };
     option.fields = option.listicle;
-    option.rowPhotos = { rows: rows.length, found: res.found, headshots: heads?.found || 0 };
+    option.rowPhotos = { rows: rows.length, found: rows.filter(r => r.photo).length, headshots: rows.filter(r => r.headshot).length };
   }));
   const [verdict, , photo, second, side] = await Promise.all([criticJob, rowsJob, photoJobFinal, secondJob, sideJob]);
   if (side) cost += side.cost;
@@ -1615,26 +1662,86 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       slides.push({ n: sk.n, slot: sk.n - 1, title: sk.title, option: { ...dress(parts[0]), id: `brief-${clock.now().toString(36)}-s${sk.n}`, rank: 0 }, more: parts.slice(1).map(dress) });
     });
   }
-  // A carousel is not one template throughout: when 3+ later slides all use
-  // the same design, every other one takes another design that holds the
-  // same words (the plan's own second design for that slide, else FrameUp's
-  // own: the bullet card for the photo card and back), never a design that
-  // drops or adds a line. X post cards and run-on parts are left as they are.
+  // Variety, enforced after planning: never 3 identical designs in a row on
+  // the carousel (the photo bullet card and the bullet card count as one
+  // design; slide 1 counts as the first). The 3rd of a run takes another
+  // design that holds the same words (the plan's own second design for that
+  // slide, else FrameUp's own of another kind), else, while there is time, a
+  // new layout of its words (the layout lane gives a number-led line its own
+  // stat design; at most two a brief). X post cards and run-on parts break a run.
+  const varietyTrace = [];
   if (workspace === 'instagram' && skeleton) {
-    const later = slides.filter(x => x.n > 1 && x.option && !/^twitter-/.test(x.option.template) && !(x.more || []).length && !x.option.continues);
-    const first = later[0]?.option.template;
-    if (later.length >= 3 && first && later.every(x => x.option.template === first)) {
-      later.forEach((x, i) => {
-        if (i % 2 === 0) return;
-        const sk = skeleton.slides.find(k => k.n === x.n);
-        const own = sk ? PLAN.fallbackDesigns(sk).filter(way => way.length === 1).map(way => way[0]) : [];
-        for (const alt of [...(x.alts || []), ...own]) {
-          if (!alt || alt.template === first || alt.template === 'cover') continue;
-          const res = alt.label ? { option: alt } : checkOption(workspace, alt, { ...ctx, brief: words0, leads: new Map() }, 0);
-          if (!res.option) continue;
-          x.option = { ...res.option, source: x.option.source, built: alt.built || x.option.built, id: x.option.id, rank: 0 };
-          break;
-        }
+    // (Each new layout is its own design.)
+    let layoutNo = 0;
+    const kind = t => (t === 'bullets-photo' || t === 'asap-template-1' ? 'bullets' : t === 'ai-layout' ? `layout-${layoutNo += 1}` : t);
+    const order = slides.filter(x => x.option).sort((a, b) => a.n - b.n);
+    const wantLayout = [];
+    let prev = options[0] ? kind(options[0].template) : '';
+    let run = prev ? 1 : 0;
+    let runOf = [];
+    // Another design of the same words in another kind: the plan's own
+    // second design for the slide, else FrameUp's own.
+    // (sameKind: only another template of the same kind, the last resort.)
+    const swap = (x, k, sameKind = false) => {
+      const sk = skeleton.slides.find(q => q.n === x.n);
+      const own = sk ? PLAN.fallbackDesigns(sk).filter(way => way.length === 1).map(way => way[0]) : [];
+      for (const alt of [...(x.alts || []), ...own]) {
+        if (!alt || (sameKind ? alt.template === x.option.template || kind(alt.template) !== k : kind(alt.template) === k)) continue;
+        const res = alt.label ? { option: alt } : checkOption(workspace, alt, { ...ctx, brief: words0, leads: new Map() }, 0);
+        if (!res.option) continue;
+        x.option = { ...res.option, source: x.option.source, built: alt.built || x.option.built, id: x.option.id, rank: 0 };
+        return true;
+      }
+      return false;
+    };
+    // A new layout only for words it has a structure for (a number, a list,
+    // two sides): a lone sentence has none, so the run breaks on the slide
+    // before it instead.
+    const layable = x => {
+      const sk = skeleton.slides.find(q => q.n === x.n);
+      if (!sk || sk.groups || sk.table) return false;
+      if (!plan) return LAYOUT_AI.canLayout(sk.text || '');
+      const input = PLAN.layoutInput(plan, x.n);
+      // (A slide about a person or team gets a photo search: a photo layout may hold it.)
+      const who = input.photos[0]?.who || input.subject || '';
+      return LAYOUT_AI.canLayout(PLAN.slideText(plan, x.n) || sk.text || '', { ask: input.ask, subject: input.subject, versus: input.versus, photo: Boolean(who) });
+    };
+    order.forEach(x => {
+      if (/^twitter-/.test(x.option.template) || (x.more || []).length || x.option.continues) { prev = ''; run = 0; runOf = []; return; }
+      const k = kind(x.option.template);
+      if (k === prev) { run += 1; runOf.push(x); } else { run = 1; runOf = [x]; }
+      prev = k;
+      if (run < 3) return;
+      const before = runOf[runOf.length - 2];
+      // This slide, else the one before it (the run then breaks in its middle).
+      if (swap(x, k)) { prev = kind(x.option.template); run = 1; runOf = [x]; return; }
+      if (before && !(before.more || []).length && swap(before, k)) { run = 1; runOf = [x]; return; }
+      const target = layable(x) ? x : (before && layable(before) && !wantLayout.includes(before) ? before : null);
+      // (Counted as broken: the new layout made below is its own design.)
+      if (target === x) { wantLayout.push(x); prev = `pending-${x.n}`; run = 1; runOf = []; }
+      else if (target) { wantLayout.push(target); run = 1; runOf = [x]; }
+      else {
+        // Nothing else holds these words: at least the photo bullet card and
+        // the bullet card take turns (the run itself stays unbroken).
+        const from = x.option.template;
+        const turned = from !== runOf[runOf.length - 2]?.option.template ? false : swap(x, k, true);
+        varietyTrace.push({ n: x.n, from, want: 'none', ...(turned ? { to: x.option.template } : {}), why: 'no other design or layout holds these words' });
+      }
+    });
+    // (At most two new layouts a brief: cost and time. Each gets the time
+    // left less 8 s, so 22 s left still gives the layout writer 14 s.)
+    const picks = wantLayout.slice(0, 2);
+    varietyTrace.push(...wantLayout.map(x => ({ n: x.n, from: x.option.template, want: 'layout', picked: picks.includes(x), timeLeft: timeLeft() })));
+    if (planUsed && plan && canAi && layouts && picks.length && timeLeft() > 22000) {
+      const made = await Promise.all(picks.map(x => planLayouts(plan, { n: x.n, count: 1, brief: words0, track, elapsed, canAi, personJob, sport: ctx.sport, team: plan.team || intent.team || '' }).catch(() => null)));
+      picks.forEach((x, i) => {
+        const m = made[i];
+        if (!m) return;
+        cost += m.cost;
+        const ok = m.options.filter(o => !PLAN.layoutMisses(plan, x.n, o.scene).length).map(o => { const clean = PLAN.dropInventedLayers(plan, x.n, o.scene, o.layoutData); return clean.dropped.length ? { ...o, scene: clean.scene } : o; });
+        const t = varietyTrace.find(v => v.n === x.n && v.want === 'layout');
+        if (t) Object.assign(t, { made: m.options.length, kept: ok.length, ...(m.why?.length ? { why: m.why } : {}), ...(m.options.length && !ok.length ? { misses: PLAN.layoutMisses(plan, x.n, m.options[0].scene).slice(0, 3) } : {}) });
+        if (ok.length) x.option = { ...ok[0], id: x.option.id, rank: 0 };
       });
     }
   }
@@ -1696,9 +1803,10 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // A table's footnote ("*Includes one team event", under a starred value
   // like "11*"): the Ranked List and Rankings Table have no line for it, so
   // the person is told where it went instead of losing it without a word.
-  if (workspace === 'instagram' && /\S\*(?=\s|$)/m.test(words0) && options[0] && CORE.listRowsOf(options[0])) {
+  // (Any footnote mark: "*", "†", "‡", "§".)
+  if (workspace === 'instagram' && /\S[*†‡§](?=\s|$|,)/m.test(words0) && options[0] && CORE.listRowsOf(options[0])) {
     const shown = squash([options[0], ...(options[0].carousel || []).map(c => c.option)].map(o => JSON.stringify(o?.fields || {})).join(' '));
-    const foot = words0.split('\n').map(line => line.trim()).find(line => /^\*\s*\S/.test(line) && !/\*$/.test(line) && !shown.includes(squash(line.replace(/^\*\s*/, ''))));
+    const foot = words0.split('\n').map(line => line.trim()).find(line => /^[*†‡§]\s*\S/.test(line) && !/[*†‡§]$/.test(line) && !shown.includes(squash(line.replace(/^[*†‡§]\s*/, ''))));
     if (foot) notes.push(`The list design has no line for your footnote "${cut(foot, 70)}", so it is not on the slide. Add it to the caption.`);
   }
   const researchNote = INTENT.researchNote(intent, web);
@@ -1715,7 +1823,27 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   const shownTemplates = new Set([...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])].filter(Boolean).map(o => o.template));
   const unshown = Object.keys(CORE.templatesFor(workspace)).filter(id => !shownTemplates.has(id)).map(id => CORE.labelOf(workspace, id)).filter(label => label && /[\s-]/.test(label));
   const aboutUnshown = note => unshown.some(label => new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(note));
-  const shownNotes = notes.filter(note => !(modelNotes.has(note) && ([...String(note).matchAll(/\bslides? (\d+)/gi)].some(m => lostNums.has(Number(m[1]))) || aboutUnshown(note))));
+  // A model note's claims, checked against the reply: every name it gives
+  // ("Phoenix Mercury, New York Liberty") and every line it quotes is in the
+  // brief or on a design shown, and every kind of design it speaks of ("the
+  // quote designs", "the list") is one the person is shown.
+  const shownAll = [...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])].filter(Boolean);
+  const printedText = squash(shownAll.map(o => JSON.stringify(o.fields || {}) + JSON.stringify((o.scene?.layers || []).map(l => l.text || '').filter(Boolean))).join(' '));
+  const briefText = squash(words0);
+  const known = text => { const k = squash(text).trim(); return !k || printedText.includes(` ${k} `) || briefText.includes(` ${k} `); };
+  const DESIGN_KINDS = [[/\bquote (?:designs?|cards?|templates?|layouts?)\b/i, ['quote', 'long-quote', 'quote-card', 'double-entity-quote']], [/\b(?:list|table|ranking) (?:designs?|templates?)\b|\branked list\b/i, ['listicle-type-1', 'listicle-type-2', 'stat-table', 'power-rankings']], [/\bbracket\b/i, ['bracket']], [/\bbullet (?:card|design)s?\b/i, ['asap-template-1', 'bullets-photo']], [/\bX post cards?\b|\btweet cards?\b/i, ['twitter-quote', 'twitter-multi']]];
+  const noteHolds = note => {
+    const text = String(note);
+    // ("Slide 1's second design …" when slide 1 shows one design.)
+    if (/\b(?:second|third|other|2nd|3rd|alternative) (?:design|option|version)s?\b|\boptions? [23]\b/i.test(text) && options.length < 2) return false;
+    if (DESIGN_KINDS.some(([re, ids]) => re.test(text) && !ids.some(id => shownTemplates.has(id)))) return false;
+    const quoted = [...text.matchAll(/["“]([^"”]{3,90})["”]/g)].map(m => m[1]);
+    if (quoted.some(q => !known(q))) return false;
+    // Proper names (two or more capitalised words), a sentence's first word aside.
+    const names = [...text.matchAll(/(?:^|[^.!?]\s)((?:[A-Z][a-z'’.-]+\s+)+[A-Z][a-z'’.-]+)/g)].map(m => m[1]).map(n => n.replace(/^(?:The|This|That|These|Those|Your|Slide|Slides|A|An|It|Its|Their|Each|Every|Both)\s+/, ''));
+    return !names.filter(n => n.split(/\s+/).length >= 2).some(n => !known(n));
+  };
+  const shownNotes = notes.filter(note => !(modelNotes.has(note) && ([...String(note).matchAll(/\bslides? (\d+)/gi)].some(m => lostNums.has(Number(m[1]))) || aboutUnshown(note) || !noteHolds(note))));
   notes.length = 0;
   notes.push(...shownNotes);
   const notePriority = note => (/left out|could not be made|not in the carousel/i.test(note) ? 0 : /photo/i.test(note) ? 1 : /X post/.test(note) ? 2 : 3);
@@ -1766,7 +1894,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
         ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, sides: plan.sides || [], research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
       },
       // Which path designed this (plan-reason, plan-fast, fallback-versus, legacy) and every plan attempt.
-      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}), ...(plan && !planUsed ? { planSkip: planSkip || 'no-options' } : {}), ...(photoTrace.length ? { sidePhotoTrace: photoTrace.map(t => ({ ...t, reply: t.role === 'right' ? Boolean(sideOut?.photos?.length && squash(sideOut.who) === squash(t.who)) : Boolean(photos.length && squash(subject) === squash(t.who)) })) } : {}) },
+      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}), ...(varietyTrace.length ? { variety: varietyTrace } : {}), ...(plan && !planUsed ? { planSkip: planSkip || 'no-options' } : {}), ...(photoTrace.length ? { sidePhotoTrace: photoTrace.map(t => ({ ...t, reply: t.role === 'right' ? Boolean(sideOut?.photos?.length && squash(sideOut.who) === squash(t.who)) : Boolean(photos.length && squash(subject) === squash(t.who)) })) } : {}) },
       ms: clock.now() - started,
       costUsd: Number(cost.toFixed(5)),
     },
@@ -1942,4 +2070,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { evenRowImages, numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
