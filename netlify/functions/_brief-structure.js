@@ -12,7 +12,7 @@
 //             (a lone pasted "Slide 3" is one post, slide 1).
 //   copy      the lines meant to be printed (bullets markers off, words as written)
 //   directions  never printed, honoured where possible:
-//             photo   "Image- X", "IMAGE OF BOTH (NOT HAPPY)", "(image of A and B)",
+//             photo   "Image- X", "PHOTO OF THE TWO OF THEM (CELEBRATING)", "(image of A and B)",
 //                     "photo: X celebrating"  -> { people, mood, both }
 //             highlight "(Highlight X in Green)" -> [{ text, color }]
 //             reference "Reference Idea: <url>", "Reference" (no url: the lines
@@ -67,7 +67,9 @@ function tweetUrls(text) {
 // ─── Headers ───────────────────────────────────────────────────────────────
 // -> { kind: 'cover'|'slide'|'post', num, rest, numbered } or null.
 // (Strict separators: "Cover 2 defense" or "Post 3 points" is copy, not a header.)
-const COVER_RE = /^\s*(?:the\s+)?(?:cover(?:\s+(?:slide|page|image|card))?|title\s+(?:slide|page|card))\s*(?:[-–—:.|]+\s*(.*)|\s*$)/i;
+const COVER_RE = /^\s*(?:the\s+)?(?:cover(?:\s+(?:slide|page|card))?|title\s+(?:slide|page|card))\s*(?:[-–—:.|]+\s*(.*)|\s*$)/i;
+// "Cover image: X", "cover photo - X": a photo note for slide 1, never a header.
+const COVER_PHOTO_RE = /^\s*[([]?\s*(?:the\s+)?(?:cover|title)\s+(?:images?|photos?|pics?|pictures?|visuals?|graphics?|art)\s*(?:[:\-–—]+\s*(.*?)|\s+of\s+(.*?))?\s*[)\]]?\s*$/i;
 const SLIDE_NUM_RE = new RegExp(`^\\s*slide\\s*#?\\s*${NUM}\\b\\s*(?:[-–—:.)|]+\\s*|\\s+|$)(.*)$`, 'i');
 const SLIDE_BARE_RE = /^\s*slide\s*(?:[-–—:|]+\s*|\s+)(\S.*)$/i;
 const POST_RE = new RegExp(`^\\s*post\\s*#?\\s*${NUM}\\s*(?:[-–—:|]+\\s*(.*)|\\s*$)`, 'i');
@@ -85,7 +87,7 @@ function readHeader(line, { bare = false } = {}) {
   if (m) return { kind: 'slide', num: toNum(m[1]), rest: clean(m[2]), numbered: true };
   if (bare) {
     m = text.match(SLIDE_BARE_RE);
-    // "Slide Anthony Davis' Best Landing Spots": a slide with no number, only
+    // "Slide Mia Rossi's Best Fits": a slide with no number, only
     // in a doc that numbers its other slides (never a sentence: "Slide into…").
     if (m && /^[A-Z0-9"“'‘]/.test(m[1])) return { kind: 'slide', num: null, rest: clean(m[1]), numbered: false };
   }
@@ -102,12 +104,39 @@ const PHOTO_LABEL_RE = new RegExp(`^\\s*[([]?\\s*${PHOTO_WORD}\\s*(?:[:\\-–—
 const PHOTO_OF_RE = new RegExp(`^\\s*[([]?\\s*(?:use\\s+(?:an?\\s+)?|add\\s+(?:an?\\s+)?)?${PHOTO_WORD}\\s+(?:of|showing|with)\\s+(.*?)\\s*[)\\]]?\\s*$`, 'i');
 const PHOTO_BRACKET_RE = new RegExp(`[([]\\s*((?:use\\s+(?:an?\\s+)?)?${PHOTO_WORD}\\b[^)\\]]*)[)\\]]`, 'gi');
 const COLOUR = '(?:#[0-9a-f]{3,8}|[a-z]+(?:[\\s-][a-z]+)?)';
-const HIGHLIGHT_RE = new RegExp(`^\\s*[([]?\\s*(?:please\\s+)?(?:highlight(?:ed)?|colou?r|mark)\\s+(.+?)(?:\\s+(?:in|with|as|using)\\s+(?:the\\s+)?(?:colou?r\\s+)?(${COLOUR}))?\\s*[)\\]]?\\s*$`, 'i');
+const HIGHLIGHT_RE = new RegExp(`^\\s*[([]?\\s*(?:please\\s+)?(highlight(?:ed)?|colou?r|mark)\\s+(.+?)(?:\\s+(?:in|with|as|using)\\s+(?:the\\s+)?(?:colou?r\\s+)?(${COLOUR}))?\\s*[)\\]]?\\s*$`, 'i');
 const HIGHLIGHT_BRACKET_RE = /[([]\s*((?:please\s+)?(?:highlight(?:ed)?|colou?r|mark)\s+[^)\]]+)[)\]]/gi;
 const REFERENCE_RE = /^\s*[([]?\s*(?:design\s+)?(?:reference|ref|inspiration|inspo)(?:\s+(?:idea|image|post|link|design|pic|photo|example|layout))?s?\s*(?:[:\-–—]+\s*(.*?))?\s*[)\]]?\s*$/i;
 // A design note: what the designer should do. Generic shapes only.
-const DESIGN_NOTE_RE = /^\s*[([]?\s*(?:(?:design|layout|designer|art|creative|editor'?s?)\s*(?:note|direction|instruction)s?\b|notes?\s+(?:to|for)\s+(?:the\s+)?(?:design|designer|editor)|the\s+(?:design|layout|graphic|carousel|post)\s+(?:should|must|needs?\s+to|will|can)\b|(?:please\s+)?(?:make|keep|design)\s+(?:it|this|the\s+(?:design|slide|slides|layout|graphic|post|carousel))\b|(?:this|it)\s+should\s+(?:be|look|feel)\b|like\s+how\s+you\s+see\b|(?:two|2|both)\s+slides?\s+make|(?:use|add)\s+(?:a|an|the)\s+(?:photo|image|picture|template|layout|colou?r|background|logo|font)\b|(?:no|don'?t\s+use\s+(?:a|the))\s+(?:photo|image|background|logo)\b)/i;
-const NOTE_LABEL_RE = /^\s*[([]?\s*(?:note|notes|nb|n\.b\.|fyi|design|layout|colou?r|font|background|bg|caption idea|idea)\s*:\s*/i;
+// A design note: what the designer should do. It needs a designer-facing
+// subject or word (design, layout, slide, photo, colour, font, template,
+// background…), never a bare "make it" / "it should be" (that is copy:
+// "Make it make sense", "It should be unanimous.").
+const DESIGN_WORD = '(?:design|layout|slides?|carousel|graphics?|photos?|images?|pictures?|pics?|colou?rs?|fonts?|typefaces?|typography|templates?|backgrounds?|logos?|visuals?|text\\s+size|headline\\s+size|spacing|grid|frame|panels?)';
+const DESIGN_NOTE_RE = new RegExp([
+  `^\\s*[([]?\\s*(?:(?:design|layout|designer|art|creative|editor'?s?)\\s*(?:note|direction|instruction)s?\\b`,
+  `notes?\\s+(?:to|for)\\s+(?:the\\s+)?(?:design|designer|editor)`,
+  `the\\s+(?:design|layout|graphic|carousel|slides?|visuals?|background|template)\\s+(?:should|must|needs?\\s+to|will|can|has\\s+to)\\b`,
+  `(?:please\\s+)?(?:make|keep|design|style|set)\\s+(?:it|this|them|the\\s+\\w+)\\b.*\\b${DESIGN_WORD}\\b`,
+  `(?:please\\s+)?(?:make|keep|design|style)\\s+the\\s+${DESIGN_WORD}\\b`,
+  `(?:this|it|they)\\s+should\\s+(?:be|look|feel|span|use|have)\\b.*\\b${DESIGN_WORD}\\b`,
+  `(?:use|add|put)\\s+(?:a|an|the|some)\\s+(?:\\w+\\s+)?(?:photo|image|picture|template|layout|colou?r|background|logo|font|graphic)\\b`,
+  `(?:no|don'?t\\s+use\\s+(?:a|the|any))\\s+(?:photo|image|background|logo)s?\\b`,
+  // A design reference spoken of ("as in the reference", "like the inspo").
+  `.*\\b(?:in|from|like|as\\s+in|per|follow|see)\\s+the\\s+(?:reference|ref|inspo|inspiration|example\\s+(?:post|design|image))\\b`,
+  // How the slides go together ("these slides should read as one", "both slides form one picture").
+  `.*\\bslides?\\b.*\\b(?:make|makes|form|forms|span|spans|together|continuous|connected|flow|one\\s+(?:picture|image|piece))\\b)`,
+].join('|'), 'i');
+const NOTE_LABEL_RE = /^\s*[([]?\s*(?:note|notes|nb|n\.b\.|fyi|design|layout|colou?r|font|bg|caption idea|design idea)\s*:\s*/i;
+// A request for something the brief does not give ("pull their latest numbers",
+// "find a quote from him", "latest numbers please", "headshots for each"):
+// a direction (research or photos), never printed, and a gap to fill.
+const ASK_NOUN = '(?:stats?|statistics|numbers?|figures?|quotes?|headshots?|photos?|pictures?|images?|logos?|data|rankings?|records?|totals?|averages?|goals|points|teams?|names?|sources?|links?|clips?|videos?|info|information|details|years?|dates?|scores?|results?|odds|salar(?:y|ies)|contracts?|ages?|heights?)';
+const ASK_RE = new RegExp([
+  `^\\s*[([]?\\s*(?:please\\s+|pls\\s+|can\\s+you\\s+|could\\s+you\\s+|we\\s+need\\s+to\\s+|need\\s+to\\s+)?(?:pull|find|add|look\\s+up|get|grab|include|research|check|confirm|fetch|insert|source|dig\\s+up)\\b(?:\\s+\\S+){0,5}?\\s+${ASK_NOUN}\\b`,
+  `^\\s*[([]?\\s*(?:headshots?|photos?|pictures?|images?|logos?)\\s+(?:for|of)\\s+(?:each|every|all|them|the\\s+(?:players?|teams?|top))\\b`,
+  `^(?!.*\\d)(?=(?:\\S+\\s+){0,9}\\S+\\s*[)\\]]?\\s*$).*\\b(?:please|pls)\\b`,
+].join('|'), 'i');
 
 const COLOR_WORDS = new Set(['green', 'red', 'blue', 'yellow', 'orange', 'purple', 'pink', 'gold', 'golden', 'silver', 'black', 'white', 'grey', 'gray', 'teal', 'navy', 'lime', 'cyan', 'magenta', 'maroon', 'brown', 'team', 'brand', 'accent', 'light', 'dark', 'bright', 'neon']);
 const isColour = text => {
@@ -123,18 +152,18 @@ const titleCaseAllCaps = text => (/[a-z]/.test(text) ? text : String(text).toLow
 const GROUP_WORDS = /^(?:both|them|the\s+two|the\s+pair|all|all\s+of\s+them|everyone|each|the\s+duo|the\s+players|him|her|them\s+both|both\s+of\s+them)$/i;
 const MOOD_WORDS = /\b(?:not\s+happy|unhappy|happy|sad|upset|angry|mad|smiling|smile|laughing|celebrat\w*|frustrated|dejected|emotional|crying|serious|intense|hug\w*|together|on\s+court|on\s+the\s+field|action|portrait|close[- ]up|draft\s+night|press\s+conference|presser|walking|shaking\s+hands)\b/i;
 
-// "BOTH (NOT HAPPY)", "Anthony Edwards and Rudy Gobert", "X celebrating" ->
+// "BOTH (CELEBRATING)", "Ray Okafor and Tom Diaz", "X celebrating" ->
 // { people: [names], mood, both }
 function readPhoto(rest) {
   let text = clean(rest);
-  // A bracket cut off by the line's own reader: "BOTH (NOT HAPPY" -> "BOTH (NOT HAPPY)".
+  // A bracket cut off by the line's own reader: "BOTH (SMILING" -> "BOTH (SMILING)".
   if ((text.match(/[([]/g) || []).length > (text.match(/[)\]]/g) || []).length) text += ')';
   let mood = '';
   const brackets = [...text.matchAll(/[([]([^)\]]+)[)\]]/g)].map(m => clean(m[1]));
   text = clean(text.replace(/[([][^)\]]*[)\]]/g, ' '));
   if (brackets.length) mood = brackets.join(', ');
   // A trailing mood after the names: "Jokic celebrating", "both on draft night".
-  const split = text.match(/^(.*?)(?:\s*[,;–—-]\s*|\s+)((?:looking|who\s+(?:is|are)|while|on|at|during|after|before|in|celebrat|smil|laugh|not\s|hug|walk|shak|crying|upset|angry|happy|sad|dejected|frustrated)\b.*)$/i);
+  const split = text.match(/^(.*?)(?:\s*[,;–—-]\s*|\s+)((?:looking|who\s+(?:is|are)|while|on|at|during|after|before|in|celebrat\w*|smil\w*|laugh\w*|not\s|hug\w*|walk\w*|shak\w*|crying|upset|angry|happy|sad|dejected|frustrated)\b.*)$/i);
   if (split && split[1] && !/^(?:on|at|in)$/i.test(split[1])) {
     text = clean(split[1]);
     mood = clean([split[2], mood].filter(Boolean).join(', '));
@@ -150,7 +179,7 @@ function readPhoto(rest) {
   return { people: people.slice(0, 4), mood: mood.slice(0, 80), both: both || (!people.length && /\bboth\b/i.test(rest)) };
 }
 
-const emptyDirections = () => ({ highlight: [], photo: null, reference: '', notes: [] });
+const emptyDirections = () => ({ highlight: [], photo: null, reference: '', notes: [], asks: [] });
 function addPhoto(dir, photo) {
   if (!photo) return;
   if (!dir.photo) { dir.photo = { people: [], mood: '', both: false }; }
@@ -161,17 +190,23 @@ function addPhoto(dir, photo) {
 function readHighlight(text) {
   const m = String(text || '').match(HIGHLIGHT_RE);
   if (!m) return null;
-  let target = clean(m[1]).replace(/^(?:the\s+(?:row|line|name)\s+(?:for|of)\s+)/i, '');
-  let color = clean(m[2] || '');
-  // "colour X green" (no "in"): the last word is the colour.
-  if (!color) {
+  const verb = m[1].toLowerCase();
+  let target = clean(m[2]).replace(/^(?:the\s+(?:row|line|name)\s+(?:for|of)\s+)/i, '');
+  let color = clean(m[3] || '');
+  const bracketed = /^\s*[([]/.test(text);
+  // "colour X" / "mark X" is a wish only with the colour asked for ("mark X
+  // in gold"): "Mark Andrews in purple and black" is copy about a player.
+  if (!/^highlight/.test(verb) && !color) return null;
+  // "highlight X green" (no "in"): the last word is the colour, never across
+  // a list ("X and Y black" names no single target).
+  if (!color && !/(?:\s|^)(?:and|or|&|,)(?:\s|$)|,/.test(target)) {
     const tail = target.match(/^(.*\S)\s+(\S+)$/);
     if (tail && isColour(tail[2])) { target = clean(tail[1]); color = tail[2]; }
   }
   if (color && !isColour(color)) return null;
   if (!target || target.split(' ').length > 8) return null;
   // "Highlight" as an ordinary word in copy ("Highlights from the win"): needs a colour or brackets.
-  if (!color && !/^\s*[([]/.test(text)) return null;
+  if (!color && !bracketed) return null;
   return { text: target, color: color.toLowerCase() };
 }
 
@@ -201,21 +236,42 @@ function readLine(line) {
   if (!bare) return { text: '', dir, tweets, others };
   // Whole-line directions.
   const ref = bare.match(REFERENCE_RE);
-  if (ref && (others.length || tweets.length || !ref[1] || ref[1].split(' ').length <= 6)) {
-    dir.reference = others[0] || (ref[1] ? clean(ref[1]) : '') || 'yes';
-    return { text: '', dir, tweets, others: [] };
+  if (ref) {
+    const after = ref[1] ? clean(ref[1]) : '';
+    // "Reference: <link>", a bare "Reference", or "Reference: the Owls post
+    // from May" (it names a design or post): a direction. "Reference: Trade
+    // packages for the Owls" is a label on copy: the words after it are copy.
+    if (others.length || tweets.length || !after || REF_NAMES_DESIGN.test(after)) {
+      dir.reference = others[0] || after || 'yes';
+      return { text: '', dir, tweets, others: [] };
+    }
+    dir.reference = 'yes';
+    return { text: after, dir, tweets, others, cut: true };
   }
-  let m = bare.match(PHOTO_LABEL_RE);
+  let m = bare.match(COVER_PHOTO_RE);
+  if (m) {
+    const who = clean(m[1] || m[2] || '');
+    if (who) addPhoto(dir, readPhoto(who));
+    else dir.notes.push(bare.slice(0, 240));
+    return { text: '', dir, tweets, others };
+  }
+  m = bare.match(PHOTO_LABEL_RE);
   if (m) { addPhoto(dir, readPhoto(m[1])); return { text: '', dir, tweets, others }; }
   m = bare.match(PHOTO_OF_RE);
   if (m && looksLikeWho(m[1])) { addPhoto(dir, readPhoto(m[1])); return { text: '', dir, tweets, others }; }
   const h = readHighlight(bare);
   if (h) { dir.highlight.push(h); return { text: '', dir, tweets, others }; }
-  if (DESIGN_NOTE_RE.test(bare) || NOTE_LABEL_RE.test(bare)) { dir.notes.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
+  // "Note: Stats as of Dec. 4" (a footnote with a date or number, often the
+  // line that explains a "*") is printed; other notes are for the designer.
+  const footnote = /^\s*(?:note|nb|n\.b\.)\s*:/i.test(bare) && /\d/.test(bare);
+  if (!footnote && (DESIGN_NOTE_RE.test(bare) || NOTE_LABEL_RE.test(bare))) { dir.notes.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
+  if (ASK_RE.test(bare)) { dir.asks.push(bare.slice(0, 240)); return { text: '', dir, tweets, others }; }
   if (others.length) dir.reference = dir.reference || others[0];
   return { text: rest, dir, tweets, others };
 }
-// "BOTH (NOT HAPPY)", "Anthony Edwards", "the two of them": who a photo shows
+// What a "Reference:" line names when it points at a design, not copy.
+const REF_NAMES_DESIGN = /\b(?:design|post|layout|template|style|image|photo|pic|picture|carousel|graphic|slide|look|example|like|same\s+as|attached|above|below|earlier|last\s+(?:week|year|time))\b/i;
+// "BOTH (SMILING)", "Ray Okafor", "the two of them": who a photo shows
 // (never a sentence of copy: "Images of the fans went viral").
 function looksLikeWho(rest) {
   const text = clean(String(rest || '').replace(/[([][^)\]]*[)\]]/g, ' '));
@@ -230,9 +286,10 @@ function mergeDir(into, dir) {
   if (dir.photo) addPhoto(into, dir.photo);
   if (dir.reference && !into.reference) into.reference = dir.reference;
   dir.notes.forEach(n => { if (!into.notes.includes(n)) into.notes.push(n); });
+  (dir.asks || []).forEach(n => { if (!into.asks.includes(n)) into.asks.push(n); });
   return into;
 }
-const hasDirections = dir => Boolean(dir && (dir.highlight.length || dir.photo || dir.reference || dir.notes.length));
+const hasDirections = dir => Boolean(dir && (dir.highlight.length || dir.photo || dir.reference || dir.notes.length || dir.asks?.length));
 // The contract shape (no internal flags): { highlight, photo: { people, mood }, reference, notes }.
 function publicDirections(dir) {
   if (!hasDirections(dir)) return null;
@@ -241,6 +298,8 @@ function publicDirections(dir) {
     ...(dir.photo ? { photo: { people: dir.photo.people.slice(), mood: dir.photo.mood || '', ...(dir.photo.both ? { both: true } : {}) } } : {}),
     ...(dir.reference && dir.reference !== 'yes' ? { reference: dir.reference } : (dir.reference ? { reference: '' } : {})),
     notes: dir.notes.slice(0, 4),
+    // Requests for facts the brief does not give (research fills them; never printed).
+    ...(dir.asks?.length ? { asks: dir.asks.slice(0, 4) } : {}),
   };
 }
 
@@ -340,8 +399,14 @@ function readSkeleton(text, { max = MAX_SLIDES } = {}) {
   const sections = [];
   const pre = { header: null, raw: [] };
   let cur = pre;
+  let slideSinceCover = true;
   lines.forEach(line => {
     const h = readHeader(line, { bare: numberedSlides >= 1 });
+    // A second cover header right under a cover ("COVER: X" then "Cover page:
+    // Y") is part of that cover: its words are the cover's lines.
+    if (h && h.kind === 'cover' && !slideSinceCover && cur.header?.kind === 'cover') { if (h.rest) cur.raw.push(h.rest); return; }
+    if (h && h.kind === 'cover') slideSinceCover = false;
+    if (h && h.kind === 'slide') slideSinceCover = true;
     if (h && h.kind !== 'post') { cur = { header: h, raw: [] }; sections.push(cur); return; }
     if (h && h.kind === 'post') return; // a post marker inside one post's text
     cur.raw.push(line);
@@ -374,13 +439,17 @@ function readSkeleton(text, { max = MAX_SLIDES } = {}) {
       const read = readLine(line);
       mergeDir(dir, read.dir);
       read.tweets.forEach(u => { if (!tweets.includes(u)) tweets.push(u); });
-      if (read.text) kept.push(line.replace(URL_RE, ' ').replace(PHOTO_BRACKET_RE, ' ').replace(HIGHLIGHT_BRACKET_RE, m => (readHighlight(m) ? ' ' : m)).replace(/[^\S\t\n]+$/g, ''));
+      if (read.text && read.cut) kept.push(read.text);
+      else if (read.text) kept.push(line.replace(URL_RE, ' ').replace(PHOTO_BRACKET_RE, ' ').replace(HIGHLIGHT_BRACKET_RE, m => (readHighlight(m) ? ' ' : m)).replace(/[^\S\t\n]+$/g, ''));
     });
     // No title on the header line: a heading-like first line is the title
     // (ALL CAPS, or short with no end stop), never a sentence of body copy,
     // a bullet or a numbered list line.
     const firstOk = kept.length && !BULLET_LEAD.test(kept[0]) && !/^\s*\d{1,2}[.)]\s/.test(kept[0]) && isHeading(kept[0]);
-    if (!title && firstOk && (kept.length >= 2 || !tweets.length)) title = stripBullet(kept.shift());
+    if (!title && firstOk) title = stripBullet(kept.shift());
+    // A slide of X posts with one line of its own ("He was not happy about
+    // it." + a link): that line leads the slide (its title), the posts follow.
+    if (!title && tweets.length && kept.length === 1 && stripBullet(kept[0]).length <= 160) title = stripBullet(kept.shift());
     const items = kept.map(stripBullet).filter(Boolean);
     const table = readTable(kept);
     const quote = readQuote(kept);
@@ -415,6 +484,9 @@ function readSkeleton(text, { max = MAX_SLIDES } = {}) {
   });
   slides.forEach((s, i) => {
     s.n = i + 1;
+    // A bracket, or a section whose design note asks for two slides, may run
+    // over 2 continuous carousel slides.
+    s.twoSlides = Boolean(s.bracket || s.dir.notes.some(n => /\b(?:two|2)\s+(?:continuous\s+|connected\s+)?slides\b|\bspan\b|\bacross\s+(?:both|the\s+two|2)\b/i.test(n)));
     s.tweetsOnly = Boolean(s.tweets.length && !s.items.length);
     s.text = [s.title, ...s.items].filter(Boolean).join('\n');
   });
@@ -437,14 +509,35 @@ function isHeading(line) {
   if (letters.length >= 4 && letters === letters.toUpperCase()) return true;
   return t.length <= 70 && !/[.,;:]$/.test(t) && t.split(' ').length >= 2 && /^[A-Z0-9"'‘“$]/.test(t) && t.split(' ').filter(w => /^[A-Z0-9]/.test(w)).length >= Math.ceil(t.split(' ').length * 0.6);
 }
-// The brief already gives the data (a table or a list of 3+ rows, or several
-// written slides): nothing to research.
+// The brief already gives the data: nothing to research. Real data only: a
+// table of 3+ rows, grouped sections, or written slides whose lines carry
+// numbers, names or full sentences. Never when the brief asks for something
+// it does not give ("pull their latest numbers", "find a quote"), or a "top N"
+// lists fewer than N rows.
+const TOP_N = new RegExp(`\\btop\\s+${NUM}\\b`, 'i');
+const dataLine = line => {
+  const t = clean(line);
+  if (!t) return false;
+  if (/\d/.test(t)) return true;
+  if (t.length >= 40) return true;
+  return t.split(' ').slice(1).filter(w => /^[A-Z][a-z'’.-]+/.test(w)).length >= 1 && /^[A-Z"“'‘]/.test(t);
+};
 function suppliesData(slides) {
   if (!slides.length) return false;
+  if (slides.some(s => s.dir?.asks?.length)) return false;
+  const gap = slides.some(s => {
+    const m = `${s.title || ''} ${s.items[0] || ''}`.match(TOP_N);
+    if (!m || s.table) return false;
+    const want = toNum(m[1]) || 0;
+    const rows = s.title && TOP_N.test(s.title) ? s.items.length : s.items.length - 1;
+    return want > 1 && rows < want;
+  });
+  if (gap) return false;
   if (slides.some(s => s.table && s.table.rows.length >= 3)) return true;
   if (slides.some(s => s.groups && s.groups.length >= 2)) return true;
-  if (slides.some(s => s.items.length >= 3)) return true;
-  if (slides.filter(s => s.items.length || s.tweets.length).length >= 2) return true;
+  const data = s => s.items.filter(dataLine).length;
+  if (slides.some(s => data(s) >= 3)) return true;
+  if (slides.filter(s => data(s) >= 1 || (s.tweetsOnly && s.tweets.length)).length >= 2) return true;
   return false;
 }
 
@@ -459,7 +552,7 @@ function splitPosts(text) {
   lines.forEach(line => {
     const h = readHeader(line);
     if (h && h.kind === 'post') { push(); cur = { marker: line.trim(), lines: [], sawSlide: false, sawCover: false }; if (h.rest) cur.lines.push(h.rest); return; }
-    if (h && h.kind === 'cover' && (cur.sawSlide || cur.sawCover)) { push(); cur = { marker: '', lines: [], sawSlide: false, sawCover: false }; }
+    if (h && h.kind === 'cover' && cur.sawSlide) { push(); cur = { marker: '', lines: [], sawSlide: false, sawCover: false }; }
     if (h && h.kind === 'cover') cur.sawCover = true;
     if (h && h.kind === 'slide') cur.sawSlide = true;
     cur.lines.push(line);
@@ -492,6 +585,7 @@ function promptBlock(skeleton, tweetsByUrl = new Map()) {
     if (s.groups) bits.push(`${s.groups.length} grouped sections (${s.groups.map(g => `"${g.title.slice(0, 40)}": ${g.lines.length} lines`).join('; ')}): keep each section's title and every line`);
     if (s.quote) bits.push(`a quote${s.quote.speaker ? ` by ${s.quote.speaker}` : ''}`);
     if (s.bracket) bits.push('a seeded playoff bracket (every matchup, winner and score kept)');
+    if (s.twoSlides) bits.push('this section may fill 2 carousel slides (give the second half under the same "n" with "part": 2)');
     if (s.question) bits.push('a closing question');
     if (s.tweets.length) {
       const shown = s.tweets.map((u, i) => { const t = tweetsByUrl.get(u); return t ? `${i + 1}) ${t.authorName} (@${t.handle}): "${String(t.text || '').slice(0, 200)}"` : `${i + 1}) (could not be read)`; });
@@ -504,6 +598,7 @@ function promptBlock(skeleton, tweetsByUrl = new Map()) {
       d.highlight.forEach(h => ds.push(`highlight "${h.text}"${h.color ? ` in ${h.color}` : ''}`));
       if (d.reference !== undefined) ds.push('a reference link (not printed)');
       d.notes.forEach(n => ds.push(`design note "${n.slice(0, 120)}"`));
+      (d.asks || []).forEach(n => ds.push(`request "${n.slice(0, 120)}" (a gap: fill it from research or the facts given, never print the request)`));
       bits.push(`DIRECTIONS (never printed, honour them): ${ds.join('; ')}`);
     }
     lines.push(`- Slide ${s.n}${s.label ? ` (the brief's "${s.label.toUpperCase()}")` : ''}: ${bits.join('; ') || 'empty'}`);

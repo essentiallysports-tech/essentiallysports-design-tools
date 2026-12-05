@@ -104,13 +104,14 @@ function systemPrompt(workspace, generateShapes = {}) {
     '',
     'STEP 1. Separate COPY from INSTRUCTIONS (directions).',
     '- copy = the words the person wants ON the design, exactly as they wrote them (same words, same order, same marks such as a trailing "*"; you may not fix, shorten or reword them). Give each its role: headline, subhead, bullet, left (a left-side item of a comparison), right, name (a person or side named in the copy), quote (words someone actually SAID), speaker, stat, caption (post caption, not on the design), title (a list title), text. A slot only takes copy of its own kind: a quote slot only a quote, a stat slot only a stat; never print a fact as a quote.',
-    '- instructions (directions) = everything that tells the designer what to do and is NEVER printed: slide and section labels ("Headline:", "Left:", "Cover:", "COVER:", "Cover Slide", "SLIDE 2 –", "Slide 3:", "POST 2", "Title:", "Bullets:", "Caption:"), photo notes ("(pic left: X)", "Image- X", "IMAGE OF BOTH (NOT HAPPY)", "(image of A and B)", "use a celebration photo"), highlight and colour wishes ("(Highlight X in Green)"), "Reference" lines (with or without a link), design notes ("The design should be…", "Two slides make the whole picture"). A label is not part of the copy that follows it: "Headline: June 2026" -> the headline is "June 2026". After a bare "Reference" line, the lines that follow are still copy unless they tell the designer what to do.',
-    '- HONOUR the directions: a photo note fills "photos" for that slide with EVERY person it names (two people -> two photo entries), and its mood ("NOT HAPPY") in "moment"; "both" means the two people the slide is about. A highlight wish becomes fields.highlight on a table template. A design note shapes your template choice (it is never printed).',
+    '- instructions (directions) = everything that tells the designer what to do and is NEVER printed: slide and section labels ("Headline:", "Left:", "Cover:", "COVER:", "Cover Slide", "SLIDE 2 –", "Slide 3:", "POST 2", "Title:", "Bullets:", "Caption:"), photo notes ("(pic left: X)", "Image- X", "PHOTO OF THE TWO OF THEM (CELEBRATING)", "(image of A and B)", "use a celebration photo"), highlight and colour wishes ("(Highlight X in Green)"), "Reference" lines (with or without a link), design notes ("The layout should…", "these slides should read as one piece"), and requests for facts the brief does not give ("pull their latest numbers", "find a quote from him": a gap for research, never printed). A label is not part of the copy that follows it: "Headline: June 2026" -> the headline is "June 2026". After a bare "Reference" line, the lines that follow are still copy unless they tell the designer what to do.',
+    '- HONOUR the directions: a photo note fills "photos" for that slide with EVERY person it names (two people -> two photo entries), and its mood ("CELEBRATING", "dejected") in "moment"; "both" means the two people the slide is about. A highlight wish becomes fields.highlight on a table template. A design note shapes your template choice (it is never printed).',
     '- Names in a photo note are WHO the photo shows. They may also label a side of a comparison when the copy needs it (a side\'s name field), but the note itself is never printed.',
     '',
     'STEP 2. The structure.',
     `- FrameUp reads the brief's sections for you (below the brief): slide N is the N-th section in order, whatever its label says ("Cover", "SLIDE 2", "Slide 3:", "POST 2" headers). Plan exactly those slides: one slide per section, never merged, never dropped, never reordered, at most ${MAX_SLIDES}. Copy for slide N comes only from slide N's own text. A single pasted section (for example only "Slide 3") is one post: it is slide 1. Never write a note about slide numbers or labels.`,
-    '- A slide FrameUp marks as X posts only: design it as twitter-quote (1 post) or twitter-multi (2-3 posts); its headline is the slide\'s own title when it has one of 22 characters or less, else empty. The posts themselves come from the links.',
+    '- A slide FrameUp marks as X posts only: design it as twitter-quote (1 post) or twitter-multi (2-3 posts); its headline is the slide\'s own title when it has one of 22 characters or less, else empty (FrameUp puts a longer title on its own card before the posts). The posts themselves come from the links.',
+    '- A section FrameUp marks as "may fill 2 carousel slides" (a bracket, or a design note asking for two slides): you may give it two slides, both with that section\'s "n", the second with "part": 2; between them they hold every line once. No other section is ever split by you.',
     '- Left / Right blocks = a two-person (or two-team) comparison: a template that shows two sides side by side. Never one list that prints "LEFT:" and "RIGHT:".',
     '- ANY two-sided brief is structure "comparison", whatever its side labels: Left / Right, Left side / Right side, Player A / Player B, Team 1 / Team 2, Option A / B, "X vs Y" followed by a line per name ("X: …", "Y: …"), and Before / After or Then / Now (a two-state contrast of one subject). Stats or name + stat lines do not make it a stats post: two sides stay two sides.',
     '- In a comparison each side\'s own lines are copy with role "left" / "right": only the words after the side label, verbatim ("Player A: Ja\'Marr Chase - 1,708 yards" -> side name "Ja\'Marr Chase", left copy "1,708 yards"; "Jokic: 26.4 PPG, 12.4 RPG" -> side "Jokic", left copy "26.4 PPG, 12.4 RPG"; "Before: an only child" -> side "Before", left copy "an only child"). The side labels ("Left:", "Left side:", "Player A:", "Jokic:", "Before:") are instructions: no copy line starts with one. Give "sides" (one entry per side: its name as the brief names it; person false for a state such as Before / After) and one photo per person side (slot left / right, one person each); a two-state contrast of one person has one main photo of that person.',
@@ -140,7 +141,7 @@ function systemPrompt(workspace, generateShapes = {}) {
     ' "photos": [{"slide": 1, "slot": "main|left|right", "who": "full name", "team": "the team or school to look for them with (helps find the photo), or empty", "moment": "short"}],',
     ' "sides": [{"slide": 1, "side": "left|right", "name": "the side as the brief names it (a comparison only, else [])", "person": true}],',
     ' "research": [],',
-    ' "slides": [{"n": 1, "shape": "comparison", "fit": "good|partial|none", "designs": [{"template": "<id>", "layout": "<layout id if listed>", "uses": ["c1", "c2"], "why": "max 140 chars, a finished statement", "fields": {...}}]}],',
+    ' "slides": [{"n": 1, "part": 1, "shape": "comparison", "fit": "good|partial|none", "designs": [{"template": "<id>", "layout": "<layout id if listed>", "uses": ["c1", "c2"], "why": "max 140 chars, a finished statement", "fields": {...}}]}],',
     ' "notes": []}',
   ].join('\n');
 }
@@ -243,6 +244,8 @@ function normalisePlan(parsed, brief, opts = {}) {
   });
   let slides = (Array.isArray(parsed.slides) ? parsed.slides : []).slice(0, 2 * MAX_SLIDES).map((slide, i) => ({
     n: Math.max(1, Number(slide?.n) || i + 1),
+    // The second half of a section that may fill 2 slides (a bracket).
+    ...(Number(slide?.part) === 2 ? { part: 2 } : {}),
     shape: CORE.clean(slide?.shape).slice(0, 24),
     fit: ['good', 'partial', 'none'].includes(slide?.fit) ? slide.fit : 'good',
     designs: (Array.isArray(slide?.designs) ? slide.designs : []).slice(0, 3)
@@ -263,7 +266,9 @@ function normalisePlan(parsed, brief, opts = {}) {
   // Past the carousel: left out, never merged into the last slide.
   const overflow = copy.filter(c => c.slide > MAX_SLIDES);
   const kept = copy.filter(c => c.slide <= MAX_SLIDES);
-  slides = slides.filter((sl, i, all) => sl.n <= MAX_SLIDES && all.findIndex(x => x.n === sl.n) === i);
+  // (A second half is kept only for a section that may fill 2 slides.)
+  const twoSlides = n => Boolean((skeleton.slides || []).find(sk => sk.n === n)?.twoSlides);
+  slides = slides.filter((sl, i, all) => sl.n <= MAX_SLIDES && all.findIndex(x => x.n === sl.n && (x.part || 1) === (sl.part || 1)) === i && (sl.part !== 2 || twoSlides(sl.n)));
   photos = photos.filter(p => p.slide <= MAX_SLIDES).slice(0, 8 + MAX_SLIDES);
   sides = sides.filter(x => x.slide <= MAX_SLIDES);
   const plan = {
@@ -325,7 +330,7 @@ function applyStructure(plan) {
   const { skeleton, tweets } = plan.read;
   const byUrl = tweetMap(tweets);
   skeleton.slides.forEach(sk => {
-    let slide = plan.slides.find(sl => sl.n === sk.n);
+    let slide = plan.slides.find(sl => sl.n === sk.n && sl.part !== 2);
     // (added: the model planned nothing for this section; FrameUp's own fill holds it.)
     if (!slide) { slide = { n: sk.n, shape: sk.tweetsOnly ? 'tweets' : '', fit: 'good', designs: [], added: true }; plan.slides.push(slide); }
     const dir = STRUCT.publicDirections(sk.dir);
@@ -336,7 +341,7 @@ function applyStructure(plan) {
       const own = tweetDesign(sk, found.length || sk.tweets.length);
       // The model's own tweet card (its headline) is kept when it is the right one.
       const model = slide.designs.find(d => d.template === own.template);
-      slide.designs = [model ? { ...model, fields: { ...model.fields, headline: own.fields.headline } } : own];
+      slide.designs = [model ? { ...model, fields: { ...model.fields, headline: own.fields.headline }, ...(own.titleCard ? { titleCard: own.titleCard } : {}) } : own];
       slide.fit = 'good';
       slide.shape = 'tweets';
     }
@@ -351,21 +356,29 @@ function applyStructure(plan) {
     if (sk.dir.photo?.mood) plan.photos.forEach(p => { if (p.slide === sk.n && !p.moment) p.moment = sk.dir.photo.mood; });
     if (sk.dir.highlight.length) slide.designs.forEach(d => applyHighlight(d, sk.dir.highlight));
   });
-  plan.slides.sort((a, b) => a.n - b.n);
+  plan.slides.sort((a, b) => a.n - b.n || (a.part || 1) - (b.part || 1));
   return plan;
 }
 // A tweet card for a slide of only X posts: 1 -> twitter-quote, 2-3 -> twitter-multi.
-// Its headline is the slide's own title when it fits (22 characters), else empty.
+// Its headline is the slide's own title when it fits (22 characters); a
+// longer title goes on its own card before the posts (titleCard: a Cover with
+// the title as pills, word for word), never dropped.
 function tweetDesign(sk, count) {
   const title = CORE.clean(sk.title);
+  const fits = title.length <= 22;
+  const pills = !fits ? CORE.chunkWords(title, 20, 4) : [];
+  const titleCard = !fits && pills.length && squash(pills.join(' ')) === squash(title)
+    ? { template: 'cover', layout: 'default', why: 'The slide title, before its X posts', uses: [], fields: { pills }, built: 'structure' } : null;
   return {
     template: count > 1 ? 'twitter-multi' : 'twitter-quote',
     layout: 'default',
     why: count > 1 ? 'The X posts from the brief, stacked' : 'The X post from the brief',
     uses: [],
-    fields: { headline: title.length <= 22 ? title : '' },
+    fields: { headline: fits ? title : '' },
     tweetUrls: sk.tweets.slice(),
     built: 'structure',
+    ...(titleCard ? { titleCard } : {}),
+    ...(!fits && title && !titleCard ? { lostTitle: title } : {}),
   };
 }
 const LIST_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2', 'stat-table', 'power-rankings']);
@@ -381,21 +394,29 @@ function applyHighlight(design, wishes) {
   return design;
 }
 // The index of the row a name means, or -1. Whole words, accents folded; a
-// word may differ by one or two letters ("Mathew" / "Matthew").
+// word may differ by one or two letters ("Mathew" / "Matthew"). An exact word
+// beats a near one, the exact full name beats everything, and a wish that
+// fits two rows equally ("Jalen" with two Jalens) picks none.
 function matchRow(names, wanted) {
   const want = nameWords(wanted).filter(w => w.length > 1);
   if (!want.length) return -1;
-  const close = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && editDistance(a, b) <= (Math.min(a.length, b.length) >= 6 ? 2 : 1));
-  let best = -1;
-  let bestScore = 0;
-  names.forEach((name, i) => {
+  const close = (a, b) => a.length >= 4 && b.length >= 4 && editDistance(a, b) <= (Math.min(a.length, b.length) >= 6 ? 2 : 1);
+  const word = (w, have) => (have.includes(w) ? 1 : have.some(h => close(w, h)) ? 0.6 : 0);
+  const scores = names.map(name => {
     const have = nameWords(name);
-    const hits = want.filter(w => have.some(h => close(w, h))).length;
-    const last = have.length && want.length && close(have[have.length - 1], want[want.length - 1]) ? 0.5 : 0;
-    const score = hits + last;
-    if (hits && score > bestScore) { best = i; bestScore = score; }
+    if (!have.length) return 0;
+    if (have.join(' ') === want.join(' ')) return 100;
+    const hits = want.map(w => word(w, have));
+    if (!hits.some(Boolean)) return 0;
+    const lastA = have[have.length - 1];
+    const lastB = want[want.length - 1];
+    const last = lastA === lastB ? 0.5 : close(lastA, lastB) ? 0.3 : 0;
+    return hits.reduce((a, b) => a + b, 0) + last;
   });
-  return bestScore >= Math.min(1.5, want.length) ? best : -1;
+  const best = Math.max(0, ...scores);
+  if (best < (want.length === 1 ? 0.6 : 1.2)) return -1;
+  const at = scores.indexOf(best);
+  return scores.filter(x => x === best).length > 1 ? -1 : at;
 }
 function editDistance(a, b) {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -414,7 +435,39 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
   const out = [];
   const title = CORE.clean(sk.title);
   const why = text => text;
-  if (sk.tweets.length && !sk.items.length) out.push([tweetDesign(sk, (tweets.length || sk.tweets.length))]);
+  if (sk.tweets.length && !sk.items.length) {
+    const card = tweetDesign(sk, (tweets.length || sk.tweets.length));
+    // A title too long for the card's headline: its own card first, then the posts.
+    out.push(card.titleCard ? [card.titleCard, card] : [card]);
+  }
+  // Grouped sections (a team and its assets, a city and its facts): every
+  // group keeps its own header with its own lines, never one group's header
+  // over another's lines. With a slide title: the title on each card, each
+  // group's header as a row before its lines, cards cut only between groups.
+  // Without one: one card per group, the group's header as its title.
+  if (sk.groups && sk.groups.length >= 2) {
+    const cards = [];
+    if (title) {
+      let rows = [];
+      const flush = () => { if (rows.length) cards.push(rows); rows = []; };
+      sk.groups.forEach(g => {
+        const block = [g.title, ...g.lines];
+        if (block.length > 6) {
+          flush();
+          splitEven(g.lines, 5).forEach(part => cards.push([g.title, ...part]));
+          return;
+        }
+        if (rows.length + block.length > 6) flush();
+        rows.push(...block);
+      });
+      flush();
+      out.push(cards.map(rows => ({ template: 'asap-template-1', why: 'Each group with its own lines', uses: [], built: 'structure', fields: { title, rows } })));
+    } else {
+      sk.groups.forEach(g => splitEven(g.lines, 6).forEach(part => cards.push({ template: 'asap-template-1', why: 'Each group with its own lines', uses: [], built: 'structure', fields: { title: g.title, rows: part } })));
+      out.push(cards);
+    }
+    return withTweetPart(out, sk, tweets);
+  }
   if (sk.table && sk.table.rows.length >= 3) {
     const t = sk.table;
     const width = Math.max(...t.rows.map(r => r.cells.length));
@@ -429,7 +482,7 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     }
   }
   const lines = sk.items;
-  if (lines.length && !sk.table) {
+  if (lines.length && !sk.table && !sk.groups) {
     const head = title || (lines.length > 1 ? lines[0] : '');
     const rows = title ? lines : lines.slice(1);
     if (head && rows.length) {
@@ -443,7 +496,14 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     const pills = CORE.chunkWords(title, 20, 4);
     if (pills.length && squash(pills.join(' ')) === squash(title)) out.push([{ template: 'cover', why: 'The slide title over a photo', uses: [], built: 'structure', fields: { pills } }]);
   }
-  return out;
+  return withTweetPart(out, sk, tweets);
+}
+// A slide with its own lines AND X posts: the posts follow the lines on a
+// tweet card of their own (the person linked them: never left out).
+function withTweetPart(ways, sk, tweets = []) {
+  if (!sk.tweets.length || !sk.items.length) return ways;
+  const card = tweetDesign({ ...sk, title: '' }, tweets.length || sk.tweets.length);
+  return ways.map(parts => (parts.some(p => TWEET_TEMPLATES.has(p.template)) ? parts : [...parts, card]));
 }
 const skTitleLine = sk => sk.items[0] || '';
 const withHighlight = (design, sk) => (sk.dir?.highlight?.length ? applyHighlight(design, sk.dir.highlight) : design);
@@ -483,10 +543,12 @@ function holds(text, item) {
 // card with more words than this would spill out of the frame.
 const CARD_FIT_CHARS = 620;
 
-// -> [{ code, msg }] for one design of slide n.
-function designProblems(design, plan, n) {
+// -> [{ code, msg }] for one design of slide n. partner (optional): the
+// other half of a section that fills 2 slides (a bracket): the slide's lines
+// are looked for across both halves.
+function designProblems(design, plan, n, { partner = null } = {}) {
   const problems = [];
-  const text = stringsIn(design.fields).join('\n');
+  const text = [...stringsIn(design.fields), ...(partner ? stringsIn(partner.fields) : [])].join('\n');
   const flat = squash(text);
   // Instructions are never printed.
   plan.instructions.forEach(item => {
@@ -523,6 +585,7 @@ function designProblems(design, plan, n) {
     if (sk.table && LIST_TEMPLATES.has(design.template)) {
       const rows = Array.isArray(design.fields.rows) ? design.fields.rows.length : 0;
       if (rows < Math.min(sk.table.rows.length, 10)) problems.push({ code: 'dropped', msg: `it shows ${rows} of the table's ${sk.table.rows.length} rows: keep every row` });
+      tableProblems(design, sk.table).forEach(p => problems.push(p));
     }
     if (plan.read.skeleton.slides.length > 1 || sk.table || sk.groups) {
       const words = new Set(squash(text).trim().split(' '));
@@ -539,6 +602,12 @@ function designProblems(design, plan, n) {
   } else if (sk && sk.tweetsOnly === false && TWEET_TEMPLATES.has(design.template) && !sk.tweets.length) {
     problems.push({ code: 'rule', msg: `slide ${n} has no X post, so a tweet card can't show it` });
   }
+  // A team on a list row draws its logo: only a team the slide's words name.
+  if (TEAM_ROW_TEMPLATES.has(design.template)) {
+    const src = squash(sourceOf(plan, n));
+    const teams = [design.fields.team, ...(Array.isArray(design.fields.rows) ? design.fields.rows.map(r => r?.team) : [])].map(t => CORE.clean(t)).filter(Boolean);
+    [...new Set(teams)].filter(t => !src.includes(squash(t))).slice(0, 3).forEach(t => problems.push({ code: 'invented', msg: `the team "${t}" is not in slide ${n}'s words (leave a row's team empty when the brief doesn't name it)` }));
+  }
   if (sk && sk.tweetsOnly && !TWEET_TEMPLATES.has(design.template)) problems.push({ code: 'rule', msg: `slide ${n} is only X posts: show them as twitter-quote (1) or twitter-multi (2-3)` });
   // Fit: the bullet card.
   if (design.template === 'asap-template-1') {
@@ -550,6 +619,48 @@ function designProblems(design, plan, n) {
 }
 
 const TWEET_TEMPLATES = new Set(['twitter-quote', 'twitter-multi']);
+const TEAM_ROW_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2', 'stat-table']);
+// A pasted table on a list design: each printed row is one of the table's
+// rows (found by its name), each table row is printed once, nothing is added,
+// and each row's values come from that same row (a swapped stat or a copied
+// row is refused, not only a missing one). -> [{ code, msg }]
+const ROW_KEYS = new Set(['rank', 'team', 'photo', 'image', 'logo', 'src', 'url', 'id', 'change', 'league', 'color', 'colour']);
+function tableProblems(design, table) {
+  const rows = Array.isArray(design.fields?.rows) ? design.fields.rows : [];
+  if (!rows.length || !table?.rows?.length) return [];
+  const out = [];
+  const src = table.rows.map(r => ({ cells: [r.rank, ...r.cells].filter(Boolean), key: squash([r.rank, ...r.cells].join(' ')) }));
+  const nameOf = r => CORE.clean(r?.entity ?? r?.name ?? r?.player ?? '');
+  const cellMatch = (cell, name) => {
+    const a = nameKey(cell).trim();
+    const b = nameKey(name).trim();
+    if (!a || !b) return 0;
+    if (a === b) return 2;
+    const [short, long] = a.length < b.length ? [a, b] : [b, a];
+    return short.length >= 4 && ` ${long} `.includes(` ${short} `) ? 1 : 0;
+  };
+  const used = new Set();
+  rows.forEach(r => {
+    const name = nameOf(r);
+    if (!name) return;
+    const scored = src.map((row, i) => ({ i, score: Math.max(0, ...row.cells.map(c => cellMatch(c, name))) })).filter(x => x.score && !used.has(x.i)).sort((a, b) => b.score - a.score);
+    if (!scored.length) {
+      const twice = src.some((row, i) => used.has(i) && row.cells.some(c => cellMatch(c, name)));
+      out.push({ code: twice ? 'dropped' : 'invented', msg: twice ? `"${name}" is printed twice (each row of the table once)` : `the row "${name}" is not in the table (print only the table's own rows)` });
+      return;
+    }
+    const at = scored[0].i;
+    used.add(at);
+    // Its values: from this row of the table.
+    const values = [];
+    Object.entries(r || {}).forEach(([k, v]) => { if (!ROW_KEYS.has(k.toLowerCase()) && !['entity', 'name', 'player'].includes(k)) values.push(...stringsIn(v)); });
+    const wrong = values.map(v => CORE.clean(v)).filter(v => squash(v).trim() && !src[at].key.includes(squash(v)));
+    if (wrong.length) out.push({ code: 'invented', msg: `"${name}" shows ${wrong.slice(0, 2).map(v => `"${v}"`).join(', ')}, which ${wrong.length > 1 ? 'are' : 'is'} not in ${name}'s row of the table (keep each row's own values)` });
+  });
+  const missing = src.length - used.size;
+  if (missing > 0 && used.size < Math.min(src.length, 10)) out.push({ code: 'dropped', msg: `${missing} of the table's rows ${missing > 1 ? 'are' : 'is'} not on it: print every row once` });
+  return out.slice(0, 4);
+}
 const skeletonSlide = (plan, n) => (plan?.read?.skeleton?.slides || []).find(sk => sk.n === n) || null;
 // Slide n's own words: its section of the brief and its X posts (no
 // skeleton: the whole brief, as written in the plan's copy and instructions).
@@ -560,7 +671,9 @@ function sourceOf(plan, n) {
   const mine = tweets.filter(t => sk.tweets.includes(t.link || t.url));
   // The people a photo note names may label a side ("Keaton Wagler: Pick No. 5").
   const named = [...(sk.dir?.photo?.people || []), ...(plan.sides || []).filter(x => x.slide === n).map(x => x.name)];
-  return [sk.title, ...sk.items, ...named, ...mine.map(t => `${t.text || ''} ${t.authorName || ''} ${t.handle || ''}`)].join('\n');
+  // (Slide 1 also owns the words written above its cover: the doc's title.)
+  const docTitle = n === 1 ? (plan.read?.skeleton?.docTitle || '') : '';
+  return [docTitle, sk.title, ...sk.items, ...named, ...mine.map(t => `${t.text || ''} ${t.authorName || ''} ${t.handle || ''}`)].join('\n');
 }
 // Field keys that are never printed copy (logo lookups, layout ids, colours,
 // generated ranks, a highlight target that names a printed row).
@@ -712,7 +825,7 @@ function planProblems(plan, brief = '') {
 function planRepairPrompt(plan, problems, brief) {
   return [
     `Brief (between the lines):\n-----\n${brief}\n-----`,
-    `Your plan: ${JSON.stringify({ structure: plan.structure, copy: plan.copy.map(({ id, slide, role, text }) => ({ id, slide, role, text })), instructions: plan.instructions.map(i => i.text), photos: plan.photos, sides: plan.sides || [] }).slice(0, 3000)}`,
+    `Your plan: ${JSON.stringify({ structure: plan.structure, copy: plan.copy.map(({ id, slide, role, text }) => ({ id, slide, role, text })), instructions: plan.instructions.map(i => i.text), photos: plan.photos, sides: plan.sides || [] }).slice(0, 9000)}`,
     `It breaks these rules: ${problems.map(p => p.msg).join(' | ')}`,
     'Return the whole plan again, corrected (same JSON shape as before, designs included), changing nothing else.',
   ].join('\n\n');
@@ -773,16 +886,19 @@ function validate(plan, check) {
   const kept = [];
   const failed = [];
   plan.slides.forEach(slide => {
+    // The other half of a section on 2 slides (its first design).
+    const other = plan.slides.find(sl => sl !== slide && sl.n === slide.n && (sl.part === 2) !== (slide.part === 2));
+    const partner = other?.designs?.[0] || null;
     slide.designs.forEach((design, index) => {
-      const problems = designProblems(design, plan, slide.n);
+      const problems = designProblems(design, plan, slide.n, { partner });
       let option = null;
       if (!problems.length) {
         const result = check({ template: design.template, why: design.why, layout: design.layout, fields: design.fields }, slide.n, index);
         if (result.option) option = result.option;
         else (result.errors || ['it breaks a template rule']).forEach(msg => problems.push({ code: 'rule', msg }));
       }
-      if (option) kept.push({ n: slide.n, design, option });
-      else failed.push({ n: slide.n, design, problems });
+      if (option) kept.push({ n: slide.n, design, option, ...(slide.part === 2 ? { part: 2 } : {}) });
+      else failed.push({ n: slide.n, design, problems, ...(slide.part === 2 ? { part: 2 } : {}) });
     });
   });
   return { kept, failed };
@@ -821,7 +937,8 @@ function runPlan({ workspace = 'instagram', brief, ownPhoto = false, track = {},
     const t0 = now();
     const timeoutMs = tier === 'fast'
       ? Math.max(6000, Math.min(limits.planFastMs, limits.doneBy - elapsed() - 14000))
-      : Math.max(8000, Math.min(limits.planMs, limits.doneBy - elapsed() - 16000));
+      // (A long carousel's plan is a longer reply: up to 40 s, inside the reply's own deadline.)
+      : Math.max(8000, Math.min(read.slides.length > 5 ? Math.max(limits.planMs, 40000) : limits.planMs, limits.doneBy - elapsed() - 16000));
     return Promise.resolve().then(() => aiPlan({ workspace, system, messages, maxTokens: read.slides.length > 5 ? 6000 : 3600, timeoutMs, ...(tier === 'fast' ? { tier: 'fast' } : {}), track: { ...track, feature: tier === 'fast' ? `${feature}-fast` : feature } }))
       .then(reply => {
         onCost(Number(reply?.cost) || 0);
@@ -910,4 +1027,4 @@ function withSlides(plan, slides) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

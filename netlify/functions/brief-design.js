@@ -484,7 +484,7 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     return checkOption(workspace, item, { ...ctx, leads: leadsBySlide.get(n), ...(mine ? { tweets: mine } : {}) }, index);
   };
   let { kept, failed } = PLAN.validate(plan, check);
-  const slideOneKept = () => kept.filter(k => k.n === 1).length;
+  const slideOneKept = () => kept.filter(k => k.n === 1 && k.part !== 2).length;
   // One repair turn while there is time, for what failed (and only when it
   // matters: slide 1 short of options, or a later slide with nothing).
   const later = new Set(plan.slides.filter(sl => sl.n > 1).map(sl => sl.n));
@@ -493,7 +493,8 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     const reply = await deps.aiPlan({
       workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
       messages: [{ role: 'user', content: PLAN.repairPrompt(plan, needed, brief) }],
-      maxTokens: 2400, timeoutMs: Math.min(LIMITS.planRepairMs, LIMITS.doneBy - elapsed() - 6000), track: { ...track, feature: 'brief-design-plan-repair' },
+      // (Room for every failed slide's design: a long carousel's repair is not cut off.)
+      maxTokens: Math.min(6000, 1600 + 600 * new Set(needed.map(f => f.n)).size), timeoutMs: Math.min(LIMITS.planRepairMs, LIMITS.doneBy - elapsed() - 6000), track: { ...track, feature: 'brief-design-plan-repair' },
     }).catch(error => { if (isBudgetError(error)) throw error; return null; });
     if (reply) {
       cost += Number(reply.cost) || 0;
@@ -510,18 +511,35 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   const seen = new Set();
   const firsts = [];
   const repeats = [];
-  kept.filter(k => k.n === 1).forEach(k => { (seen.has(k.option.template) ? repeats : firsts).push(k); seen.add(k.option.template); });
+  kept.filter(k => k.n === 1 && k.part !== 2).forEach(k => { (seen.has(k.option.template) ? repeats : firsts).push(k); seen.add(k.option.template); });
   const withTweets = (option, n) => { const mine = /^twitter-/.test(option.template) ? slideTweets(n) : null; return mine?.length ? { ...option, tweets: mine } : option; };
   const options = [...firsts, ...repeats].slice(0, OPTION_COUNT).map(k => withTweets({ ...k.option, source: 'ai', planned: true, uses: k.design.uses, ...(k.design.built ? { built: k.design.built } : {}), ...(k.repaired ? { repaired: true } : {}) }, 1));
   // Later slides: the first design that passed, in carousel order (slot 1 =
   // the second slide). A slide with none is "missing" (a new layout may hold it).
   const missing = [];
+  const dressed = (k, n) => withTweets({ ...k.option, source: k.design.built ? 'rules' : 'ai', planned: true, uses: k.design.uses, id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 }, n);
+  // A tweet slide's long title on its own card first (never dropped); when
+  // even that card can't hold it, the person is told.
+  const titleCardOf = (k, n) => {
+    if (!k?.design?.titleCard) return null;
+    const res = check({ ...k.design.titleCard }, n, 0);
+    return res.option ? { ...res.option, source: 'rules', built: 'structure', rank: 0 } : null;
+  };
   const slides = [...later].sort((a, b) => a - b).map(n => {
-    const k = kept.find(x => x.n === n);
+    const k = kept.find(x => x.n === n && x.part !== 2);
     if (!k) { missing.push(n); return null; }
     const title = (PLAN.slideCopy(plan, n).find(c => c.role === 'headline' || c.role === 'title') || PLAN.slideCopy(plan, n)[0] || {}).text || '';
-    return { n, slot: n - 1, title, option: withTweets({ ...k.option, source: k.design.built ? 'rules' : 'ai', planned: true, uses: k.design.uses, id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 }, n) };
+    const head = dressed(k, n);
+    const card = titleCardOf(k, n);
+    if (k.design.titleCard && !card) notes.push(`Slide ${n}'s title is too long for the X post card, so it is not shown.`);
+    // The second half of a section on 2 slides (a bracket) runs on right after it.
+    const second = kept.find(x => x.n === n && x.part === 2);
+    const more = [...(card ? [head] : []), ...(second ? [dressed(second, n)] : [])];
+    return { n, slot: n - 1, title, option: card || head, ...(more.length ? { more } : {}) };
   }).filter(Boolean);
+  // Slide 1 in two halves: the second half is the next carousel slide.
+  const firstSecond = kept.find(x => x.n === 1 && x.part === 2);
+  if (firstSecond) slides.unshift({ n: 1.5, slot: 1, title: '', option: { ...dressed(firstSecond, 1), continues: true } });
   // (A doc of several posts is told once, from the code's own read: design().)
   return { options, slides, notes, cost, missing };
 }
@@ -557,7 +575,8 @@ async function reviewPlan(plan, { workspace, brief, track, elapsed }) {
     const reply = await deps.aiPlan({
       workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
       messages: [{ role: 'user', content: PLAN.planRepairPrompt(plan, problems, brief) }],
-      maxTokens: 3600, timeoutMs: Math.min(LIMITS.planFixMs, LIMITS.doneBy - elapsed() - 18000), track: { ...track, feature: 'brief-design-plan-repair', task: 'plan-fix' },
+      // (The whole plan comes back: a long carousel needs the room the first plan had.)
+      maxTokens: (plan.read?.skeleton?.slides?.length || 1) > 5 ? 6000 : 3600, timeoutMs: Math.min(LIMITS.planFixMs, LIMITS.doneBy - elapsed() - 18000), track: { ...track, feature: 'brief-design-plan-repair', task: 'plan-fix' },
     }).catch(error => { if (isBudgetError(error)) throw error; return null; });
     if (reply) {
       cost += Number(reply.cost) || 0;
@@ -767,20 +786,33 @@ const optionKey = option => `${option.template}|${option.lines.join('|')}|${(opt
 // The carousel in order (slide 1 is the options): each later slide's extra
 // parts (a card spread over two, a list that runs on past 5 rows) become the
 // next slides, numbered 2, 3, … in the brief's order, at most MAX_SLIDES in
-// all. Each slide carries its directions and X links (shared contract).
-// -> { slides: [{ n, slot, title, option, directions?, tweets?, continues? }], wanted }
+// all. The brief's own sections come first: run-on parts only use the room
+// they leave (a list that can't run on stays whole on its slide). Each slide
+// carries its directions and X links (shared contract).
+// -> { slides: [{ n, slot, title, option, directions?, tweets?, continues? }],
+//      cut: [{ n, title }] (sections past the carousel), short: [{ n, title }]
+//      (sections whose run-on part did not fit) }
 function numberSlides(list, { workspace = 'instagram', directionsFor = () => null, skeleton = null } = {}) {
   const out = [];
-  [...list].sort((a, b) => a.n - b.n).forEach(entry => {
+  const entries = [...list].sort((a, b) => a.n - b.n);
+  const room = MAX_SLIDES - 1;
+  const fits = entries.slice(0, room);
+  const cut = entries.slice(room).map(e => ({ n: e.n, title: e.title || '' }));
+  let spare = Math.max(0, room - fits.length);
+  const short = [];
+  fits.forEach(entry => {
     const head = { ...entry.option };
     let parts = [head, ...(entry.more || [])];
     if (parts.length === 1 && workspace === 'instagram') {
       const paged = CORE.paginate(head, workspace);
-      if (paged?.carousel?.length) {
+      // (No room left to run on: the list stays whole on its own slide.)
+      if (paged?.carousel?.length && paged.carousel.length <= spare) {
         const { carousel, ...first } = paged;
         parts = [first, ...carousel.map(c => c.option)];
       }
     }
+    if (parts.length - 1 > spare) { short.push({ n: entry.n, title: entry.title || '' }); parts = parts.slice(0, 1 + spare); }
+    spare -= parts.length - 1;
     const dir = directionsFor(entry.n);
     const links = (skeleton?.slides || []).find(x => x.n === entry.n)?.tweets || [];
     parts.forEach((option, i) => out.push({
@@ -788,12 +820,12 @@ function numberSlides(list, { workspace = 'instagram', directionsFor = () => nul
       option: i ? { ...option, id: `${head.id || 'brief'}-p${i + 1}`, rank: 0 } : option,
       ...(dir && !i ? { directions: dir } : {}),
       ...(links.length && !i ? { tweets: links.slice() } : {}),
-      ...(i ? { continues: true } : {}),
+      ...(i || option.continues ? { continues: true } : {}),
     }));
   });
   return {
-    wanted: out.length ? 1 + out.length : 0,
-    slides: out.slice(0, MAX_SLIDES - 1).map((x, i) => ({ n: i + 2, slot: i + 1, ...x })),
+    cut, short,
+    slides: out.map((x, i) => ({ n: i + 2, slot: i + 1, ...x })),
   };
 }
 
@@ -812,9 +844,10 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // The brief's structure (sections in order, directions, X links per slide,
   // tables), read by code: the plan keeps it, and no section is ever dropped.
   const skeleton = workspace === 'instagram' ? STRUCT.readSkeleton(brief) : null;
-  // Every X post link (up to 10), fetched once, before the plan: the planner
-  // sees each post's words and which slide it is on.
-  const tweetLinks = workspace === 'instagram' ? STRUCT.tweetUrls(brief).slice(0, 10) : [];
+  // Every X post link the structure read places (up to 12, the same cap),
+  // fetched once, before the plan: the planner sees each post's words and
+  // which slide it is on.
+  const tweetLinks = workspace === 'instagram' ? STRUCT.tweetUrls(brief) : [];
   const tweetsJob = Promise.all(tweetLinks.map(url => timebox(deps.fetchTweet(url, event), LIMITS.tweetMs, null).then(t => (t ? { ...t, link: url } : null), () => null))).then(list => list.filter(Boolean));
   const track = { feature: 'brief-design', email, token };
   const canAi = gatewayConfigured() && !inFreeMode();
@@ -1094,7 +1127,8 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       ? PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)
       : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n)))
       // A section the model planned nothing for, that FrameUp's own fill can hold: no extra AI call.
-      .filter(n => !(plan.slides.find(sl => sl.n === n)?.added && PLAN.fallbackDesigns(skeleton?.slides.find(x => x.n === n)).length)) : [];
+      // (Not grouped sections: a new layout holds groups better than bullet cards.)
+      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(plan.slides.find(sl => sl.n === n)?.added && !sk?.groups && PLAN.fallbackDesigns(sk).length); }) : [];
     const team = plan.team || intent.team || '';
     const made = await Promise.all(need.map(n => planLayouts(plan, n === 1
       ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, photoWho: subject, sideJob, personJob, sport: ctx.sport, team }
@@ -1444,7 +1478,11 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // "Minnesota Timberwolves"). A design that adds anything is not shown
   // (unless nothing else is left).
   if (!planUsed && workspace === 'instagram' && skeleton?.supplied) {
-    const own = [words0, ...tweets.map(t => `${t.text || ''} ${t.authorName || ''}`)].join('\n');
+    // (A carousel: slide 1's options print only slide 1's words and posts.)
+    const sk1 = skeleton.slides.length > 1 ? skeleton.slides[0] : null;
+    const own = sk1
+      ? [skeleton.docTitle, sk1.title, ...sk1.items, ...(sk1.dir?.photo?.people || []), ...tweets.filter(t => !sk1.tweets.length || sk1.tweets.includes(t.link)).map(t => `${t.text || ''} ${t.authorName || ''}`)].join('\n')
+      : [words0, ...tweets.map(t => `${t.text || ''} ${t.authorName || ''}`)].join('\n');
     const kept = options.filter(o => o.source === 'rules' || o.built || !PLAN.inventedStrings(o.fields, own).length);
     if (kept.length) options = kept;
   }
@@ -1473,6 +1511,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // says which carousel slot it fills (slot 1 = the second slide).
   const slides = planUsed ? planSlides : [];
   (planUsed ? [] : sections).forEach((sec, at) => {
+    // A section of only X posts gets its tweet card from the fill below
+    // (never a headline-only Cover that ignores the posts).
+    if (skeleton?.slides.find(x => x.n === sec.n)?.tweetsOnly) return;
     // Read as a slide ("SLIDE n - title"), so a title with one line under it
     // is a headline with its facts, not an open ask.
     const text = [`SLIDE ${sec.n} - ${sec.title}`, ...sec.bullets.map(row => `• ${row}`)].join('\n');
@@ -1533,13 +1574,34 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   const carousel = numberSlides(slides, { workspace, directionsFor, skeleton });
   slides.length = 0;
   slides.push(...carousel.slides);
-  if (lostSlides.length) notes.push(`${lostSlides.length === 1 ? `Slide ${lostSlides[0]}` : `Slides ${lostSlides.join(', ')}`} could not be made from ${lostSlides.length === 1 ? 'its' : 'their'} words, so ${lostSlides.length === 1 ? 'it is' : 'they are'} not in the carousel.`);
+  // A lost slide of only X posts that could not be read: one note says both.
+  const unread = n => { const sk = skeleton?.slides.find(x => x.n === n); return Boolean(sk?.tweetsOnly && sk.tweets.every(u => !tweets.some(t => t.link === u))); };
+  const unreadLost = lostSlides.filter(unread);
+  const otherLost = lostSlides.filter(n => !unread(n));
+  if (unreadLost.length) {
+    const urls = unreadLost.flatMap(n => skeleton.slides.find(x => x.n === n).tweets);
+    // (The general "could not be read" note is replaced when it only covers these.)
+    if (tweetLinks.length - tweets.length <= urls.length) { const i = notes.findIndex(x => /X posts? could not be read|The X post could not be read/.test(x)); if (i >= 0) notes.splice(i, 1); }
+    notes.push(unreadLost.length === 1
+      ? `Slide ${unreadLost[0]}'s X post${urls.length > 1 ? 's' : ''} could not be read (private or deleted), so it is not in the carousel.`
+      : `The X posts on slides ${unreadLost.join(', ')} could not be read (private or deleted), so those slides are not in the carousel.`);
+  }
+  if (otherLost.length) notes.push(`${otherLost.length === 1 ? `Slide ${otherLost[0]}` : `Slides ${otherLost.join(', ')}`} could not be made from ${otherLost.length === 1 ? 'its' : 'their'} words, so ${otherLost.length === 1 ? 'it is' : 'they are'} not in the carousel.`);
   if (unfit.size && !options.some(o => unfit.has(o.template))) notes.push(`Your words are used exactly as written, so ${[...unfit].map(t => CORE.labelOf(workspace, t) || t).join(' and ')} ${unfit.size > 1 ? 'were' : 'was'} left out: ${unfit.size > 1 ? 'they' : 'it'} can't hold the full text.`);
   if ((intent.bullets || []).length > 6) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
   const totalSlides = slides.length ? 1 + slides.length : (planUsed ? 0 : Math.min((intent.sections || []).length, MAX_SLIDES));
-  // More slides than a carousel holds: said once, plainly.
-  const wanted = Math.max(skeleton?.total || 0, carousel.wanted);
-  if (wanted > MAX_SLIDES) notes.push(`This brief has ${wanted} slides and a carousel holds ${MAX_SLIDES}, so slides ${MAX_SLIDES + 1}-${wanted} were left out.`);
+  // More slides than a carousel holds: said once, plainly, naming the brief's
+  // own slides that were left out (run-on parts never push one out).
+  const over = skeleton?.over ? skeleton.slides.length + 1 : 0;
+  const cutFrom = over || (carousel.cut.length ? Math.round(carousel.cut[0].n) : 0);
+  const cutTo = skeleton?.over ? skeleton.total : (carousel.cut.length ? Math.round(carousel.cut[carousel.cut.length - 1].n) : 0);
+  if (cutFrom) {
+    const firstTitle = skeleton?.over ? (skeleton.extra[0] || '').split('\n')[0] : carousel.cut[0].title;
+    notes.push(cutFrom === cutTo
+      ? `A carousel holds ${MAX_SLIDES} slides, so slide ${cutFrom}${firstTitle ? ` ("${CORE.clean(firstTitle).slice(0, 50)}")` : ''} was left out.`
+      : `A carousel holds ${MAX_SLIDES} slides, so slides ${cutFrom} to ${cutTo} were left out.`);
+  }
+  if (carousel.short.length) notes.push(`${carousel.short.length === 1 ? `Slide ${Math.round(carousel.short[0].n)} runs` : `Slides ${carousel.short.map(x => Math.round(x.n)).join(', ')} run`} past the carousel's ${MAX_SLIDES} slides, so ${carousel.short.length === 1 ? 'its last lines were' : 'their last lines were'} left out.`);
   // Lists: at most 5 entries a slide (owner rule, frameup-rules.js LIST). A
   // longer Ranked List / Rankings Table / Stat Table is a carousel of the same
   // template (option.carousel: the later slides, rows in order, same title).

@@ -44,6 +44,7 @@ const S = require(path.join(fnDir, '_brief-structure.js'));
 const PLAN = require(path.join(fnDir, '_brief-plan.js'));
 const GEN = require(path.join(fnDir, 'es-generate.js')).briefKit;
 const Brief0 = require(path.join(fnDir, 'brief-design.js'));
+const T0 = Brief0._test;
 
 // ─── 1. Structure ───────────────────────────────────────────────────────────
 {
@@ -294,7 +295,8 @@ const F1 = [
   ok(/never merged, never dropped, never reordered, at most 10/.test(sys), 'prompt: one slide per section, at most 10, never merged or dropped');
   ok(!/at most 5 slides/.test(sys), 'prompt: no 5-slide cap left');
   ok(/twitter-quote \(1 post\) or twitter-multi \(2-3 posts\)/.test(sys), 'prompt: X-post slides become tweet cards');
-  ok(/IMAGE OF BOTH \(NOT HAPPY\)/.test(sys) && /HONOUR the directions/.test(sys), 'prompt: directions are named and must be honoured');
+  ok(/PHOTO OF THE TWO OF THEM \(CELEBRATING\)/.test(sys) && /HONOUR the directions/.test(sys), 'prompt: directions are named (made-up examples) and must be honoured');
+  ok(!/NOT HAPPY|IMAGE OF BOTH|Two slides make/i.test(sys), 'prompt: no phrase lifted from the example briefs');
   ok(/fields\.highlight/.test(sys), 'prompt: a highlight wish lands in fields.highlight');
   ok(/never add a column, a row, a team/.test(sys), 'prompt: no invented columns, rows or teams');
   ok(/notes: at most 2/.test(sys) && /Never about slide numbers/.test(sys), 'prompt: notes are few and never about numbering');
@@ -308,6 +310,124 @@ const F1 = [
   ok(/Slide 1 \(the brief's "COVER 1"\)/.test(user), 'prompt: the brief\'s own label next to the slide number');
   const noise = PLAN.cleanNotes(['Slide 3 was treated as slide 1.', 'Posts is 1.', 'The table has 12 rows; rows 11-12 are on the next slide.']);
   eq(noise, ['The table has 12 rows; rows 11-12 are on the next slide.'], 'notes: reading notes are dropped');
+}
+
+// ─── 8b. Review fixes (synthetic briefs) ────────────────────────────────────
+{
+  // Research asks are directions and a gap: never "supplied".
+  const ask = S.readSkeleton('Top 5 goalies in the NHL this season by save percentage\n- latest numbers please\n- include their team\n- headshots for each');
+  eq([ask.supplied, ask.slides[0].items, ask.slides[0].dir.asks.length], [false, ['Top 5 goalies in the NHL this season by save percentage'], 3], 'supplied: an ask written as 3 instruction bullets still needs research (the bullets are requests, not copy)');
+  const gap = S.readSkeleton('Slide 2: Top 5 overtime scorers this season\nPull the top 5 with their OT goals\nSlide 3: Who leads the league\nFind a quote from him about it');
+  ok(!gap.supplied, 'supplied: "pull …", "find a quote …" are gaps to research');
+  ok(!S.readSkeleton('SLIDE 1 - TOP 5 SHOOTING GUARDS RIGHT NOW\nDevin Booker\nAnthony Edwards').supplied, 'supplied: a "top 5" with 2 rows is a gap');
+  ok(S.readSkeleton('COVER: THE STREAK\nSLIDE 2 - HOW IT STARTED\nThey won 8 straight in March.\nSLIDE 3 - WHO CARRIED THEM\nMia Rossi averaged 24 points.').supplied, 'supplied: written slides with their facts are supplied');
+  ok(S.readSkeleton('Rank\tSkater\tGoals\n1\tA One\t50\n2\tB Two\t45\n3\tC Three\t40').supplied, 'supplied: a pasted table is supplied');
+
+  // "Cover image: X" is a photo note for slide 1, never a header or a new post.
+  const cov = 'COVER: THE RAVENS ARE BACK\nCover image: Lamar Jackson celebrating\nSLIDE 2 - THE STREAK\nSix straight wins.\nSLIDE 3\nhttps://x.com/a/status/1234567';
+  eq(S.splitPosts(cov).length, 1, 'cover photo: "Cover image: X" does not start a second post');
+  const covSk = S.readSkeleton(cov);
+  eq([covSk.slides.length, covSk.slides[0].items, covSk.slides[0].dir.photo.people, covSk.slides[0].dir.photo.mood], [3, [], ['Lamar Jackson'], 'celebrating'], 'cover photo: who and the mood, on slide 1');
+  eq(S.splitPosts('COVER: FIRST\nCover page: SECOND LINE OF THE COVER\nSLIDE 2 - a point').length, 1, 'posts: a second cover header right under a cover is not a new post');
+  eq(S.readSkeleton('COVER: FIRST HALF OF THE TITLE\nCover page: SECOND HALF\nSLIDE 2 - a point').slides.length, 2, 'structure: …and not a new slide');
+
+  // Everyday copy is never swallowed as a direction.
+  ['It should be unanimous.', 'Make it make sense', 'Keep it in the family', 'Mark Andrews in purple and black', 'Make it count: the Jets need a win.', 'Keep it rolling, says coach Diaz', 'Note: Stats as of Dec. 4', 'Background: Okafor was cut by three teams before he signed.', 'Idea: run the ball more', 'Get ready for the season'].forEach(line => {
+    eq(S.readLine(line).text, line, `copy: "${line}" stays copy`);
+  });
+  ok(/Mark Andrews/.test(S.readLine('Big night (Mark Andrews, 12 catches)').text), 'copy: a bracket that starts with the name "Mark" is not a highlight wish');
+  const refLabel = S.readLine('Reference: Trade packages for the Owls');
+  eq([refLabel.text, refLabel.dir.reference], ['Trade packages for the Owls', 'yes'], 'reference: "Reference: <copy>" keeps the copy (the label is the direction)');
+  eq(S.readLine('Reference: the Owls post from last week').text, '', 'reference: a reference that names a post is a direction');
+  const refSk = S.readSkeleton('SLIDE 1\nReference: Trade packages for the Owls\nPick 12 and a future first');
+  ok(!refSk.slides[0].raw.some(l => /Reference/i.test(l)) && refSk.slides[0].text.includes('Trade packages for the Owls'), 'reference: the "Reference:" label never reaches the copy');
+  ['Make the background darker', 'Keep the layout clean', 'This should look like one long slide', 'Use a dark background', 'Design note: big numbers', 'these slides should read as one piece', 'As in the reference, keep the header small'].forEach(line => {
+    eq([S.readLine(line).text, S.readLine(line).dir.notes.length], ['', 1], `design note: "${line}" is a direction`);
+  });
+  eq(S.readLine('mark Cale Makar in gold').dir.highlight, [{ text: 'Cale Makar', color: 'gold' }], 'highlight: "mark X in gold"');
+  eq(S.readLine('(highlight Juan Soto green)').dir.highlight, [{ text: 'Juan Soto', color: 'green' }], 'highlight: "highlight X green"');
+
+  // Photo moods with suffixes are split from the names.
+  eq([S.readPhoto('Ray Okafor celebrating').people, S.readPhoto('Ray Okafor celebrating').mood], [['Ray Okafor'], 'celebrating'], 'photo: "<Name> celebrating"');
+  eq(S.readPhoto('Okafor and Diaz hugging').people, ['Okafor', 'Diaz'], 'photo: "<A> and <B> hugging"');
+  eq(S.readLine('Visual: Okafor and Diaz hugging').dir.photo.people, ['Okafor', 'Diaz'], 'photo: a "Visual:" note with a mood');
+
+  // A tweet slide whose title sits on its own line.
+  const own = S.readSkeleton('SLIDE 2\nOKAFOR RESPONDS\nhttps://x.com/someone/status/1234567890').slides[0];
+  eq([own.title, own.items, own.tweetsOnly], ['OKAFOR RESPONDS', [], true], 'x: a title on its own line under "SLIDE 2" + a link is a tweet slide');
+  eq(PLAN.fallbackDesigns(own)[0].map(d => [d.template, d.fields.headline]), [['twitter-quote', 'OKAFOR RESPONDS']], 'x: …designed as a tweet card with that title');
+  const sentence = S.readSkeleton('SLIDE 2\nHe was not happy about the call.\nhttps://x.com/someone/status/1234567890').slides[0];
+  ok(sentence.tweetsOnly, 'x: one line of copy + a link is a tweet slide led by that line');
+  const longT = S.readSkeleton('SLIDE 3 - THE COACH WEIGHS IN ON THE WHOLE THING\nhttps://x.com/c/status/999').slides[0];
+  const way = PLAN.fallbackDesigns(longT)[0];
+  eq(way.map(d => d.template), ['cover', 'twitter-quote'], 'x: a title longer than the card holds gets its own card first, then the post');
+  eq(way[0].fields.pills.join(' '), 'THE COACH WEIGHS IN ON THE WHOLE THING', 'x: …word for word');
+  ok(PLAN.tweetDesign(longT, 1).titleCard, 'x: the plan path\'s tweet card carries the title card too');
+  const mixed = S.readSkeleton('SLIDE 4 - THE FALLOUT\nHe was benched for the second half.\nThe team lost by 12.\nhttps://x.com/d/status/4444').slides[0];
+  ok(PLAN.fallbackDesigns(mixed).every(w => w[w.length - 1].template === 'twitter-quote'), 'x: a slide with lines and a link keeps the link as a tweet card after the lines');
+
+  // Grouped sections: each group keeps its own header.
+  const grouped = S.readSkeleton('SLIDE 4\n1. Portland Pines\n- Pick 12\n- Jo Hart\n2. Austin Owls\n- Pick 30\n3. Reno Hawks\n- Two seconds').slides[0];
+  ok(grouped.groups, 'groups: numbered groups read');
+  const gw = PLAN.fallbackDesigns(grouped)[0];
+  eq(gw.map(d => [d.fields.title, d.fields.rows]), [['Portland Pines', ['Pick 12', 'Jo Hart']], ['Austin Owls', ['Pick 30']], ['Reno Hawks', ['Two seconds']]].map(([t, r], i) => [`${i + 1}. ${t}`, r]), 'groups: one card per group, each with its own header and lines');
+  const titled = S.readSkeleton('SLIDE 4 - WHERE HE COULD LAND\nSEATTLE STORM\n• Cap room for a max deal.\n• A young core.\nPHOENIX MERCURY\n• A title window now.\nATLANTA DREAM\n• Two firsts to trade.\n• A new arena.\n• A coach he likes.').slides[0];
+  const tw2 = PLAN.fallbackDesigns(titled)[0];
+  ok(tw2.every(d => d.fields.title === 'WHERE HE COULD LAND'), 'groups: with a slide title, every card keeps it');
+  ok(tw2.every(d => ['SEATTLE STORM', 'PHOENIX MERCURY', 'ATLANTA DREAM'].includes(d.fields.rows[0])), 'groups: cards are cut only between groups (each starts with a group header)');
+  eq(tw2.flatMap(d => d.fields.rows).length, 9, 'groups: every header and line kept');
+
+  // A bracket may fill 2 slides.
+  const bdoc = ['COVER: OUR PLAYOFF PICKS', 'SLIDE 2 - THE BRACKET', '(1) Lions vs (8) Rams', 'Lions 31-20', '(4) Eagles vs (5) Bucs', 'Eagles 27-24', '(2) Bills vs (7) Colts', 'Bills 30-17', '(3) Chiefs vs (6) Texans', 'Chiefs 23-20'].join('\n');
+  const bsk = S.readSkeleton(bdoc);
+  ok(bsk.slides[1].bracket && bsk.slides[1].twoSlides && !bsk.slides[0].twoSlides, 'bracket: the bracket section may fill 2 slides');
+  ok(/may fill 2 carousel slides/.test(S.promptBlock(bsk)), 'bracket: the prompt says so');
+  const half = rows => ({ template: 'asap-template-1', uses: [], why: 'Half', fields: { title: 'THE BRACKET', rows } });
+  const bplan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 2, role: 'title', text: 'THE BRACKET' }], slides: [
+    { n: 1, designs: [{ template: 'cover', uses: [], why: 'x', fields: { pills: ['OUR PLAYOFF PICKS'] } }] }, { n: 1, part: 2, designs: [] },
+    { n: 2, designs: [half(['(1) Lions vs (8) Rams', 'Lions 31-20', '(4) Eagles vs (5) Bucs', 'Eagles 27-24'])] },
+    { n: 2, part: 2, designs: [half(['(2) Bills vs (7) Colts', 'Bills 30-17', '(3) Chiefs vs (6) Texans', 'Chiefs 23-20'])] },
+  ] }, bdoc, { skeleton: bsk });
+  eq(bplan.slides.map(sl => [sl.n, sl.part || 1]), [[1, 1], [2, 1], [2, 2]], 'bracket: the second half is kept for the bracket section only');
+  const v = PLAN.validate(bplan, item => ({ option: { ...item } }));
+  eq([v.failed.length, v.kept.filter(k => k.n === 2).map(k => k.part || 1)], [0, [1, 2]], 'bracket: the two halves pass together (every matchup across both)');
+  ok(PLAN.designProblems(bplan.slides[1].designs[0], bplan, 2).some(p => p.code === 'dropped'), 'bracket: one half alone still leaves lines out');
+
+  // A pasted table: rows matched one to one, values from their own row.
+  const tdoc = 'TOP SCORERS IN THE LEAGUE\nRank\tPlayer\tClub\tGoals\n1\tLuka Romero\tLeeds\t21\n2\tOmar Diallo\tFulham\t19\n3\tIvan Petrov\tBurnley\t17\n4\tMarco Silva\tWatford\t15';
+  const tsk = S.readSkeleton(tdoc);
+  const tplan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'title', text: 'TOP SCORERS IN THE LEAGUE' }], slides: [] }, tdoc, { skeleton: tsk });
+  const row = (rank, entity, m1, m2) => ({ rank, entity, metric1: m1, metric2: m2, team: '' });
+  const L1 = rows => ({ template: 'listicle-type-1', uses: ['c1'], fields: { title: 'TOP SCORERS IN THE LEAGUE', entityHeader: 'Player', metric1Header: 'Club', metric2Header: 'Goals', rows } });
+  const goodRows = [row('1', 'Luka Romero', 'Leeds', '21'), row('2', 'Omar Diallo', 'Fulham', '19'), row('3', 'Ivan Petrov', 'Burnley', '17'), row('4', 'Marco Silva', 'Watford', '15')];
+  eq(PLAN.designProblems(L1(goodRows), tplan, 1), [], 'table: the table as written passes');
+  ok(PLAN.designProblems(L1([...goodRows.slice(0, 3), row('4', 'Ivan Petrov', 'Burnley', '17')]), tplan, 1).some(p => p.code === 'dropped'), 'table: a row replaced by a copy of another is refused');
+  ok(PLAN.designProblems(L1([...goodRows, row('5', 'Marco Romero', 'Leeds', '21')]), tplan, 1).some(p => p.code === 'invented' && /Marco Romero/.test(p.msg)), 'table: an extra row built from the table\'s words is refused');
+  ok(PLAN.designProblems(L1([row('1', 'Luka Romero', 'Leeds', '19'), row('2', 'Omar Diallo', 'Fulham', '21'), ...goodRows.slice(2)]), tplan, 1).some(p => /not in Luka Romero's row/.test(p.msg)), 'table: swapped goal values are refused');
+  ok(PLAN.designProblems(L1([row('1', 'Luka Romero', 'Fulham', '21'), row('2', 'Omar Diallo', 'Leeds', '19'), ...goodRows.slice(2)]), tplan, 1).some(p => p.code === 'invented'), 'table: swapped clubs are refused');
+  const teamed = { template: 'listicle-type-2', uses: ['c1'], fields: { title: 'TOP SCORERS IN THE LEAGUE', rows: goodRows.map(r => ({ rank: r.rank, entity: r.entity, subtitle: r.metric2, team: 'Rovers' })) } };
+  ok(PLAN.designProblems(teamed, tplan, 1).some(p => /team "Rovers"/.test(p.msg)), 'table: a team the brief never names is refused (it would draw a logo)');
+  const realTeam = { ...teamed, fields: { ...teamed.fields, rows: goodRows.map(r => ({ rank: r.rank, entity: r.entity, subtitle: r.metric2, team: r.metric1 })) } };
+  ok(!PLAN.designProblems(realTeam, tplan, 1).some(p => /team "/.test(p.msg)), 'table: a team from the table is fine');
+
+  // Highlights: exact beats near, ambiguity picks none.
+  eq(PLAN.matchRow(['Luka Romero', 'Luca Romano'], 'Luca Romano'), 1, 'highlight: the exact name wins over a near one');
+  eq(PLAN.matchRow(['Luca Romano', 'Luka Romero'], 'Luka Romero'), 1, 'highlight: …in either order');
+  eq(PLAN.matchRow(['Jalen Brunson', 'Jalen Green'], 'Jalen'), -1, 'highlight: one first name shared by two rows: no guess');
+  eq(PLAN.matchRow(['Matthew Tkachuk', 'Ryan Hart'], 'Mathew Tkachuk'), 0, 'highlight: a spelling slip still finds the row');
+
+  // The words above the cover belong to slide 1.
+  const ddoc = 'Trade deadline winners\nCOVER: Three teams won big\nSLIDE 2 - THE BIGGEST WIN\nThe Owls got two firsts.';
+  const dplan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Trade deadline winners' }], slides: [] }, ddoc, { skeleton: S.readSkeleton(ddoc) });
+  ok(!PLAN.designProblems({ template: 'cover', uses: ['c1'], fields: { pills: ['Trade deadline', 'winners'] } }, dplan, 1).some(p => p.code === 'invented'), 'slide 1: the doc title above the cover is slide 1\'s own words');
+
+  // The carousel: the brief's sections first; run-on parts only use spare room.
+  const opt = id => ({ id, template: 'asap-template-1', fields: { title: 't', rows: ['a'] }, lines: ['t'] });
+  const entries = Array.from({ length: 9 }, (_, i) => ({ n: i + 2, title: `Section ${i + 2}`, option: opt(`s${i + 2}`), ...(i === 1 ? { more: [opt('s3b')] } : {}) }));
+  const c = T0.numberSlides(entries, { workspace: 'instagram' });
+  eq([c.slides.length, c.slides.map(x => x.title).filter((t, i, a) => a.indexOf(t) === i).length, c.cut, c.short.map(x => x.n)], [9, 9, [], [3]], 'carousel: 10 sections all kept; the run-on part that does not fit is the one left out');
+  const c2 = T0.numberSlides(entries.slice(0, 5), { workspace: 'instagram' });
+  eq([c2.slides.length, c2.slides[2].continues, c2.short], [6, true, []], 'carousel: with room, the run-on part follows its slide');
 }
 
 // ─── 9. End to end (mocked) ─────────────────────────────────────────────────
@@ -458,6 +578,55 @@ const reset = () => { planQueue = []; planCalls = []; webCalls = 0; T.STATS.at =
   eq(body.sidePhotos?.[0]?.who, 'Jamal Murray', 'photos e2e: the second person gets their own photo');
   eq(body.directions?.photo?.people, ['Nikola Jokic', 'Jamal Murray'], 'photos e2e: both people go to the page');
   ok(!JSON.stringify(body.options.map(o => o.fields)).includes('image of'), 'photos e2e: the photo note is never printed');
+}
+
+{
+  // The plan fails (no reply): tweet-only slides still become tweet cards on
+  // the old path, never a headline-only Cover.
+  reset();
+  const tw = n => `https://x.com/fan${n}/status/17${n}00000000000${n}`;
+  const doc = ['COVER: THE DERBY ENDS IN CHAOS', 'SLIDE 2: Supporters react', tw(1), tw(2), 'SLIDE 3: Players react', tw(3), 'SLIDE 4 - WHAT IT MEANS', 'They drop to fourth with 12 games left.'].join('\n');
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq(status, 200, 'old path e2e: 200');
+  const byN = n => body.slides.find(x => x.n === n);
+  eq([byN(2)?.option.template, byN(3)?.option.template], ['twitter-multi', 'twitter-quote'], 'old path e2e: the X-post slides are tweet cards, not Covers');
+  eq(byN(2)?.option.tweets?.length, 2, 'old path e2e: each tweet card shows its own slide\'s posts');
+}
+
+{
+  // A research ask written with instruction bullets still researches when the plan fails.
+  reset();
+  const doc = 'Top 5 rookies in the WNBA this season by points per game\n- latest numbers please\n- include their team\n- headshots for each';
+  await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  ok(webCalls >= 1, 'research e2e: "latest numbers please" bullets do not switch the live check off');
+}
+
+{
+  // 11 sections: one plain note naming the slide that did not fit.
+  reset();
+  const doc = Array.from({ length: 11 }, (_, i) => `SLIDE ${i + 1} - POINT ${i + 1} OF THE STORY\nThe club won game ${i + 1} by ${i + 2} goals.`).join('\n');
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  ok(body.notes.some(n => /A carousel holds 10 slides, so slide 11 \("POINT 11 OF THE STORY"\) was left out\./.test(n)), 'over e2e: the note names the brief\'s own slide 11');
+  ok(!body.notes.some(n => /11-11/.test(n)), 'over e2e: no broken range');
+  ok(body.notes.length <= 2, 'over e2e: at most 2 notes');
+}
+
+{
+  // Plan path: a tweet slide with a long title keeps it on its own card; a
+  // "Cover image:" note is slide 1's photo, not a second post.
+  reset();
+  const doc = ['COVER: THE RAVENS ARE ROLLING AGAIN', 'Cover image: Lamar Jackson celebrating', 'SLIDE 2 - THE COACH WEIGHS IN ON THE WHOLE THING', 'https://x.com/coach/status/1666666666666666'].join('\n');
+  planQueue.push({
+    structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'THE RAVENS ARE ROLLING AGAIN' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ['THE RAVENS ARE', 'ROLLING AGAIN'] } }] }], notes: [],
+  });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq(status, 200, 'long title e2e: 200');
+  ok(!body.posts, 'long title e2e: one post (the cover photo note is not a post)');
+  eq(body.slides.map(x => x.option.template), ['cover', 'twitter-quote'], 'long title e2e: the title card, then the X post');
+  eq(body.slides[0].option.fields.pills.join(' '), 'THE COACH WEIGHS IN ON THE WHOLE THING', 'long title e2e: the title word for word');
+  eq(body.directions?.photo?.people, ['Lamar Jackson'], 'long title e2e: the cover photo note goes to the page');
+  eq(body.subject, 'Lamar Jackson', 'long title e2e: and leads the photo search');
 }
 
 console.log(`brief plan iq tests: ${passed} passed`);
