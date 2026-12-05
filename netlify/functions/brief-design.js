@@ -42,6 +42,8 @@ const LAYOUT_AI = require('./_layout-ai.js');
 const EDITS = require('./_brief-edit.js');
 // QA-EDITOR lane: AI-first understanding of the brief (the design plan).
 const PLAN = require('./_brief-plan.js');
+// The brief's structure (sections, posts, directions, X links, tables), read by code.
+const STRUCT = require('./_brief-structure.js');
 
 let ASSETS = null;
 try { ASSETS = require('./_asset-service.js'); } catch (error) { ASSETS = null; }
@@ -100,8 +102,10 @@ const callResearch = args => aiCall({
   context: false,
 });
 const OPTION_COUNT = 3;
-// The Social carousel holds five slides (index.html instagramSlideStates).
-const MAX_SLIDES = 5;
+// The Social carousel holds ten slides (shared contract: FrameUpRules.LIST.maxSlides on the page).
+const MAX_SLIDES = STRUCT.MAX_SLIDES;
+// Notes the person sees: at most this many, the ones they must act on first.
+const MAX_NOTES = 2;
 
 const json = (statusCode, body) => ({ statusCode, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(body) });
 const timebox = (promise, ms, fallback) => {
@@ -454,9 +458,9 @@ function checkOption(workspace, raw, ctx, index) {
 }
 
 // ─── The understand step: Opus, then Sonnet (_brief-plan.js runPlan) ───────
-function runPlan({ workspace, brief, ownPhoto, track, elapsed, onCost = () => {} }) {
+function runPlan({ workspace, brief, ownPhoto, track, elapsed, onCost = () => {}, skeleton = null, tweets = [] }) {
   return PLAN.runPlan({
-    workspace, brief, ownPhoto, track, elapsed, onCost, limits: LIMITS, now: clock.now,
+    workspace, brief, ownPhoto, track, elapsed, onCost, limits: LIMITS, now: clock.now, skeleton, tweets,
     templates: GEN.TEMPLATES, aiPlan: deps.aiPlan, isBudgetError,
     feature: 'brief-design-plan', log: (tier, error) => console.error(`brief-design plan (${tier}) failed:`, String(error?.message || error).slice(0, 200)),
   });
@@ -471,12 +475,16 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   let cost = 0;
   const notes = [];
   const leadsBySlide = new Map();
+  // A slide's own X posts (a tweet card shows that slide's links, not slide 1's).
+  const slideTweets = n => slideTweetsOf(plan, n, ctx.tweets);
   const check = (item, n, index) => {
     if (!leadsBySlide.has(n)) leadsBySlide.set(n, n === 1 ? ctx.leads : new Map());
-    return checkOption(workspace, item, { ...ctx, leads: leadsBySlide.get(n) }, index);
+    // (A slide that links X posts shows only its own: none readable, no tweet card.)
+    const mine = slideTweets(n);
+    return checkOption(workspace, item, { ...ctx, leads: leadsBySlide.get(n), ...(mine ? { tweets: mine } : {}) }, index);
   };
   let { kept, failed } = PLAN.validate(plan, check);
-  const slideOneKept = () => kept.filter(k => k.n === 1).length;
+  const slideOneKept = () => kept.filter(k => k.n === 1 && k.part !== 2).length;
   // One repair turn while there is time, for what failed (and only when it
   // matters: slide 1 short of options, or a later slide with nothing).
   const later = new Set(plan.slides.filter(sl => sl.n > 1).map(sl => sl.n));
@@ -485,13 +493,14 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     const reply = await deps.aiPlan({
       workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
       messages: [{ role: 'user', content: PLAN.repairPrompt(plan, needed, brief) }],
-      maxTokens: 2400, timeoutMs: Math.min(LIMITS.planRepairMs, LIMITS.doneBy - elapsed() - 6000), track: { ...track, feature: 'brief-design-plan-repair' },
+      // (Room for every failed slide's design: a long carousel's repair is not cut off.)
+      maxTokens: Math.min(6000, 1600 + 600 * new Set(needed.map(f => f.n)).size), timeoutMs: Math.min(LIMITS.planRepairMs, LIMITS.doneBy - elapsed() - 6000), track: { ...track, feature: 'brief-design-plan-repair' },
     }).catch(error => { if (isBudgetError(error)) throw error; return null; });
     if (reply) {
       cost += Number(reply.cost) || 0;
-      const fixed = PLAN.normalisePlan({ copy: [], ...(PLAN.extractJson(reply.text) || {}) }, brief);
+      const fixed = PLAN.normaliseLike({ copy: [], ...(PLAN.extractJson(reply.text) || {}) }, brief, plan);
       if (fixed) {
-        const again = PLAN.validate({ ...plan, slides: fixed.slides }, check);
+        const again = PLAN.validate(PLAN.withSlides(plan, fixed.slides.filter(sl => sl.designs.length)), check);
         again.kept.forEach(k => { k.repaired = true; });
         kept = [...kept, ...again.kept];
         failed = again.failed;
@@ -502,21 +511,46 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   const seen = new Set();
   const firsts = [];
   const repeats = [];
-  kept.filter(k => k.n === 1).forEach(k => { (seen.has(k.option.template) ? repeats : firsts).push(k); seen.add(k.option.template); });
-  const options = [...firsts, ...repeats].slice(0, OPTION_COUNT).map(k => ({ ...k.option, source: 'ai', planned: true, uses: k.design.uses, ...(k.repaired ? { repaired: true } : {}) }));
+  kept.filter(k => k.n === 1 && k.part !== 2).forEach(k => { (seen.has(k.option.template) ? repeats : firsts).push(k); seen.add(k.option.template); });
+  const withTweets = (option, n) => { const mine = /^twitter-/.test(option.template) ? slideTweets(n) : null; return mine?.length ? { ...option, tweets: mine } : option; };
+  const options = [...firsts, ...repeats].slice(0, OPTION_COUNT).map(k => withTweets({ ...k.option, source: 'ai', planned: true, uses: k.design.uses, ...(k.design.built ? { built: k.design.built } : {}), ...(k.repaired ? { repaired: true } : {}) }, 1));
   // Later slides: the first design that passed, in carousel order (slot 1 =
   // the second slide). A slide with none is "missing" (a new layout may hold it).
   const missing = [];
+  const dressed = (k, n) => withTweets({ ...k.option, source: k.design.built ? 'rules' : 'ai', planned: true, uses: k.design.uses, id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 }, n);
+  // A tweet slide's long title on its own card first (never dropped); when
+  // even that card can't hold it, the person is told.
+  const titleCardOf = (k, n) => {
+    if (!k?.design?.titleCard) return null;
+    const res = check({ ...k.design.titleCard }, n, 0);
+    return res.option ? { ...res.option, source: 'rules', built: 'structure', rank: 0 } : null;
+  };
   const slides = [...later].sort((a, b) => a - b).map(n => {
-    const k = kept.find(x => x.n === n);
+    const k = kept.find(x => x.n === n && x.part !== 2);
     if (!k) { missing.push(n); return null; }
     const title = (PLAN.slideCopy(plan, n).find(c => c.role === 'headline' || c.role === 'title') || PLAN.slideCopy(plan, n)[0] || {}).text || '';
-    return { n, slot: n - 1, title, option: { ...k.option, source: 'ai', planned: true, uses: k.design.uses, id: `brief-${clock.now().toString(36)}-s${n}`, rank: 0 } };
+    const head = dressed(k, n);
+    const card = titleCardOf(k, n);
+    if (k.design.titleCard && !card) notes.push(`Slide ${n}'s title is too long for the X post card, so it is not shown.`);
+    // The second half of a section on 2 slides (a bracket) runs on right after it.
+    const second = kept.find(x => x.n === n && x.part === 2);
+    const more = [...(card ? [head] : []), ...(second ? [dressed(second, n)] : [])];
+    return { n, slot: n - 1, title, option: card || head, ...(more.length ? { more } : {}) };
   }).filter(Boolean);
-  if (plan.posts > 1) notes.push(`This doc holds ${plan.posts} posts; this is post ${plan.post}. Paste another post on its own to design it.`);
+  // Slide 1 in two halves: the second half is the next carousel slide.
+  const firstSecond = kept.find(x => x.n === 1 && x.part === 2);
+  if (firstSecond) slides.unshift({ n: 1.5, slot: 1, title: '', option: { ...dressed(firstSecond, 1), continues: true } });
+  // (A doc of several posts is told once, from the code's own read: design().)
   return { options, slides, notes, cost, missing };
 }
 const planRepaired = options => options.some(o => o.repaired);
+// The fetched X posts on plan slide n (by the links in that slide's section).
+// -> null when the slide links no X post (any of the brief's posts may serve).
+function slideTweetsOf(plan, n, tweets = []) {
+  const urls = (plan?.slides || []).find(sl => sl.n === n)?.tweets || [];
+  if (!urls.length) return null;
+  return urls.map(u => tweets.find(t => t.link === u || t.url === u)).filter(Boolean);
+}
 
 // The plan's own reading, checked before any design (live zoo 2026-11-30:
 // two-sided briefs read as stats or a list, side labels left in the copy):
@@ -541,11 +575,12 @@ async function reviewPlan(plan, { workspace, brief, track, elapsed }) {
     const reply = await deps.aiPlan({
       workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
       messages: [{ role: 'user', content: PLAN.planRepairPrompt(plan, problems, brief) }],
-      maxTokens: 3600, timeoutMs: Math.min(LIMITS.planFixMs, LIMITS.doneBy - elapsed() - 18000), track: { ...track, feature: 'brief-design-plan-repair', task: 'plan-fix' },
+      // (The whole plan comes back: a long carousel needs the room the first plan had.)
+      maxTokens: (plan.read?.skeleton?.slides?.length || 1) > 5 ? 6000 : 3600, timeoutMs: Math.min(LIMITS.planFixMs, LIMITS.doneBy - elapsed() - 18000), track: { ...track, feature: 'brief-design-plan-repair', task: 'plan-fix' },
     }).catch(error => { if (isBudgetError(error)) throw error; return null; });
     if (reply) {
       cost += Number(reply.cost) || 0;
-      const fixed = PLAN.normalisePlan(PLAN.extractJson(reply.text), brief);
+      const fixed = PLAN.normaliseLike(PLAN.extractJson(reply.text), brief, plan);
       if (fixed && fixed.copy.length && !PLAN.planProblems(fixed, brief).some(p => p.code === 'sides' || p.code === 'side-label')) {
         const clean = !PLAN.planProblems(fixed, brief).length;
         return { plan: clean ? fixed : PLAN.stripLabels(fixed, brief), cost, fix: clean ? 'repaired' : 'stripped' };
@@ -748,13 +783,72 @@ function lockShortlist(workspace, shortlist, intent) {
 }
 const optionKey = option => `${option.template}|${option.lines.join('|')}|${(option.listicle?.rows || []).map(r => r.entity).join('|')}`;
 
+// The carousel in order (slide 1 is the options): each later slide's extra
+// parts (a card spread over two, a list that runs on past 5 rows) become the
+// next slides, numbered 2, 3, … in the brief's order, at most MAX_SLIDES in
+// all. The brief's own sections come first: run-on parts only use the room
+// they leave (a list that can't run on stays whole on its slide). Each slide
+// carries its directions and X links (shared contract).
+// -> { slides: [{ n, slot, title, option, directions?, tweets?, continues? }],
+//      cut: [{ n, title }] (sections past the carousel), short: [{ n, title }]
+//      (sections whose run-on part did not fit) }
+function numberSlides(list, { workspace = 'instagram', directionsFor = () => null, skeleton = null } = {}) {
+  const out = [];
+  const entries = [...list].sort((a, b) => a.n - b.n);
+  const room = MAX_SLIDES - 1;
+  const fits = entries.slice(0, room);
+  const cut = entries.slice(room).map(e => ({ n: e.n, title: e.title || '' }));
+  let spare = Math.max(0, room - fits.length);
+  const short = [];
+  fits.forEach(entry => {
+    const head = { ...entry.option };
+    let parts = [head, ...(entry.more || [])];
+    if (parts.length === 1 && workspace === 'instagram') {
+      const paged = CORE.paginate(head, workspace);
+      // (No room left to run on: the list stays whole on its own slide.)
+      if (paged?.carousel?.length && paged.carousel.length <= spare) {
+        const { carousel, ...first } = paged;
+        parts = [first, ...carousel.map(c => c.option)];
+      }
+    }
+    if (parts.length - 1 > spare) { short.push({ n: entry.n, title: entry.title || '' }); parts = parts.slice(0, 1 + spare); }
+    spare -= parts.length - 1;
+    const dir = directionsFor(entry.n);
+    const links = (skeleton?.slides || []).find(x => x.n === entry.n)?.tweets || [];
+    parts.forEach((option, i) => out.push({
+      title: entry.title,
+      option: i ? { ...option, id: `${head.id || 'brief'}-p${i + 1}`, rank: 0 } : option,
+      ...(dir && !i ? { directions: dir } : {}),
+      ...(links.length && !i ? { tweets: links.slice() } : {}),
+      ...(i || option.continues ? { continues: true } : {}),
+    }));
+  });
+  return {
+    cut, short,
+    slides: out.map((x, i) => ({ n: i + 2, slot: i + 1, ...x })),
+  };
+}
+
 // ─── Design ────────────────────────────────────────────────────────────────
-async function design({ workspace, brief, ownPhoto = false, event, token, email, layouts = true }) {
+async function design({ workspace, brief: fullBrief, ownPhoto = false, event, token, email, layouts = true, post = 0 }) {
   const started = clock.now();
   const elapsed = () => clock.now() - started;
+  // A doc of several posts ("POST 2", or a second cover after slides): one
+  // post is designed, the one asked for (post: <index>), else the first. The
+  // reply lists every post so the page can offer the others.
+  const posts = workspace === 'instagram' ? STRUCT.splitPosts(fullBrief) : [];
+  const chosen = posts.length > 1 ? STRUCT.pickPost(posts, post) : null;
+  const brief = chosen ? chosen.text : fullBrief;
   const links = CORE.linksIn(brief);
   const notes = [];
-  if (links.other.length) notes.push('Only EssentiallySports links are read; the design uses your words for the rest.');
+  // The brief's structure (sections in order, directions, X links per slide,
+  // tables), read by code: the plan keeps it, and no section is ever dropped.
+  const skeleton = workspace === 'instagram' ? STRUCT.readSkeleton(brief) : null;
+  // Every X post link the structure read places (up to 12, the same cap),
+  // fetched once, before the plan: the planner sees each post's words and
+  // which slide it is on.
+  const tweetLinks = workspace === 'instagram' ? STRUCT.tweetUrls(brief) : [];
+  const tweetsJob = Promise.all(tweetLinks.map(url => timebox(deps.fetchTweet(url, event), LIMITS.tweetMs, null).then(t => (t ? { ...t, link: url } : null), () => null))).then(list => list.filter(Boolean));
   const track = { feature: 'brief-design', email, token };
   const canAi = gatewayConfigured() && !inFreeMode();
   let cost = 0;
@@ -764,6 +858,17 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   const understood = await INTENT.understand(words0, { aiText: canAi ? deps.aiLight : null, track: { feature: 'design-research', task: 'design-research-intent', email, token }, timeoutMs: LIMITS.intentMs, now: new Date(clock.now()) });
   const intent = workspace === 'instagram' ? understood.intent : { ...understood.intent, locked: false, needs: [] };
   cost += understood.cost;
+  // The brief already gives its data (a table or list, or written slides):
+  // no live research (owner: a web check on a fully pasted table cost $0.31
+  // and added a "low confidence" note). A pasted table the regex read missed
+  // (ranks like "T-1") is handed to the code's own list builder.
+  if (skeleton?.supplied) {
+    intent.needs = [];
+    const table = skeleton.slides.length === 1 ? skeleton.slides[0].table : null;
+    if (table && !intent.pasted && intent.format === 'listicle') intent.pasted = { title: skeleton.slides[0].title, headers: table.headers, rows: table.rows.map(r => ({ rank: String(r.rank || '').replace(/\D/g, ''), cells: r.cells })) };
+  }
+  // The carousel's sections, in order (slide n = the n-th section, whatever its label).
+  if (skeleton && skeleton.slides.length > 1) intent.sections = skeleton.slides.map(sk => ({ n: sk.n, title: sk.title || sk.items[0] || '', bullets: sk.title ? sk.items.slice() : sk.items.slice(1), tweets: sk.tweets.slice() }));
   // 1b. Who it is about: a first name or nickname gets its full name (the
   //     brief's own surname, an ES tag, else one light-model read).
   if (workspace === 'instagram' && intent.subject && intent.format !== 'listicle') {
@@ -780,7 +885,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   //     instructions, structure, designs per slide) while the facts load.
   //     The code's read above is only a hint and the no-AI fallback.
   const planJob = canAi && workspace === 'instagram'
-    ? runPlan({ workspace, brief: words0, ownPhoto, track, elapsed, onCost: c => { cost += c; } })
+    ? tweetsJob.then(tweetsRead => runPlan({ workspace, brief: words0, ownPhoto, track, elapsed, onCost: c => { cost += c; }, skeleton, tweets: tweetsRead }))
     : Promise.resolve(null);
   // 2. Facts: ES, X posts, the team's template stats and (when the ask needs
   //    them) one web check through the Gateway, all at once.
@@ -795,7 +900,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   const sideBySide = workspace === 'instagram' && intent.format === 'listicle' && !intent.pasted && intent.needs.includes('items') && canAi;
   const [facts, tweets, stats, webFirst] = await Promise.all([
     gatherFacts(brief, links, intent.esQuery),
-    workspace === 'instagram' ? Promise.all(links.tweets.map(url => timebox(deps.fetchTweet(url, event), LIMITS.tweetMs, null))).then(list => list.filter(Boolean)) : [],
+    workspace === 'instagram' ? tweetsJob : [],
     teamStats().catch(() => ({})),
     sideBySide ? null : webJob.catch(() => null),
   ]);
@@ -817,7 +922,10 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       return list?.fields?.rows?.length ? INTENT.rowPhotos(list.fields.rows, { findPhotos: deps.findPhotos, sport: intent.sport, budgetMs: LIMITS.rowPhotoMs, track: { feature: 'brief-design-photo', email, token } }) : null;
     }).catch(() => null)
     : Promise.resolve(null);
-  if (links.tweets.length && tweets.length < links.tweets.length) notes.push(tweets.length ? 'One X post could not be read, so it was left out.' : 'The X post could not be read (it may be private or deleted).');
+  if (tweetLinks.length && tweets.length < tweetLinks.length) {
+    const lost = tweetLinks.length - tweets.length;
+    notes.push(tweetLinks.length === 1 ? 'The X post could not be read (it may be private or deleted).' : `${lost === 1 ? 'One X post' : `${lost} X posts`} could not be read (private or deleted), so ${lost === 1 ? 'it was' : 'they were'} left out.`);
+  }
   if (links.es.length && !facts.article) notes.push('The ES article could not be read, so the design uses your words and ES coverage.');
 
   // The photo search starts now and runs beside the AI call.
@@ -867,6 +975,34 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   // reply read the code's first guess instead). debug.sidePhotoTrace shows it.
   const photoMemo = new Map();
   const photoTrace = [];
+  // Who slide n's photo note names: its people; for "both" / "them", the two
+  // people the slide is about (the plan's photos for that slide, else the
+  // names the post keeps coming back to that the slide itself mentions).
+  const peopleFor = n => {
+    const sk = skeleton?.slides.find(x => x.n === n);
+    const ph = sk?.dir?.photo;
+    if (!ph) return [];
+    if (ph.people.length) return ph.people.slice(0, 4);
+    const fromPlan = [...new Set((plan?.photos || []).filter(p => p.slide === n).map(p => p.who))];
+    if (fromPlan.length >= 2 || !ph.both) return fromPlan.slice(0, 4);
+    const all = skeleton.slides.map(x => [x.title, ...x.items].join(' ')).join('\n');
+    const own = squash([sk.title, ...sk.items, n === 1 ? skeleton.docTitle : ''].join(' '));
+    const count = word => (squash(all).match(new RegExp(` ${squash(word).trim()} `, 'g')) || []).length;
+    const ranked = [...new Set(GEN.nameCandidates(all))]
+      .filter(name => { const w = name.split(' '); return w.length >= 2 && w.length <= 3 && w.every(x => /^[A-Z]/.test(x)); })
+      .map(name => ({ name, last: name.split(' ').pop(), first: name.split(' ')[0] }))
+      .filter(c => count(c.last) >= 2 && (own.includes(` ${squash(c.last).trim()} `) || own.includes(` ${squash(c.first).trim()} `)))
+      .sort((a, b) => count(b.last) - count(a.last));
+    return [...new Set([...fromPlan, ...ranked.map(c => c.name)])].slice(0, 2);
+  };
+  // Slide n's directions for the page (highlight, photo people and mood,
+  // reference, notes), with "both" resolved to names.
+  const directionsFor = n => {
+    const sk = skeleton?.slides.find(x => x.n === n);
+    const dir = sk ? STRUCT.publicDirections(sk.dir) : null;
+    if (dir?.photo && !dir.photo.people.length) dir.photo.people = peopleFor(n);
+    return dir;
+  };
   const personJob = (who, { sport = '', team = '', others = [], plan: forPlan = null } = {}, role = 'main') => {
     const key = squash(who);
     if (photoMemo.has(key)) { const job = photoMemo.get(key); if (role !== 'main') job.trace.role = role; return job; }
@@ -947,7 +1083,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   // not a need: the designs are used. A slide 1 with no design at all gets a
   // new layout, like fit none.
   const slideOne = plan?.slides.find(sl => sl.n === 1);
-  const needsResearch = Boolean(plan?.research.length && !(plan.copy.some(c => c.role !== 'caption') && plan.slides.some(sl => sl.designs.length)));
+  const needsResearch = Boolean(plan?.research.length && !skeleton?.supplied && !(plan.copy.some(c => c.role !== 'caption') && plan.slides.some(sl => sl.designs.length)));
   // A pasted ranking the plan spread over slides itself (live 2026-12-04, the
   // 10-row 3-point leaders: the plan made 2 slides of 5, both failed the list
   // checks and two AI layouts with "1 | NAME | TEAM" rows replaced the Ranked
@@ -968,7 +1104,10 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     // Who the photos show: the plan's directive for slide 1, else its subject.
     const lead = plan.photos.find(p => p.slide === 1 && p.slot !== 'right') || plan.photos[0];
     const sidesWho = PLAN.layoutInput(plan, 1).sideWho;
-    subject = CORE.peopleIn((sidesWho ? sidesWho.left : '') || lead?.who || plan.subject || '')[0] || subject;
+    // A photo note on slide 1 ("image of A and B", "IMAGE OF BOTH") names who
+    // the photos show: the first person leads, the second gets their own search.
+    const dirPeople = sidesWho ? [] : peopleFor(1);
+    subject = CORE.peopleIn((sidesWho ? sidesWho.left : '') || dirPeople[0] || lead?.who || plan.subject || '')[0] || subject;
     // The photo search follows the plan: its subject (the code's guess may be
     // someone else, or a photo note), and the right-hand person of a
     // comparison ("(pic right: X)") as the second photo.
@@ -976,7 +1115,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     if (!ownPhoto && subject && (squash(subject) !== squash(subjectGuess) || !wantsPhoto || sidesWho)) photoJobFinal = personPhotos(subject, { ...photoOpts, others: plan.photos.map(p => p.who).filter(w => w !== subject) }, sidesWho ? 'left' : 'main');
     // One search per side: the right side's person (its photo directive, or
     // the side's own name when the plan named the sides but no photo).
-    const rightWho = sidesWho?.right || plan.photos.find(p => p.slide === 1 && p.slot === 'right')?.who || '';
+    const rightWho = sidesWho?.right || plan.photos.find(p => p.slide === 1 && p.slot === 'right')?.who || dirPeople.find(who => squash(who) !== squash(subject)) || '';
     if (rightWho && squash(rightWho) !== squash(subject)) sideJob = personPhotos(rightWho, { ...photoOpts, team: sideTeam(plan, rightWho), others: [subject], plan }, 'right').then(res => (res ? { ...res, who: rightWho, slot: 'right' } : null)).catch(() => null);
     // Slide 1 that no fixed template holds (the plan says so, nothing passed,
     // or a Left / Right slide has no two-sided design): a NEW layout from the
@@ -986,7 +1125,10 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     // gets one new layout (one structure), designed beside slide 1's.
     const need = workspace === 'instagram' && layouts ? plan.slides.map(sl => sl.n).filter((n, i, all) => all.indexOf(n) === i).filter(n => (n === 1
       ? PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)
-      : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n))) : [];
+      : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n)))
+      // A section the model planned nothing for, that FrameUp's own fill can hold: no extra AI call.
+      // (Not grouped sections: a new layout holds groups better than bullet cards.)
+      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(plan.slides.find(sl => sl.n === n)?.added && !sk?.groups && PLAN.fallbackDesigns(sk).length); }) : [];
     const team = plan.team || intent.team || '';
     const made = await Promise.all(need.map(n => planLayouts(plan, n === 1
       ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, photoWho: subject, sideJob, personJob, sport: ctx.sport, team }
@@ -1012,7 +1154,7 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       const i = options.findIndex(PLAN.sidedOption);
       if (i > 0) options = [options[i], ...options.filter((_, j) => j !== i)];
     }
-    (done.missing || []).filter(n => !planSlides.some(x => x.n === n)).forEach(n => notes.push(`Slide ${n} couldn't be designed within the template limits, so that carousel slide keeps what it had.`));
+    // (A slide still without a design is filled from its own words below, never dropped.)
   }
   const planUsed = usePlan && options.length > 0;
   // The plan ran but was not used (it wanted research, or nothing it planned
@@ -1331,6 +1473,19 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     }
     return { status: 422, body: { error: 'Nothing in that brief could fill a template. Add a name, a headline or a link and try again.', reason: 'empty', shortlist, notes: notes.filter(Boolean) } };
   }
+  // A brief that gives its own data: the writer's designs print only the
+  // brief's words and its X posts (owner: an alternative added a made-up
+  // "Minnesota Timberwolves"). A design that adds anything is not shown
+  // (unless nothing else is left).
+  if (!planUsed && workspace === 'instagram' && skeleton?.supplied) {
+    // (A carousel: slide 1's options print only slide 1's words and posts.)
+    const sk1 = skeleton.slides.length > 1 ? skeleton.slides[0] : null;
+    const own = sk1
+      ? [skeleton.docTitle, sk1.title, ...sk1.items, ...(sk1.dir?.photo?.people || []), ...tweets.filter(t => !sk1.tweets.length || sk1.tweets.includes(t.link)).map(t => `${t.text || ''} ${t.authorName || ''}`)].join('\n')
+      : [words0, ...tweets.map(t => `${t.text || ''} ${t.authorName || ''}`)].join('\n');
+    const kept = options.filter(o => o.source === 'rules' || o.built || !PLAN.inventedStrings(o.fields, own).length);
+    if (kept.length) options = kept;
+  }
   // Two designs of one list are one design: the same template with the same
   // names in the same order is kept once (the second would only repeat it).
   {
@@ -1356,6 +1511,9 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   // says which carousel slot it fills (slot 1 = the second slide).
   const slides = planUsed ? planSlides : [];
   (planUsed ? [] : sections).forEach((sec, at) => {
+    // A section of only X posts gets its tweet card from the fill below
+    // (never a headline-only Cover that ignores the posts).
+    if (skeleton?.slides.find(x => x.n === sec.n)?.tweetsOnly) return;
     // Read as a slide ("SLIDE n - title"), so a title with one line under it
     // is a headline with its facts, not an open ask.
     const text = [`SLIDE ${sec.n} - ${sec.title}`, ...sec.bullets.map(row => `• ${row}`)].join('\n');
@@ -1380,7 +1538,8 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
     if (pills.length) candidates.push(['rules', { template: 'cover', why: 'The slide title over a photo', fields: { pills } }]);
     // Last resort for a headline-with-bullets slide: the bullet card with the
     // title and every line as written (it wraps long rows).
-    if (own.format === 'bullets') candidates.push(['rules', { template: 'asap-template-1', why: 'The headline with its facts, as bullets', fields: { title: CORE.recase(sec.title), rows: sec.bullets.slice(0, 6) } }]);
+    // (More than 6 lines: the fill below spreads them over two cards, never cuts.)
+    if (own.format === 'bullets' && sec.bullets.length <= 6) candidates.push(['rules', { template: 'asap-template-1', why: 'The headline with its facts, as bullets', fields: { title: CORE.recase(sec.title), rows: sec.bullets.slice(0, 6) } }]);
     let option = null;
     let source = 'ai';
     for (const [from, item] of candidates) {
@@ -1388,13 +1547,61 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
       if (option) { source = from; break; }
     }
     if (option) slides.push({ n: sec.n, slot: at + 1, title: sec.title, option: { ...option, source, id: `brief-${clock.now().toString(36)}-s${sec.n}`, rank: 0 } });
-    else notes.push(`Slide ${sec.n} couldn't be designed from its words, so that carousel slide keeps what it had.`);
-    if (sec.bullets.length > 6) notes.push(`Slide ${sec.n} has ${sec.bullets.length} lines and the card holds 6, so the last ${sec.bullets.length - 6} were left out.`);
   });
+  // Never drop a slide (owner: a 6th slide was merged into the 5th, an X-post
+  // slide vanished): every section of the brief that has no design yet gets
+  // FrameUp's own, from that slide's words only (a tweet card, the table, the
+  // headline with every line). A slide too long for one card is spread over
+  // two; a list longer than a slide holds runs on to the next. Then the
+  // carousel is numbered in order, at most MAX_SLIDES.
+  const lostSlides = [];
+  if (workspace === 'instagram' && skeleton && skeleton.slides.length > 1) {
+    skeleton.slides.slice(1).forEach(sk => {
+      if (slides.some(x => x.n === sk.n)) return;
+      const mine = sk.tweets.map(u => tweets.find(t => t.link === u)).filter(Boolean);
+      const slideCtx = { ...ctx, brief: words0, leads: new Map(), ...(sk.tweets.length ? { tweets: mine } : {}) };
+      let parts = null;
+      for (const way of PLAN.fallbackDesigns(sk, { tweets: mine })) {
+        // (Each part is checked on its own: a card's second half repeats its title on purpose.)
+        const checked = way.map(d => checkOption(workspace, d, { ...slideCtx, leads: new Map() }, 0).option || null);
+        if (checked.every(Boolean)) { parts = checked; break; }
+      }
+      if (!parts) { lostSlides.push(sk.n); return; }
+      const dress = o => ({ ...o, source: 'rules', built: 'structure', ...(/^twitter-/.test(o.template) && mine.length ? { tweets: mine } : {}) });
+      slides.push({ n: sk.n, slot: sk.n - 1, title: sk.title, option: { ...dress(parts[0]), id: `brief-${clock.now().toString(36)}-s${sk.n}`, rank: 0 }, more: parts.slice(1).map(dress) });
+    });
+  }
+  const carousel = numberSlides(slides, { workspace, directionsFor, skeleton });
+  slides.length = 0;
+  slides.push(...carousel.slides);
+  // A lost slide of only X posts that could not be read: one note says both.
+  const unread = n => { const sk = skeleton?.slides.find(x => x.n === n); return Boolean(sk?.tweetsOnly && sk.tweets.every(u => !tweets.some(t => t.link === u))); };
+  const unreadLost = lostSlides.filter(unread);
+  const otherLost = lostSlides.filter(n => !unread(n));
+  if (unreadLost.length) {
+    const urls = unreadLost.flatMap(n => skeleton.slides.find(x => x.n === n).tweets);
+    // (The general "could not be read" note is replaced when it only covers these.)
+    if (tweetLinks.length - tweets.length <= urls.length) { const i = notes.findIndex(x => /X posts? could not be read|The X post could not be read/.test(x)); if (i >= 0) notes.splice(i, 1); }
+    notes.push(unreadLost.length === 1
+      ? `Slide ${unreadLost[0]}'s X post${urls.length > 1 ? 's' : ''} could not be read (private or deleted), so it is not in the carousel.`
+      : `The X posts on slides ${unreadLost.join(', ')} could not be read (private or deleted), so those slides are not in the carousel.`);
+  }
+  if (otherLost.length) notes.push(`${otherLost.length === 1 ? `Slide ${otherLost[0]}` : `Slides ${otherLost.join(', ')}`} could not be made from ${otherLost.length === 1 ? 'its' : 'their'} words, so ${otherLost.length === 1 ? 'it is' : 'they are'} not in the carousel.`);
   if (unfit.size && !options.some(o => unfit.has(o.template))) notes.push(`Your words are used exactly as written, so ${[...unfit].map(t => CORE.labelOf(workspace, t) || t).join(' and ')} ${unfit.size > 1 ? 'were' : 'was'} left out: ${unfit.size > 1 ? 'they' : 'it'} can't hold the full text.`);
   if ((intent.bullets || []).length > 6) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
-  const totalSlides = planUsed ? (planSlides.length ? 1 + planSlides.length : 0) : (intent.sections || []).length;
-  if (totalSlides > MAX_SLIDES) notes.push(`This brief has ${totalSlides} slides and the carousel holds ${MAX_SLIDES}, so slides ${MAX_SLIDES + 1}-${totalSlides} were left out.`);
+  const totalSlides = slides.length ? 1 + slides.length : (planUsed ? 0 : Math.min((intent.sections || []).length, MAX_SLIDES));
+  // More slides than a carousel holds: said once, plainly, naming the brief's
+  // own slides that were left out (run-on parts never push one out).
+  const over = skeleton?.over ? skeleton.slides.length + 1 : 0;
+  const cutFrom = over || (carousel.cut.length ? Math.round(carousel.cut[0].n) : 0);
+  const cutTo = skeleton?.over ? skeleton.total : (carousel.cut.length ? Math.round(carousel.cut[carousel.cut.length - 1].n) : 0);
+  if (cutFrom) {
+    const firstTitle = skeleton?.over ? (skeleton.extra[0] || '').split('\n')[0] : carousel.cut[0].title;
+    notes.push(cutFrom === cutTo
+      ? `A carousel holds ${MAX_SLIDES} slides, so slide ${cutFrom}${firstTitle ? ` ("${CORE.clean(firstTitle).slice(0, 50)}")` : ''} was left out.`
+      : `A carousel holds ${MAX_SLIDES} slides, so slides ${cutFrom} to ${cutTo} were left out.`);
+  }
+  if (carousel.short.length) notes.push(`${carousel.short.length === 1 ? `Slide ${Math.round(carousel.short[0].n)} runs` : `Slides ${carousel.short.map(x => Math.round(x.n)).join(', ')} run`} past the carousel's ${MAX_SLIDES} slides, so ${carousel.short.length === 1 ? 'its last lines were' : 'their last lines were'} left out.`);
   // Lists: at most 5 entries a slide (owner rule, frameup-rules.js LIST). A
   // longer Ranked List / Rankings Table / Stat Table is a carousel of the same
   // template (option.carousel: the later slides, rows in order, same title).
@@ -1413,7 +1620,13 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
   if (intent.format === 'listicle' && !intent.pasted && !web?.useful && options.some(o => o.listicle)) notes.push('These names come from the AI without a live check: confirm them before posting.');
-  const finalNotes = [...new Set(notes.filter(note => note && !INTENT.isPunt(note)))];
+  // At most two notes, the ones the person must act on or know first
+  // (something left out, a missing photo, an unreadable X post).
+  const notePriority = note => (/left out|could not be made|not in the carousel/i.test(note) ? 0 : /photo/i.test(note) ? 1 : /X post/.test(note) ? 2 : 3);
+  const finalNotes = [...new Set(notes.filter(note => note && !INTENT.isPunt(note)))]
+    .map((note, i) => ({ note, i })).sort((a, b) => notePriority(a.note) - notePriority(b.note) || a.i - b.i)
+    .slice(0, MAX_NOTES).map(x => x.note);
+  const slideOneDirections = directionsFor(1);
   // How sure each option is: the brief's own facts or a confident web check
   // are high; ES coverage alone is medium; a list nobody could check is low.
   const webConf = web?.useful ? web.confidence : '';
@@ -1424,11 +1637,18 @@ async function design({ workspace, brief, ownPhoto = false, event, token, email,
         : intent.needs.length ? (webConf || 'low')
           : facts.listed.length || !intent.instruction ? 'medium' : 'low';
   });
+  // A highlight wish on a table lands on the row it names (the page colours it).
+  const wishes = n => skeleton?.slides.find(x => x.n === n)?.dir?.highlight || [];
+  if (wishes(1).length) options = options.map(o => PLAN.applyHighlight({ ...o, fields: { ...o.fields } }, wishes(1)));
   return {
     status: 200,
     body: {
       options: finish(options),
       ...(totalSlides ? { slides, slideCount: totalSlides } : {}),
+      // Slide 1's directions (highlight, photo people and mood, reference, notes): never printed, the page honours them.
+      ...(slideOneDirections ? { directions: slideOneDirections } : {}),
+      // A doc of several posts: every post (the page offers a picker) and the one designed.
+      ...(posts.length > 1 ? { posts: posts.map(p => ({ index: p.index, title: p.title, slides: p.slides })), post: chosen.index } : {}),
       shortlist,
       subject,
       photos,
@@ -1519,7 +1739,9 @@ function editDesign(body, { canAi, token, email }) {
 }
 
 // ─── Handler ───────────────────────────────────────────────────────────────
-const cleanBrief = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+// Tags out, spaces squeezed, TABS and line breaks kept (a tab-separated table
+// keeps its columns), up to 12000 characters (a multi-post doc fits).
+const cleanBrief = value => STRUCT.cleanBrief(value);
 
 exports.handler = withAiMode(async function handler(event) {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: { 'Access-Control-Allow-Methods': 'POST, OPTIONS' }, body: '' };
@@ -1609,7 +1831,7 @@ exports.handler = withAiMode(async function handler(event) {
     }
     if (overHour && !free) return json(429, { error: "You've made a lot of designs this hour. Take a short break and try again soon.", reason: 'limit' });
     try {
-      const result = await design({ workspace, brief, ownPhoto: body.ownPhoto === true, event, token, email: auth.user.email, layouts: body.layouts !== false });
+      const result = await design({ workspace, brief, ownPhoto: body.ownPhoto === true, event, token, email: auth.user.email, layouts: body.layouts !== false, post: Number(body.post) || 0 });
       return json(result.status, result.body);
     } catch (error) {
       // Anything unexpected: still a design, from the brief's own words.
@@ -1624,4 +1846,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
