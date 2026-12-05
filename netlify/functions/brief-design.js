@@ -488,7 +488,8 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
   // One repair turn while there is time, for what failed (and only when it
   // matters: slide 1 short of options, or a later slide with nothing).
   const later = new Set(plan.slides.filter(sl => sl.n > 1).map(sl => sl.n));
-  const needed = failed.filter(f => (f.n === 1 && slideOneKept() < OPTION_COUNT) || (f.n > 1 && !kept.some(k => k.n === f.n)));
+  // (FrameUp's own designs that failed are not sent back: the model did not write them.)
+  const needed = failed.filter(f => !f.design.built && ((f.n === 1 && slideOneKept() < OPTION_COUNT) || (f.n > 1 && !kept.some(k => k.n === f.n))));
   if (needed.length && elapsed() < LIMITS.doneBy - LIMITS.planRepairMs - 8000) {
     const reply = await deps.aiPlan({
       workspace, system: PLAN.systemPrompt(workspace, GEN.TEMPLATES),
@@ -645,7 +646,8 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
   let res = null;
   try {
     res = await LAYOUT_AI.design({
-      brief, ask: input.ask, versus: input.versus, subject: input.subject, photos, swipe: n > 1, count,
+      // (This slide's own words: the whole brief would print other slides' copy.)
+      brief: PLAN.slideText(plan, n) || brief, ask: input.ask, versus: input.versus, subject: input.subject, photos, swipe: n > 1, count,
       track: { ...track, feature: LAYOUT_AI.FEATURE }, deps: { aiCall: deps.aiLayout },
       free: !canAi || budget < 12000, timeoutMs: budget,
     });
@@ -1128,7 +1130,10 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       : PLAN.needsLayout(plan, planSlides.filter(x => x.n === n).map(x => ({ n, option: x.option })), n)))
       // A section the model planned nothing for, that FrameUp's own fill can hold: no extra AI call.
       // (Not grouped sections: a new layout holds groups better than bullet cards.)
-      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(plan.slides.find(sl => sl.n === n)?.added && !sk?.groups && PLAN.fallbackDesigns(sk).length); }) : [];
+      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(plan.slides.find(sl => sl.n === n)?.added && !sk?.groups && PLAN.fallbackDesigns(sk).length); })
+      // A slide of only X posts none of which could be read: no new layout of
+      // its title alone (it is left out, with one plain note), never a stand-in.
+      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(n > 1 && sk?.tweetsOnly && !sk.tweets.some(u => tweets.some(t => t.link === u))); }) : [];
     const team = plan.team || intent.team || '';
     const made = await Promise.all(need.map(n => planLayouts(plan, n === 1
       ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, photoWho: subject, sideJob, personJob, sport: ctx.sport, team }
@@ -1136,6 +1141,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     need.forEach((n, i) => {
       const m = made[i];
       cost += m.cost;
+      // A new layout that leaves out a line of the slide (a group's title,
+      // a bullet) is not used: FrameUp's own fill keeps every line instead.
+      m.options = m.options.filter(o => !PLAN.layoutMisses(plan, n, o.scene).length);
       if (!m.options.length) return;
       if (n === 1) {
         slideOneSides = m.sides;
@@ -1588,7 +1596,8 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   }
   if (otherLost.length) notes.push(`${otherLost.length === 1 ? `Slide ${otherLost[0]}` : `Slides ${otherLost.join(', ')}`} could not be made from ${otherLost.length === 1 ? 'its' : 'their'} words, so ${otherLost.length === 1 ? 'it is' : 'they are'} not in the carousel.`);
   if (unfit.size && !options.some(o => unfit.has(o.template))) notes.push(`Your words are used exactly as written, so ${[...unfit].map(t => CORE.labelOf(workspace, t) || t).join(' and ')} ${unfit.size > 1 ? 'were' : 'was'} left out: ${unfit.size > 1 ? 'they' : 'it'} can't hold the full text.`);
-  if ((intent.bullets || []).length > 6) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
+  // (Only the legacy bullet card cuts at 6; a plan's designs keep every line.)
+  if (!planUsed && (intent.bullets || []).length > 6 && options.some(o => o.template === 'asap-template-1')) notes.push(`The card holds 6 bullets, so the last ${intent.bullets.length - 6} were left out. Edit the rows to choose which ones show.`);
   const totalSlides = slides.length ? 1 + slides.length : (planUsed ? 0 : Math.min((intent.sections || []).length, MAX_SLIDES));
   // More slides than a carousel holds: said once, plainly, naming the brief's
   // own slides that were left out (run-on parts never push one out).
@@ -1609,12 +1618,13 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   if (workspace === 'instagram' && !totalSlides) {
     options = options.map(option => CORE.paginate(option, workspace));
     const lead = options[0];
-    if (lead?.carousel?.length) {
+    // (Only a list split 5 a slide is told this way; a bracket has its own note.)
+    if (lead?.carousel?.length && CORE.listRowsOf(lead)) {
       const parts = [lead, ...lead.carousel.map(c => c.option)];
       const rows = parts.reduce((n, part) => n + (CORE.listRowsOf(part)?.length || 0), 0);
       let at = 0;
       const spans = parts.map(part => { const list = CORE.listRowsOf(part) || []; const span = CORE.rankSpan(list, at); at += list.length; return span; });
-      notes.push(`A slide shows at most ${CORE.listRules().perSlide} entries, so your ${rows} are a carousel of ${parts.length}: ${spans.map((span, i) => `${span} on slide ${i + 1}`).join(', ')}.`);
+      if (rows > CORE.listRules().perSlide && spans.every(Boolean)) notes.push(`A slide shows at most ${CORE.listRules().perSlide} entries, so your ${rows} are a carousel of ${parts.length}: ${spans.map((span, i) => `${span} on slide ${i + 1}`).join(', ')}.`);
     }
   }
   const researchNote = INTENT.researchNote(intent, web);
@@ -1622,6 +1632,18 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   if (intent.format === 'listicle' && !intent.pasted && !web?.useful && options.some(o => o.listicle)) notes.push('These names come from the AI without a live check: confirm them before posting.');
   // At most two notes, the ones the person must act on or know first
   // (something left out, a missing photo, an unreadable X post).
+  // A model note about a slide that is not in the carousel (its X posts
+  // could not be read) is about nothing the person sees.
+  const lostNums = new Set(lostSlides);
+  const modelNotes = new Set(planUsed ? (plan?.notes || []) : []);
+  // Nor one about a template the person is not shown ("not printed on the
+  // Quote Card" when no Quote Card was kept).
+  const shownTemplates = new Set([...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])].filter(Boolean).map(o => o.template));
+  const unshown = Object.keys(CORE.templatesFor(workspace)).filter(id => !shownTemplates.has(id)).map(id => CORE.labelOf(workspace, id)).filter(label => label && /[\s-]/.test(label));
+  const aboutUnshown = note => unshown.some(label => new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(note));
+  const shownNotes = notes.filter(note => !(modelNotes.has(note) && ([...String(note).matchAll(/\bslides? (\d+)/gi)].some(m => lostNums.has(Number(m[1]))) || aboutUnshown(note))));
+  notes.length = 0;
+  notes.push(...shownNotes);
   const notePriority = note => (/left out|could not be made|not in the carousel/i.test(note) ? 0 : /photo/i.test(note) ? 1 : /X post/.test(note) ? 2 : 3);
   const finalNotes = [...new Set(notes.filter(note => note && !INTENT.isPunt(note)))]
     .map((note, i) => ({ note, i })).sort((a, b) => notePriority(a.note) - notePriority(b.note) || a.i - b.i)

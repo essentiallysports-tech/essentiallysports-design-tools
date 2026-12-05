@@ -650,4 +650,216 @@ const reset = () => { planQueue = []; planCalls = []; webCalls = 0; T.STATS.at =
   eq(body.subject, 'Lamar Jackson', 'long title e2e: and leads the photo search');
 }
 
+// ─── 10. Live round-1 classes (synthetic briefs; never the owner's examples) ─
+const CORE10 = require(path.join(root, 'frameup-brief-core.js'));
+{
+  // A. A table column header the model filed as a "label" is still the
+  // person's copy: a list titled with those words is not refused for it.
+  const doc = ['WNBA Guards With the Most Career Fouls', 'Rank', 'Guard', 'Career Fouls', '1', 'Diana Taurasi', '1,912*', '2', 'Sue Bird', '1,450', '3', 'Cappie Pondexter', '1,300'].join('\n');
+  const plan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'title', text: 'WNBA Guards With the Most Career Fouls' }], instructions: [{ text: 'Career Fouls', kind: 'label' }, { text: 'Guard', kind: 'label' }], slides: [] }, doc, { skeleton: S.readSkeleton(doc) });
+  eq(PLAN.blockingInstructions(plan).map(i => i.text), [], 'A: a column header is copy, never a blocking instruction');
+  const list = { template: 'listicle-type-2', uses: ['c1'], fields: { title: 'WNBA Guards With the Most Career Fouls', rows: [{ rank: '1', entity: 'Diana Taurasi', subtitle: '1,912*' }, { rank: '2', entity: 'Sue Bird', subtitle: '1,450' }, { rank: '3', entity: 'Cappie Pondexter', subtitle: '1,300' }] } };
+  ok(!PLAN.designProblems(list, plan, 1).some(p => p.code === 'instruction'), 'A: a list whose title holds a header\'s words is not "printing an instruction"');
+  const plan2 = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'title', text: 'WNBA Guards With the Most Career Fouls' }], instructions: [{ text: 'make it pop in purple', kind: 'colour' }], slides: [] }, `${doc}\nmake it pop in purple`, { skeleton: S.readSkeleton(`${doc}\nmake it pop in purple`) });
+  ok(PLAN.designProblems({ ...list, fields: { ...list.fields, title: 'make it pop in purple' } }, plan2, 1).some(p => p.code === 'instruction'), 'A: a real direction is still never printed');
+  // One value column: a Rankings Table becomes a Ranked List (no blank or "-" column invented).
+  const one = PLAN.oneValueList({ template: 'listicle-type-1', fields: { title: 'T', entityHeader: 'Guard', metric1Header: 'Career Fouls', metric2Header: '', rows: [{ rank: 'T-1', entity: 'A B', metric1: '9*', metric2: '' }, { rank: 'T-1', entity: 'C D', metric1: '9', metric2: '-' }] } });
+  eq([one.template, one.fields.rows.map(r => [r.rank, r.subtitle]), 'entityHeader' in one.fields], ['listicle-type-2', [['T-1', '9*'], ['T-1', '9']], false], 'A: one value a row -> Ranked List, the value as written ("*" and tie ranks kept)');
+  eq(PLAN.oneValueList({ template: 'listicle-type-1', fields: { rows: [{ rank: '1', entity: 'A', metric1: '1', metric2: '2' }] } }).template, 'listicle-type-1', 'A: two values a row stay a Rankings Table');
+  // FrameUp's own list rides along on a pasted table, whatever the model planned.
+  const p3 = PLAN.normalisePlan({ copy: [], slides: [{ n: 1, fit: 'none', designs: [] }] }, doc, { skeleton: S.readSkeleton(doc) });
+  const s1 = p3.slides.find(sl => sl.n === 1);
+  ok(s1.fit === 'good' && s1.designs.some(d => d.template === 'listicle-type-2' && d.built && d.fields.rows.length === 3 && d.fields.rows[0].subtitle === '1,912*'), 'A: a table slide always gets FrameUp\'s own list design');
+}
+{
+  // A end to end: a one-cell-per-line ranked table, tie ranks, a "*" mark, a
+  // highlight wish with a typo; the model files the headers as labels, plans
+  // a Rankings Table with one value column and writes a "one slide" note.
+  reset();
+  const rows = [['T-1', 'Gregg Popovich', '114*'], ['T-1', 'Pat Riley', '114'], ['3', 'Phil Jackson', '99'], ['4', 'Doc Rivers', '97'], ['5', 'Jerry Sloan', '96'], ['T-6', 'George Karl', '94'], ['T-6', 'Rick Carlisle', '94'], ['8', 'Don Nelson', '91'], ['9', 'Red Holzman', '88'], ['10', 'Larry Brown', '86']];
+  const doc = ['NBA Coaches With the Most Playoff Losses', '(Highlight Greg Popovich in Gold)', 'Rank', 'Coach', 'Playoff Losses', ...rows.flat()].join('\n');
+  planQueue.push({
+    structure: 'list', copy: [{ id: 'c1', slide: 1, role: 'title', text: 'NBA Coaches With the Most Playoff Losses' }],
+    instructions: [{ text: 'Rank', kind: 'label' }, { text: 'Coach', kind: 'label' }, { text: 'Playoff Losses', kind: 'label' }, { text: '(Highlight Greg Popovich in Gold)', kind: 'colour' }], photos: [], research: [],
+    slides: [{ n: 1, fit: 'good', designs: [{ template: 'listicle-type-1', uses: ['c1'], why: 'The table', fields: { title: 'NBA Coaches With the Most Playoff Losses', entityHeader: 'Coach', metric1Header: 'Playoff Losses', metric2Header: '', rows: rows.map(([rank, entity, v]) => ({ rank, entity, metric1: v, metric2: '', team: '' })) } }] }],
+    notes: ['All 10 rows sit on one slide as the brief is one section; if it feels crowded, split it 5 + 5.'],
+  });
+  planQueue.push({ slides: [] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq(status, 200, 'A e2e: 200');
+  const lead = body.options[0];
+  eq(lead.template, 'listicle-type-2', 'A e2e: the pasted table leads as a Ranked List (no AI layout, no invented column)');
+  const all = [lead, ...(lead.carousel || []).map(c => c.option)].flatMap(o => o.fields.rows);
+  eq(all.map(r => [r.rank, r.entity, r.subtitle]), rows, 'A e2e: all 10 rows, in order, ranks and "114*" as written');
+  eq([lead.fields.rows.length, lead.carousel?.length], [5, 1], 'A e2e: 5 + 5 over two slides');
+  eq(lead.fields.highlight?.row, 'Gregg Popovich', 'A e2e: the highlight lands on the row as printed');
+  ok(!body.notes.some(n => /one slide|5 \+ 5/.test(n)), `A e2e: no note contradicting the split (${body.notes.join(' / ')})`);
+  ok(body.notes.some(n => /T-1 to 5 on slide 1, T-6 to 10 on slide 2/.test(n)), `A e2e: the split note reads plainly (${body.notes.join(' / ')})`);
+}
+{
+  // A end to end: the model gives up on the table (fit none, no design):
+  // FrameUp's own Ranked List holds it.
+  reset();
+  const doc = ['Most Sacks Allowed Since 2020', 'Rank', 'Quarterback', 'Sacks', '1', 'Daniel Jones', '170', '2', 'Russell Wilson', '168', 'T-3', 'Justin Fields', '150', 'T-3', 'Joe Burrow', '150'].join('\n');
+  planQueue.push({ structure: 'list', copy: [{ id: 'c1', slide: 1, role: 'title', text: 'Most Sacks Allowed Since 2020' }], instructions: [], photos: [], research: [], slides: [{ n: 1, fit: 'none', designs: [] }], notes: [] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq([status, body.options[0]?.template, body.options[0]?.fields.rows.map(r => r.subtitle)], [200, 'listicle-type-2', ['170', '168', '150', '150']], 'A e2e: no model design -> FrameUp\'s own Ranked List, every value as written');
+}
+{
+  // B. A bracket's two slides are not a list split: no "entries" note.
+  const bracket = { template: 'bracket', fields: { title: 'X', sides: [], part: 0 }, carousel: [{ option: { template: 'bracket' } }] };
+  eq(CORE10.listRowsOf(bracket), null, 'B: a bracket has no list rows (the list-split note never runs for it)');
+  eq(CORE10.rankSpan([{ rank: 'T-1' }, { rank: '5' }]), 'T-1 to 5', 'B: a tie rank span reads "T-1 to 5"');
+  eq(CORE10.rankSpan([{ rank: '6' }, { rank: '10' }]), '6-10', 'B: a plain span stays "6-10"');
+  eq(PLAN.inventedStrings({ games: [{ winner: 'a', a: { name: 'Owls' } }] }, 'Owls'), [], 'B: a bracket game\'s winner side ("a" / "b") is never "invented copy"');
+}
+{
+  // C. Unreadable X posts: one plain note, never a second from the model.
+  eq(PLAN.cleanNotes(['The X posts on slides 4 and 5 could not be read, so check their links are pasted.', 'The tweet could not be loaded.', 'Slide 3 has no photo of the coach.']), ['Slide 3 has no photo of the coach.'], 'C: the model\'s X-post and link notes are dropped (FrameUp says it once)');
+  reset();
+  const doc = ['SLIDE 1 – TITLE', 'The Falcons Bench Their Starting Quarterback', 'SLIDE 2 – WHAT HAPPENED', 'Raheem Morris made the change after a third straight loss.', 'SLIDE 3 – FANS REACT', 'https://x.com/birdfan/status/1900000000000000071'].join('\n');
+  const realTweet = T.deps.fetchTweet;
+  T.deps.fetchTweet = async () => null;
+  planQueue.push({ structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'The Falcons Bench Their Starting Quarterback' }, { id: 'c2', slide: 2, role: 'headline', text: 'WHAT HAPPENED' }, { id: 'c3', slide: 2, role: 'bullet', text: 'Raheem Morris made the change after a third straight loss.' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ['The Falcons Bench', 'Their Starting', 'Quarterback'] } }] }, { n: 2, designs: [{ template: 'asap-template-1', uses: ['c2', 'c3'], why: 'Facts', fields: { title: 'WHAT HAPPENED', rows: ['Raheem Morris made the change after a third straight loss.'] } }] }],
+    notes: ['The X post on slide 3 could not be read from its link.'] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  T.deps.fetchTweet = realTweet;
+  eq(body.notes.filter(n => /X post|tweet/i.test(n)).length, 1, `C e2e: one note about the unreadable X post (${body.notes.join(' / ')})`);
+}
+{
+  // D. A short list of bare names is a Ranked List with a logo / headshot a row.
+  const sk = S.readSkeleton('Slide 1: Where Could Kirk Cousins Land?\nFalcons\nJets\nBroncos\nBrowns');
+  eq(sk.slides[0].names, ['Falcons', 'Jets', 'Broncos', 'Browns'], 'D: four team names, one a line, are read as a names list');
+  eq(S.readNames(['Two regulation courts.', 'A new practice gym', 'Opens in 2027']), null, 'D: sentences are not names');
+  eq(S.readNames(['Kansas City Royals - MLB', 'Sporting Kansas City - MLS', 'Kansas City Current - NWSL']), null, 'D: "name - league" lines are not bare names');
+  eq(S.readNames(['26.4 PPG', '12.4 RPG', '9.0 APG']), null, 'D: stat lines are not names');
+  ok(/a list of 4 names/.test(S.promptBlock(sk)), 'D: the planner is told the slide is a names list');
+  reset();
+  const doc = 'Slide 1: Where Could Kirk Cousins Land?\nFalcons\nJets\nBroncos\nBrowns';
+  planQueue.push({ structure: 'list', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Where Could Kirk Cousins Land?' }, ...['Falcons', 'Jets', 'Broncos', 'Browns'].map((t, i) => ({ id: `n${i}`, slide: 1, role: 'bullet', text: t }))], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, fit: 'good', designs: [{ template: 'asap-template-1', uses: ['c1', 'n0', 'n1', 'n2', 'n3'], why: 'Rows', fields: { title: 'Where Could Kirk Cousins Land?', rows: ['Falcons', 'Jets', 'Broncos', 'Browns'] } }] }], notes: [] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq(status, 200, 'D e2e: 200');
+  eq([body.options[0].template, body.options[0].fields.rows.map(r => r.entity), body.options[0].fields.rows.map(r => r.subtitle)], ['listicle-type-2', ['Falcons', 'Jets', 'Broncos', 'Browns'], ['', '', '', '']], 'D e2e: the names lead as a Ranked List, word for word, nothing added');
+  ok(body.options.some(o => o.template === 'asap-template-1'), 'D e2e: the model\'s bullet card stays as an alternative');
+  eq(CORE10.checkFields('instagram', 'multi-panel', { title: 'Where Could Kirk Cousins Land?', sections: ['Falcons', 'Jets'].map(t => ({ head: t, lines: [t] })) }).error ? 'refused' : 'kept', 'refused', 'D: a Multi-Panel whose sections only repeat their titles is refused');
+}
+{
+  // E. Copy casing is stored as typed (display casing is the template's job):
+  // mixed case stays mixed, ALL CAPS stays caps, on the model's design and on
+  // FrameUp's own fill of a slide the model did not plan.
+  reset();
+  const doc = ['SLIDE 1 – COVER', 'Paige Bueckers Signs Her Rookie Extension', 'SLIDE 2 – What Happens Next?', 'Bueckers is eligible for a supermax after the 2028 season.', 'SLIDE 3 – WHAT THE GM SAID', 'The general manager called her the face of the franchise.'].join('\n');
+  planQueue.push({ structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'Paige Bueckers Signs Her Rookie Extension' }, { id: 'c2', slide: 2, role: 'headline', text: 'What Happens Next?' }, { id: 'c3', slide: 2, role: 'bullet', text: 'Bueckers is eligible for a supermax after the 2028 season.' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ['Paige Bueckers', 'Signs Her Rookie', 'Extension'] } }] }, { n: 2, designs: [{ template: 'asap-template-1', uses: ['c2', 'c3'], why: 'Facts', fields: { title: 'What Happens Next?', rows: ['Bueckers is eligible for a supermax after the 2028 season.'] } }] }], notes: [] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq(body.slides.find(x => x.n === 2)?.option.fields.title, 'What Happens Next?', 'E e2e: a mixed-case title is stored as typed (never uppercased)');
+  const s3 = body.slides.find(x => x.n === 3)?.option;
+  ok(s3 && JSON.stringify(s3.fields).includes('WHAT THE GM SAID'), `E e2e: an ALL CAPS title is stored as typed (${JSON.stringify(s3?.fields)})`);
+}
+{
+  // F. Grouped sections: a new layout gets every section title right before
+  // its own lines, and one that leaves a line out is not used.
+  const doc = ['COVER: THE NHL ARENA RACE', 'SLIDE 2 – MORE TEAMS ARE BUILDING', 'UTAH MAMMOTH', '• A new arena is planned downtown for 2030.', '• The team owns the land already.', 'SEATTLE KRAKEN', '• Adding a second practice rink next year.', 'OTTAWA SENATORS', '• Moving to LeBreton Flats by 2031.'].join('\n');
+  const skel = S.readSkeleton(doc);
+  const plan = PLAN.normalisePlan({ structure: 'carousel', copy: [{ id: 'h', slide: 2, role: 'headline', text: 'MORE TEAMS ARE BUILDING' }, { id: 'b1', slide: 2, role: 'bullet', text: 'A new arena is planned downtown for 2030.' }, { id: 'n1', slide: 2, role: 'name', text: 'UTAH MAMMOTH' }], slides: [] }, doc, { skeleton: skel });
+  eq(PLAN.layoutInput(plan, 2).ask.bullets, ['UTAH MAMMOTH', 'A new arena is planned downtown for 2030.', 'The team owns the land already.', 'SEATTLE KRAKEN', 'Adding a second practice rink next year.', 'OTTAWA SENATORS', 'Moving to LeBreton Flats by 2031.'], 'F: the layout gets each group title before its own lines, in order');
+  const scene = lines => ({ layers: lines.map(text => ({ type: 'text', text })) });
+  eq(PLAN.layoutMisses(plan, 2, scene(['MORE TEAMS ARE BUILDING', 'A new arena is planned downtown for 2030.', 'The team owns the land already.', 'Adding a second practice rink next year.', 'Moving to LeBreton Flats by 2031.'])), ['UTAH MAMMOTH', 'SEATTLE KRAKEN', 'OTTAWA SENATORS'], 'F: a layout that drops the group titles is caught');
+  eq(PLAN.layoutMisses(plan, 2, scene(['MORE TEAMS ARE BUILDING', 'UTAH MAMMOTH', 'A new arena is planned downtown for 2030.', 'The team owns the land already.', 'SEATTLE KRAKEN', 'Adding a second practice rink next year.', 'OTTAWA SENATORS', 'Moving to LeBreton Flats by 2031.'])), [], 'F: a layout with every line passes');
+  // End to end: the model finds no template (fit none) and the designer is down.
+  reset();
+  planQueue.push({ structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'THE NHL ARENA RACE' }, { id: 'h', slide: 2, role: 'headline', text: 'MORE TEAMS ARE BUILDING' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ['THE NHL', 'ARENA RACE'] } }] }, { n: 2, fit: 'none', designs: [] }], notes: [] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc });
+  eq(status, 200, 'F e2e: 200');
+  const parts = body.slides.filter(x => Math.floor(x.n) === 2 || x.continues);
+  const shown = JSON.stringify(parts.map(x => x.option.scene?.layers?.map(l => l.text) || x.option.fields)).toLowerCase();
+  ok(skel.slides[1].groups.flatMap(g => [g.title, ...g.lines]).every(line => shown.includes(line.toLowerCase())), `F e2e: every group title and line is on slide 2 (${shown.slice(0, 300)})`);
+}
+
+{
+  // F. A Multi-Panel keeps each brief line whole (never one line cut in two to
+  // fit 70 characters), and a plan that holds every line gets no "card holds
+  // 6" note.
+  const brief = 'SLIDE 1 - DEADLINE WINNERS\nRavens\n- Added a starting cornerback from the Jaguars for a fifth-round pick in 2027.\n- Kept their whole defensive line.\nBills\n- Re-signed their left tackle.';
+  const mp = lines => ({ title: 'DEADLINE WINNERS', sections: [{ head: 'Ravens', lines }, { head: 'Bills', lines: ['Re-signed their left tackle.'] }] });
+  ok(/part of a longer line/.test(CORE10.checkFields('instagram', 'multi-panel', mp(['Added a starting cornerback from the Jaguars', 'for a fifth-round pick in 2027.', 'Kept their whole defensive line.']), { brief }).error || ''), 'F: a brief line cut in two on a Multi-Panel is refused');
+  const b2 = 'SLIDE 1 - X\nLiberty: $80 million facility\nSky: $38 million center';
+  ok(!CORE10.checkFields('instagram', 'multi-panel', { title: 'X', sections: [{ head: 'Liberty', lines: ['$80 million facility'] }, { head: 'Sky', lines: ['$38 million center'] }] }, { brief: b2 }).error, 'F: a "Team: line" split into the title and its line is fine');
+  reset();
+  const doc = ['SLIDE 1 – WHERE THE TOP FREE AGENTS STAND', 'JUAN SOTO', '• Turned down a 12-year offer from his old team.', '• Has met with three clubs this week.', 'PETE ALONSO', '• Wants a five-year deal at minimum.', '• The Mets have not made a new offer.', 'CORBIN BURNES', '• Expected to sign before the winter meetings.'].join('\n');
+  const groups = [['JUAN SOTO', ['Turned down a 12-year offer from his old team.', 'Has met with three clubs this week.']], ['PETE ALONSO', ['Wants a five-year deal at minimum.', 'The Mets have not made a new offer.']], ['CORBIN BURNES', ['Expected to sign before the winter meetings.']]];
+  planQueue.push({ structure: 'single', copy: [{ id: 'h', slide: 1, role: 'headline', text: 'WHERE THE TOP FREE AGENTS STAND' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, fit: 'good', designs: [{ template: 'multi-panel', uses: ['h'], why: 'Each player with his lines', fields: { title: 'WHERE THE TOP FREE AGENTS STAND', sections: groups.map(([head, lines]) => ({ head, sub: '', lines })) } }] }], notes: [] });
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq([status, body.options[0]?.template], [200, 'multi-panel'], 'F e2e: grouped sections on a Multi-Panel');
+  ok(!body.notes.some(n => /card holds 6/.test(n)), `F e2e: no false "card holds 6" note when every line is shown (${body.notes.join(' / ')})`);
+}
+
+{
+  // C. Slides of only X posts that cannot be read: never a stand-in layout of
+  // the title alone; they are left out with ONE note naming them.
+  reset();
+  const doc = ['SLIDE 1 – TITLE', 'The Rangers Fire Their Manager', 'SLIDE 2 – WHY IT HAPPENED', 'The team lost 12 of its last 15 games.', 'SLIDE 3 – HOW FANS REACTED', 'https://x.com/rfan1/status/1900000000000000081', 'https://x.com/rfan2/status/1900000000000000082', 'SLIDE 4', 'https://x.com/rfan3/status/1900000000000000083'].join('\n');
+  const realTweet = T.deps.fetchTweet;
+  T.deps.fetchTweet = async () => null;
+  planQueue.push({ structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'The Rangers Fire Their Manager' }, { id: 'c2', slide: 2, role: 'headline', text: 'WHY IT HAPPENED' }, { id: 'c3', slide: 2, role: 'bullet', text: 'The team lost 12 of its last 15 games.' }, { id: 'c4', slide: 3, role: 'headline', text: 'HOW FANS REACTED' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ['The Rangers Fire', 'Their Manager'] } }] }, { n: 2, designs: [{ template: 'asap-template-1', uses: ['c2', 'c3'], why: 'Facts', fields: { title: 'WHY IT HAPPENED', rows: ['The team lost 12 of its last 15 games.'] } }] }, { n: 3, fit: 'good', designs: [{ template: 'twitter-multi', uses: ['c4'], why: 'Posts', fields: { headline: 'HOW FANS REACTED' } }] }],
+    notes: [] });
+  planQueue.push({ slides: [] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc });
+  T.deps.fetchTweet = realTweet;
+  eq(body.slides.map(x => [x.n, x.option.template]), [[2, 'asap-template-1']], 'C e2e: the unreadable X-post slides are left out, never a title-only layout');
+  eq(body.notes.filter(n => /X post/.test(n)), ['The X posts on slides 3, 4 could not be read (private or deleted), so those slides are not in the carousel.'], `C e2e: one note names both slides (${body.notes.join(' / ')})`);
+}
+
+{
+  // A text card prints each line once; a fact is never set inside a quote card's quote.
+  const doc = 'Slide 1: Scottie Scheffler Wins the Open\nSlide 2: What he said\nScheffler spoke to reporters after the round.\n"I just tried to stay patient all week."';
+  const plan = PLAN.normalisePlan({ copy: [{ id: 'h', slide: 1, role: 'headline', text: 'Scottie Scheffler Wins the Open' }, { id: 't', slide: 2, role: 'text', text: 'Scheffler spoke to reporters after the round.' }, { id: 'q', slide: 2, role: 'quote', text: '"I just tried to stay patient all week."' }], slides: [] }, doc, { skeleton: S.readSkeleton(doc) });
+  ok(PLAN.designProblems({ template: 'asap-template-1', uses: ['h'], fields: { title: 'Scottie Scheffler Wins the Open', rows: ['Scottie Scheffler Wins the Open', 'Scottie Scheffler Wins the Open'] } }, plan, 1).some(p => p.code === 'duplicate'), 'a bullet card that repeats its title as rows is refused');
+  ok(PLAN.designProblems({ template: 'quote-card', uses: ['t', 'q'], fields: { title: 'What he said', quote: 'Scheffler spoke to reporters after the round.\n"I just tried to stay patient all week."', speaker: 'Scheffler' } }, plan, 2).some(p => p.code === 'role'), 'a reported-speech line inside a quote card\'s quote is refused');
+}
+
+{
+  // A later slide's new layout reads only that slide's words: never another
+  // slide's copy or a "SLIDE 2 -" label; a table slide's layout gets its rows.
+  reset();
+  const doc = ['SLIDE 1 – COVER', "A'ja Wilson Signs a Record Extension", 'SLIDE 2 – THE NUMBERS', 'The deal is worth a reported $1.4 million a year.', 'SLIDE 3 – "WE ARE NOT DONE"', 'Wilson spoke after signing at the team facility.', '"We are not done. This city deserves another title."'].join('\n');
+  planQueue.push({ structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: "A'ja Wilson Signs a Record Extension" }, { id: 'c2', slide: 2, role: 'headline', text: 'THE NUMBERS' }, { id: 'c3', slide: 2, role: 'bullet', text: 'The deal is worth a reported $1.4 million a year.' }, { id: 'c4', slide: 3, role: 'headline', text: '"WE ARE NOT DONE"' }, { id: 'c5', slide: 3, role: 'quote', text: '"We are not done. This city deserves another title."' }, { id: 'c6', slide: 3, role: 'speaker', text: 'Wilson' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ["A'ja Wilson Signs", 'a Record', 'Extension'] } }] }, { n: 2, designs: [{ template: 'asap-template-1', uses: ['c2', 'c3'], why: 'Facts', fields: { title: 'THE NUMBERS', rows: ['The deal is worth a reported $1.4 million a year.'] } }] }, { n: 3, fit: 'none', designs: [] }], notes: [] });
+  const seen = [];
+  const realLayout = T.deps.aiLayout;
+  T.deps.aiLayout = async args => { seen.push(JSON.stringify(args.messages || '')); throw new Error('designer down'); };
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc });
+  T.deps.aiLayout = realLayout;
+  ok(seen.length && seen.every(m => !/SLIDE 2|1\.4 million|Record Extension/i.test(m)), `layout: the designer is given only slide 3's words (${seen.length} call(s))`);
+  const s3 = body.slides.find(x => x.n === 3)?.option;
+  const printed = JSON.stringify((s3?.scene?.layers || []).map(l => l.text || '')) + JSON.stringify(s3?.scene ? '' : s3?.fields || '');
+  ok(s3 && !/SLIDE 2|1\.4 million|Record Extension/i.test(printed), `layout: slide 3 prints none of slide 1-2's words or labels (${printed.slice(0, 300)})`);
+  const tdoc = ['Most Sacks Allowed Since 2020', 'Rank', 'Quarterback', 'Sacks', '1', 'Daniel Jones', '170', '2', 'Russell Wilson', '168', 'T-3', 'Justin Fields', '150'].join('\n');
+  const tplan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'title', text: 'Most Sacks Allowed Since 2020' }], slides: [] }, tdoc, { skeleton: S.readSkeleton(tdoc) });
+  const tin = PLAN.layoutInput(tplan, 1);
+  eq([tin.ask.bullets, tin.ask.table.rows.map(r => [r.rank, ...r.cells])], [[], [['1', 'Daniel Jones', '170'], ['2', 'Russell Wilson', '168'], ['T-3', 'Justin Fields', '150']]], 'layout: a table slide goes to the layout as its rows, tie ranks as typed');
+  eq(PLAN.slideText(tplan, 1).split('\n')[0], 'Most Sacks Allowed Since 2020', 'layout: the slide text starts with its own title');
+}
+
+{
+  // A table slide's new layout must show every row's name AND value.
+  const tdoc = ['Most Sacks Allowed Since 2020', 'Rank', 'Quarterback', 'Sacks', '1', 'Daniel Jones', '170', '2', 'Russell Wilson', '168', 'T-3', 'Justin Fields', '150'].join('\n');
+  const tplan = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 1, role: 'title', text: 'Most Sacks Allowed Since 2020' }], slides: [] }, tdoc, { skeleton: S.readSkeleton(tdoc) });
+  const scene = lines => ({ layers: lines.map(text => ({ type: 'text', text })) });
+  eq(PLAN.layoutMisses(tplan, 1, scene(['MOST SACKS ALLOWED SINCE 2020', 'DANIEL JONES', 'RUSSELL WILSON', 'JUSTIN FIELDS'])), ['170', '168', '150'], 'layout: a table layout without the values is caught');
+  // A model note about a template nobody is shown is not passed on.
+  reset();
+  const doc = 'SLIDE 1 – COVER\nThe Thunder Lock Up Their Core\nSLIDE 2 – WHAT HE SAID\nThe GM spoke after the signing.\n"This group is just getting started."';
+  planQueue.push({ structure: 'carousel', copy: [{ id: 'c1', slide: 1, role: 'headline', text: 'The Thunder Lock Up Their Core' }, { id: 'c2', slide: 2, role: 'headline', text: 'WHAT HE SAID' }, { id: 'c3', slide: 2, role: 'text', text: 'The GM spoke after the signing.' }, { id: 'c4', slide: 2, role: 'quote', text: '"This group is just getting started."' }], instructions: [], photos: [], research: [],
+    slides: [{ n: 1, designs: [{ template: 'cover', uses: ['c1'], why: 'Headline', fields: { pills: ['The Thunder Lock', 'Up Their Core'] } }] }, { n: 2, designs: [{ template: 'asap-template-1', uses: ['c2', 'c3', 'c4'], why: 'Facts', fields: { title: 'WHAT HE SAID', rows: ['The GM spoke after the signing.', '"This group is just getting started."'] } }] }],
+    notes: ['On slide 2 the first line is not printed on the Quote Card; it is context.'] });
+  const { body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  ok(!body.notes.some(n => /Quote Card/.test(n)), `notes: none about a Quote Card nobody is shown (${body.notes.join(' / ')})`);
+}
+
 console.log(`brief plan iq tests: ${passed} passed`);

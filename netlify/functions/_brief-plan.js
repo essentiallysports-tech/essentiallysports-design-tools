@@ -51,6 +51,8 @@ const REQUIRED_ROLES = new Set(['headline', 'subhead', 'bullet', 'left', 'right'
 const SLOT_ROLES = {
   quote: { 'lines': ['quote'] },
   'long-quote': { text: ['quote'] },
+  // (A quote-card heading may echo the quote's own words: "I HAVE A BLACK MOTHER".)
+  'quote-card': { quote: ['quote', 'headline', 'title', 'subhead'] },
   'double-entity-quote': { 'a.quote': ['quote'], 'b.quote': ['quote'], 'a.name': ['speaker', 'name', 'left'], 'b.name': ['speaker', 'name', 'right'] },
   'stats-single-ent': { 'stats': ['stat'], headline: ['headline', 'title', 'name', 'subhead'] },
   'stats-double-ent': { 'a.stats': ['stat', 'left'], 'b.stats': ['stat', 'right'], headline: ['headline', 'title', 'subhead'], 'a.name': ['name', 'left', 'speaker'], 'b.name': ['name', 'right', 'speaker'] },
@@ -93,7 +95,8 @@ function systemPrompt(workspace, generateShapes = {}) {
   const picks = [
     `a quote with its speaker -> ${has('quote-card') ? 'quote-card (the quote, the speaker, 1-2 photos, an optional headline)' : 'long-quote'}${has('quote-card') ? ', or long-quote for the quote alone' : ''}; two people quoted against each other -> double-entity-quote`,
     'a headline with 1-4 points about one person -> bullets-photo; a headline with 5-6 points or dated moments -> asap-template-1',
-    `a pasted table or ranking -> listicle-type-1 (a name + 2 value columns) / listicle-type-2 (a name + one subtitle) / stat-table (2-5 players x 1-4 short stat columns); a highlight wish on a row -> fields.highlight {"row": "<that row's name exactly as printed>", "color": "<the colour asked for>"}`,
+    `a pasted table or ranking -> listicle-type-1 only when every row has a name + exactly 2 values / listicle-type-2 when each row has a name + ONE value (that value is the row's subtitle, as written, marks such as "*" kept) or no value / stat-table (2-5 players x 1-4 short stat columns); keep the table's own rank text ("T-1"); a highlight wish on a row -> fields.highlight {"row": "<that row's name exactly as printed>", "color": "<the colour asked for>"}`,
+    'a short list of bare names, one a line (3-10 teams or people, no sentences) -> listicle-type-2 (one row a name, subtitle empty: each row gets the team\'s logo or the person\'s headshot), never the bullet card',
     has('multi-panel') ? 'grouped sections (a short header and its own lines, 2-4 times: trade packages, landing spots, team-by-team facts) -> multi-panel' : 'grouped sections -> three-up only when each group fits a name and a short caption, else fit "none"',
     has('bracket') ? 'a seeded playoff bracket -> bracket (it may run over 2 slides)' : 'a seeded playoff bracket -> fit "none" (FrameUp lays it out)',
     has('question') ? 'a closing question or call to action in the person\'s words -> question' : 'a closing question -> cover (its words as pills) when it fits',
@@ -316,7 +319,7 @@ function slideMap(copy, homeOf, sections) {
 
 // Model notes the person sees: plain, few, and never about how the brief was
 // read (slide numbers, labels, links, posts, ids) — those were wrong or jargon.
-const NOTE_NOISE = /\b(?:label(?:l)?ed|labels?|designed as slide|slide numbers?|numbered|numbering|posts? is|this is post|copy ids?|json|fields?|template limits?|instructions?|treated as|read as|interpreted|essentiallysports links|es links|links? (?:are|is) (?:not )?read|reference link|the brief (?:has|holds) one slide|only one slide)\b/i;
+const NOTE_NOISE = /\b(?:label(?:l)?ed|labels?|designed as slide|slide numbers?|numbered|numbering|posts? is|this is post|copy ids?|json|fields?|template limits?|instructions?|treated as|read as|interpreted|essentiallysports links|es links|links? (?:are|is) (?:not )?read|reference link|the brief (?:has|holds) one slide|only one slide|x posts?|tweets?|links?|on (?:one|a single|each|a) slide|per slide|one slide|split (?:it|them|the (?:list|table|rows))|\d+\s*\+\s*\d+|\d+[- ]char(?:acter)?s?|character limit|new layout|options?|alternatives?)\b/i;
 function cleanNotes(notes) {
   return (Array.isArray(notes) ? notes : []).map(n => CORE.clean(typeof n === 'string' ? n : n?.text)).filter(n => n && n.length <= 220 && !NOTE_NOISE.test(n)).slice(0, MAX_NOTES);
 }
@@ -354,6 +357,24 @@ function applyStructure(plan) {
       });
     }
     if (sk.dir.photo?.mood) plan.photos.forEach(p => { if (p.slide === sk.n && !p.moment) p.moment = sk.dir.photo.mood; });
+    // A Rankings Table with only one value column is a Ranked List (the value
+    // as each row's subtitle): the table needs two values a row, and a blank
+    // or "-" column would be invented.
+    slide.designs = slide.designs.map(oneValueList);
+    // A pasted table, or a short list of bare names: FrameUp's own list
+    // design always rides along (the model's list design first when it has
+    // one), so the slide is shown as a list whatever the model's designs do
+    // (live: a 10-row table came back as one AI layout with no list at all).
+    // A list template holds it, so no new layout is needed for it.
+    if (!sk.tweetsOnly && ((sk.table && sk.table.rows.length >= 3) || sk.names)) {
+      const own = fallbackDesigns(sk).filter(way => way.length === 1 && LIST_TEMPLATES.has(way[0].template)).map(way => way[0]);
+      if (own.length) {
+        const modelList = slide.designs.some(d => LIST_TEMPLATES.has(d.template));
+        // (Bare names: the list leads over a bullet card; a table: the model's own list design goes first.)
+        slide.designs = sk.names && !modelList ? [...own, ...slide.designs] : [...slide.designs, ...own];
+        slide.fit = 'good';
+      }
+    }
     if (sk.dir.highlight.length) slide.designs.forEach(d => applyHighlight(d, sk.dir.highlight));
   });
   plan.slides.sort((a, b) => a.n - b.n || (a.part || 1) - (b.part || 1));
@@ -382,6 +403,22 @@ function tweetDesign(sk, count) {
   };
 }
 const LIST_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2', 'stat-table', 'power-rankings']);
+// A listicle-type-1 design whose rows carry one value each (the other column
+// empty or a bare dash on every row) -> the same rows as a listicle-type-2,
+// that value as the subtitle, word for word. Anything else is returned as is.
+function oneValueList(design) {
+  if (design?.template !== 'listicle-type-1' || !Array.isArray(design.fields?.rows) || !design.fields.rows.length) return design;
+  const blank = v => !CORE.clean(v) || /^[-–—]$/.test(CORE.clean(v));
+  const rows = design.fields.rows;
+  const col = ['metric1', 'metric2'].filter(k => rows.some(r => !blank(r?.[k])));
+  if (col.length !== 1) return design;
+  const { entityHeader, metric1Header, metric2Header, ...rest } = design.fields;
+  return {
+    ...design,
+    template: 'listicle-type-2',
+    fields: { ...rest, rows: rows.map(r => ({ rank: r?.rank, entity: r?.entity, subtitle: blank(r?.[col[0]]) ? '' : CORE.clean(r[col[0]]), team: r?.team || '' })) },
+  };
+}
 // fields.highlight { row, color } on a table design: the row whose name the
 // wish names (spelling slips allowed: "Mathew" finds "Matthew").
 function applyHighlight(design, wishes) {
@@ -481,6 +518,11 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
       out.push(chunks.map(rows => withHighlight({ template: 'listicle-type-1', why: why('Your table, with its columns'), uses: [], built: 'structure', fields: { title: listTitle, entityHeader: t.headers[0], metric1Header: t.headers[1], metric2Header: t.headers[2], rows: rows.map(r => ({ rank: r.rank, entity: r.cells[0], metric1: r.cells[1], metric2: r.cells[2], team: '' })) } }, sk)));
     }
   }
+  // A short list of bare names: a Ranked List, the brief's order, a logo
+  // (team) or headshot (person) a row; nothing added to a row.
+  if (sk.names && title) {
+    out.push([{ template: 'listicle-type-2', why: why('Your list, in your order, a logo or photo a row'), uses: [], built: 'structure', fields: { title, rows: sk.names.map((name, i) => ({ rank: String(i + 1), entity: name, subtitle: '', team: name })) } }]);
+  }
   const lines = sk.items;
   if (lines.length && !sk.table && !sk.groups) {
     const head = title || (lines.length > 1 ? lines[0] : '');
@@ -550,8 +592,11 @@ function designProblems(design, plan, n, { partner = null } = {}) {
   const problems = [];
   const text = [...stringsIn(design.fields), ...(partner ? stringsIn(partner.fields) : [])].join('\n');
   const flat = squash(text);
-  // Instructions are never printed.
-  plan.instructions.forEach(item => {
+  // Instructions are never printed. (A table's column header or a line the
+  // brief writes as a whole line of a slide is the person's copy even when
+  // the model filed it as a label: live, "Career Losses" was a "label", so
+  // every list titled "...Most Career Losses" failed and an AI layout won.)
+  blockingInstructions(plan).forEach(item => {
     const words = squash(item.text.replace(/^[([{\s]+|[)\]}\s:]+$/g, ''));
     if (words.trim().split(' ').length >= 2 && flat.includes(words)) problems.push({ code: 'instruction', msg: `it prints the instruction "${item.text}" (instructions are never copy)` });
   });
@@ -609,6 +654,15 @@ function designProblems(design, plan, n, { partner = null } = {}) {
     [...new Set(teams)].filter(t => !src.includes(squash(t))).slice(0, 3).forEach(t => problems.push({ code: 'invented', msg: `the team "${t}" is not in slide ${n}'s words (leave a row's team empty when the brief doesn't name it)` }));
   }
   if (sk && sk.tweetsOnly && !TWEET_TEMPLATES.has(design.template)) problems.push({ code: 'rule', msg: `slide ${n} is only X posts: show them as twitter-quote (1) or twitter-multi (2-3)` });
+  // A text card prints each line once (live: a bullet card whose two rows
+  // both repeated its title).
+  if (TEXT_CARDS.has(design.template)) {
+    const f = design.fields || {};
+    const printed = [f.title, f.headline, f.question, f.body, f.quote, f.text, ...[f.rows, f.bullets, f.pills].flatMap(list => (Array.isArray(list) ? list : []))]
+      .map(v => (typeof v === 'string' ? v : v?.text)).filter(v => typeof v === 'string' && wordsOf(v).length >= 2).map(v => squash(v));
+    const twice = printed.find((v, i) => printed.indexOf(v) !== i);
+    if (twice) problems.push({ code: 'duplicate', msg: `"${twice.trim().slice(0, 60)}" is printed twice (each line of the slide once)` });
+  }
   // Fit: the bullet card.
   if (design.template === 'asap-template-1') {
     const rows = Array.isArray(design.fields.rows) ? design.fields.rows : [];
@@ -619,6 +673,7 @@ function designProblems(design, plan, n, { partner = null } = {}) {
 }
 
 const TWEET_TEMPLATES = new Set(['twitter-quote', 'twitter-multi']);
+const TEXT_CARDS = new Set(['asap-template-1', 'bullets-photo', 'cover', 'question', 'quote-card']);
 const TEAM_ROW_TEMPLATES = new Set(['listicle-type-1', 'listicle-type-2', 'stat-table']);
 // A pasted table on a list design: each printed row is one of the table's
 // rows (found by its name), each table row is printed once, nothing is added,
@@ -675,9 +730,26 @@ function sourceOf(plan, n) {
   const docTitle = n === 1 ? (plan.read?.skeleton?.docTitle || '') : '';
   return [docTitle, sk.title, ...sk.items, ...named, ...mine.map(t => `${t.text || ''} ${t.authorName || ''} ${t.handle || ''}`)].join('\n');
 }
+// The plan's instructions that may never be printed: not a table's column
+// header (or its rank header) nor a group's title, which the brief writes as
+// its own copy line even when the model filed it as a label. Labels FrameUp
+// strips ("SLIDE 2 –", "Cover:"), photo notes, wishes and any other line the
+// model calls a direction stay blocking.
+function blockingInstructions(plan) {
+  const sks = plan?.read?.skeleton?.slides || [];
+  if (!sks.length) return plan.instructions;
+  const key = t => norm(String(t || '').replace(/[:\s]+$/, ''));
+  const lines = new Set();
+  sks.forEach(sk => {
+    if (sk.table) [sk.table.rankHeader, ...(sk.table.headers || [])].map(key).filter(Boolean).forEach(k => lines.add(k));
+    (sk.groups || []).forEach(g => { const k = key(g.title); if (k) lines.add(k); });
+  });
+  return plan.instructions.filter(i => !lines.has(key(i.text)));
+}
 // Field keys that are never printed copy (logo lookups, layout ids, colours,
 // generated ranks, a highlight target that names a printed row).
-const NOT_PRINTED = new Set(['rank', 'team', 'league', 'layout', 'color', 'colour', 'accent', 'highlight', 'url', 'src', 'image', 'photo', 'logo', 'logosrc', 'change', 'sport', 'id', 'answer', 'tweeturls', 'built', 'side', 'slot']);
+// (A bracket game's "winner" is "a" or "b": which side won, never printed.)
+const NOT_PRINTED = new Set(['rank', 'team', 'league', 'layout', 'color', 'colour', 'accent', 'highlight', 'url', 'src', 'image', 'photo', 'logo', 'logosrc', 'change', 'sport', 'id', 'answer', 'tweeturls', 'built', 'side', 'slot', 'winner', 'part']);
 // -> the printed strings of fields that are not in source (word for word, or
 // for a short value split from a line, every word in it).
 function inventedStrings(fields, source) {
@@ -758,13 +830,58 @@ function layoutInput(plan, n = 1) {
   // "38 PTS" -> { value: 38, label: PTS } (a stat the person wrote, split for the number layouts).
   const stats = of('stat').map(text => { const m = String(text).match(/^\s*([$£€]?[\d.,]+[%kKmM+]?)\s+(.{1,18})$/) || String(text).match(/^\s*(.{1,18}?)\s+([$£€]?[\d.,]+[%kKmM+]?)\s*$/); return m ? (/\d/.test(m[1]) ? { value: m[1], label: m[2] } : { value: m[2], label: m[1] }) : null; }).filter(Boolean);
   const sides = states ? [{ label: sideOf('left').name, text: left.join(' ') }, { label: sideOf('right').name, text: right.join(' ') }] : [];
-  const ask = { headline: (of('headline')[0] || of('title')[0] || ''), bullets: versus || states ? [] : [...of('bullet'), ...of('subhead'), ...of('text')], quotes, stats, ...(sides.length ? { sides } : {}) };
+  const headline = of('headline')[0] || of('title')[0] || '';
+  // A pasted table goes to the layout as its rows (rank text as typed), never as bullets.
+  const table = skeletonSlide(plan, n)?.table;
+  const ask = { headline, bullets: versus || states || table ? [] : slideLines(plan, n, copy, headline), quotes, stats, ...(table ? { table: { headers: table.headers || [], rows: table.rows.map(r => ({ rank: r.rank, cells: r.cells.slice() })) } } : {}), ...(sides.length ? { sides } : {}) };
   const lead = photoFor('left') || photoFor('main') || plan.photos.find(p => p.slide === n) || null;
   return {
     ask, versus, sideWho,
     subject: sideWho?.left || versus?.a.name || lead?.who || plan.subject || '',
     photos: versus ? [sideWho.left ? (photoFor('left') || { who: sideWho.left }) : null, sideWho.right ? (photoFor('right') || { who: sideWho.right }) : null].filter(Boolean) : (lead ? [lead] : []),
   };
+}
+
+// A new layout's lines for slide n, in the brief's order. Grouped sections
+// ("NEW YORK LIBERTY" + its bullets, 2-4 times) keep every section title
+// right before its own lines (live: the plan called the team names "name"
+// copy, the layout was never given them, and four teams' facts lost whose
+// they were). Otherwise the slide's bullet / subhead / text copy, plus a
+// name the person wrote as a whole line of the slide, sorted by where each
+// sits in the brief.
+function slideLines(plan, n, copy, headline) {
+  const sk = skeletonSlide(plan, n);
+  if (sk?.groups?.length >= 2) return sk.groups.flatMap(g => [g.title, ...g.lines]).map(CORE.clean).filter(line => line && norm(line) !== norm(headline));
+  const whole = new Set((sk?.items || []).map(norm));
+  const picked = copy.filter(c => ['bullet', 'subhead', 'text'].includes(c.role) || (c.role === 'name' && whole.has(norm(c.text))));
+  const src = norm(sk ? [sk.title, ...sk.items].join('\n') : (plan.read?.brief || ''));
+  const at = c => { const i = src.indexOf(norm(c.text)); return i < 0 ? Infinity : i; };
+  return picked.map((c, i) => ({ c, i, at: at(c) })).sort((a, b) => (a.at - b.at) || (a.i - b.i)).map(x => x.c.text);
+}
+// Slide n's own words, for its new layout (the layout reads its story text
+// from them): never the whole brief, whose other slides' copy and "SLIDE 2 -"
+// labels would print on this slide. '' without a structure read.
+function slideText(plan, n) {
+  const sk = skeletonSlide(plan, n);
+  if (!sk) return '';
+  return [n === 1 ? plan.read?.skeleton?.docTitle || '' : '', sk.title, ...sk.items].filter(Boolean).join('\n');
+}
+// The slide's own lines a new layout leaves out (its scene's printed text,
+// compared word by word, so a line split over two layers still counts):
+// every section title and line of grouped sections, else every required
+// copy line of the slide. A two-sided slide is checked by its own rules.
+function layoutMisses(plan, n, scene) {
+  if (!scene || isComparison(plan, n) || !keepsStructure(plan, { template: '' }, n)) return [];
+  const printed = [];
+  const walk = value => { if (!value || typeof value !== 'object') return; if (Array.isArray(value)) { value.forEach(walk); return; } if (typeof value.text === 'string') printed.push(value.text); Object.entries(value).forEach(([k, v]) => { if (k !== 'facts' && v && typeof v === 'object') walk(v); }); };
+  walk(scene.layers || []);
+  const have = new Set(squash(printed.join(' ')).trim().split(' '));
+  const sk = skeletonSlide(plan, n);
+  // (A table: every row's name and values, as typed.)
+  const want = sk?.groups?.length >= 2
+    ? sk.groups.flatMap(g => [g.title, ...g.lines])
+    : [...(sk?.table ? sk.table.rows.flatMap(r => r.cells) : []), ...plan.copy.filter(c => c.slide === n && ['headline', 'title', 'subhead', 'bullet', 'text', 'quote'].includes(c.role)).map(c => c.text)];
+  return want.filter(line => { const w = wordsOf(line); return w.length && w.some(x => !have.has(x)); });
 }
 
 // ─── The plan's own reading, checked (hard constraints, no re-reading) ─────
@@ -1027,4 +1144,4 @@ function withSlides(plan, slides) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

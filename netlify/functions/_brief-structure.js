@@ -386,6 +386,24 @@ function readGroups(raw) {
   const real = groups.filter(g => g.lines.length >= 1);
   return real.length >= 2 && real.length === groups.length ? real : null;
 }
+// A short list of bare names, one a line (teams or people: "Warriors" /
+// "Hawks" / "Raptors", "NEW YORK LIBERTY"): 3-10 lines, each a name of at
+// most 4 words and 26 characters, every word capitalised, no end stop, no
+// bare number and no sentence. -> the names, or null. A ranked list with a
+// logo or headshot a row shows them better than a bullet card.
+const NAME_WORD = /^(?:[A-Z0-9][\w'’.&-]*|of|the|de|la|le|da|van|von|y)$/u;
+function readNames(raw) {
+  const lines = raw.map(stripBullet).filter(Boolean);
+  if (lines.length < 3 || lines.length > 10) return null;
+  const isName = t => {
+    if (t.length < 2 || t.length > 26 || /[.!?:;,]$/.test(t) || /^["“‘']/.test(t)) return false;
+    const words = t.split(' ');
+    if (words.length > 4 || !/^[A-Z0-9]/.test(words[0])) return false;
+    if (words.some(w => /^[$£€]?[\d.,%]+$/.test(w))) return false;
+    return words.every(w => NAME_WORD.test(w)) && /[A-Za-z]{3}/.test(t);
+  };
+  return lines.every(isName) && new Set(lines.map(l => l.toLowerCase())).size === lines.length ? lines : null;
+}
 
 // A quote: words in quote marks (may run over lines) and the speaker on an
 // "— Name" line, or before the quote ("Gobert:", "He said:").
@@ -466,11 +484,12 @@ function readSkeleton(text, { max = MAX_SLIDES } = {}) {
     const quote = readQuote(kept);
     const groups = table ? null : readGroups(kept);
     const bracket = kept.filter(l => MATCHUP_RE.test(stripBullet(l))).length >= 4;
+    const names = !table && !groups && !quote && !bracket && title ? readNames(kept) : null;
     built.push({
       label: sec.header ? (sec.header.implied ? '' : `${sec.header.kind}${sec.header.num ? ` ${sec.header.num}` : ''}`) : '',
       kind: sec.header?.kind || 'single',
       title, items, tweets, dir,
-      table, quote, groups, bracket,
+      table, quote, groups, bracket, names,
       question: Boolean((items.length <= 1 && (isQuestion(title) || (items[0] && isQuestion(items[0])))) && !table),
       raw: kept,
     });
@@ -602,6 +621,7 @@ function promptBlock(skeleton, tweetsByUrl = new Map()) {
     if (s.items.length) bits.push(`${s.items.length} line${s.items.length > 1 ? 's' : ''}`);
     if (s.table) bits.push(`a table of ${s.table.rows.length} rows (${[s.table.rankHeader, ...s.table.headers].filter(Boolean).join(' | ') || 'no headers'}): keep every row and every column, invent none`);
     if (s.groups) bits.push(`${s.groups.length} grouped sections (${s.groups.map(g => `"${g.title.slice(0, 40)}": ${g.lines.length} lines`).join('; ')}): keep each section's title and every line`);
+    if (s.names) bits.push(`a list of ${s.names.length} names, one a line: show it as a Ranked List (listicle-type-2: the slide title, one row a name, a logo or headshot a row, subtitle empty), never the bullet card`);
     if (s.quote) bits.push(`a quote${s.quote.speaker ? ` by ${s.quote.speaker}` : ''}`);
     if (s.bracket) bits.push('a seeded playoff bracket (every matchup, winner and score kept)');
     if (s.twoSlides) bits.push('this section may fill 2 carousel slides (give the second half under the same "n" with "part": 2)');
@@ -627,6 +647,6 @@ function promptBlock(skeleton, tweetsByUrl = new Map()) {
 
 module.exports = {
   MAX_SLIDES, MAX_BRIEF, MAX_TWEETS_PER_SLIDE,
-  cleanBrief, tweetUrls, readHeader, readLine, readPhoto, readHighlight, readTable, readGroups, readQuote,
+  cleanBrief, tweetUrls, readHeader, readLine, readPhoto, readHighlight, readTable, readGroups, readNames, readQuote,
   readSkeleton, splitPosts, pickPost, promptBlock, publicDirections, hasDirections, suppliesData, isTweet, isColour,
 };

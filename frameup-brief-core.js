@@ -2166,8 +2166,23 @@
     if (sections.some(s => s.head.length < 2 || s.head.length > 40)) return { error: 'each multi-panel section needs a title of 2-40 chars' };
     if (sections.some(s => s.sub.length > 40)) return { error: 'a multi-panel label line is 0-40 chars' };
     if (sections.some(s => s.lines.length < 1 || s.lines.length > 6 || s.lines.some(line => line.length > 70))) return { error: 'each multi-panel section needs 1-6 lines of 1-70 chars' };
+    // A section is a title with its OWN lines: a line that only repeats its
+    // title ("Steelers" / "Steelers") is a list of names, not groups.
+    if (sections.some(s => s.lines.some(line => foldText(line) === foldText(s.head)))) return { error: 'a multi-panel section repeats its title as a line; a plain list of names is a Ranked List (listicle-type-2)' };
     // Every line of every group the brief holds is on the design (none dropped or cut).
     if (brief) {
+      // A line is one of the brief's own lines, whole: never one line cut in
+      // two to fit the panel ("Signed a striker from the Bundesliga" / "for a
+      // club-record fee."). Too long a line is a different template.
+      const whole = String(brief).split('\n').map(line => foldText(line.replace(/^[\s\t]*(?:[•●▪◦‣∙·*]|[-–—](?=\s))\s*/, ''))).filter(Boolean);
+      // (A "Team: line" split into the section's title and its line is fine.)
+      const bare = text => text.replace(/[^\p{L}\p{N}]+/gu, '');
+      const cut = sections.flatMap(sec => sec.lines.map(line => ({ sec, line }))).find(({ sec, line }) => {
+        const f = foldText(line);
+        if (!f || whole.includes(f)) return false;
+        return whole.some(w => w.length > f.length && w.includes(f) && ![foldText(sec.head), foldText(sec.sub)].some(h => h && bare(w.replace(f, '')) === bare(h)));
+      })?.line;
+      if (cut) return { error: `the line "${cut.slice(0, 40)}" is part of a longer line of the brief; keep each line whole (a line over 70 characters needs another template)` };
       const heads = list => list.map(sec => foldText(sec.head).replace(/:$/, '')).sort().join('|');
       const reads = [readGroups(stripInstructions(brief)), ...readSections(brief).map(sec => readGroups(sec.bullets.join('\n'), { title: sec.title }))];
       const read = reads.find(r => r && r.sections.length === sections.length && heads(r.sections) === heads(sections));
@@ -2378,7 +2393,8 @@
     const rankOf = (row, i) => clean(row?.rank) || String(offset + i + 1);
     const a = rankOf(rows[0], 0);
     const b = rankOf(rows[rows.length - 1], rows.length - 1);
-    return a === b ? a : `${a}-${b}`;
+    // (A tie rank such as "T-1" already has a dash: "T-1 to 5", never "T-1-5".)
+    return a === b ? a : /-/.test(a + b) ? `${a} to ${b}` : `${a}-${b}`;
   }
 
   return {
