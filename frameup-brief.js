@@ -122,8 +122,9 @@
   // server's notes, then what was adjusted for you (nothing to do there).
   function noteList({ notes = [], warnings = [], fixed = [], left = [], notice = '' } = {}) {
     const out = [];
-    if (notice) out.push({ tone: 'info', text: notice });
-    left.forEach(issue => out.push({ tone: 'warn', text: issue.text }));
+    // lead: worth reading before the design (the AI-limit notice, what is still wrong).
+    if (notice) out.push({ tone: 'info', text: notice, lead: true });
+    left.forEach(issue => out.push({ tone: 'warn', text: issue.text, lead: true }));
     warnings.forEach(text => out.push({ tone: 'info', text }));
     notes.forEach(text => out.push({ tone: 'info', text }));
     if (fixed.length) {
@@ -427,10 +428,12 @@
               <div class="fu-brief__opts-head">
                 <h3 class="fu-brief__eyebrow" id="fu-brief-opts-label">Alternatives</h3>
                 <button type="button" class="fu-brief__act fu-brief__act--quiet" data-brief="another" title="Open the next alternative">${ICON.shuffle}<span class="fu-brief__act-text">Try another</span></button>
+                <button type="button" class="fu-brief__act fu-brief__act--quiet" data-brief="slide-one" title="Open slide 1 to see its alternatives" hidden><span class="fu-brief__act-text">Open slide 1</span></button>
               </div>
               <div class="fu-brief__opts" role="radiogroup" aria-labelledby="fu-brief-opts-label"></div>
               <p class="fu-brief__why"></p>
             </section>
+            <div class="fu-brief__layout-slot"></div>
             <div class="fu-brief__actions" role="group" aria-label="Change this design">
               <div class="fu-brief__menu-wrap">
                 <button type="button" class="fu-brief__act" data-brief="rewrite" aria-haspopup="menu" aria-expanded="false" title="Rewrite the words on the design">${ICON.type}<span class="fu-brief__act-text">Rewrite</span>${ICON.chevron}</button>
@@ -446,6 +449,7 @@
               <button type="button" class="fu-brief__act" data-brief="restore" title="Put back the widget you had before" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
             </div>
             <section class="fu-brief__edit" aria-labelledby="fu-brief-edit-label" hidden></section>
+            <ul class="fu-brief__notes fu-brief__notes--quiet" aria-label="More about this design"></ul>
           </div>
         </div>
       </div>`;
@@ -462,12 +466,13 @@
       chip: q('.fu-brief__chip'), chipImg: q('.fu-brief__chip-img'), chipText: q('.fu-brief__chip-text'),
       panel: q('.fu-brief__panel'), progress: q('.fu-brief__progress'), steps: [...panel.querySelectorAll('.fu-brief__steps li')],
       error: q('.fu-brief__error'), errorText: q('.fu-brief__error-text'), retry: q('[data-brief="retry"]'),
-      result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes'),
+      result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes:not(.fu-brief__notes--quiet)'),
       rewrite: q('[data-brief="rewrite"]'), menu: q('.fu-brief__menu'), swap: q('[data-brief="swap"]'), another: q('[data-brief="another"]'),
       restoreBtn: q('[data-brief="restore"]'),
       editBox: q('.fu-brief__edit'), editLaunch: s('.fu-brief__edit-launch'),
       optsHead: q('.fu-brief__opts-head'), alts: q('.fu-brief__alts'), actions: q('.fu-brief__actions'),
       posts: q('.fu-brief__posts'), postSelect: q('.fu-brief__post-select'),
+      quietNotes: q('.fu-brief__notes--quiet'), layoutSlot: q('.fu-brief__layout-slot'), slideOne: q('[data-brief="slide-one"]'),
       slides: q('.fu-brief__slides'), slideList: q('.fu-brief__slide-list'), slideHint: q('.fu-brief__slides .fu-brief__sec-hint'),
     };
     dock = panel;
@@ -623,8 +628,8 @@
       // The pill says where you are; the button says what the panel offers.
       const slideCount = slideList().length;
       state = session.fromCanvas ? '' : slideCount ? `${slideCount} slides` : `Option ${session.current + 1} of ${session.options.length}`;
-      cta = dockOpen ? 'Hide' : session.fromCanvas || session.options.length < 2 ? 'Edit with AI' : slideCount ? 'Slides' : 'Alternatives';
-      label = session.fromCanvas ? `Edit with AI: ${option.label} is on the canvas` : `Design from a brief: ${option.label} is on the canvas, option ${session.current + 1} of ${session.options.length}`;
+      cta = dockOpen ? 'Hide' : session.fromCanvas ? 'Edit with AI' : slideCount ? 'Slides' : session.options.length < 2 ? 'Edit with AI' : 'Alternatives';
+      label = session.fromCanvas ? `Edit with AI: ${option.label} is on the canvas` : `Design from a brief: ${option.label} is on the canvas, ${slideCount ? `${slideCount} slides` : `option ${session.current + 1} of ${session.options.length}`}`;
     }
     els.launchIcon.innerHTML = icon;
     els.launchText.innerHTML = text;
@@ -649,7 +654,7 @@
     els.sent.hidden = composing || !sentBrief;
     els.discard.hidden = !(editing && sentBrief);
     els.go.querySelector('.fu-brief__go-text').textContent = sentBrief && editing ? 'Design again' : 'Design';
-    if (sentBrief) els.sentText.textContent = sentBrief;
+    if (sentBrief) paintSent();
     els.sent.classList.toggle('is-open', sentOpen);
     els.more.textContent = sentOpen ? 'Show less' : 'Show all';
     els.more.setAttribute('aria-expanded', String(sentOpen));
@@ -663,13 +668,25 @@
       requestAnimationFrame(() => {
         autoGrow();
         // "Show all" only when the brief is longer than the preview.
-        if (!sentOpen && !els.sent.hidden) els.more.hidden = els.sentText.scrollHeight <= els.sentText.clientHeight + 1;
+        if (!sentOpen && !els.sent.hidden) els.more.hidden = !els.sentText.querySelector('.fu-brief__sent-lead') && els.sentText.scrollHeight <= els.sentText.clientHeight + 1;
         else if (els.sent.hidden) els.more.hidden = true;
         if (PHONE.matches) scheduleFit();
       });
     } else {
       fitCanvas();
     }
+  }
+  // Your brief on one line: leading lines that only label what follows
+  // ("Post 1", "Slide 2:", "Brief:") are folded away until Show all, so the
+  // line shows content. Display only: the text itself is whole and unchanged.
+  const LABEL_LINE = /^(?:#+\s*)?(?:(?:post|slide|page|part|option)\s*#?\d+\s*[:.\-–—]?|[^\n]{1,40}:)\s*$/i;
+  function paintSent() {
+    const lines = sentBrief.split('\n');
+    let cut = 0;
+    while (cut < lines.length - 1 && (!lines[cut].trim() || LABEL_LINE.test(lines[cut].trim()))) cut += 1;
+    if (!lines.slice(cut).some(line => line.trim())) cut = 0;
+    const lead = lines.slice(0, cut).join('\n');
+    els.sentText.innerHTML = cut ? `<span class="fu-brief__sent-lead">${esc(`${lead}\n`)}</span>${esc(lines.slice(cut).join('\n'))}` : esc(sentBrief);
   }
   function setView(next) {
     view = next;
@@ -827,10 +844,21 @@
         case 'fields': openFields(); break;
         case 'save-template': window.FrameUpLayoutAI?.promptSave?.(); break; // LAYOUT-AI lane
         case 'restore': restoreWidget(); break;
+        case 'slide-one': goSlide(homeSlot()); break;
         default: break;
       }
     });
-    els.postSelect.addEventListener('change', () => { const post = Number(els.postSelect.value); if (Number.isInteger(post)) run({ brief: sentBrief, post }); });
+    els.postSelect.addEventListener('change', () => {
+      const post = Number(els.postSelect.value);
+      if (!Number.isInteger(post) || !session) return;
+      // Edits made with AI on this post would be replaced: say so first.
+      const edits = (window.FrameUpBriefEdit?.history?.() || []).filter(entry => !entry.undone).length;
+      if (!edits) { run({ brief: sentBrief, post }); return; }
+      const name = els.postSelect.selectedOptions[0]?.textContent.split(' · ')[0] || 'that post';
+      paintPosts();
+      session.flash = { tone: 'info', text: `Designing ${name} replaces this design and your edits. Undo brings them back.`, actions: [{ label: `Design ${name}`, note: `post:${post}` }, { label: 'Keep this one', note: 'post-keep' }] };
+      paintResult();
+    });
     els.slideList.addEventListener('keydown', event => {
       const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
       const list = slideList();
@@ -843,9 +871,16 @@
     });
     // The editor's own slide buttons (and Undo / Redo, edits by hand) change
     // what the slide strip shows.
-    document.addEventListener('click', event => { if (dockOpen && session && !panel.contains(event.target)) { requestAnimationFrame(paintSlides); captureSoon(); } });
-    document.addEventListener('input', event => { if (dockOpen && session && !panel.contains(event.target)) captureSoon(900); }, true);
-    document.addEventListener('change', event => { if (dockOpen && session && !panel.contains(event.target)) captureSoon(900); }, true);
+    // Only for a carousel (a slide strip); the panel repaints when the open slide changed.
+    let seenSlide = -1;
+    const followEditor = ms => {
+      if (!dockOpen || !session || view !== 'result' || !slideList().length) return;
+      requestAnimationFrame(() => { const now = activeSlide(); if (now !== seenSlide) { seenSlide = now; paintResult(); } else paintSlides(); });
+      captureSoon(ms);
+    };
+    document.addEventListener('click', event => { if (!panel.contains(event.target)) followEditor(450); });
+    document.addEventListener('input', event => { if (!panel.contains(event.target)) followEditor(900); }, true);
+    document.addEventListener('change', event => { if (!panel.contains(event.target)) followEditor(900); }, true);
     els.opts.addEventListener('load', paintShape, true);
     els.opts.addEventListener('keydown', event => {
       const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -943,7 +978,11 @@
   async function run(opts = {}) {
     const ws = page();
     const brief = String(opts.brief ?? els.input.value).trim().slice(0, MAX_BRIEF);
-    const postIndex = Number.isInteger(opts.post) ? opts.post : null;
+    // The post chosen in the picker stays chosen when the doc is designed
+    // again (Edit, then Design again); the server says if it no longer exists.
+    const firstLine = text => String(text || '').split('\n').map(line => line.trim()).find(Boolean) || '';
+    const before = session && !session.fromCanvas && (session.posts || []).length > 1 && firstLine(session.brief) === firstLine(brief) ? session : null;
+    const postIndex = Number.isInteger(opts.post) ? opts.post : before && Number.isInteger(before.post) ? before.post : null;
     lastAsk = postIndex == null ? {} : { brief, post: postIndex };
     if (!EDITORS.has(ws)) return;
     if (brief.length < 3) {
@@ -959,6 +998,7 @@
     sentBrief = brief;
     sentOpen = false;
     editing = false;
+    notesOpen = false;
     await libs;
     renderer(ws).catch(() => {});
     setBusy(true);
@@ -1010,9 +1050,10 @@
       // The brief's own headline (Edit with AI keeps it word for word).
       intent: data.intent ? { headline: data.intent.headline || '' } : null,
       // A carousel brief's later slides (the slide strip), and a doc's posts (the post picker).
-      planSlides: ws === 'instagram' && Array.isArray(data.slides) ? data.slides.filter(slide => slide && slide.option) : [],
+      planSlides: ws === 'instagram' && Array.isArray(data.slides) ? data.slides.map((slide, at) => (slide && slide.option ? { ...slide, at } : null)).filter(Boolean) : [],
       slideThumbs: {},
-      posts: Array.isArray(data.posts) ? data.posts.filter(item => item && Number.isInteger(item.index)) : [],
+      // A reply for one post may leave the list out: the picker keeps the last one.
+      posts: Array.isArray(data.posts) && data.posts.length ? data.posts.filter(item => item && Number.isInteger(item.index)) : postIndex != null && before ? before.posts : [],
       post: Number.isInteger(data.post) ? data.post : postIndex,
     };
     // Which path designed it (plan-reason / plan-fast / fallback-versus / legacy), for QA.
@@ -1026,10 +1067,11 @@
     const slides = ws === 'instagram' && Array.isArray(data.slides) && data.slides.length ? data.slides : listSlides;
     if (listSlides.length) session.listCarousel = 0;
     if (slides.length || data.slideCount > 1) { try { if (activeInstagramSlide !== 0) switchInstagramSlide(0); } catch (error) { /* not the Social editor */ } }
+    session.slot = activeSlide();
     try {
       await openOption(0);
       if (slides.length) {
-        const filled = await Apply().applySlides(slides, i => ({ ...ctxFor(0), photo: (() => { const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex]; return p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null; })(), palette: 0 }), asOneStep);
+        const filled = await Apply().applySlides(slides, i => slideCtx(i, 0), asOneStep);
         if (filled && !listSlides.length) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
         if (filled && listSlides.length && !session.notes.some(note => /at most \d+ entries/.test(note))) session.notes = [`A slide shows at most 5 entries, so the list continues on slide${filled > 1 ? 's' : ''} 2${filled > 1 ? `-${filled + 1}` : ''}.`, ...session.notes];
       }
@@ -1061,7 +1103,7 @@
     renderThumbs(controller);
     // LAYOUT-AI lane: the new layouts join the options when they are ready.
     const layoutSession = session;
-    layoutRun?.attach({ getSession: () => (session === layoutSession ? session : null), host: () => els.opts?.parentElement || null, refresh: () => { if (session === layoutSession) { renderOptions(); paintResult(); } }, announce });
+    layoutRun?.attach({ getSession: () => (session === layoutSession ? session : null), host: () => els.layoutSlot || null, refresh: () => { if (session === layoutSession) { renderOptions(); paintResult(); } }, announce });
   }
 
 
@@ -1227,7 +1269,7 @@
     const out = new Map([[0, { slot: 0, label: option?.label || '' }]]);
     list.forEach((slide, i) => {
       const slot = Number.isInteger(slide.slot) ? slide.slot : i + 1;
-      if (slot > 0 && slot < max && !out.has(slot)) out.set(slot, { slot, label: slide.option?.label || '', option: slide.option, at: i });
+      if (slot > 0 && slot < max && !out.has(slot)) out.set(slot, { slot, label: slide.option?.label || '', option: slide.option, at: Number.isInteger(slide.at) ? slide.at : i });
     });
     return [...out.values()].sort((a, b) => a.slot - b.slot);
   }
@@ -1242,8 +1284,7 @@
     for (const item of todo) {
       if (session !== mine || signal?.aborted || mine.slideThumbs[item.slot]) continue;
       try {
-        const photo = mine.photos[(mine.photoIndex + item.at + 1) % Math.max(1, mine.photos.length)] || mine.photos[mine.photoIndex];
-        const ctx = { ...ctxFor(0), photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '' } : null, palette: 0 };
+        const ctx = slideCtx(item.at, Number.isInteger(mine.listCarousel) ? mine.listCarousel : 0);
         const shot = await api.thumb(item.option, ctx, SLIDE_W);
         if (session !== mine || !shot || mine.slideThumbs[item.slot]) continue;
         mine.slideThumbs[item.slot] = shot.dataUrl;
@@ -1269,7 +1310,7 @@
   }
   let captureTimer = null;
   function captureSoon(ms = 450) {
-    if (!session || session.ws !== 'instagram') return;
+    if (!session || session.ws !== 'instagram' || !slideList().length) return;
     clearTimeout(captureTimer);
     captureTimer = setTimeout(captureSlide, ms);
   }
@@ -1305,7 +1346,8 @@
     els.slideHint.textContent = at >= 0 ? `Slide ${at + 1} of ${list.length} is open` : `${list.length} slides`;
   }
   function goSlide(slot) {
-    if (!session || running || !Number.isInteger(slot)) return;
+    // Not while a design or an edit is being applied: it would land on the slide you switched to.
+    if (!session || running || !Number.isInteger(slot) || root?.classList.contains('is-busy') || window.FrameUpBriefEdit?.busy?.()) return;
     try { if (activeSlide() !== slot) switchInstagramSlide(slot); } catch (error) { return; }
     paintResult();
     captureSoon();
@@ -1313,28 +1355,67 @@
     const at = list.findIndex(item => item.slot === slot);
     announce(`Slide ${at + 1} of ${list.length} is on the canvas.`);
   }
-  // The alternatives, Rewrite and Swap photo belong to slide 1: they go back
-  // to it first, so they never land on another slide.
-  function toSlideOne() {
-    if (!slideList().length || activeSlide() === 0) return;
-    try { switchInstagramSlide(0); } catch (error) { /* not the Social editor */ }
+  // The slide the brief's design lives on (slide 1 of a carousel; for one
+  // design, the slide that was open when it was made).
+  const homeSlot = () => (session && Number.isInteger(session.slot) ? session.slot : 0);
+  // The alternatives, Rewrite, Swap photo and Edit with AI on the design
+  // itself belong to that slide: they go back to it first, so they never
+  // land on another slide.
+  function toHome() {
+    if (!session || session.ws !== 'instagram' || activeSlide() === homeSlot()) return;
+    try { switchInstagramSlide(homeSlot()); } catch (error) { /* not the Social editor */ }
+  }
+  // Another slide is open: Edit with AI changes that slide on its own.
+  // -> { slot, number } or null.
+  function slideScope() {
+    if (!session || session.ws !== 'instagram') return null;
+    const slot = activeSlide();
+    if (slot === homeSlot()) return null;
+    const at = slideList().findIndex(item => item.slot === slot);
+    return { slot, number: at >= 0 ? at + 1 : slot + 1 };
+  }
+  // The apply context of a later slide: the same one the carousel was
+  // filled with (i: the slide's place in the list the server sent).
+  function slideCtx(i, index = 0) {
+    const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex];
+    return { ...ctxFor(index), photo: p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null, palette: 0 };
+  }
+
+  // A warning about the words (e.g. too long) is stale once the words
+  // changed and nothing checked them again: it is dropped.
+  function freshWarnings(next, prev) {
+    if (!next || !prev || !Array.isArray(next.warnings) || !next.warnings.length) return next;
+    const text = o => JSON.stringify([o.lines || [], o.fields || {}, o.listicle || null]);
+    const same = JSON.stringify(next.warnings) === JSON.stringify(prev.warnings || []);
+    return same && text(next) !== text(prev) ? { ...next, warnings: [] } : next;
   }
 
   // ─── Notes: what needs you first, at most two, the rest one click away ──
+  // Above the result: the note that needs an answer, the AI-limit notice and
+  // what is still wrong. Below Edit with AI, quietly: the rest (option
+  // warnings, server notes, what was adjusted). A note the slide strip
+  // already says (the carousel's "slides 2-N were filled") goes last.
   let notesOpen = false;
+  const SAID_BY_STRIP = /\bof the carousel were filled\b/i;
   function paintNotes() {
     if (!session) return;
     const option = session.options[session.current] || session.options[0];
-    const notes = noteList({ notes: session.notes, warnings: option?.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
-    // One note that needs an answer (cleared slides, a rewrite with no new
-    // version) leads, with its buttons.
+    const all = noteList({ notes: session.notes, warnings: option?.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
+    const strip = slideList().length > 0;
+    const said = note => (strip && SAID_BY_STRIP.test(note.text) ? 1 : 0);
+    const lead = all.filter(note => note.lead);
+    const rest = all.filter(note => !note.lead).sort((a, b) => said(a) - said(b));
     const flash = session.flash;
     const flashHtml = flash ? `<li class="fu-brief__note fu-brief__note--act" data-tone="${flash.tone || 'info'}" role="status"><span class="fu-brief__note-text">${esc(flash.text)}</span>${(flash.actions || []).length ? `<span class="fu-brief__note-acts">${flash.actions.map(a => `<button type="button" class="fu-brief__btn fu-brief__note-btn"${a.how ? ` data-how="${esc(a.how)}"` : ''}${a.note ? ` data-brief-note="${esc(a.note)}"` : ''}>${esc(a.label)}</button>`).join('')}</span>` : ''}</li>` : '';
-    const room = Math.max(0, NOTES_SHOWN - (flash ? 1 : 0));
-    const extra = Math.max(0, notes.length - room);
-    els.notes.innerHTML = flashHtml + notes.map((note, i) => `<li class="fu-brief__note" data-tone="${note.tone}"${i >= room && !notesOpen ? ' hidden' : ''}>${esc(note.text)}</li>`).join('')
-      + (extra ? `<li class="fu-brief__notes-more"><button type="button" class="fu-brief__link" data-brief="notes-more" aria-expanded="${notesOpen}">${notesOpen ? 'Show fewer notes' : `Show ${extra} more note${extra > 1 ? 's' : ''}`}</button></li>` : '');
-    els.notes.hidden = !notes.length && !flash;
+    const leadRoom = Math.max(0, NOTES_SHOWN - (flash ? 1 : 0));
+    const restRoom = Math.max(0, leadRoom - lead.length);
+    const extra = Math.max(0, lead.length - leadRoom) + Math.max(0, rest.length - restRoom);
+    const li = (note, shown) => `<li class="fu-brief__note" data-tone="${note.tone}"${shown || notesOpen ? '' : ' hidden'}>${esc(note.text)}</li>`;
+    const more = extra ? `<li class="fu-brief__notes-more"><button type="button" class="fu-brief__link" data-brief="notes-more" aria-expanded="${notesOpen}">${notesOpen ? 'Show fewer notes' : `Show ${extra} more note${extra > 1 ? 's' : ''}`}</button></li>` : '';
+    els.notes.innerHTML = flashHtml + lead.map((note, i) => li(note, i < leadRoom)).join('') + (rest.length ? '' : more);
+    els.notes.hidden = !lead.length && !flash;
+    els.quietNotes.innerHTML = rest.map((note, i) => li(note, i < restRoom)).join('') + (rest.length ? more : '');
+    els.quietNotes.hidden = !rest.length;
   }
 
   // ─── A doc with several posts: pick the one to design ─────────────────────
@@ -1351,8 +1432,8 @@
     if (!session) return;
     const option = session.options[session.current] || session.options[0];
     paintShape();
-    // The picked alternative and why it fits, under the previews.
-    els.why.innerHTML = `<strong class="fu-brief__tpl">${esc(option.label)}</strong><span class="fu-brief__sep" aria-hidden="true"> · </span><span class="fu-brief__note-text">${esc(option.why)}</span>`;
+    // Why the picked alternative fits, under the previews (its name is on its preview).
+    els.why.textContent = option.why || '';
     els.opts.querySelectorAll('.fu-brief__opt').forEach(button => {
       const i = Number(button.dataset.option);
       const on = i === session.current;
@@ -1368,7 +1449,11 @@
     const saveTpl = dock.querySelector('[data-brief="save-template"]');
     if (saveTpl) saveTpl.hidden = option.template !== 'ai-layout';
     // An action that can't run is not shown (a greyed button reads as broken).
-    const swapOff = !hasPhoto || session.photos.length < 2;
+    // Another slide of the carousel is open: slide 1's alternatives fold to
+    // one line, and Rewrite / Swap photo (slide 1's) step aside; Edit with
+    // AI changes the open slide.
+    const scope = slideScope();
+    const swapOff = !hasPhoto || session.photos.length < 2 || Boolean(scope);
     els.swap.hidden = swapOff;
     els.swap.dataset.off = String(swapOff);
     els.swap.disabled = swapOff;
@@ -1377,20 +1462,24 @@
     const single = session.options.length < 2;
     els.another.dataset.off = String(single);
     els.another.disabled = single;
-    els.another.hidden = single;
     // A design opened from the canvas: no alternatives, Edit with AI leads.
     const canvasOnly = Boolean(session.fromCanvas);
     els.result.classList.toggle('is-canvas', canvasOnly);
     // One design and no others: nothing to pick, so no alternatives section.
     els.alts.hidden = canvasOnly || single;
     els.optsHead.hidden = canvasOnly;
-    els.opts.hidden = canvasOnly;
-    els.why.hidden = canvasOnly;
-    els.rewrite.closest('.fu-brief__menu-wrap').hidden = canvasOnly || !session.brief;
+    els.opts.hidden = canvasOnly || Boolean(scope);
+    els.why.hidden = canvasOnly || Boolean(scope) || !option.why;
+    els.another.hidden = single || Boolean(scope);
+    els.slideOne.hidden = !scope;
+    els.alts.classList.toggle('is-folded', Boolean(scope));
+    els.rewrite.closest('.fu-brief__menu-wrap').hidden = canvasOnly || !session.brief || Boolean(scope);
     // On a carousel the alternatives are slide 1's: the heading says so.
     const slides = slideList();
     els.alts.querySelector('#fu-brief-opts-label').textContent = slides.length ? 'Alternatives for slide 1' : 'Alternatives';
-    els.actions.hidden = ![...els.actions.querySelectorAll('.fu-brief__act')].some(button => !button.hidden && !button.closest('[hidden]'));
+    const shownActs = [...els.actions.querySelectorAll('.fu-brief__act')].filter(button => !button.hidden && !button.closest('[hidden]')).length;
+    els.actions.hidden = !shownActs;
+    els.actions.dataset.count = String(shownActs);
     paintPosts();
     paintNotes();
     paintSlides();
@@ -1409,7 +1498,7 @@
     if (!session || running || index === session.current || !session.options[index]) return;
     setBusy(true);
     try {
-      toSlideOne();
+      toHome();
       await openOption(index, { reason: 'pick' });
       await listCarouselFor(index);
       // Slide 1 changed; a long list's later slides follow the option too.
@@ -1430,7 +1519,7 @@
     const later = Array.isArray(session.options[index]?.carousel) ? session.options[index].carousel : [];
     const before = session.options[session.listCarousel]?.carousel?.length || 0;
     const A = Apply();
-    if (later.length) await A.applySlides(later, () => ({ ...ctxFor(index), palette: 0 }), asOneStep);
+    if (later.length) await A.applySlides(later, i => slideCtx(i, index), asOneStep);
     if (before > later.length) await A.clearSlidesAfter(later.length, asOneStep);
     session.listCarousel = index;
   }
@@ -1442,6 +1531,8 @@
   // The flash note's own buttons.
   async function noteAction(what) {
     if (!session || running) return;
+    if (/^post:-?\d+$/.test(what)) { session.flash = null; run({ brief: sentBrief, post: Number(what.slice(5)) }); return; }
+    if (what === 'post-keep') { session.flash = null; paintResult(); return; }
     if (what === 'putback' && session.cleared?.length) {
       setBusy(true);
       const back = await Apply().putBackSlides(session.cleared, asOneStep).catch(() => 0);
@@ -1458,12 +1549,13 @@
     const option = session.options[session.current];
     // LAYOUT-AI lane: Rewrite on an AI layout is an asked-for copy edit through Edit with AI.
     if (option?.template === 'ai-layout' && window.FrameUpBriefEdit?.run) {
+      toHome();
       const ask = { shorter: 'Shorten the headline', punchier: 'Rewrite the headline to be punchier', formal: 'Rewrite the headline in a more formal tone' }[how] || 'Rewrite the headline';
       window.FrameUpBriefEdit.focus?.();
       await window.FrameUpBriefEdit.run(ask);
       return;
     }
-    toSlideOne();
+    toHome();
     setBusy(true);
     session.flash = null;
     const label = { shorter: 'Making it shorter', punchier: 'Making it punchier', formal: 'Making it more formal' }[how] || 'Rewriting';
@@ -1471,7 +1563,7 @@
     els.why.textContent = `${label}…`;
     try {
       const data = await post({ mode: 'rewrite', workspace: session.ws, brief: session.brief, how, option: { ...option, tweets: session.tweets.map(t => ({ text: t.text })) } });
-      session.options[session.current] = { ...data.option, label: option.label, why: option.why };
+      session.options[session.current] = freshWarnings({ ...data.option, label: option.label, why: option.why }, option);
       delete session.thumbs[session.current];
       await openOption(session.current, { reason: `rewrite-${how}` });
       announce('Rewritten. Undo brings back the previous text.');
@@ -1494,7 +1586,7 @@
     if (!session || running || session.photos.length < 2) return;
     session.photoIndex = (session.photoIndex + 1) % session.photos.length;
     const photo = session.photos[session.photoIndex];
-    toSlideOne();
+    toHome();
     setBusy(true);
     try {
       await asOneStep(() => Apply().serial(async () => {
@@ -1549,7 +1641,9 @@
     const index = session.current >= 0 ? session.current : 0;
     photos.forEach(photo => { if (photo?.url && !session.photos.some(p => p.url === photo.url)) session.photos.push(photo); });
     if (Number.isInteger(photoIndex) && session.photos[photoIndex]) session.photoIndex = photoIndex;
-    session.options[index] = option;
+    toHome();
+    session.options[index] = freshWarnings(option, session.options[index]);
+    option = session.options[index];
     delete session.thumbs[index];
     setBusy(true);
     try {
@@ -1570,6 +1664,31 @@
     }
     return session.options[index];
   }
+  // Edit with AI on another slide of the carousel (slideScope): that slide
+  // alone changes, as one undo step. Slide 1's alternatives, thumbnails and
+  // the session's options stay as they are.
+  async function applySlideEdit(option, { slot, ops = null, photo = null } = {}) {
+    if (!session || running) throw new Error('Wait for the design to finish first.');
+    if (!Number.isInteger(slot) || slot === homeSlot()) throw new Error('That edit belongs to the design itself.');
+    try { if (activeSlide() !== slot) switchInstagramSlide(slot); } catch (error) { throw new Error('That slide could not be opened.'); }
+    const A = Apply();
+    const ctx = { ...ctxFor(session.current >= 0 ? session.current : 0), photo: photo?.url ? { url: photo.url, title: photo.title || '', sourceUrl: photo.sourceUrl || '' } : null, palette: Number.isInteger(option.palette) ? option.palette : 0, photoFallback: false };
+    setBusy(true);
+    try {
+      await asOneStep(async () => {
+        if (ops && A.canApplyInPlace?.(ops)) { await A.serial(() => A.applyInPlace(session.ws, option, ops, ctx)); return; }
+        await A.apply(option, ctx);
+        const left = A.checks(session.ws, option);
+        if (left.length) await A.repair(session.ws, option, left, ctx);
+      });
+    } finally {
+      setBusy(false);
+      delete session.slideThumbs?.[slot];
+      paintResult();
+      captureSoon(200);
+    }
+    return option;
+  }
   // A design on the canvas becomes a one-option session (no brief).
   async function editCanvas() {
     const ws = page();
@@ -1579,8 +1698,9 @@
     session = {
       ws, brief: '', options: [read.option], photos: read.photos || [], photoIndex: 0, current: 0, thumbs: [], startedAt: performance.now(),
       tweets: read.tweets || [], cutouts: read.cutouts || [], subject: read.subject || '', article: null,
-      engine: 'canvas', notice: '', notes: [], fixed: [], left: [], serverMs: 0, costUsd: 0, fromCanvas: true,
+      engine: 'canvas', notice: '', notes: [], fixed: [], left: [], serverMs: 0, costUsd: 0, fromCanvas: true, slot: activeSlide(),
     };
+    notesOpen = false;
     sentBrief = '';
     editing = false;
     renderOptions();
@@ -1720,7 +1840,7 @@
     session: () => session, applied: () => applied, origin: originNow, enabled,
     // Edit with AI (frameup-brief-edit.js).
     edit: Object.freeze({
-      box: () => els.editBox, post, announce, applyEdit, editCanvas, ctxFor: index => (session ? ctxFor(index) : null),
+      box: () => els.editBox, post, announce, applyEdit, applySlideEdit, slideScope: () => slideScope(), editCanvas, ctxFor: index => (session ? ctxFor(index) : null),
       pick: index => pick(index), busy: () => Boolean(running) || Boolean(root?.classList.contains('is-busy')), asOneStep, paint: () => paintResult(),
       refresh: () => paint(), newBrief: () => { session = null; view = 'compose'; editing = false; openDock('input'); paint(); },
       ready: () => editLibs,

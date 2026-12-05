@@ -85,6 +85,8 @@ const api = async (req, url, body) => {
     if (/shorten/i.test(said)) return { status: 200, delay: 300, body: { ok: true, reply: 'Shortened the headline.', ops: [{ op: 'text', fields: { pills: ['LeBron 41'] }, lines: ['LeBron 41'], listicle: null }], kind: 'copy', engine: 'ai', tier: 'fast', copy: 'edit', costUsd: 0.004, ms: 300 } };
     // A misbehaving server: a style ask that rewrites the words. The page refuses it.
     if (/pop/i.test(said)) return { status: 200, delay: 200, body: { ok: true, reply: 'More punch.', ops: [{ op: 'text', fields: { pills: ['Huge Night'] }, lines: ['Huge Night'], listicle: null }], kind: 'copy', engine: 'ai', tier: 'fast', costUsd: 0.004, ms: 200 } };
+    // Edit with AI on a later slide of a carousel: a line-break change to that slide (same words).
+    if (body.design?.template === 'quote' && /tidy the quote lines/i.test(said)) return { status: 200, delay: 200, body: { ok: true, reply: 'Moved the line break.', ops: [{ op: 'reflow', lines: ['They', 'Are The Reason I Play'] }], kind: 'style', engine: 'ai', tier: 'fast', costUsd: 0.002, ms: 200 } };
     if (/score/i.test(said)) return { status: 200, delay: 200, body: { ok: false, reply: "The Cover can't hold the final score. Team Record / Score can: switch?", ops: [], kind: 'none', offer: { label: 'Switch to Team Record / Score', why: "The Cover can't hold the final score. Team Record / Score can: switch?", ops: [{ op: 'template', template: 'team-record', label: 'Team Record / Score', fields: { record: '120-112', subline: 'LAKERS BEAT THE SUNS' }, lines: ['120-112', 'LAKERS BEAT THE SUNS'], listicle: null, layout: 'default' }] }, engine: 'ai', tier: 'reason', costUsd: 0.02, ms: 200 } };
     return { status: 200, delay: 200, body: { ok: false, reply: 'Nothing changed.', ops: [], kind: 'none', engine: 'ai', tier: 'fast', costUsd: 0.003, ms: 200 } };
   }
@@ -370,7 +372,8 @@ try {
   expect(await evaluate(`state.postType === 'player-stat-line' && state.playerStatLineData.lastName === 'JAMES' && state.playerStatLineData.stats[0].value === '41'`), 'ready: the best option (Player Stat Line) is in the editor');
   expect(await evaluate(`document.querySelectorAll('.fu-brief__opt').length === 3 && document.querySelector('.fu-brief__opt[aria-checked="true"]')?.dataset.option === '0' && /Best match/.test(document.querySelector('.fu-brief__opt').textContent)`), 'ready: three options, best first and selected');
   expect(await waitFor(`[...document.querySelectorAll('.fu-brief__thumb')].every(img => img.getAttribute('src') && img.naturalWidth > 0)`, 25000), 'ready: all three thumbnails render (the hidden renderer)');
-  expect(await evaluate(`/Player Stat Line/.test(document.querySelector('.fu-brief__why').textContent) && /Three stats/.test(document.querySelector('.fu-brief__why').textContent)`), 'ready: the template and its one-line reason');
+  // The picked alternative's name is on its preview; the line under the previews says why (not the name again).
+  expect(await evaluate(`/Player Stat Line/.test(document.querySelector('.fu-brief__opt[aria-checked="true"]').textContent) && /Three stats/.test(document.querySelector('.fu-brief__why').textContent) && !/Player Stat Line/.test(document.querySelector('.fu-brief__why').textContent)`), 'ready: the picked alternative is named on its preview, its one-line reason under the previews');
   expect(await evaluate(`Boolean(state.photo) && /LeBron/.test(state.photoName)`), 'ready: the checked ES photo is on the design');
   let rows = await queued();
   expect(rows.some(r => r.action === 'brief-design' && r.meta.template === 'player-stat-line' && r.meta.ws === 'instagram' && r.meta.rank === 0), 'learning: a brief-design row is queued on open');
@@ -537,7 +540,21 @@ try {
   expect(await evaluate(`/3 slides/.test(document.querySelector('.fu-brief__launch').textContent) && /slide 1/i.test(document.querySelector('#fu-brief-opts-label').textContent)`), 'slide strip: the strip says 3 slides; the alternatives are slide 1\'s');
   await evaluate(`document.querySelector('.fu-brief__slide[data-slide="2"]').click(), true`);
   expect(await waitFor(`activeInstagramSlide === 2 && document.querySelector('.fu-brief__slide[data-slide="2"]').getAttribute('aria-current') === 'true'`, 4000), 'slide strip: a click opens that slide');
+  // Slide 3 open: slide 1's alternatives fold to one line, Rewrite and Swap photo step aside.
+  expect(await evaluate(`document.querySelector('.fu-brief__opts').hidden && !document.querySelector('[data-brief="slide-one"]').hidden && document.querySelector('[data-brief="rewrite"]').closest('.fu-brief__menu-wrap').hidden && /slide 3 only/i.test(document.querySelector('.fu-brief__edit-tip').textContent)`), 'slide strip: on slide 3 the alternatives fold, Rewrite steps aside, Edit with AI says it changes slide 3 only');
   await sweep('slides', { widths: [1440, 1024, 375] });
+  // Edit with AI on slide 3 changes slide 3 only: slide 1's option, its preview and the slide itself stay.
+  const slideOneBefore = await evaluate(`JSON.stringify({ o: window.FrameUpBrief.session().options[window.FrameUpBrief.session().current], t: window.FrameUpBrief.session().thumbs[window.FrameUpBrief.session().current] || '', s: designSignature(instagramSlideStates[0]) })`);
+  calls = [];
+  await evaluate(`window.FrameUpBriefEdit.run('tidy the quote lines'), true`);
+  expect(await waitFor(`document.querySelectorAll('.fu-brief__edit-item').length === 1 && /^Slide 3:/.test(document.querySelector('.fu-brief__edit-said').textContent) && activeInstagramSlide === 2`, 8000), 'slide edit: the edit is listed as slide 3\'s and slide 3 stays open');
+  const slideEditCall = calls.find(c => c.mode === 'edit');
+  expect(slideEditCall && slideEditCall.design?.template === 'quote' && slideEditCall.fromCanvas === true && Array.isArray(slideEditCall.options) && !slideEditCall.options.length, 'slide edit: the request carries slide 3\'s design and no slide 1 alternatives');
+  expect(await evaluate(`instagramSlideStates[2].postType === 'quote'`), 'slide edit: slide 3 is still the quote');
+  expect(await evaluate(`JSON.stringify({ o: window.FrameUpBrief.session().options[window.FrameUpBrief.session().current], t: window.FrameUpBrief.session().thumbs[window.FrameUpBrief.session().current] || '', s: designSignature(instagramSlideStates[0]) })`) === slideOneBefore, 'slide edit: slide 1\'s option, its preview and the slide itself are unchanged');
+  await evaluate(`document.querySelector('.fu-brief__edit-undo').click(), true`);
+  expect(await waitFor(`!document.querySelector('.fu-brief__edit-item') && activeInstagramSlide === 2 && instagramSlideStates[2].postType === 'quote'`, 6000), 'slide edit: Undo takes it back on slide 3');
+  await waitFor(idle, 8000);
   await evaluate(`document.querySelector('.fu-brief__opt[data-option="1"]').click(), true`);
   expect(await waitFor(`activeInstagramSlide === 0 && state.postType === 'cover' && instagramSlideStates[2].postType === 'quote'`, 8000), 'slide strip: picking an alternative goes back to slide 1 and leaves slide 3 as it was');
   await waitFor(idle, 8000);
@@ -553,6 +570,14 @@ try {
   calls = [];
   await evaluate(`(() => { const s = document.querySelector('.fu-brief__post-select'); s.value = '1'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   expect(await waitFor(resultShown + ` && document.querySelector('.fu-brief__post-select').value === '1'`, 15000) && calls[0]?.post === 1 && /POST 2/.test(calls[0]?.brief || ''), 'posts: choosing post 2 runs the same brief again with post: 1');
+  // Edit, then Design again: the chosen post stays chosen.
+  calls = [];
+  await evaluate(`document.querySelector('.fu-brief__sent [data-brief="edit"]').click(), true`);
+  await sleep(200);
+  await submit();
+  expect(await waitFor(resultShown + ` && document.querySelector('.fu-brief__post-select').value === '1'`, 15000) && calls[0]?.post === 1, 'posts: Design again keeps post 2');
+  // The one-line brief shows content, not the "POST 1" label.
+  expect(await evaluate(`(() => { const lead = document.querySelector('.fu-brief__sent-lead'); return Boolean(lead) && getComputedStyle(lead).display === 'none' && /The comeback/.test(document.querySelector('.fu-brief__sent-text').textContent); })()`), 'posts: the one-line brief starts at its first content line');
 
   // ── Head-to-Head: each player's verified photo on his side (sidePhotos).
   mode = 'h2h';

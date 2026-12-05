@@ -345,6 +345,7 @@ html:root[data-theme="dark"] body .fu-brief-dock.is-sheet .fu-brief__input:focus
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.fu-brief__sent:not(.is-open) .fu-brief__sent-lead { display: none; }
 .fu-brief__sent.is-open .fu-brief__sent-text { display: block; -webkit-line-clamp: unset; overflow: visible; color: var(--fb-ink); font-size: 14px; }
 .fu-brief__sent-label { grid-column: 1; grid-row: 1; }
 .fu-brief__sent-actions { grid-column: 2; grid-row: 1; display: flex; gap: var(--es-space-1, 4px); }
@@ -532,7 +533,12 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 
 /* ─── The result: notes that need you, the slides, the alternatives, then
    the compact actions and Edit with AI. ───────────────────────────────── */
-.fu-brief__result:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--es-space-5, 20px); }
+.fu-brief__result:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--es-space-5, 20px); container: furesult / inline-size; }
+/* The layout lane's "Designing two new layouts…" line: shown only while it has something to say. */
+.fu-brief__layout-slot:not(:has(.fu-layout-status:not([hidden]))) { display: none; }
+.fu-brief__layout-slot .fu-layout-status { margin: 0; color: var(--fb-ink-2); font: 400 13px/20px var(--es-font-ui, "Roboto", sans-serif); }
+/* Another slide is open: slide 1's alternatives fold to one line. */
+.fu-brief__alts.is-folded:not([hidden]) { gap: 0; }
 .fu-brief__result [hidden] { display: none !important; }
 .fu-brief__sec-head,
 .fu-brief__opts-head { display: flex; align-items: center; justify-content: space-between; gap: var(--es-space-2, 8px); min-height: 32px; }
@@ -677,8 +683,19 @@ html[data-theme="dark"] .fu-brief__post-select { color-scheme: dark; }
 }
 .fu-brief__why .fu-brief__tpl { color: var(--fb-ink); font-weight: 600; }
 
-/* Actions: one compact row of labelled secondary buttons. */
-.fu-brief__actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--es-space-1, 4px); }
+/* Actions: one compact row of labelled secondary buttons, equal cells
+   (two rows of equal cells when there are four or more). */
+.fu-brief__actions:not([hidden]) { display: grid; grid-template-columns: repeat(var(--fb-act-cols, 3), minmax(0, 1fr)); gap: var(--es-space-1, 4px); }
+.fu-brief__actions[data-count="1"] { --fb-act-cols: 1; }
+.fu-brief__actions[data-count="2"] { --fb-act-cols: 2; }
+.fu-brief__actions[data-count="4"] { --fb-act-cols: 2; }
+.fu-brief__actions .fu-brief__act { justify-content: center; width: 100%; }
+/* A narrow panel (the 1024 layout): the icon sits above its label, so the
+   three labels stay whole on one row. */
+@container furesult (max-width: 340px) {
+  .fu-brief__actions:not([data-count="1"], [data-count="2"]) .fu-brief__act { flex-direction: column; justify-content: center; gap: 4px; height: auto; min-height: 56px; padding: 8px 4px; }
+  .fu-brief__actions:not([data-count="1"], [data-count="2"]) .fu-brief__act > svg:last-child:not(:first-child) { display: none; } /* the Rewrite chevron: the button still opens its menu */
+}
 /* A design from the canvas: Edit with AI leads, the other ways to change it follow. */
 .fu-brief__result.is-canvas .fu-brief__actions { order: 1; }
 .fu-brief__menu-wrap { position: relative; display: flex; min-width: 0; }
@@ -772,6 +789,9 @@ html[data-theme="dark"] .fu-brief__post-select { color-scheme: dark; }
 .fu-brief__note-acts { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
 .fu-brief__note-btn { height: 32px; padding: 0 12px; }
 .fu-brief__notes-more { margin: -4px 0 0 8px; }
+/* The notes that need nothing from you: quietly, under Edit with AI. */
+.fu-brief__notes--quiet:not([hidden]) { padding-top: 12px; border-top: 1px solid var(--fb-line); }
+.fu-brief__result.is-canvas .fu-brief__notes--quiet { order: 2; }
 
 /* ─── Edit with AI (frameup-brief-edit.js) ────────────────────────────── */
 /* A design opened from the canvas has no alternatives or brief to rewrite. */
