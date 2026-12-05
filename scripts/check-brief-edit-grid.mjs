@@ -1,11 +1,11 @@
 // Edit with AI on the Power Rankings Grid, in real headless Chrome (/api/*
 // stubbed: no AI, no Supabase, no network):
 //   the grid's own chips ("Keep the top 10", "Split into a carousel of 3"),
-//   no Swap photo (the grid has no photo), an "Edit options" button;
+//   no Swap photo (the grid has no photo), an "Edit by hand" button;
 //   "keep 10 boxes only" keeps the top 10 with no server call, Undo puts 32 back;
 //   "Split into a carousel of 3" puts ranks 1-11 here and 12-32 on slides 2-3,
 //   every team once, in order; Undo puts this slide and the others back;
-//   "Edit options" closes the panel and opens the template's Text step.
+//   "Edit by hand" closes the panel and opens the template's Text step.
 // Run: node scripts/check-brief-edit-grid.mjs  (skips without Chrome)
 //   GRID_SHOTS=<dir> saves a screenshot of each state.
 import fs from 'node:fs';
@@ -72,7 +72,7 @@ try {
   expect(chips.includes('Keep the top 10') && chips.includes('Split into a carousel of 3'), `chips: the grid's own (${chips.filter(c => c.length < 40).join(' | ')})`);
   expect(!chips.includes('Make it a carousel of 3'), 'chips: no generic carousel chip on a canvas design with no brief');
   expect(await evaluate(`document.querySelector('[data-brief="swap"]').hidden && getComputedStyle(document.querySelector('[data-brief="swap"]')).display === 'none'`), 'actions: no Swap photo (the grid has no photo)');
-  expect(await evaluate(`(() => { const b = document.querySelector('[data-brief="fields"]'); return Boolean(b) && !b.hidden && b.getBoundingClientRect().width > 40 && /Edit options/.test(b.textContent); })()`), 'actions: an "Edit options" button');
+  expect(await evaluate(`(() => { const b = document.querySelector('[data-brief="fields"]'); return Boolean(b) && !b.hidden && b.getBoundingClientRect().width > 40 && /Edit by hand/.test(b.textContent); })()`), 'actions: an "Edit by hand" button (the template\'s own fields)');
   await shot('1-panel');
 
   // Top 10, in the page.
@@ -101,12 +101,12 @@ try {
   expect(await waitFor(`${rows}.length === 32`, 8000), '"merge the slides": this slide has all 32 again (not split again)');
   expect(!calls.some(c => c?.mode === 'edit'), '"merge the slides": no server call');
 
-  // Edit options: the template's own fields.
+  // Edit by hand: the template's own fields.
   await evaluate(`document.querySelector('[data-brief="fields"]').click(), true`);
-  expect(await waitFor(`document.querySelector('.fu-brief-dock').hidden || !document.querySelector('.fu-brief-dock').classList.contains('is-open')`, 4000) || await evaluate(`getComputedStyle(document.querySelector('.fu-brief-dock')).display === 'none'`), 'Edit options: the brief panel closes');
+  expect(await waitFor(`document.querySelector('.fu-brief-dock').hidden || !document.querySelector('.fu-brief-dock').classList.contains('is-open')`, 4000) || await evaluate(`getComputedStyle(document.querySelector('.fu-brief-dock')).display === 'none'`), 'Edit by hand: the brief panel closes');
   const step = await evaluate(`window.FrameUpPanelUX?.mode?.() === 'steps' ? window.FrameUpPanelUX.current() : 'classic'`);
-  expect(step === 'text' || step === 'classic', `Edit options: the Text step is open (${step})`);
-  expect(await evaluate(`Boolean(document.querySelector('#power-rankings-fields')) && document.querySelector('#power-rankings-fields').getBoundingClientRect().height > 40`), 'Edit options: the grid\'s fields are in view');
+  expect(step === 'text' || step === 'classic', `Edit by hand: the Text step is open (${step})`);
+  expect(await evaluate(`Boolean(document.querySelector('#power-rankings-fields')) && document.querySelector('#power-rankings-fields').getBoundingClientRect().height > 40`), 'Edit by hand: the grid\'s fields are in view');
   await shot('4-edit-options');
 
   expect(!errors.length, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);

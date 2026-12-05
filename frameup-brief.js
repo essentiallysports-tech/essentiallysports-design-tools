@@ -10,10 +10,13 @@
 //   Check   ES brand nudges, text fit, safe zone, pill contrast (in the
 //           editor, frameup-brief-apply.js); one automatic repair, the rest
 //           become small notes.
-//   Ready   the best option opens in the editor as ONE undo step; the three
-//           options show as large live previews (best first) with labelled
-//           actions: Try another, Rewrite (shorter / punchier / formal), Swap
-//           photo and Export.
+//   Ready   the best option opens in the editor as ONE undo step. The panel
+//           leads with the result: notes that need you (two at most), the
+//           carousel's slides (click one to open it), the alternatives as
+//           large previews (best first, Try another), a compact row (Rewrite,
+//           Swap photo, Edit by hand), Edit with AI, then the brief on one
+//           line. Export is the editor's own row, never repeated here. A doc
+//           with several posts gets a post picker.
 //   Where   a 48 px strip at the top of the canvas column (same height in every
 //           state, so the canvas never moves) opens a docked panel that never
 //           covers the design: over the settings column on desktop, a bottom
@@ -92,6 +95,11 @@
     undo: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg>',
     check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     alert: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>',
+    shuffle: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4h4v4M4 20L20 4M20 16v4h-4M15 15l5 5M4 4l5 5"/></svg>',
+    type: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h12v2M10 5v14M7 19h6M15 13h6M18 13v6"/></svg>',
+    sliders: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+    photo: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="13" height="13" rx="2"/><path d="M3 15l4-4 4 4M19 9v8a3 3 0 01-3 3H8"/></svg>',
+    bookmark: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg>',
     chevron: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
   };
 
@@ -103,20 +111,30 @@
   // numbers, an exact quote) takes longer: its steps say what is happening.
   const RESEARCH_STEPS = ['Reading your brief', 'Checking the web for current facts', 'Writing it and finding photos', 'Checking the design'];
   const RESEARCH_STEP_AT_MS = [0, 1500, 16000];
-  // Option previews are drawn at this width (sharp at the panel's sizes).
+  // Option previews are drawn at this width (sharp at the panel's sizes);
+  // carousel slide previews are smaller.
   const THUMB_W = 360;
+  const SLIDE_W = 200;
+  // The panel shows this many notes; the rest sit behind "Show N more".
+  const NOTES_SHOWN = 2;
+  // Notes in plain words, the ones that need you first: a notice (free mode,
+  // a fallback), what is still left for you, the option's own warnings, the
+  // server's notes, then what was adjusted for you (nothing to do there).
   function noteList({ notes = [], warnings = [], fixed = [], left = [], notice = '' } = {}) {
     const out = [];
     if (notice) out.push({ tone: 'info', text: notice });
-    if (fixed.length) {
-      const names = { 'text-fit': 'text size', contrast: 'colour contrast', 'safe-zone': 'safe zone', 'banned-words': 'wording' };
-      out.push({ tone: 'good', text: `Fixed automatically: ${[...new Set(fixed.map(rule => names[rule] || rule))].join(', ')}.` });
-    }
     left.forEach(issue => out.push({ tone: 'warn', text: issue.text }));
     warnings.forEach(text => out.push({ tone: 'info', text }));
     notes.forEach(text => out.push({ tone: 'info', text }));
+    if (fixed.length) {
+      const names = { 'text-fit': 'the text size', contrast: 'the colour contrast', 'safe-zone': 'the space from the edges', 'banned-words': 'some wording' };
+      const list = [...new Set(fixed.map(rule => names[rule] || rule))];
+      const said = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0];
+      out.push({ tone: 'good', text: `We adjusted ${said} so it reads well.` });
+    }
     const seen = new Set();
-    return out.filter(item => item.text && !seen.has(item.text) && seen.add(item.text)).slice(0, 3);
+    // Each note reads as a sentence (some come in lower case).
+    return out.filter(item => item.text && !seen.has(item.text) && seen.add(item.text)).map(item => ({ ...item, text: item.text.charAt(0).toUpperCase() + item.text.slice(1) }));
   }
   // A colour option per option: a template repeated in a later option gets the
   // brand's next pair, so the three thumbnails differ.
@@ -288,10 +306,13 @@
   //               is a bottom sheet and the canvas is scaled to fit above it,
   //               like the editor's own sheets.
   // The panel holds the composer (grows with the brief, then scrolls), the
-  // brief you sent (full text, Show all, Edit brief), the steps while it
-  // designs, a plain error with Try again, and the result: template + note in
-  // full, large option previews and labelled actions.
-  const MAX_BRIEF = 2000;
+  // brief you sent (one line, Show all, Edit), the steps while it designs, a
+  // plain error with Try again, and the result (see Ready above).
+  // Long docs (several slides, several posts) fit whole; the server reads up
+  // to the same length. The counter shows only near the end.
+  const MAX_BRIEF = 12000;
+  const COUNT_FROM = MAX_BRIEF - 1200;
+  const HINT = 'Paste copy, a stat line, a Google Doc or an article or X link.';
   const PHONE = window.matchMedia('(max-width: 900px)');
   let root = null; // the strip
   let dock = null; // the panel
@@ -337,14 +358,11 @@
       </header>
       <div class="fu-brief-dock__body">
         <section class="fu-brief__sent" aria-labelledby="fu-brief-sent-label" hidden>
-          <div class="fu-brief__sent-head">
-            <h3 class="fu-brief__eyebrow" id="fu-brief-sent-label">Your brief</h3>
-            <span class="fu-brief__sent-count"></span>
-          </div>
+          <h3 class="fu-brief__eyebrow fu-brief__sent-label" id="fu-brief-sent-label">Your brief</h3>
           <p class="fu-brief__sent-text" id="fu-brief-sent-text"></p>
           <div class="fu-brief__sent-actions">
             <button type="button" class="fu-brief__link" data-brief="more" aria-expanded="false" aria-controls="fu-brief-sent-text" hidden>Show all</button>
-            <button type="button" class="fu-brief__link" data-brief="edit">${ICON.pen}<span>Edit brief</span></button>
+            <button type="button" class="fu-brief__link" data-brief="edit" aria-label="Edit your brief">${ICON.pen}<span>Edit</span></button>
           </div>
         </section>
         <form class="fu-brief__composer" novalidate>
@@ -359,14 +377,14 @@
             <div class="fu-brief__field-foot">
               <button type="button" class="fu-brief__tool" data-brief="attach" aria-label="Add your own photo" title="Add your own photo (or paste / drop one)">${ICON.image}</button>
               <input type="file" accept="image/*" class="fu-brief__file" tabindex="-1" aria-hidden="true" hidden>
-              <span class="fu-brief__count" id="fu-brief-count">0 / ${count(MAX_BRIEF)}</span>
+              <span class="fu-brief__count" id="fu-brief-count" hidden>0 / ${count(MAX_BRIEF)}</span>
               <div class="fu-brief__composer-actions">
                 <button type="button" class="fu-brief__btn" data-brief="discard" hidden>Cancel</button>
                 <button type="submit" class="fu-brief__go" data-brief="go" title="Design (Enter). Shift + Enter adds a line.">${ICON.spark}<span class="fu-brief__go-text">Design</span></button>
               </div>
             </div>
           </div>
-          <p class="fu-brief__hint" id="fu-brief-hint">Paste copy, a stat line, a Google Doc or an article or X link.</p>
+          <p class="fu-brief__hint" id="fu-brief-hint">${HINT}</p>
         </form>
         <div class="fu-brief__panel" hidden>
           <div class="fu-brief__progress" hidden>
@@ -390,33 +408,44 @@
             </div>
           </div>
           <div class="fu-brief__result" hidden>
-            <div class="fu-brief__head">
-              <span class="fu-brief__badge">${ICON.check}<span>Ready</span></span>
+            <div class="fu-brief__posts" hidden>
+              <label class="fu-brief__eyebrow" for="fu-brief-post">Post</label>
+              <span class="fu-brief__select">
+                <select id="fu-brief-post" class="fu-brief__post-select" data-brief-posts></select>
+                ${ICON.chevron}
+              </span>
+            </div>
+            <ul class="fu-brief__notes" aria-label="Notes on this design"></ul>
+            <section class="fu-brief__slides" aria-labelledby="fu-brief-slides-label" hidden>
+              <div class="fu-brief__sec-head">
+                <h3 class="fu-brief__eyebrow" id="fu-brief-slides-label">Slides</h3>
+                <span class="fu-brief__sec-hint"></span>
+              </div>
+              <div class="fu-brief__slide-list"></div>
+            </section>
+            <section class="fu-brief__alts" aria-labelledby="fu-brief-opts-label">
+              <div class="fu-brief__opts-head">
+                <h3 class="fu-brief__eyebrow" id="fu-brief-opts-label">Alternatives</h3>
+                <button type="button" class="fu-brief__act fu-brief__act--quiet" data-brief="another" title="Open the next alternative">${ICON.shuffle}<span class="fu-brief__act-text">Try another</span></button>
+              </div>
+              <div class="fu-brief__opts" role="radiogroup" aria-labelledby="fu-brief-opts-label"></div>
               <p class="fu-brief__why"></p>
-            </div>
-            <section class="fu-brief__edit" aria-labelledby="fu-brief-edit-label" hidden></section>
-            <div class="fu-brief__opts-head">
-              <h3 class="fu-brief__eyebrow" id="fu-brief-opts-label">Options</h3>
-              <span class="fu-brief__opts-hint">Best first. Pick one to open it.</span>
-            </div>
-            <div class="fu-brief__opts" role="radiogroup" aria-labelledby="fu-brief-opts-label"></div>
+            </section>
             <div class="fu-brief__actions" role="group" aria-label="Change this design">
-              <button type="button" class="fu-brief__act" data-brief="another" title="Open the next option">${ICON.grid}<span class="fu-brief__act-text">Try another</span></button>
               <div class="fu-brief__menu-wrap">
-                <button type="button" class="fu-brief__act" data-brief="rewrite" aria-haspopup="menu" aria-expanded="false" title="Rewrite the text on the design">${ICON.pen}<span class="fu-brief__act-text">Rewrite</span>${ICON.chevron}</button>
-                <div class="fu-brief__menu" role="menu" aria-label="Rewrite the text" hidden>
+                <button type="button" class="fu-brief__act" data-brief="rewrite" aria-haspopup="menu" aria-expanded="false" title="Rewrite the words on the design">${ICON.type}<span class="fu-brief__act-text">Rewrite</span>${ICON.chevron}</button>
+                <div class="fu-brief__menu" role="menu" aria-label="Rewrite the words" hidden>
                   <button type="button" role="menuitem" data-how="shorter">Shorter</button>
                   <button type="button" role="menuitem" data-how="punchier">Punchier</button>
                   <button type="button" role="menuitem" data-how="formal">More formal</button>
                 </div>
               </div>
-              <button type="button" class="fu-brief__act" data-brief="fields" title="Open this template's own fields: text, teams, logo and colours">${ICON.pen}<span class="fu-brief__act-text">Edit options</span></button>
-              <button type="button" class="fu-brief__act" data-brief="swap">${ICON.swap}<span class="fu-brief__act-text">Swap photo</span></button>
-              <button type="button" class="fu-brief__act" data-brief="export" title="Export">${ICON.download}<span class="fu-brief__act-text">Export</span></button>
-              <button type="button" class="fu-brief__act" data-brief="save-template" title="Save this AI-made layout as a team template" hidden>${ICON.grid}<span class="fu-brief__act-text">Save as template</span></button>
-              <button type="button" class="fu-brief__act" data-brief="restore" title="Undo doesn't cover HTML widgets: this puts back what was there" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
+              <button type="button" class="fu-brief__act" data-brief="swap">${ICON.photo}<span class="fu-brief__act-text">Swap photo</span></button>
+              <button type="button" class="fu-brief__act" data-brief="fields" title="Open this template's own fields: text, teams, logo and colours">${ICON.sliders}<span class="fu-brief__act-text">Edit by hand</span></button>
+              <button type="button" class="fu-brief__act" data-brief="save-template" title="Save this new layout as a team template" hidden>${ICON.bookmark}<span class="fu-brief__act-text">Save as template</span></button>
+              <button type="button" class="fu-brief__act" data-brief="restore" title="Put back the widget you had before" hidden>${ICON.undo}<span class="fu-brief__act-text">Restore</span></button>
             </div>
-            <ul class="fu-brief__notes" aria-label="Notes on this design"></ul>
+            <section class="fu-brief__edit" aria-labelledby="fu-brief-edit-label" hidden></section>
           </div>
         </div>
       </div>`;
@@ -427,17 +456,19 @@
       launch: s('.fu-brief__launch'), launchIcon: s('.fu-brief__launch-icon'), launchText: s('.fu-brief__launch-text'),
       launchState: s('.fu-brief__launch-state'), launchCta: s('.fu-brief__launch-cta'), live: s('[role="status"]'),
       body: q('.fu-brief-dock__body'),
-      sent: q('.fu-brief__sent'), sentText: q('.fu-brief__sent-text'), sentCount: q('.fu-brief__sent-count'), more: q('[data-brief="more"]'),
+      sent: q('.fu-brief__sent'), sentText: q('.fu-brief__sent-text'), more: q('[data-brief="more"]'),
       form: q('.fu-brief__composer'), input: q('.fu-brief__input'), file: q('.fu-brief__file'), go: q('[data-brief="go"]'),
-      discard: q('[data-brief="discard"]'), countLine: q('.fu-brief__count'),
+      discard: q('[data-brief="discard"]'), countLine: q('.fu-brief__count'), hint: q('.fu-brief__hint'),
       chip: q('.fu-brief__chip'), chipImg: q('.fu-brief__chip-img'), chipText: q('.fu-brief__chip-text'),
       panel: q('.fu-brief__panel'), progress: q('.fu-brief__progress'), steps: [...panel.querySelectorAll('.fu-brief__steps li')],
       error: q('.fu-brief__error'), errorText: q('.fu-brief__error-text'), retry: q('[data-brief="retry"]'),
       result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes'),
       rewrite: q('[data-brief="rewrite"]'), menu: q('.fu-brief__menu'), swap: q('[data-brief="swap"]'), another: q('[data-brief="another"]'),
-      exportBtn: q('[data-brief="export"]'), restoreBtn: q('[data-brief="restore"]'),
+      restoreBtn: q('[data-brief="restore"]'),
       editBox: q('.fu-brief__edit'), editLaunch: s('.fu-brief__edit-launch'),
-      optsHead: q('.fu-brief__opts-head'), actions: q('.fu-brief__actions'),
+      optsHead: q('.fu-brief__opts-head'), alts: q('.fu-brief__alts'), actions: q('.fu-brief__actions'),
+      posts: q('.fu-brief__posts'), postSelect: q('.fu-brief__post-select'),
+      slides: q('.fu-brief__slides'), slideList: q('.fu-brief__slide-list'), slideHint: q('.fu-brief__slides .fu-brief__sec-hint'),
     };
     dock = panel;
     wire(strip, panel);
@@ -460,8 +491,11 @@
     const input = els.input;
     if (!input) return;
     const n = input.value.length;
+    // Calm: no counter until the brief is near the limit.
     els.countLine.textContent = `${count(n)} / ${count(MAX_BRIEF)}`;
-    els.countLine.toggleAttribute('data-near', n > MAX_BRIEF - 200);
+    els.countLine.hidden = n < COUNT_FROM;
+    els.countLine.toggleAttribute('data-near', n >= MAX_BRIEF);
+    els.hint.textContent = n >= MAX_BRIEF ? `That’s the most one brief can hold (${count(MAX_BRIEF)} characters).` : HINT;
     if (!input.offsetParent) return; // hidden: measured when it shows
     input.style.height = 'auto';
     const max = parseFloat(getComputedStyle(input).maxHeight) || 320;
@@ -586,8 +620,10 @@
     } else if (view === 'result' && option) {
       icon = ICON.check;
       text = `<strong>${esc(option.label)}</strong>`;
-      state = session.fromCanvas ? 'Edit with AI' : `Option ${session.current + 1} of ${session.options.length}`;
-      cta = dockOpen ? 'Hide' : 'Options';
+      // The pill says where you are; the button says what the panel offers.
+      const slideCount = slideList().length;
+      state = session.fromCanvas ? '' : slideCount ? `${slideCount} slides` : `Option ${session.current + 1} of ${session.options.length}`;
+      cta = dockOpen ? 'Hide' : session.fromCanvas || session.options.length < 2 ? 'Edit with AI' : slideCount ? 'Slides' : 'Alternatives';
       label = session.fromCanvas ? `Edit with AI: ${option.label} is on the canvas` : `Design from a brief: ${option.label} is on the canvas, option ${session.current + 1} of ${session.options.length}`;
     }
     els.launchIcon.innerHTML = icon;
@@ -613,10 +649,7 @@
     els.sent.hidden = composing || !sentBrief;
     els.discard.hidden = !(editing && sentBrief);
     els.go.querySelector('.fu-brief__go-text').textContent = sentBrief && editing ? 'Design again' : 'Design';
-    if (sentBrief) {
-      els.sentText.textContent = sentBrief;
-      els.sentCount.textContent = `${count(sentBrief.length)} characters`;
-    }
+    if (sentBrief) els.sentText.textContent = sentBrief;
     els.sent.classList.toggle('is-open', sentOpen);
     els.more.textContent = sentOpen ? 'Show less' : 'Show all';
     els.more.setAttribute('aria-expanded', String(sentOpen));
@@ -652,11 +685,13 @@
     paint();
     const ws = page();
     if (EDITORS.has(ws)) renderer(ws).catch(() => {});
+    if (view === 'result' && session) { paintSlides(); captureSoon(); }
     if (focus === 'none') return;
     requestAnimationFrame(() => {
       if (focus === 'input' || (!els.form.hidden && (focus === 'auto'))) { els.input.focus({ preventScroll: true }); return; }
       if (was && focus === 'auto') return;
-      const target = (view === 'result' && els.opts.querySelector('[aria-checked="true"]')) || (view === 'error' && els.retry && !els.retry.hidden && els.retry) || dock.querySelector('[data-brief="close"]');
+      const visible = node => node && node.offsetParent !== null;
+      const target = (view === 'result' && [els.slideList.querySelector('[aria-current="true"]'), els.opts.querySelector('[aria-checked="true"]')].find(visible)) || (view === 'error' && els.retry && !els.retry.hidden && els.retry) || dock.querySelector('[data-brief="close"]');
       target?.focus({ preventScroll: true });
     });
   }
@@ -770,6 +805,9 @@
     panel.addEventListener('click', event => {
       const noteButton = event.target.closest('[data-brief-note]');
       if (noteButton && panel.contains(noteButton)) { noteAction(noteButton.dataset.briefNote); return; }
+      const slideButton = event.target.closest('[data-slide]');
+      if (slideButton && panel.contains(slideButton)) { goSlide(Number(slideButton.dataset.slide)); return; }
+      if (event.target.closest('[data-brief="notes-more"]')) { notesOpen = !notesOpen; paintNotes(); return; }
       const button = event.target.closest('[data-brief], [data-how], [data-option]');
       if (!button || !panel.contains(button)) return;
       if (button.dataset.how) { closeMenu(); rewrite(button.dataset.how); return; }
@@ -778,7 +816,7 @@
         case 'attach': els.file.click(); break;
         case 'unattach': setOwnPhoto(null); els.input.focus(); break;
         case 'cancel': cancel(); break;
-        case 'retry': run(); break;
+        case 'retry': run(lastAsk); break;
         case 'close': closeDock(); break;
         case 'more': sentOpen = !sentOpen; paint(); break;
         case 'edit': startEdit(); break;
@@ -787,12 +825,27 @@
         case 'rewrite': toggleMenu(); break;
         case 'swap': swapPhoto(); break;
         case 'fields': openFields(); break;
-        case 'export': exportNow(); break;
         case 'save-template': window.FrameUpLayoutAI?.promptSave?.(); break; // LAYOUT-AI lane
         case 'restore': restoreWidget(); break;
         default: break;
       }
     });
+    els.postSelect.addEventListener('change', () => { const post = Number(els.postSelect.value); if (Number.isInteger(post)) run({ brief: sentBrief, post }); });
+    els.slideList.addEventListener('keydown', event => {
+      const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+      const list = slideList();
+      if (!(event.key in keys) || !list.length) return;
+      event.preventDefault();
+      const at = Math.max(0, list.findIndex(item => item.slot === activeSlide()));
+      const next = list[(at + keys[event.key] + list.length) % list.length];
+      goSlide(next.slot);
+      els.slideList.querySelector(`[data-slide="${next.slot}"]`)?.focus();
+    });
+    // The editor's own slide buttons (and Undo / Redo, edits by hand) change
+    // what the slide strip shows.
+    document.addEventListener('click', event => { if (dockOpen && session && !panel.contains(event.target)) { requestAnimationFrame(paintSlides); captureSoon(); } });
+    document.addEventListener('input', event => { if (dockOpen && session && !panel.contains(event.target)) captureSoon(900); }, true);
+    document.addEventListener('change', event => { if (dockOpen && session && !panel.contains(event.target)) captureSoon(900); }, true);
     els.opts.addEventListener('load', paintShape, true);
     els.opts.addEventListener('keydown', event => {
       const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -861,7 +914,8 @@
     dock?.classList.toggle('is-busy', busy);
     els.go.disabled = busy;
     els.input.setAttribute('aria-busy', String(busy));
-    dock.querySelectorAll('.fu-brief__act, .fu-brief__opt').forEach(button => { button.disabled = busy || button.dataset.off === 'true'; });
+    dock.querySelectorAll('.fu-brief__act, .fu-brief__opt, .fu-brief__slide').forEach(button => { button.disabled = busy || button.dataset.off === 'true'; });
+    if (els.postSelect) els.postSelect.disabled = busy;
     paintStrip();
   }
 
@@ -884,9 +938,13 @@
   }
 
   // ─── Run ──────────────────────────────────────────────────────────────────
-  async function run() {
+  // opts.post: one post of a doc that holds several (the post picker).
+  let lastAsk = {};
+  async function run(opts = {}) {
     const ws = page();
-    const brief = els.input.value.trim().slice(0, MAX_BRIEF);
+    const brief = String(opts.brief ?? els.input.value).trim().slice(0, MAX_BRIEF);
+    const postIndex = Number.isInteger(opts.post) ? opts.post : null;
+    lastAsk = postIndex == null ? {} : { brief, post: postIndex };
     if (!EDITORS.has(ws)) return;
     if (brief.length < 3) {
       editing = true;
@@ -917,7 +975,7 @@
     let data;
     try {
       // layouts: the AI-layouts switch (on unless ?layouts=off): the server may design a new layout for a slide no template holds.
-      data = await post({ mode: 'design', workspace: ws, brief, ownPhoto: Boolean(ownPhoto), layouts: window.FrameUpLayoutAI?.enabled?.() !== false }, controller.signal);
+      data = await post({ mode: 'design', workspace: ws, brief, ownPhoto: Boolean(ownPhoto), layouts: window.FrameUpLayoutAI?.enabled?.() !== false, ...(postIndex == null ? {} : { post: postIndex }) }, controller.signal);
     } catch (error) {
       clearTimeout(timeout);
       if (running !== controller) return;
@@ -928,7 +986,7 @@
         fail(error.name === 'AbortError' ? new Error('That took too long. Try again, or shorten the brief.') : error);
         return;
       }
-      data = { options: local.map((option, rank) => ({ ...option, id: `brief-local-${rank}`, rank })), photos: [], tweets: [], cutouts: [], subject: '', engine: 'local', notes: ['Filled without AI: the design service didn’t answer, so this uses your own words.'] };
+      data = { options: local.map((option, rank) => ({ ...option, id: `brief-local-${rank}`, rank })), photos: [], tweets: [], cutouts: [], subject: '', engine: 'local', notes: ['Filled without AI: the AI didn’t answer, so this uses your words as written.'] };
     }
     clearTimeout(timeout);
     if (running !== controller) return;
@@ -951,6 +1009,11 @@
       notes: data.notes || [], fixed: [], left: [], serverMs: data.ms || 0, costUsd: data.costUsd || 0,
       // The brief's own headline (Edit with AI keeps it word for word).
       intent: data.intent ? { headline: data.intent.headline || '' } : null,
+      // A carousel brief's later slides (the slide strip), and a doc's posts (the post picker).
+      planSlides: ws === 'instagram' && Array.isArray(data.slides) ? data.slides.filter(slide => slide && slide.option) : [],
+      slideThumbs: {},
+      posts: Array.isArray(data.posts) ? data.posts.filter(item => item && Number.isInteger(item.index)) : [],
+      post: Number.isInteger(data.post) ? data.post : postIndex,
     };
     // Which path designed it (plan-reason / plan-fast / fallback-versus / legacy), for QA.
     try { root.dataset.briefPath = data.debug?.path || ''; } catch (error) { /* no root */ }
@@ -1109,6 +1172,7 @@
         if (img) { img.src = shot.dataUrl; img.closest('.fu-brief__opt')?.classList.remove('is-loading'); }
       } catch (error) { /* the card keeps its label */ }
     }
+    await renderSlideThumbs(controller.signal);
   }
 
   // The canvas shape, so the previews and their placeholders keep it.
@@ -1136,18 +1200,158 @@
       <button type="button" class="fu-brief__opt${html ? ' is-html' : ' is-loading'}" role="radio" aria-checked="false" data-option="${i}" aria-label="${esc(`${option.label}${i === 0 ? ', best match' : ''}: ${option.why}`)}" title="${esc(`${option.label}: ${option.why}`)}">
         <span class="fu-brief__thumb-box">${html ? `<span class="fu-brief__thumb-html" aria-hidden="true">${ICON.code}<span>HTML</span></span>` : '<img class="fu-brief__thumb" alt="">'}</span>
         <span class="fu-brief__opt-text">
-          <span class="fu-brief__opt-meta">${i === 0 ? 'Best match' : `Option ${i + 1}`}${option.isNewLayout ? ` <span class="fu-layout-badge">${option.isTeamLayout ? 'Team layout' : 'New layout'}</span>` : ''}</span>
+          <span class="fu-brief__opt-meta">${i === 0 ? 'Best match' : ''}${option.isNewLayout ? ` <span class="fu-layout-badge">${option.isTeamLayout ? 'Team layout' : 'New layout'}</span>` : ''}</span>
           <span class="fu-brief__opt-label">${esc(option.label)}</span>
         </span>
       </button>`;
     }).join('');
   }
 
+  // ─── The carousel's slides (the slide strip) ─────────────────────────────
+  // A carousel brief (the server's slides) or a long list spread over slides:
+  // slide 1 plus the later slides, in order, within what the carousel holds
+  // (frameup-rules.js LIST.maxSlides and the editor's own slide count).
+  const activeSlide = () => { try { return Number(activeInstagramSlide) || 0; } catch (error) { return 0; } };
+  function maxSlides() {
+    let editor = 0;
+    try { editor = instagramSlideStates.length; } catch (error) { editor = 0; }
+    const rule = Number(window.FrameUpRules?.LIST?.maxSlides) || 10;
+    return editor ? Math.min(rule, editor) : rule;
+  }
+  function slideList() {
+    if (!session || session.ws !== 'instagram' || session.fromCanvas) return [];
+    const option = session.options[session.current] || session.options[0];
+    const list = Number.isInteger(session.listCarousel) && Array.isArray(option?.carousel) && option.carousel.length ? option.carousel : (session.planSlides || []);
+    if (!list.length) return [];
+    const max = maxSlides();
+    const out = new Map([[0, { slot: 0, label: option?.label || '' }]]);
+    list.forEach((slide, i) => {
+      const slot = Number.isInteger(slide.slot) ? slide.slot : i + 1;
+      if (slot > 0 && slot < max && !out.has(slot)) out.set(slot, { slot, label: slide.option?.label || '', option: slide.option, at: i });
+    });
+    return [...out.values()].sort((a, b) => a.slot - b.slot);
+  }
+  // Slide previews: from the real canvas when you are on that slide, else
+  // drawn in the hidden renderer from the slide's design.
+  async function renderSlideThumbs(signal) {
+    const mine = session;
+    const todo = slideList().filter(item => item.slot > 0 && item.option && !mine.slideThumbs[item.slot]);
+    if (!todo.length) return;
+    let api;
+    try { api = await renderer(mine.ws); } catch (error) { return; }
+    for (const item of todo) {
+      if (session !== mine || signal?.aborted || mine.slideThumbs[item.slot]) continue;
+      try {
+        const photo = mine.photos[(mine.photoIndex + item.at + 1) % Math.max(1, mine.photos.length)] || mine.photos[mine.photoIndex];
+        const ctx = { ...ctxFor(0), photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '' } : null, palette: 0 };
+        const shot = await api.thumb(item.option, ctx, SLIDE_W);
+        if (session !== mine || !shot || mine.slideThumbs[item.slot]) continue;
+        mine.slideThumbs[item.slot] = shot.dataUrl;
+        paintSlides();
+      } catch (error) { /* the slide keeps its number */ }
+    }
+  }
+  function captureSlide() {
+    if (!session || running || !dockOpen) return;
+    const slot = activeSlide();
+    const list = slideList();
+    if (!list.some(item => item.slot === slot)) return;
+    const canvas = document.getElementById('preview');
+    if (!canvas?.width) return;
+    try {
+      const out = document.createElement('canvas');
+      out.width = SLIDE_W;
+      out.height = Math.round(SLIDE_W * canvas.height / canvas.width);
+      out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
+      session.slideThumbs[slot] = out.toDataURL('image/jpeg', 0.8);
+    } catch (error) { return; /* a cross-origin photo taints the canvas */ }
+    paintSlides();
+  }
+  let captureTimer = null;
+  function captureSoon(ms = 450) {
+    if (!session || session.ws !== 'instagram') return;
+    clearTimeout(captureTimer);
+    captureTimer = setTimeout(captureSlide, ms);
+  }
+  let slidesKey = '';
+  function paintSlides() {
+    if (!els.slides) return;
+    const list = view === 'result' ? slideList() : [];
+    els.slides.hidden = !list.length;
+    if (!list.length) { slidesKey = ''; els.slideList.innerHTML = ''; return; }
+    const now = activeSlide();
+    const key = list.map(item => `${item.slot}:${item.label}`).join('|');
+    if (key !== slidesKey) {
+      slidesKey = key;
+      const hadFocus = els.slideList.contains(document.activeElement) ? document.activeElement.dataset.slide : null;
+      els.slideList.innerHTML = list.map((item, i) => `
+        <button type="button" class="fu-brief__slide" data-slide="${item.slot}" aria-label="${esc(`Slide ${i + 1} of ${list.length}${item.label ? `: ${item.label}` : ''}`)}" title="${esc(`Slide ${i + 1}${item.label ? ` · ${item.label}` : ''}`)}">
+          <span class="fu-brief__slide-thumb"><img class="fu-brief__slide-img" alt=""></span>
+          <span class="fu-brief__slide-num" aria-hidden="true">${i + 1}</span>
+        </button>`).join('');
+      if (hadFocus != null) els.slideList.querySelector(`[data-slide="${hadFocus}"]`)?.focus({ preventScroll: true });
+    }
+    els.slideList.querySelectorAll('.fu-brief__slide').forEach(button => {
+      const slot = Number(button.dataset.slide);
+      const on = slot === now;
+      if (on) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
+      button.tabIndex = on || (!list.some(item => item.slot === now) && slot === 0) ? 0 : -1;
+      const src = session.slideThumbs[slot] || (slot === 0 ? session.thumbs[session.current] : '');
+      const img = button.querySelector('img');
+      if (src && img.getAttribute('src') !== src) img.src = src;
+      button.classList.toggle('is-loading', !src);
+    });
+    const at = list.findIndex(item => item.slot === now);
+    els.slideHint.textContent = at >= 0 ? `Slide ${at + 1} of ${list.length} is open` : `${list.length} slides`;
+  }
+  function goSlide(slot) {
+    if (!session || running || !Number.isInteger(slot)) return;
+    try { if (activeSlide() !== slot) switchInstagramSlide(slot); } catch (error) { return; }
+    paintResult();
+    captureSoon();
+    const list = slideList();
+    const at = list.findIndex(item => item.slot === slot);
+    announce(`Slide ${at + 1} of ${list.length} is on the canvas.`);
+  }
+  // The alternatives, Rewrite and Swap photo belong to slide 1: they go back
+  // to it first, so they never land on another slide.
+  function toSlideOne() {
+    if (!slideList().length || activeSlide() === 0) return;
+    try { switchInstagramSlide(0); } catch (error) { /* not the Social editor */ }
+  }
+
+  // ─── Notes: what needs you first, at most two, the rest one click away ──
+  let notesOpen = false;
+  function paintNotes() {
+    if (!session) return;
+    const option = session.options[session.current] || session.options[0];
+    const notes = noteList({ notes: session.notes, warnings: option?.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
+    // One note that needs an answer (cleared slides, a rewrite with no new
+    // version) leads, with its buttons.
+    const flash = session.flash;
+    const flashHtml = flash ? `<li class="fu-brief__note fu-brief__note--act" data-tone="${flash.tone || 'info'}" role="status"><span class="fu-brief__note-text">${esc(flash.text)}</span>${(flash.actions || []).length ? `<span class="fu-brief__note-acts">${flash.actions.map(a => `<button type="button" class="fu-brief__btn fu-brief__note-btn"${a.how ? ` data-how="${esc(a.how)}"` : ''}${a.note ? ` data-brief-note="${esc(a.note)}"` : ''}>${esc(a.label)}</button>`).join('')}</span>` : ''}</li>` : '';
+    const room = Math.max(0, NOTES_SHOWN - (flash ? 1 : 0));
+    const extra = Math.max(0, notes.length - room);
+    els.notes.innerHTML = flashHtml + notes.map((note, i) => `<li class="fu-brief__note" data-tone="${note.tone}"${i >= room && !notesOpen ? ' hidden' : ''}>${esc(note.text)}</li>`).join('')
+      + (extra ? `<li class="fu-brief__notes-more"><button type="button" class="fu-brief__link" data-brief="notes-more" aria-expanded="${notesOpen}">${notesOpen ? 'Show fewer notes' : `Show ${extra} more note${extra > 1 ? 's' : ''}`}</button></li>` : '');
+    els.notes.hidden = !notes.length && !flash;
+  }
+
+  // ─── A doc with several posts: pick the one to design ─────────────────────
+  function paintPosts() {
+    const posts = session?.posts || [];
+    els.posts.hidden = posts.length < 2;
+    if (posts.length < 2) { els.postSelect.innerHTML = ''; return; }
+    const chosen = posts.some(item => item.index === session.post) ? session.post : posts[0].index;
+    els.postSelect.innerHTML = posts.map((item, i) => `<option value="${item.index}"${item.index === chosen ? ' selected' : ''}>${esc(`Post ${i + 1}${item.title ? ` · ${item.title}` : ''}${Array.isArray(item.slides) && item.slides.length > 1 ? ` (${item.slides.length} slides)` : ''}`)}</option>`).join('');
+    els.postSelect.value = String(chosen);
+  }
+
   function paintResult() {
     if (!session) return;
     const option = session.options[session.current] || session.options[0];
     paintShape();
-    // The template and its note, in full (no clamp).
+    // The picked alternative and why it fits, under the previews.
     els.why.innerHTML = `<strong class="fu-brief__tpl">${esc(option.label)}</strong><span class="fu-brief__sep" aria-hidden="true"> · </span><span class="fu-brief__note-text">${esc(option.why)}</span>`;
     els.opts.querySelectorAll('.fu-brief__opt').forEach(button => {
       const i = Number(button.dataset.option);
@@ -1163,34 +1367,36 @@
       || (option.template === 'ai-layout' && (option.scene?.layers || []).some(l => l.type === 'photo'));
     const saveTpl = dock.querySelector('[data-brief="save-template"]');
     if (saveTpl) saveTpl.hidden = option.template !== 'ai-layout';
-    // No photo slot: no Swap photo at all (a greyed button reads as broken).
-    els.swap.hidden = !hasPhoto;
+    // An action that can't run is not shown (a greyed button reads as broken).
     const swapOff = !hasPhoto || session.photos.length < 2;
+    els.swap.hidden = swapOff;
     els.swap.dataset.off = String(swapOff);
     els.swap.disabled = swapOff;
-    els.swap.title = !hasPhoto ? 'This template has no photo' : session.photos.length < 2 ? 'No other checked photos for this brief' : 'Use the next checked photo';
-    const exportLabel = html ? 'Copy HTML' : 'Export';
-    els.exportBtn.title = html ? 'Copy the widget HTML' : 'Export this design';
-    els.exportBtn.querySelector('.fu-brief__act-text').textContent = exportLabel;
+    els.swap.title = 'Use the next checked photo';
     els.restoreBtn.hidden = !(html && session.restore?.[option.template]);
-    els.another.dataset.off = String(session.options.length < 2);
-    els.another.disabled = session.options.length < 2;
-    els.another.title = session.options.length < 2 ? 'Only one option this time' : 'Open the next option';
-    // A design opened from the canvas: no options, Edit with AI leads.
+    const single = session.options.length < 2;
+    els.another.dataset.off = String(single);
+    els.another.disabled = single;
+    els.another.hidden = single;
+    // A design opened from the canvas: no alternatives, Edit with AI leads.
     const canvasOnly = Boolean(session.fromCanvas);
+    els.result.classList.toggle('is-canvas', canvasOnly);
+    // One design and no others: nothing to pick, so no alternatives section.
+    els.alts.hidden = canvasOnly || single;
     els.optsHead.hidden = canvasOnly;
     els.opts.hidden = canvasOnly;
-    els.another.hidden = canvasOnly;
+    els.why.hidden = canvasOnly;
     els.rewrite.closest('.fu-brief__menu-wrap').hidden = canvasOnly || !session.brief;
-    const notes = noteList({ notes: session.notes, warnings: option.warnings || [], fixed: session.fixed, left: session.left, notice: session.notice });
-    // One note that needs an answer (cleared slides, a rewrite with no new
-    // version) leads, with its buttons.
+    // On a carousel the alternatives are slide 1's: the heading says so.
+    const slides = slideList();
+    els.alts.querySelector('#fu-brief-opts-label').textContent = slides.length ? 'Alternatives for slide 1' : 'Alternatives';
+    els.actions.hidden = ![...els.actions.querySelectorAll('.fu-brief__act')].some(button => !button.hidden && !button.closest('[hidden]'));
+    paintPosts();
+    paintNotes();
+    paintSlides();
+    if (slides.length) captureSoon();
+    // A new note that needs an answer is brought into view once.
     const flash = session.flash;
-    const flashHtml = flash ? `<li class="fu-brief__note fu-brief__note--act" data-tone="${flash.tone || 'info'}" role="status"><span class="fu-brief__note-text">${esc(flash.text)}</span>${(flash.actions || []).length ? `<span class="fu-brief__note-acts">${flash.actions.map(a => `<button type="button" class="fu-brief__btn fu-brief__note-btn"${a.how ? ` data-how="${esc(a.how)}"` : ''}${a.note ? ` data-brief-note="${esc(a.note)}"` : ''}>${esc(a.label)}</button>`).join('')}</span>` : ''}</li>` : '';
-    els.notes.innerHTML = flashHtml + notes.map(note => `<li class="fu-brief__note" data-tone="${note.tone}">${esc(note.text)}</li>`).join('');
-    els.notes.hidden = !notes.length && !flash;
-    // A new note that needs an answer is brought into view once (it sits under
-    // the actions, below the fold on a laptop).
     if (flash && !flash.seen) {
       flash.seen = true;
       requestAnimationFrame(() => { try { els.notes.querySelector('.fu-brief__note--act')?.scrollIntoView({ block: 'nearest' }); } catch (error) { /* older browsers */ } });
@@ -1203,8 +1409,11 @@
     if (!session || running || index === session.current || !session.options[index]) return;
     setBusy(true);
     try {
+      toSlideOne();
       await openOption(index, { reason: 'pick' });
       await listCarouselFor(index);
+      // Slide 1 changed; a long list's later slides follow the option too.
+      if (Number.isInteger(session.listCarousel)) { session.slideThumbs = {}; renderSlideThumbs(); } else delete session.slideThumbs[0];
       announce(`Opened ${session.options[index].label}.`);
     } catch (error) {
       window.showToast?.(error.message || 'That option could not be opened.', 'error');
@@ -1254,6 +1463,7 @@
       await window.FrameUpBriefEdit.run(ask);
       return;
     }
+    toSlideOne();
     setBusy(true);
     session.flash = null;
     const label = { shorter: 'Making it shorter', punchier: 'Making it punchier', formal: 'Making it more formal' }[how] || 'Rewriting';
@@ -1284,6 +1494,7 @@
     if (!session || running || session.photos.length < 2) return;
     session.photoIndex = (session.photoIndex + 1) % session.photos.length;
     const photo = session.photos[session.photoIndex];
+    toSlideOne();
     setBusy(true);
     try {
       await asOneStep(() => Apply().serial(async () => {
@@ -1299,18 +1510,16 @@
     paintResult();
   }
 
-  function exportNow() {
+  // Export lives in the editor's own Export row (above the panel; the top bar
+  // on phones). HTML widgets are copied there, not exported as images: the
+  // learning row for a widget from a brief is logged here.
+  document.addEventListener('click', event => {
+    if (!event.target.closest?.('#widget-copy-btn')) return;
     const option = session?.options[session.current];
-    if (session && option && Apply().isHtml(session.ws, option.template)) {
-      // HTML widgets are copied, not exported as images: log the export here.
-      document.getElementById('widget-copy-btn')?.click();
-      const value = originNow()?.value;
-      if (!value) track('brief-export', { from: 'brief', ws: session.ws, template: option.template, rank: session.current, kept: true, changed: 0, engine: session.engine, dest: 'clipboard' }, option.label);
-      return;
-    }
-    if (typeof window.downloadImage === 'function') window.downloadImage();
-    else document.getElementById('studio-export-btn')?.click();
-  }
+    if (!session || !option || !Apply()?.isHtml(session.ws, option.template)) return;
+    const value = originNow()?.value;
+    if (!value) track('brief-export', { from: 'brief', ws: session.ws, template: option.template, rank: session.current, kept: true, changed: 0, engine: session.engine, dest: 'clipboard' }, option.label);
+  }, true);
 
   function restoreWidget() {
     const option = session?.options[session.current];

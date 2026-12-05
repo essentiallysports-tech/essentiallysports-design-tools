@@ -181,6 +181,7 @@
   let controller = null;
   let status = { tone: '', text: '' };
   let offer = null;
+  let paintedFor = null;
   let seq = 0;
 
   const session = () => window.FrameUpBrief?.session?.() || null;
@@ -295,11 +296,15 @@
     box.hidden = !s || !option || html;
     if (box.hidden) return;
     if (!els || els.box !== box) build(box);
+    // A new design (a new brief, or the canvas): no status or offer left over from the last one.
+    syncSession(s);
     const list = historyOf(s).filter(entry => !entry.undone);
     const { design } = designNow() || {};
     const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3) });
     els.chips.innerHTML = chips.map(text => `<button type="button" class="fu-brief__chip-btn" data-chip="${esc(text)}">${esc(text)}</button>`).join('');
-    els.status.hidden = !status.text;
+    // Said once: a done edit's reply is in the list already, so the status line steps aside.
+    const newest = list[list.length - 1];
+    els.status.hidden = !status.text || (status.tone !== 'busy' && status.tone !== 'warn' && Boolean(newest) && [newest.reply, Core().summary(newest.ops, newest.instruction)].includes(status.text));
     els.status.dataset.tone = status.tone || 'info';
     els.status.innerHTML = status.tone === 'busy' ? `<span class="fu-brief__spinner" aria-hidden="true"></span><span>${esc(status.text)}</span>` : esc(status.text);
     els.offer.hidden = !offer;
@@ -318,12 +323,19 @@
     els.input.setAttribute('aria-busy', String(busy));
   }
   const setStatus = (tone, text) => { status = { tone, text }; paint(); };
+  // A new design (a new brief, or the canvas): no status or offer left over from the last one.
+  function syncSession(s) {
+    if (s === paintedFor) return;
+    paintedFor = s;
+    if (!busy) { status = { tone: '', text: '' }; offer = null; }
+  }
 
   // ─── Run one edit ────────────────────────────────────────────────────────
   async function run(raw) {
     const instruction = clean(raw).slice(0, MAX);
     const s = session();
     if (!instruction || !s || busy || Brief()?.busy?.()) return;
+    syncSession(s);
     const now = designNow();
     if (!now) return;
     const { design, fromCanvas } = now;

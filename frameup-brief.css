@@ -24,6 +24,8 @@
   --fb-good: var(--es-good, #0e7a3d);
   --fb-good-soft: var(--es-good-soft, #e9f6ee);
   --fb-warn: var(--es-warn, #b45309);
+  --fb-warn-soft: var(--es-warn-soft, #fdf3e6);
+  --fb-act-h: 36px;
   --fb-bad: var(--es-bad, #c42323);
   --fb-bad-soft: var(--es-bad-soft, #fdeeee);
   --fb-go-bg: var(--es-brand-fill, #0a6fde);
@@ -51,6 +53,7 @@ html[data-theme="dark"] .fu-brief-dock {
   --fb-good: #4cc985;
   --fb-good-soft: rgb(76 201 133 / .16);
   --fb-warn: #fcd34d;
+  --fb-warn-soft: rgb(252 211 77 / .14);
   --fb-bad: #ff8a8a;
   --fb-bad-soft: rgb(255 138 138 / .14);
   --fb-go-bg: #0a6fde;
@@ -198,6 +201,7 @@ html[data-theme="dark"] .fu-brief-dock {
   overflow-y: auto;
   overscroll-behavior: contain;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--es-space-4, 16px);
   padding: 16px;
@@ -242,12 +246,12 @@ html[data-theme="dark"] .fu-brief-dock {
 }
 /* In the sheet the brief preview is two lines and the composer shorter, so
    the options and the Design button stay in reach. */
-.fu-brief-dock.is-sheet .fu-brief__sent-text { -webkit-line-clamp: 2; }
 .fu-brief-dock.is-sheet .fu-brief__input,
 html[data-theme="dark"] .fu-brief-dock.is-sheet .fu-brief__input,
 html:root[data-theme="dark"] body .fu-brief-dock.is-sheet .fu-brief__input:focus { max-height: 24vh; }
-.fu-brief-dock.is-sheet .fu-brief__opts:not([data-shape="wide"]),
+.fu-brief-dock.is-sheet .fu-brief__opts:not([data-shape="wide"]) { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); width: min(100%, 456px); }
 .fu-brief-dock.is-sheet .fu-brief__skeletons:not([data-shape="wide"]) { grid-template-columns: repeat(3, minmax(0, 144px)); }
+.fu-brief-dock.is-sheet .fu-brief__slide-list { grid-template-columns: repeat(auto-fill, minmax(52px, 64px)); }
 
 /* ─── Shared bits ─────────────────────────────────────────────────────── */
 .fu-brief__eyebrow {
@@ -317,29 +321,36 @@ html:root[data-theme="dark"] body .fu-brief-dock.is-sheet .fu-brief__input:focus
 }
 @keyframes fu-brief-spin { to { transform: rotate(360deg); } }
 
-/* ─── Your brief (after you send it) ──────────────────────────────────── */
+/* ─── Your brief (after you send it): its first line, Show all, Edit ────── */
 .fu-brief__sent:not([hidden]) {
   display: grid;
-  gap: var(--es-space-2, 8px);
-  padding: 12px 12px 8px;
-  border-radius: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--es-space-2, 8px);
+  padding: 4px 4px 8px 12px;
+  border-radius: var(--es-radius-control, 8px);
   background: var(--fb-sunk);
 }
-.fu-brief__sent-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--es-space-2, 8px); }
-.fu-brief__sent-count { color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); font-variant-numeric: tabular-nums; }
 .fu-brief__sent-text {
+  grid-column: 1 / -1;
   margin: 0;
+  padding-right: 8px;
+  min-width: 0;
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  color: var(--fb-ink);
-  font: 400 14px/20px var(--es-font-ui, "Roboto", sans-serif);
+  -webkit-line-clamp: 1;
+  color: var(--fb-ink-2);
+  font: 400 13px/20px var(--es-font-ui, "Roboto", sans-serif);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.fu-brief__sent.is-open .fu-brief__sent-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
-.fu-brief__sent-actions { display: flex; flex-wrap: wrap; gap: var(--es-space-1, 4px); margin-left: -8px; }
+.fu-brief__sent.is-open .fu-brief__sent-text { display: block; -webkit-line-clamp: unset; overflow: visible; color: var(--fb-ink); font-size: 14px; }
+.fu-brief__sent-label { grid-column: 1; grid-row: 1; }
+.fu-brief__sent-actions { grid-column: 2; grid-row: 1; display: flex; gap: var(--es-space-1, 4px); }
+.fu-brief__sent-text { grid-row: 2; }
+/* After the design opens the result leads; the brief sits under it. */
+.fu-brief-dock[data-state="result"] .fu-brief__sent { order: 1; }
 
 /* ─── The composer ────────────────────────────────────────────────────── */
 .fu-brief__composer:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); margin: 0; }
@@ -409,9 +420,10 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.fu-brief__count[data-near] { color: var(--fb-warn); font-weight: 500; }
+.fu-brief__count[hidden] { display: none; }
+.fu-brief__count[data-near] { color: var(--fb-ink); font-weight: 500; }
 .fu-brief__hint { margin: 0; color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); }
-.fu-brief__composer-actions { display: flex; justify-content: flex-end; gap: var(--es-space-2, 8px); }
+.fu-brief__composer-actions { display: flex; justify-content: flex-end; gap: var(--es-space-2, 8px); margin-left: auto; }
 .fu-brief__go {
   flex: none;
   display: inline-flex;
@@ -461,7 +473,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 .fu-brief__chip-x:hover { background: var(--fb-bg); color: var(--fb-ink); }
 
 /* ─── Status: designing, error, ready ─────────────────────────────────── */
-.fu-brief__panel:not([hidden]) { display: grid; gap: var(--es-space-4, 16px); }
+.fu-brief__panel:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--es-space-4, 16px); }
 .fu-brief__status-row { display: flex; align-items: center; gap: var(--es-space-2, 8px); min-height: var(--fb-ctl); }
 .fu-brief__status { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--fb-ink); font: 600 14px/20px var(--es-font-ui, "Roboto", sans-serif); }
 
@@ -518,62 +530,112 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 .fu-brief__error-text { margin: 0; color: var(--fb-ink-2); font: 400 14px/20px var(--es-font-ui, "Roboto", sans-serif); overflow-wrap: anywhere; }
 .fu-brief__error-actions { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); margin-top: 8px; }
 
-.fu-brief__result:not([hidden]) { display: grid; gap: var(--es-space-4, 16px); }
-.fu-brief__head { display: grid; justify-items: start; gap: var(--es-space-2, 8px); }
-.fu-brief__badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--es-space-1, 4px);
-  height: 24px;
-  padding: 0 8px 0 4px;
-  border-radius: 6px;
-  background: var(--fb-good-soft);
-  color: var(--fb-good);
-  font: 600 12px/16px var(--es-font-ui, "Roboto", sans-serif);
-}
-.fu-brief__why {
+/* ─── The result: notes that need you, the slides, the alternatives, then
+   the compact actions and Edit with AI. ───────────────────────────────── */
+.fu-brief__result:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--es-space-5, 20px); }
+.fu-brief__result [hidden] { display: none !important; }
+.fu-brief__sec-head,
+.fu-brief__opts-head { display: flex; align-items: center; justify-content: space-between; gap: var(--es-space-2, 8px); min-height: 32px; }
+.fu-brief__sec-hint { color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); text-align: right; }
+.fu-brief__slides:not([hidden]),
+.fu-brief__alts:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--es-space-2, 8px); min-width: 0; }
+
+/* A doc with several posts: which one this is. */
+.fu-brief__posts:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); }
+.fu-brief__select { position: relative; display: block; }
+.fu-brief__select svg { position: absolute; top: 50%; right: 12px; margin-top: -7px; color: var(--fb-ink-3); pointer-events: none; }
+.fu-brief__post-select {
+  display: block;
+  width: 100%;
+  height: var(--fb-ctl);
   margin: 0;
-  color: var(--fb-ink-2);
-  font: 400 14px/20px var(--es-font-ui, "Roboto", sans-serif);
-  overflow-wrap: anywhere;
+  padding: 0 36px 0 12px;
+  border: 0;
+  border-radius: var(--es-radius-control, 8px);
+  background: var(--fb-bg);
+  box-shadow: inset 0 0 0 1px var(--fb-line-2);
+  color: var(--fb-ink);
+  font: 500 14px/20px var(--es-font-ui, "Roboto", sans-serif);
+  text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
 }
-.fu-brief__why .fu-brief__tpl { display: block; margin-bottom: 4px; color: var(--fb-ink); font: 600 16px/24px var(--es-font-ui, "Roboto", sans-serif); }
-.fu-brief__why .fu-brief__sep { display: none; }
+.fu-brief__post-select:hover { box-shadow: inset 0 0 0 1px var(--fb-ink-3); }
+.fu-brief__post-select option { color: initial; }
+html[data-theme="dark"] .fu-brief__post-select { color-scheme: dark; }
 
-.fu-brief__opts-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--es-space-2, 8px); margin-bottom: -8px; }
-.fu-brief__opts-hint { color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); text-align: right; }
+/* The carousel's slides: every slide, click one to open it. */
+.fu-brief__slide-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: var(--es-space-2, 8px); }
+.fu-brief__slide {
+  display: grid;
+  justify-items: center;
+  gap: var(--es-space-1, 4px);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fb-ink-3);
+  font: 500 12px/16px var(--es-font-ui, "Roboto", sans-serif);
+  cursor: pointer;
+}
+.fu-brief__slide-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--fb-ar, 4 / 5);
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--fb-sunk);
+  box-shadow: 0 0 0 1px var(--fb-line);
+  transition: box-shadow var(--es-dur, 160ms) var(--es-ease, ease);
+}
+.fu-brief__slide-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.fu-brief__slide-img:not([src]) { visibility: hidden; }
+.fu-brief__slide.is-loading .fu-brief__slide-thumb {
+  background: linear-gradient(100deg, var(--fb-sunk) 30%, var(--fb-bg) 50%, var(--fb-sunk) 70%) 0 0 / 300% 100%;
+  animation: fu-brief-shimmer 1.4s linear infinite;
+}
+.fu-brief__slide:hover .fu-brief__slide-thumb { box-shadow: 0 0 0 1px var(--fb-line-2); }
+.fu-brief__slide[aria-current="true"] { color: var(--fb-brand); font-weight: 600; }
+.fu-brief__slide[aria-current="true"] .fu-brief__slide-thumb { box-shadow: 0 0 0 2px var(--fb-brand); }
+.fu-brief__slide:disabled { cursor: progress; }
+.fu-brief__slide:focus-visible { outline: none; }
+.fu-brief__slide:focus-visible .fu-brief__slide-thumb { box-shadow: 0 0 0 2px var(--fb-bg), 0 0 0 4px var(--fb-focus); }
 
-/* Options: large previews, best first. Portrait / square canvases: three
-   across; wide canvases (YouTube, newsletter images): one per row. */
-.fu-brief__opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--es-space-2, 8px); }
-.fu-brief__opts[data-shape="wide"] { grid-template-columns: 1fr; }
+/* Alternatives: big previews, best first, as many columns as there are
+   (no empty column). Wide canvases (YouTube, newsletter images): one a row. */
+.fu-brief__opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: var(--es-space-3, 12px); }
+.fu-brief__opts[data-shape="wide"] { grid-template-columns: 1fr; gap: var(--es-space-2, 8px); }
 .fu-brief__opt {
   display: grid;
   align-content: start;
   gap: var(--es-space-2, 8px);
   min-width: 0;
   margin: 0;
-  padding: 4px 4px 8px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
-  background: var(--fb-bg);
-  box-shadow: inset 0 0 0 1px var(--fb-line);
+  border-radius: var(--es-radius-control, 8px);
+  background: transparent;
   color: var(--fb-ink);
   text-align: left;
   cursor: pointer;
-  transition: box-shadow var(--es-dur, 160ms) var(--es-ease, ease), background-color var(--es-dur, 160ms) var(--es-ease, ease);
 }
-.fu-brief__opt:hover { box-shadow: inset 0 0 0 1px var(--fb-line-2); }
-.fu-brief__opt[aria-checked="true"] { background: var(--fb-brand-soft); box-shadow: inset 0 0 0 2px var(--fb-brand); }
-.fu-brief__opt:disabled { cursor: progress; }
+.fu-brief__opt:focus-visible { outline: none; }
+.fu-brief__opt:focus-visible .fu-brief__thumb-box { box-shadow: 0 0 0 2px var(--fb-bg), 0 0 0 4px var(--fb-focus); }
 .fu-brief__thumb-box {
   display: block;
   width: 100%;
   aspect-ratio: var(--fb-ar, 4 / 5);
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--es-radius-control, 8px);
   background: var(--fb-sunk);
+  box-shadow: 0 0 0 1px var(--fb-line);
+  transition: box-shadow var(--es-dur, 160ms) var(--es-ease, ease);
 }
+.fu-brief__opt:hover .fu-brief__thumb-box { box-shadow: 0 0 0 1px var(--fb-line-2); }
+.fu-brief__opt[aria-checked="true"] .fu-brief__thumb-box { box-shadow: 0 0 0 2px var(--fb-brand); }
+.fu-brief__opt:disabled { cursor: progress; }
 .fu-brief__thumb { display: block; width: 100%; height: 100%; object-fit: contain; }
 .fu-brief__thumb:not([src]) { visibility: hidden; }
 .fu-brief__thumb-html {
@@ -590,56 +652,73 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
   background: linear-gradient(100deg, var(--fb-sunk) 30%, var(--fb-bg) 50%, var(--fb-sunk) 70%) 0 0 / 300% 100%;
   animation: fu-brief-shimmer 1.4s linear infinite;
 }
-.fu-brief__opt-text { display: grid; min-width: 0; padding: 0 4px; }
-.fu-brief__opt-meta { color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fu-brief__opt-text { display: grid; min-width: 0; }
+.fu-brief__opt-meta { order: 2; min-height: 16px; color: var(--fb-ink-3); font: 400 12px/16px var(--es-font-ui, "Roboto", sans-serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fu-brief__opt[aria-checked="true"] .fu-brief__opt-meta { color: var(--fb-brand); font-weight: 500; }
 .fu-brief__opt-label {
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font: 600 13px/16px var(--es-font-ui, "Roboto", sans-serif);
+  color: var(--fb-ink-2);
+  font: 500 13px/16px var(--es-font-ui, "Roboto", sans-serif);
   overflow-wrap: anywhere;
 }
+.fu-brief__opt[aria-checked="true"] .fu-brief__opt-label { color: var(--fb-ink); font-weight: 600; }
 .fu-brief__opts[data-shape="wide"] .fu-brief__opt { grid-template-columns: minmax(0, 160px) minmax(0, 1fr); align-items: center; gap: var(--es-space-3, 12px); padding: 4px 12px 4px 4px; }
-
-/* Actions: always labelled. */
-.fu-brief__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--es-space-2, 8px); }
-.fu-brief__menu-wrap { position: relative; display: grid; min-width: 0; }
-.fu-brief__act[hidden], .fu-brief__menu-wrap[hidden] { display: none; }
-.fu-brief__act {
-  display: flex;
-  align-items: center;
-  gap: var(--es-space-2, 8px);
-  min-width: 0;
-  height: var(--fb-ctl);
+.fu-brief__opts[data-shape="wide"] .fu-brief__opt[aria-checked="true"] { background: var(--fb-brand-soft); }
+.fu-brief__opts[data-shape="wide"] .fu-brief__thumb-box { border-radius: 4px; }
+/* Why the picked one fits, under the previews. */
+.fu-brief__why {
   margin: 0;
-  padding: 0 12px;
+  color: var(--fb-ink-2);
+  font: 400 13px/20px var(--es-font-ui, "Roboto", sans-serif);
+  overflow-wrap: anywhere;
+}
+.fu-brief__why .fu-brief__tpl { color: var(--fb-ink); font-weight: 600; }
+
+/* Actions: one compact row of labelled secondary buttons. */
+.fu-brief__actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--es-space-1, 4px); }
+/* A design from the canvas: Edit with AI leads, the other ways to change it follow. */
+.fu-brief__result.is-canvas .fu-brief__actions { order: 1; }
+.fu-brief__menu-wrap { position: relative; display: flex; min-width: 0; }
+.fu-brief__act {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--es-space-1, 4px);
+  min-width: 0;
+  height: var(--fb-act-h);
+  margin: 0;
+  padding: 0 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control, 8px);
   background: var(--fb-bg);
-  box-shadow: inset 0 0 0 1px var(--fb-line-2);
+  box-shadow: inset 0 0 0 1px var(--fb-line);
   color: var(--fb-ink);
-  font: 500 14px/20px var(--es-font-ui, "Roboto", sans-serif);
-  text-align: left;
+  font: 500 13px/16px var(--es-font-ui, "Roboto", sans-serif);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--es-dur, 160ms) var(--es-ease, ease);
+  transition: background-color var(--es-dur, 160ms) var(--es-ease, ease), box-shadow var(--es-dur, 160ms) var(--es-ease, ease);
 }
 .fu-brief__act svg { flex: none; color: var(--fb-ink-3); }
-.fu-brief__act-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.fu-brief__act:hover:not(:disabled) { background: var(--fb-sunk); }
-.fu-brief__act:disabled { cursor: not-allowed; color: var(--fb-ink-3); box-shadow: inset 0 0 0 1px var(--fb-line); }
+.fu-brief__act-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fu-brief__act:hover:not(:disabled) { background: var(--fb-sunk); box-shadow: inset 0 0 0 1px var(--fb-line-2); }
+.fu-brief__act[aria-expanded="true"] { background: var(--fb-sunk); box-shadow: inset 0 0 0 1px var(--fb-line-2); }
+.fu-brief__act:disabled { cursor: progress; color: var(--fb-ink-3); }
 .fu-brief__act[hidden] { display: none; }
+/* Try another: a quiet link-style button beside the Alternatives heading. */
+.fu-brief__act--quiet { gap: var(--es-space-2, 8px); height: 32px; padding: 0 8px; margin-right: -8px; background: transparent; box-shadow: none; color: var(--fb-brand); }
+.fu-brief__act--quiet svg { color: currentColor; }
+.fu-brief__act--quiet:hover:not(:disabled) { background: var(--fb-brand-soft); box-shadow: none; }
 .fu-brief__menu:not([hidden]) {
   position: absolute;
   z-index: 2;
   top: calc(100% + 4px);
   left: 0;
-  right: 0;
   display: grid;
-  min-width: 160px;
+  min-width: 176px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--es-radius-control, 8px);
   background: var(--fb-raised);
   box-shadow: inset 0 0 0 1px var(--fb-line), 0 12px 32px -12px rgb(14 16 20 / .3);
 }
@@ -656,7 +735,7 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 }
 .fu-brief__menu [role="menuitem"]:is(:hover, :focus-visible) { background: var(--fb-sunk); }
 
-/* Notes: what was fixed, and what is left for you. */
+/* Notes, at the top: at most two, the one that needs an answer first. */
 .fu-brief__notes:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); margin: 0; padding: 0; list-style: none; }
 .fu-brief__notes:empty { display: none; }
 .fu-brief__note {
@@ -678,13 +757,24 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__input::placeholder { color: va
 }
 .fu-brief__note[data-tone="good"]::before { background: var(--fb-good); }
 .fu-brief__note[data-tone="warn"]::before { background: var(--fb-warn); }
-/* A note that needs an answer (cleared slides, no new rewrite): its buttons sit under the text. */
-.fu-brief__note--act { display: grid; gap: var(--es-space-2, 8px); color: var(--fb-ink); }
+/* A note that needs an answer (cleared slides, no new rewrite): a callout with its buttons. */
+.fu-brief__note--act {
+  display: grid;
+  gap: var(--es-space-2, 8px);
+  padding: 12px;
+  border-radius: var(--es-radius-control, 8px);
+  background: var(--fb-brand-soft);
+  color: var(--fb-ink);
+}
+.fu-brief__note--act::before { display: none; }
+.fu-brief__note--act[data-tone="warn"] { background: var(--fb-warn-soft); }
+.fu-brief__note--act[data-tone="good"] { background: var(--fb-good-soft); }
 .fu-brief__note-acts { display: flex; flex-wrap: wrap; gap: var(--es-space-2, 8px); }
 .fu-brief__note-btn { height: 32px; padding: 0 12px; }
+.fu-brief__notes-more { margin: -4px 0 0 8px; }
 
 /* ─── Edit with AI (frameup-brief-edit.js) ────────────────────────────── */
-/* A design opened from the canvas has no options to pick or brief to rewrite. */
+/* A design opened from the canvas has no alternatives or brief to rewrite. */
 .fu-brief__opts-head[hidden],
 .fu-brief__opts[hidden],
 .fu-brief__menu-wrap[hidden] { display: none; }
@@ -830,11 +920,12 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input::placeholder { colo
 /* Touch: 44 px targets. */
 @media (pointer: coarse) {
   .fu-brief,
-  .fu-brief-dock { --fb-ctl: 44px; }
+  .fu-brief-dock { --fb-ctl: 44px; --fb-act-h: 44px; }
   .fu-brief__tool,
   .fu-brief__link,
   .fu-brief__chip-x,
-  .fu-brief__chip-btn { min-height: 44px; }
+  .fu-brief__chip-btn,
+  .fu-brief__act--quiet { min-height: 44px; }
   .fu-brief__tool { width: 44px; height: 44px; }
 }
 

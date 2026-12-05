@@ -454,8 +454,8 @@ const edit = (key, instruction, extra = {}) => call({ mode: 'edit', workspace: '
   ok(!E.suggestions({ workspace: 'instagram', template: 'cover', fields: { pills: ['A'] } }, { options: 1, hasBrief: false }).includes('Make it a carousel of 3'), 'chips: no carousel chip without a brief to fill it');
   ok(E.suggestions({ workspace: 'instagram', template: 'cover', fields: { pills: ['A'] } }, { options: 1, hasBrief: true }).includes('Make it a carousel of 3'), 'chips: the carousel chip stays with a brief');
   const briefJs = fs.readFileSync(path.join(root, 'frameup-brief.js'), 'utf8');
-  ok(/data-brief="fields"[^>]*>[\s\S]{0,120}Edit options/.test(briefJs) && /case 'fields': openFields\(\)/.test(briefJs), 'wiring: the Edit options button opens the template fields');
-  ok(/els\.swap\.hidden = !hasPhoto/.test(briefJs), 'wiring: no Swap photo on a template without a photo');
+  ok(/data-brief="fields"[^>]*>[\s\S]{0,120}Edit by hand/.test(briefJs) && /case 'fields': openFields\(\)/.test(briefJs), 'wiring: the Edit by hand button opens the template fields');
+  ok(/const swapOff = !hasPhoto \|\|/.test(briefJs) && /els\.swap\.hidden = swapOff/.test(briefJs), 'wiring: no Swap photo on a template without a photo (or with no other photo)');
 }
 
 console.error = quiet.error;
