@@ -52,6 +52,12 @@
     if (root && root.FrameUpBriefCore) return root.FrameUpBriefCore;
     try { return typeof require === 'function' ? require('./frameup-brief-core.js') : null; } catch (error) { return null; }
   };
+  // How many slides the Social carousel holds (frameup-rules.js LIST.maxSlides,
+  // read through the brief core; 10 when neither loaded).
+  const maxSlides = () => {
+    const n = Number(core()?.listRules?.().maxSlides);
+    return Number.isInteger(n) && n >= 2 ? n : 10;
+  };
 
   const OPS = Object.freeze(['text', 'reflow', 'template', 'option', 'layout', 'palette', 'team', 'position', 'photo', 'slides', 'undo']);
   const PICKS = Object.freeze(['darker', 'lighter', 'next', 'contrast']);
@@ -238,24 +244,29 @@
       if (grid) {
         // The grid: at least 4 teams a slide (as before the 5-a-slide rule).
         const want = Number.isFinite(asked) ? asked : 3;
-        const count = Math.max(2, Math.min(5, want, Math.floor(n / RANK_MIN)));
+        const cap = maxSlides();
+        const count = Math.max(2, Math.min(cap, want, Math.floor(n / RANK_MIN)));
         const split = Math.floor(n / count) >= RANK_MIN ? C.splitList(design, count) : { ok: false };
         if (!split.ok) return no(`${n} teams are too few to split: each slide needs at least ${RANK_MIN}.`);
         const first = C.listRowsOf(split.parts[0]);
         const last = C.listRowsOf(split.parts[split.parts.length - 1]);
         const rankOf = (row, i) => Number(row?.rank) || i + 1;
-        // Fewer slides than asked: say why (the carousel's 5, or 4 teams a slide).
-        const fewer = Number.isFinite(asked) && asked > split.parts.length ? (asked > 5 && split.parts.length === 5 ? `A carousel holds 5 slides, so it's 5, not ${asked}. ` : `Each slide needs at least ${RANK_MIN} teams, so it's ${split.parts.length} slides, not ${asked}. `) : '';
+        // Fewer slides than asked: say why (the carousel's limit, or 4 teams a slide).
+        const fewer = Number.isFinite(asked) && asked > split.parts.length ? (asked > cap && split.parts.length === cap ? `A carousel holds ${cap} slides, so it's ${cap}, not ${asked}. ` : `Each slide needs at least ${RANK_MIN} teams, so it's ${split.parts.length} slides, not ${asked}. `) : '';
         return done(splitOps(split.parts), `${fewer}Split the ranking over a carousel of ${split.parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], n - 1)} on slide ${split.parts.length}. Same title on each.`, 'slides');
       }
-      const want = Number.isFinite(asked) ? asked : Math.max(2, C.slidesFor(design));
+      // Asked for more than the carousel holds: use its limit (as the grid does).
+      const cap = maxSlides();
+      const want = Number.isFinite(asked) ? Math.min(asked, cap) : Math.max(2, C.slidesFor(design));
+      const capped = Number.isFinite(asked) && asked > cap;
       const split = C.splitList(design, want);
       if (!split.ok) {
         if (split.reason === 'too-few') return no(`${n} ${unit} are too few to split into ${split.parts} slides: each slide needs at least ${split.min}.`);
         if (split.reason === 'too-many') return no(`${n} ${unit} at ${split.max} a slide need ${split.need} slides, and the carousel holds ${split.maxSlides}.`);
         return null;
       }
-      const lead = split.raised ? `A slide holds at most ${limits.max} entries, so it's ${split.parts.length} slides, not ${want}: ` : `Split it into ${split.parts.length} slides: `;
+      const lead = split.raised ? `A slide holds at most ${limits.max} entries, so it's ${split.parts.length} slides, not ${capped ? asked : want}: `
+        : capped ? `A carousel holds ${cap} slides, so it's ${split.parts.length}, not ${asked}: ` : `Split it into ${split.parts.length} slides: `;
       return done(splitOps(split.parts), `${lead}${word} ${where(split.parts, split.sizes)}. Same template and title on each; every row once, in order.`, 'slides');
     }
 
@@ -517,9 +528,10 @@
           return;
         case 'slides': {
           if (ws !== 'instagram') { dropped.push('slides: only Social Media has carousels'); return; }
-          const count = Math.max(2, Math.min(5, Number(op.count) || 0));
+          const cap = maxSlides();
+          const count = Math.max(2, Math.min(cap, Number(op.count) || 0));
           // A slide is { n, option } (checked) or { n, template, fields } (the model's).
-          const slides = (Array.isArray(op.slides) ? op.slides : []).map(s => (s && s.option ? s : s && { n: s.n, option: { template: s.template, fields: s.fields, layout: s.layout, why: s.why } })).filter(s => s && s.option && s.option.template).slice(0, 4).map(s => ({ n: Number(s.n) || 0, option: cloneJson(s.option) }));
+          const slides = (Array.isArray(op.slides) ? op.slides : []).map(s => (s && s.option ? s : s && { n: s.n, option: { template: s.template, fields: s.fields, layout: s.layout, why: s.why } })).filter(s => s && s.option && s.option.template).slice(0, cap - 1).map(s => ({ n: Number(s.n) || 0, option: cloneJson(s.option) }));
           if (!slides.length) { dropped.push('slides: needs the later slides'); return; }
           out.push({ op: 'slides', count, slides });
           return;

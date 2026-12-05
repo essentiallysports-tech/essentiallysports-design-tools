@@ -316,14 +316,26 @@
   }
   const apply = (option, ctx) => serial(() => applyNow(option, ctx));
 
+  // How many slides the carousel holds: the editor's own array, else the
+  // shared rule (frameup-rules.js LIST.maxSlides), else 10.
+  const carouselSize = () => {
+    const states = window.FrameUpEditorBridge?.instagramSlideStates;
+    if (Array.isArray(states) && states.length) return states.length;
+    const n = Number(window.FrameUpRules?.LIST?.maxSlides);
+    return Number.isInteger(n) && n >= 1 ? n : 10;
+  };
+
   // A carousel brief ("SLIDE 1 …", "SLIDE 2 …"): slides 2..N go to the next
-  // carousel slides in order (the carousel holds five), then the editor
+  // carousel slides in order (up to carouselSize()), then the editor
   // returns to the first one. ctxFor(i) -> the apply ctx for slide i (0-based
   // in the list); step(task) wraps each slide's apply in its own undo step.
   // -> how many slides were filled.
-  async function applySlides(slides, ctxFor, step = task => task()) {
+  // out (optional): out.slots = the slots designed, out.missed = the slots a
+  // slide was meant for but could not be designed (they keep what they had).
+  async function applySlides(slides, ctxFor, step = task => task(), out = null) {
+    if (out) { out.slots = []; out.missed = []; }
     if (activeWorkspace !== 'instagram' || !has('switchInstagramSlide') || !Array.isArray(slides)) return 0;
-    const room = Math.max(0, (Array.isArray(window.FrameUpEditorBridge?.instagramSlideStates) ? window.FrameUpEditorBridge.instagramSlideStates.length : 5) - 1);
+    const room = Math.max(0, carouselSize() - 1);
     let filled = 0;
     for (const [i, slide] of slides.slice(0, room).entries()) {
       if (!slide?.option?.template) continue;
@@ -334,7 +346,8 @@
       try {
         await step(() => serial(() => applyNow(slide.option, ctxFor(i))));
         filled += 1;
-      } catch (error) { /* that slide keeps what it had */ }
+        out?.slots.push(slot);
+      } catch (error) { out?.missed.push(slot); /* that slide keeps what it had */ }
     }
     call('switchInstagramSlide', 0);
     return filled;
@@ -344,10 +357,17 @@
   // hold an earlier design are emptied, each as its own undo step, and their
   // snapshots come back for "Put them back". -> [{ slot, snapshot }]
   async function clearSlidesAfter(lastSlot, step = task => task()) {
+    const total = carouselSize();
+    const slots = [];
+    for (let slot = Math.max(1, lastSlot + 1); slot < total; slot += 1) slots.push(slot);
+    return clearSlides(slots, step);
+  }
+  // The same for any slots (a gap the brief meant to fill but could not).
+  async function clearSlides(slots, step = task => task()) {
     if (activeWorkspace !== 'instagram' || !has('switchInstagramSlide') || !has('resetInstagramSlide')) return [];
-    const total = Array.isArray(window.FrameUpEditorBridge?.instagramSlideStates) ? window.FrameUpEditorBridge.instagramSlideStates.length : 5;
+    const total = carouselSize();
     const cleared = [];
-    for (let slot = Math.max(1, lastSlot + 1); slot < total; slot += 1) {
+    for (const slot of [...new Set(slots || [])].filter(n => Number.isInteger(n) && n >= 1 && n < total).sort((a, b) => a - b)) {
       if (has('instagramSlideIsBlank') && call('instagramSlideIsBlank', window.FrameUpEditorBridge?.instagramSlideStates?.[slot])) continue;
       call('switchInstagramSlide', slot);
       let snapshot = null;
@@ -729,7 +749,7 @@
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 
   window.FrameUpBriefApply = Object.freeze({
-    APPLIERS, LAYOUTS, apply, applyNow, applySlides, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
+    APPLIERS, LAYOUTS, apply, applyNow, applySlides, carouselSize, clearSlides, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
     currentText, placeKey, currentTemplate, checks, repair, rechunk, has, call, wait, nextFrame,
   });
 })();

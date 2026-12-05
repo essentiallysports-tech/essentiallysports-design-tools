@@ -147,11 +147,12 @@
   // slides of the same template, rows in order, every row once, same title.
   // The Power Rankings Grid is the exception: it is a whole league's ranking
   // in one grid of logos (32 / 30 teams by design), so it is not capped.
-  // The carousel holds maxSlides slides (index.html instagramSlideStates).
+  // The carousel holds maxSlides slides (index.html MAX_INSTAGRAM_SLIDES,
+  // the server's MAX_SLIDES; owner, 2026-12-05: up to 10).
   const LIST = Object.freeze({
     perSlide: 5,
     minPerSlide: 2,
-    maxSlides: 5,
+    maxSlides: 10,
     templates: Object.freeze(['listicle-type-1', 'listicle-type-2', 'stat-table']),
     uncapped: Object.freeze(['power-rankings']),
   });

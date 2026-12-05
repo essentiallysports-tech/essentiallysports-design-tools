@@ -2695,16 +2695,17 @@
 
       // ── The set: every design on screen as one carousel ──────────────────
       // Open as carousel: the designs fill the editor's empty carousel slides
-      // (up to 5). Download all: one ZIP, files numbered in order, each made
+      // (up to the shared slide limit, 10). Download all: one ZIP, files numbered in order, each made
       // by the editor's own export (same size and quality as a single download).
-      const CAROUSEL_SLIDES = 5;
+      // Read when used: frameup-rules.js is deferred.
+      const carouselSlides = () => window.FrameUpRules?.LIST?.maxSlides || 10;
       const setBar = { bar: $('gen-setbar'), text: $('gen-setbar-text'), carousel: $('gen-set-carousel'), zip: $('gen-set-zip') };
       const setCards = () => [...els.grid.querySelectorAll('.gen-card:not(.is-skeleton)')].filter(card => card._spec);
       function updateSetBar() {
         const n = setCards().length;
         setBar.bar.hidden = n < 2;
         if (n < 2) return;
-        setBar.text.innerHTML = `<strong>${n} designs</strong> · post them as one carousel, in this order${n > CAROUSEL_SLIDES ? ` (the editor holds the first ${CAROUSEL_SLIDES})` : ''}.`;
+        setBar.text.innerHTML = `<strong>${n} designs</strong> · post them as one carousel, in this order${n > carouselSlides() ? ` (the editor holds the first ${carouselSlides()})` : ''}.`;
       }
       new MutationObserver(updateSetBar).observe(els.grid, { childList: true });
       const setSpecs = () => setCards().map(card => {
@@ -2712,7 +2713,7 @@
         return spec;
       });
       setBar.carousel.addEventListener('click', () => {
-        const specs = setSpecs().slice(0, CAROUSEL_SLIDES);
+        const specs = setSpecs().slice(0, carouselSlides());
         if (specs.length < 2) return;
         try {
           sessionStorage.setItem('frameup.openSpecSet.v1', JSON.stringify(specs));

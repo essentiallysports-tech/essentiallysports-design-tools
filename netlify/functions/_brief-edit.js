@@ -99,7 +99,7 @@ function systemPrompt(workspace) {
     '- {"op":"team","sport":"NFL","team":"<team>"}  that team\'s colours.',
     '- {"op":"position","at":"top|middle|bottom"}  move the text block (Cover and YouTube pills only).',
     '- {"op":"photo","query":"1-4 words for the ES Image Pool, e.g. celebration, dunk, sideline, press conference"}  a new verified ES photo of the same subject.',
-    `- {"op":"slides","count":N,"slides":[{"n":2,"template":"<id>","fields":{...}}, ...]}  make it a carousel of N (2-5, Social Media only). On a design WITH ROWS (Ranked List, Rankings Table, Stat Table, Power Rankings Grid) a split divides THOSE rows: a "template" op of the SAME template with the first part for this slide, plus "slides" with the rest, in order, every row once, the same title. On any other design: slide 1 stays this design; write slides 2..N, each its own template picked by its content, from the brief and the facts only.`,
+    `- {"op":"slides","count":N,"slides":[{"n":2,"template":"<id>","fields":{...}}, ...]}  make it a carousel of N (2-${CORE.listRules().maxSlides}, Social Media only). On a design WITH ROWS (Ranked List, Rankings Table, Stat Table, Power Rankings Grid) a split divides THOSE rows: a "template" op of the SAME template with the first part for this slide, plus "slides" with the rest, in order, every row once, the same title. On any other design: slide 1 stays this design; write slides 2..N, each its own template picked by its content, from the brief and the facts only.`,
     '',
     'Rules:',
     `- Lists: a Ranked List, Rankings Table or Stat Table slide shows at most ${CORE.listRules().perSlide} entries; more rows go on more slides of the same template. "Split it into 2 slides" / "make it a carousel" / "break it up" on a list never keeps slide 1 full and never adds a slide of another template. A cover or intro slide only when the teammate asks for one by name.`,
@@ -218,7 +218,7 @@ function checkSlides(op, { design, brief, ctx, intent, checkOption }) {
     if (!result.option) { errors.push(`slide ${i + 2} (${template}): ${result.errors.join(' | ')}`); return; }
     slides.push({ n: Number(slide.n) || i + 2, option: { ...result.option, source: 'ai', id: `edit-${clock.now().toString(36)}-s${i + 2}`, rank: 0 } });
   });
-  return { slides: slides.slice(0, Math.max(1, Math.min(4, (op.count || slides.length + 1) - 1))), errors };
+  return { slides: slides.slice(0, Math.max(1, Math.min(CORE.listRules().maxSlides - 1, (op.count || slides.length + 1) - 1))), errors };
 }
 
 // ─── Photos ────────────────────────────────────────────────────────────────

@@ -1260,7 +1260,8 @@
       }
     }
     const width = rows[0]?.stats.length || 0;
-    rows = rows.filter(row => row.stats.length === width).slice(0, 5);
+    // Every row kept: a longer table is split over slides, never cut to 5.
+    rows = rows.filter(row => row.stats.length === width);
     if (rows.length < 2 || width < 1 || width > 4) return null;
     const league = leagueIn(src) || 'nba';
     const DEFAULTS = { nba: ['PTS', 'REB', 'AST', 'STL'], wnba: ['PTS', 'REB', 'AST', 'STL'], nfl: ['YDS', 'TD', 'INT', 'RTG'], mlb: ['H', 'HR', 'RBI', 'R'], nhl: ['G', 'A', 'PTS', 'SOG'] };
@@ -1622,7 +1623,7 @@
     if (root && root.FrameUpRules) return root.FrameUpRules;
     try { return typeof require === 'function' ? require('./frameup-rules.js') : null; } catch (error) { return null; }
   };
-  const LIST_DEFAULT = { perSlide: 5, minPerSlide: 2, maxSlides: 5, templates: ['listicle-type-1', 'listicle-type-2', 'stat-table'], uncapped: ['power-rankings'] };
+  const LIST_DEFAULT = { perSlide: 5, minPerSlide: 2, maxSlides: 10, templates: ['listicle-type-1', 'listicle-type-2', 'stat-table'], uncapped: ['power-rankings'] };
   const listRules = () => ({ ...LIST_DEFAULT, ...(rulesLib()?.LIST || {}) });
   const GRID_MIN = 4;
   // -> { max, min } for a list template, null for any other.

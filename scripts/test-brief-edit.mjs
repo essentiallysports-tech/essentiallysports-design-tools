@@ -350,6 +350,18 @@ const edit = (key, instruction, extra = {}) => call({ mode: 'edit', workspace: '
 }
 
 {
+  // The server keeps up to 9 later slides (the carousel holds 10, 2026-12-05): an 8-slide op keeps all 7.
+  const SE = require('../netlify/functions/_brief-edit.js');
+  const stub = (ws, option) => ({ option: { ...option, lines: [], label: option.template } });
+  const slides = Array.from({ length: 7 }, (_, i) => ({ n: i + 2, template: 'cover', fields: { pills: [`Rower ${i + 2} Sets A Pace`] } }));
+  const eight = SE.checkSlides({ op: 'slides', count: 8, slides }, { design: design('cover'), brief: BRIEF, ctx: {}, intent: null, checkOption: stub });
+  eq(eight.slides.length, 7, 'carousel: an 8-slide op from the AI keeps all 7 later slides');
+  const many = SE.checkSlides({ op: 'slides', count: 14, slides: Array.from({ length: 13 }, (_, i) => ({ n: i + 2, template: 'cover', fields: { pills: [`Lap ${i}`] } })) }, { design: design('cover'), brief: BRIEF, ctx: {}, intent: null, checkOption: stub });
+  eq(many.slides.length, 9, 'carousel: more than 10 slides from the AI is held to 9 later slides');
+  ok(/carousel of N \(2-10,/.test(String(SE.systemPrompt('instagram'))), 'carousel: the prompt says 2-10 slides');
+}
+
+{
   // A design opened from the canvas (no brief): the edit still works; its numbers are the facts.
   reset();
   aiQueue.push({ reply: 'Shorter.', ops: [{ op: 'text', fields: { pills: ['LeBron Drops 41'] } }] });

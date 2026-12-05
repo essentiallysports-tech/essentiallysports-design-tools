@@ -965,21 +965,36 @@
     if (slides.length || data.slideCount > 1) { try { if (activeInstagramSlide !== 0) switchInstagramSlide(0); } catch (error) { /* not the Social editor */ } }
     try {
       await openOption(0);
+      const placed = {};
       if (slides.length) {
-        const filled = await Apply().applySlides(slides, i => ({ ...ctxFor(0), photo: (() => { const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex]; return p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null; })(), palette: 0 }), asOneStep);
-        if (filled && !listSlides.length) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
+        const filled = await Apply().applySlides(slides, i => ({ ...ctxFor(0), photo: (() => { const p = session.photos[(session.photoIndex + i + 1) % Math.max(1, session.photos.length)] || session.photos[session.photoIndex]; return p ? { url: p.url, title: p.title, sourceUrl: p.sourceUrl || '' } : null; })(), palette: 0 }), asOneStep, placed);
+        const missed = (placed.missed || []).map(slot => slot + 1);
+        if (missed.length) session.notes = [`${missed.length === 1 ? `Slide ${missed[0]}` : `Slides ${missed.join(', ')}`} could not be designed from your brief, so ${missed.length === 1 ? 'it is' : 'they are'} empty.`, ...session.notes];
+        const got = [...new Set(placed.slots || [])].sort((a, b) => a - b).map(slot => slot + 1);
+        const gotRun = got.length && got[0] === 2 && got.every((n, i) => !i || n === got[i - 1] + 1);
+        const gotText = got.length === 1 ? `Slide ${got[0]}` : gotRun ? `Slides 2-${got[got.length - 1]}` : `Slides ${got.slice(0, -1).join(', ')} and ${got[got.length - 1]}`;
+        if (filled && !listSlides.length) session.notes = [`${gotText} of the carousel ${got.length === 1 ? 'was' : 'were'} filled from your brief (Undo works on each slide).`, ...session.notes];
         if (filled && listSlides.length && !session.notes.some(note => /at most \d+ entries/.test(note))) session.notes = [`A slide shows at most 5 entries, so the list continues on slide${filled > 1 ? 's' : ''} 2${filled > 1 ? `-${filled + 1}` : ''}.`, ...session.notes];
       }
-      // A carousel brief of N slides: slides N+1..5 still holding an earlier
-      // draft are emptied (each its own undo step) so they never ship with
-      // it; "Put them back" restores them in one click.
-      const count = Math.min(5, Math.max(Number(data.slideCount) || 0, slides.length ? slides.length + 1 : 0));
+      // A carousel brief of N slides: the slides after the last one still
+      // holding an earlier draft are emptied (each its own undo step) so they
+      // never ship with it; "Put them back" restores them in one click. The
+      // last slide is the highest slot filled, so a gap (a slide that could
+      // not be designed) never clears a slide just filled after it.
+      const lastSlot = slides.reduce((most, s, i) => Math.max(most, Number.isInteger(s?.slot) && s.slot >= 1 ? s.slot : i + 1), 0);
+      const count = Math.min(Apply().carouselSize?.() || 10, Math.max(Number(data.slideCount) || 0, slides.length ? lastSlot + 1 : 0));
       if (count >= 2) {
-        const cleared = await Apply().clearSlidesAfter(count - 1, asOneStep);
+        // Slots up to the last one the brief meant to fill but did not (a
+        // slide that could not be designed, or a slot the reply skipped) are
+        // emptied too, so an earlier design never sits inside the new carousel.
+        const done = new Set(placed.slots || []);
+        const gaps = Array.from({ length: Math.max(0, lastSlot) }, (_, i) => i + 1).filter(slot => !done.has(slot));
+        const cleared = [...(Apply().clearSlides && gaps.length ? await Apply().clearSlides(gaps, asOneStep) : []), ...await Apply().clearSlidesAfter(count - 1, asOneStep)];
         if (cleared.length) {
           session.cleared = cleared;
           const nums = cleared.map(c => c.slot + 1);
-          const which = nums.length === 1 ? `Slide ${nums[0]}` : `Slides ${nums[0]}-${nums[nums.length - 1]}`;
+          const run = nums.every((n, i) => !i || n === nums[i - 1] + 1);
+          const which = nums.length === 1 ? `Slide ${nums[0]}` : run ? `Slides ${nums[0]}-${nums[nums.length - 1]}` : `Slides ${nums.slice(0, -1).join(', ')} and ${nums[nums.length - 1]}`;
           session.flash = { tone: 'info', text: `${which} still held an earlier design, so ${nums.length === 1 ? 'it was' : 'they were'} cleared.`, actions: [{ label: nums.length === 1 ? 'Put it back' : 'Put them back', note: 'putback' }] };
         }
       }

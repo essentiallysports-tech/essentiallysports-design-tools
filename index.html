@@ -2758,6 +2758,27 @@
     background: var(--text-primary);
     color: var(--white);
   }
+  /* The numbers scroll inside their own strip; Previous, Add, Next and the
+     slide menu beside the pager stay fixed. The pager never grows past its
+     bar (a full 10-slide carousel at 1024px pushed the arrows out). */
+  .carousel-slide-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: inherit;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .carousel-slide-strip::-webkit-scrollbar { display: none; }
+  html:root body .canvas-bottom-actions .carousel-workspace-nav:not(.view-hidden) { max-width: 100%; min-width: 0; }
+  html:root body .canvas-bottom-actions .carousel-workspace-nav:not(.view-hidden) .carousel-slide-switcher { min-width: 0; max-width: 100%; overflow: visible; }
+  html:root body .canvas-bottom-actions .carousel-workspace-nav :is(.carousel-slide-arrow, .carousel-slide-add, .fu-slide-menu, .fu-slide-clear, .fu-slide-dup) { flex-shrink: 0; }
+  /* Slides not in use are hidden (renderCarouselSlideButtons). */
+  .carousel-slide-button[hidden] { display: none !important; }
+  .carousel-slide-add { display: inline-flex; align-items: center; justify-content: center; }
   .carousel-slide-arrow {
     position: relative;
     background: transparent;
@@ -9370,11 +9391,10 @@ body[data-current-page="faq"] .faq-cta-art img {
             <div class="carousel-workspace-nav view-hidden" data-page="instagram" aria-label="Social media carousel slides">
               <div class="carousel-slide-switcher">
                 <button class="carousel-slide-button carousel-slide-arrow carousel-slide-previous" id="carousel-slide-previous" type="button" aria-label="Previous slide"></button>
-                <button class="carousel-slide-button is-active" type="button" data-carousel-slide="0" aria-label="Slide 1" aria-current="true">1</button>
-                <button class="carousel-slide-button" type="button" data-carousel-slide="1" aria-label="Slide 2">2</button>
-                <button class="carousel-slide-button" type="button" data-carousel-slide="2" aria-label="Slide 3">3</button>
-                <button class="carousel-slide-button" type="button" data-carousel-slide="3" aria-label="Slide 4">4</button>
-                <button class="carousel-slide-button" type="button" data-carousel-slide="4" aria-label="Slide 5">5</button>
+                <!-- Only the numbers scroll; Previous, Add and Next stay put. Slides 2..MAX_INSTAGRAM_SLIDES and the add button are made by renderCarouselSlideButtons(). -->
+                <div class="carousel-slide-strip">
+                  <button class="carousel-slide-button is-active" type="button" data-carousel-slide="0" aria-label="Slide 1" aria-current="true">1</button>
+                </div>
                 <button class="carousel-slide-button carousel-slide-arrow carousel-slide-next" id="carousel-slide-next" type="button" aria-label="Next slide"></button>
               </div>
             </div>
@@ -10444,8 +10464,12 @@ let aiImageSearchSource = 'pool';
 let aiImageLastQuery = '';
 let aiImageLastSource = '';
 let aiImageLastFallbackReason = '';
+// How many slides a Social carousel holds. Keep in step with
+// frameup-rules.js LIST.maxSlides (loaded after this script) and the server's
+// MAX_SLIDES (owner, 2026-12-05: up to 10 slides).
+const MAX_INSTAGRAM_SLIDES = 10;
 const instagramSlideStates = Array.from(
-  { length: 5 },
+  { length: MAX_INSTAGRAM_SLIDES },
   () => createDesignerState(WORKSPACES.instagram.defaultBottomAnchor)
 );
 let activeInstagramSlide = 0;
@@ -13165,8 +13189,12 @@ function initUI() {
 
   // Download
 document.getElementById('download-btn').addEventListener('click', requestExport);
-  document.querySelectorAll('[data-carousel-slide]').forEach(button => {
-    button.addEventListener('click', () => switchInstagramSlide(Number(button.dataset.carouselSlide)));
+  renderCarouselSlideButtons();
+  window.addEventListener('resize', () => requestAnimationFrame(keepActiveSlideInView), { passive: true });
+  document.querySelector('.carousel-slide-switcher')?.addEventListener('click', event => {
+    const slideButton = event.target.closest('[data-carousel-slide]');
+    if (slideButton) { switchInstagramSlide(Number(slideButton.dataset.carouselSlide)); return; }
+    if (event.target.closest('[data-carousel-add]')) addInstagramSlide();
   });
   document.getElementById('carousel-slide-previous').addEventListener('click', () => {
     switchInstagramSlide(activeInstagramSlide - 1);
@@ -21549,12 +21577,84 @@ function getFilledInstagramSlides() {
   return instagramSlideStates.map((slide, index) => (slideHasContent(slide) ? index : -1)).filter(index => index >= 0);
 }
 
-// Small dot on carousel slide buttons that already have content.
+// The slide picker: one button per carousel slide (MAX_INSTAGRAM_SLIDES),
+// made once at start. Only the slides in use show (up to the last slide with
+// a design, or the one open), plus "Add a slide", so an empty ten-wide strip
+// never clutters the bar.
+function renderCarouselSlideButtons() {
+  const switcher = document.querySelector('.carousel-slide-switcher');
+  const next = document.getElementById('carousel-slide-next');
+  if (!switcher || !next) return;
+  // The numbers sit in their own scroller, so on a narrow bar Previous, Add,
+  // Next and the slide menu beside the pager never scroll out of view.
+  let strip = switcher.querySelector('.carousel-slide-strip');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'carousel-slide-strip';
+    switcher.insertBefore(strip, next);
+    switcher.querySelectorAll('[data-carousel-slide]').forEach(button => strip.appendChild(button));
+  }
+  for (let index = 0; index < instagramSlideStates.length; index += 1) {
+    if (switcher.querySelector(`[data-carousel-slide="${index}"]`)) continue;
+    const button = document.createElement('button');
+    button.className = 'carousel-slide-button';
+    button.type = 'button';
+    button.dataset.carouselSlide = String(index);
+    button.setAttribute('aria-label', `Slide ${index + 1}`);
+    button.textContent = String(index + 1);
+    strip.appendChild(button);
+  }
+  if (!switcher.querySelector('[data-carousel-add]')) {
+    const add = document.createElement('button');
+    add.className = 'carousel-slide-button carousel-slide-add';
+    add.type = 'button';
+    add.dataset.carouselAdd = '';
+    add.setAttribute('aria-label', 'Add a slide');
+    add.title = 'Add a slide';
+    add.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+    switcher.insertBefore(add, next); // outside the strip: always in view
+  }
+  updateCarouselContentDots();
+}
+
+// A slide is in use when it holds a design or its template was changed.
+function instagramSlideInUse(slideState) {
+  return Boolean(slideState) && (slideHasContent(slideState) || (slideState.postType || 'cover') !== 'cover');
+}
+
+// How many slide buttons show: up to the last slide in use or the open one.
+function visibleInstagramSlideCount() {
+  let last = activeInstagramSlide;
+  instagramSlideStates.forEach((slide, index) => { if (index > last && instagramSlideInUse(slide)) last = index; });
+  return Math.min(instagramSlideStates.length, last + 1);
+}
+
+// "Add a slide": opens the next slide after the ones showing.
+function addInstagramSlide() {
+  const to = visibleInstagramSlideCount();
+  if (to >= instagramSlideStates.length) return null;
+  switchInstagramSlide(to);
+  return activeInstagramSlide === to ? to : null;
+}
+
+// Small dot on carousel slide buttons that already have content; hides the
+// slides not in use (see renderCarouselSlideButtons).
 function updateCarouselContentDots() {
+  const shown = visibleInstagramSlideCount();
   document.querySelectorAll('[data-carousel-slide]').forEach(button => {
-    const slide = instagramSlideStates[Number(button.dataset.carouselSlide)];
+    const index = Number(button.dataset.carouselSlide);
+    const slide = instagramSlideStates[index];
     button.classList.toggle('has-content', slideHasContent(slide));
+    const hide = index >= shown;
+    if (button.hidden !== hide) button.hidden = hide;
   });
+  const add = document.querySelector('[data-carousel-add]');
+  if (add) {
+    const full = shown >= instagramSlideStates.length;
+    if (add.hidden !== full) add.hidden = full;
+  }
+  const nextButton = document.getElementById('carousel-slide-next');
+  if (nextButton && activeWorkspace === 'instagram') nextButton.disabled = activeInstagramSlide >= shown - 1;
 }
 
 function showToast(message, tone = 'neutral') {
@@ -22927,7 +23027,21 @@ function updateInstagramSlideNavigation() {
   const nextButton = document.getElementById('carousel-slide-next');
   if (previousButton) previousButton.disabled = activeInstagramSlide === 0;
   if (nextButton) nextButton.disabled = activeInstagramSlide === instagramSlideStates.length - 1;
-  updateCarouselContentDots();
+  updateCarouselContentDots(); // also hides unused slides and sets Next
+  keepActiveSlideInView();
+}
+
+// A narrow bar scrolls the numbers: keep the open slide's button in view
+// (after a switch, and when the window is resized).
+function keepActiveSlideInView() {
+  const strip = document.querySelector('.carousel-slide-strip');
+  const activeButton = strip?.querySelector(`[data-carousel-slide="${activeInstagramSlide}"]`);
+  if (strip && activeButton && strip.scrollWidth > strip.clientWidth) {
+    const box = strip.getBoundingClientRect();
+    const at = activeButton.getBoundingClientRect();
+    if (at.left < box.left) strip.scrollLeft -= box.left - at.left + 16;
+    else if (at.right > box.right) strip.scrollLeft += at.right - box.right + 16;
+  }
 }
 
 function switchInstagramSlide(slideIndex) {
@@ -22950,7 +23064,7 @@ function switchInstagramSlide(slideIndex) {
   renderRestoredContextNow();
 }
 
-// Carousel slide actions (frameup-editor-ui.js slide menu). The five slide
+// Carousel slide actions (frameup-editor-ui.js slide menu). The slide
 // states stay the same objects, so each keeps its own undo history; moving
 // swaps them, duplicating copies into an empty one, clearing resets one.
 function prepareInstagramSlideChange() {
@@ -23016,7 +23130,7 @@ function clearInstagramSlide() {
 
 // Design from a brief (frameup-brief-apply.js clearSlidesAfter): a carousel
 // brief that fills slides 1..N empties the later slides, template and all, so
-// an earlier draft's slides 4-5 never ship with it. A blank slide is the
+// an earlier draft's later slides never ship with it. A blank slide is the
 // fresh state: no words or photo, the default template, its template data
 // untouched.
 function instagramSlideIsBlank(slideState) {
@@ -25681,7 +25795,7 @@ loadFont().then(() => render());
 })();
 </script>
 <script src="how-it-works.js?v=20260813-sync1"></script>
-<script src="frameup-autosave.js?v=20261129-swipe"></script>
+<script src="frameup-autosave.js?v=20261205-car10"></script>
 <script src="frameup-designs.js?v=20261129-swipe"></script>
 <script src="trends-logic.js?v=20261128-nba1" defer></script>
 <script src="frameup-home-today.js?v=20261128-ux2" defer></script>
@@ -25696,7 +25810,7 @@ loadFont().then(() => render());
 <script src="frameup-size-pack.js?v=20261129-swipe"></script>
 <script src="frameup-cutout.js?v=20261118-rel1"></script>
 <script src="frameup-extras.js?v=20261120-rel4"></script>
-<script src="frameup-rules.js?v=20261204-split1"></script>
+<script src="frameup-rules.js?v=20261205-car10"></script>
 <script src="es-guidelines.js?v=20261204-split1"></script>
 <script src="frameup-editor-assist.js?v=20261130-tpl4"></script>
 <!-- Editor UI styles load here, after first paint: they only style what frameup-editor-ui.js adds. -->

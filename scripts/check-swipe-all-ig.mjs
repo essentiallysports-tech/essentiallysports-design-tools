@@ -221,16 +221,19 @@ const carousel = await ev(`(async () => {
   return out;
 })()`);
 const fmt = a => JSON.stringify(a);
-ok(fmt(carousel.single) === fmt(['none', 'none', 'none', 'none', 'none']), `single post: off (${fmt(carousel.single)})`);
-ok(fmt(carousel.three) === fmt(['dark', 'dark', 'none', 'none', 'none']), `3 slides: on, on, off (${fmt(carousel.three)})`);
+// Every carousel slide state (10 since 2026-12-05, was 5): the rest stay off.
+const slidesOf = head => [...head, ...Array(Math.max(0, carousel.single.length - head.length)).fill('none')];
+ok(carousel.single.length === 10, `the carousel has 10 slide states (${carousel.single.length})`);
+ok(fmt(carousel.single) === fmt(slidesOf([])), `single post: off (${fmt(carousel.single)})`);
+ok(fmt(carousel.three) === fmt(slidesOf(['dark', 'dark', 'none'])), `3 slides: on, on, off (${fmt(carousel.three)})`);
 ok(carousel.toggleShownOn === 'true', 'toggle shows the carousel default (on)');
 ok(fmt(carousel.afterToggle) === fmt(['manual', 'none']), `toggle off = manual (${fmt(carousel.afterToggle)})`);
-ok(fmt(carousel.four) === fmt(['dark', 'none', 'dark', 'none', 'none']), `4 slides with slide 2 off by hand (${fmt(carousel.four)})`);
+ok(fmt(carousel.four) === fmt(slidesOf(['dark', 'none', 'dark', 'none'])), `4 slides with slide 2 off by hand (${fmt(carousel.four)})`);
 ok(fmt(carousel.backToAuto) === fmt(['auto', 'dark']), `toggle back to the default = automatic (${fmt(carousel.backToAuto)})`);
 ok(fmt(carousel.lastManual) === fmt(['manual', 'dark']), `last slide on by hand (${fmt(carousel.lastManual)})`);
 ok(fmt(carousel.lastAfterSwitch) === fmt(['manual', 'dark']), `template switch keeps the slide's swipe (${fmt(carousel.lastAfterSwitch)})`);
 ok(fmt(carousel.exportAll) === fmt([1, 1, 1, 0]), `Export all: slides 1-3 carry the button, the last does not (${fmt(carousel.exportAll)})`);
-ok(fmt(carousel.backToSingle) === fmt(['none', 'none', 'none', 'none', 'none']), `back to a single post: off (${fmt(carousel.backToSingle)})`);
+ok(fmt(carousel.backToSingle) === fmt(slidesOf([])), `back to a single post: off (${fmt(carousel.backToSingle)})`);
 
 // ─── Saved work, other workspaces, size pack, AI ────────────────────────────
 const misc = await ev(`(async () => {
