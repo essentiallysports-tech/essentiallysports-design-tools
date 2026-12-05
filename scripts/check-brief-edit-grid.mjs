@@ -81,7 +81,8 @@ try {
   expect(await waitFor(`${rows}.length === 10`, 8000), '"keep 10 boxes only": 10 teams on the grid');
   expect(JSON.stringify(await evaluate(rows)) === JSON.stringify(all.slice(0, 10)), '"keep 10 boxes only": the top 10, in order');
   expect(!calls.some(c => c?.mode === 'edit'), '"keep 10 boxes only": no server call (no AI, $0)');
-  expect(/Kept the top 10/.test(await evaluate(status)), `"keep 10 boxes only": says what it did (${(await evaluate(status)).slice(0, 80)})`);
+  expect(await waitFor(`/Kept the top 10/.test(${status})`, 6000), `"keep 10 boxes only": says what it did (${(await evaluate(status)).slice(0, 80)})`);
+  await waitFor(`Boolean(document.querySelector('.fu-brief__edit-item [data-undo], .fu-brief__edit-item button'))`, 6000);
   await shot('2-top10');
   await evaluate(`document.querySelector('.fu-brief__edit-item [data-undo], .fu-brief__edit-item button').click(), true`);
   expect(await waitFor(`${rows}.length === 32`, 8000), 'Undo: all 32 teams are back');
@@ -94,8 +95,11 @@ try {
   expect(JSON.stringify(joined) === JSON.stringify(all), `split: slides 2-3 hold the rest, every team once, in order (${slides.map(s => s.length).join('/')})`);
   expect(await evaluate(`(window.FrameUpEditorBridge?.instagramSlideStates || []).slice(1, 3).every(s => s?.template === 'power-rankings' || s?.activeTemplate === 'power-rankings' || (s?.powerRankingsData?.rows || []).length >= 4)`), 'split: slides 2-3 are grids');
   await shot('3-split');
-  await evaluate(`document.querySelector('.fu-brief__edit-item [data-undo], .fu-brief__edit-item button').click(), true`);
-  expect(await waitFor(`${rows}.length === 32`, 8000), 'Undo the split: this slide has all 32 again');
+  // "merge the slides" (it used to split slide 1 again): back to one grid of 32.
+  calls = [];
+  await evaluate(`window.FrameUpBriefEdit.run('merge the slides'), true`);
+  expect(await waitFor(`${rows}.length === 32`, 8000), '"merge the slides": this slide has all 32 again (not split again)');
+  expect(!calls.some(c => c?.mode === 'edit'), '"merge the slides": no server call');
 
   // Edit options: the template's own fields.
   await evaluate(`document.querySelector('[data-brief="fields"]').click(), true`);

@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-05 — Suhail (Claude, split check: Power Rankings grid vs "lists split 5 a slide") (split-check, off origin/main a9d844e)
+- Check asked by the owner after f318261 (listPatch) generalised 70049d6 (grid rankingsPatch). Phrasing bank of 15 asks x 4 templates (grid 32, Ranked List 10, Rankings Table 12, Stat Table 5): grid uncapped (4 a slide min, 16/16, 11/11/10, 8x4), lists at 5 a slide with "raised" replies, cover asks to the AI, the grid not paginated from a brief, splitCheck lets the grid keep >5 a slide. All right.
+- Bug found: "merge the slides", "put it back on one slide", "undo the split", "go back to one slide", "combine them into one post", "no more carousel" SPLIT AGAIN (they carry slide/split words). Fix: frameup-brief-edit-core.js MERGE (needs a slide word, so "combine the PTS and REB columns" is not one) -> { op: 'undo', what: 'slides' } before listPatch; splitAsk ignores merges; normalizeOps keeps `what`. frameup-brief-edit.js: a 'slides' undo undoes the last split wherever it is in the edit list ("no split to undo" otherwise).
+- Grid replies say why fewer slides than asked ("A carousel holds 5 slides, so it's 5, not 6." / "Each slide needs at least 4 teams...").
+- Cache key 20261205-merge1 (index.html frameup-brief.js; test-reload-banner, test-qotd-brief, test-social-template-audit allow it).
+- Tests: test-brief-split.mjs merge section (+53); check-brief-edit-grid.mjs: "merge the slides" after the split puts 32 back with no server call; status read waits (was flaky on "Applying…"). All brief / template suites pass.
+
 ## 2026-12-04 — Suhail: lists split 5 a slide + Social and Newsletter/YouTube template audits (branch suhail/brief-split-and-template-audit)
 - Status: pushed in d4f4a42 (live 2026-12-04: index.html serves frameup-brief.js 20261204-tmpl1, mil.webp 16 KB, brief-design up). Merges three agent branches (f318261 split, 8b02fcb Social audit, 99e21c6 Newsletter/YouTube audit) off origin/main 70049d6. frameup-brief.js in index.html at 20261204-tmpl1 (resolves split2 / audit1 / nlyt1); test-reload-banner, test-qotd-brief, test-social-template-audit accept it.
 - Owner request: "split it into 2 slides" on a 10-row Ranked List kept all 10 and added a Cover; owner wants rows divided, max 5 entries a page, player headshots from ESPN / league sites, and an audit of every template against the guidelines.

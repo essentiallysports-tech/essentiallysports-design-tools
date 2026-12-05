@@ -429,6 +429,29 @@ const BRIEF = [
   ok(/asset === 'ig-quote-of-the-day'/.test(editPage) && /quote: String\(values\.quote\)\.trim\(\)/.test(editPage), 'page: Quote of the Day is read from the canvas');
 }
 
+// ─── Back on one slide (2026-12-05: merge asks used to split AGAIN) ───────
+{
+  const rows = Array.from({ length: 10 }, (_, i) => ({ rank: String(i + 1), entity: `Player ${i + 1}`, subtitle: 'x', team: '' }));
+  const list = { workspace: 'instagram', template: 'listicle-type-2', fields: { title: 'TOP 10', rows }, listicle: { title: 'TOP 10', rows }, lines: [] };
+  const grid = { workspace: 'instagram', template: 'power-rankings', fields: { title: 'NFL POWER RANKINGS', league: 'nfl', rows: Array.from({ length: 11 }, (_, i) => ({ rank: i + 1, team: `T${i}`, change: '-' })) } };
+  const merges = ['put it back on one slide', 'merge the slides', 'undo the split', 'combine them into one post', 'unsplit', 'join the slides back together', 'go back to one slide', 'all on one slide', 'make it one slide again', 'no more carousel', 'Merge The Slides'];
+  for (const d of [list, grid]) {
+    for (const text of merges) {
+      const p = E.localPatch(text, d, {});
+      ok(p && p.ops.length === 1 && p.ops[0].op === 'undo' && p.ops[0].what === 'slides', `merge (${d.template}): "${text}" undoes the split, never splits again`);
+      ok(!E.splitCheck(text, d, p.ops), `merge (${d.template}): "${text}" is not held to the split rule`);
+    }
+  }
+  ok(E.normalizeOps([{ op: 'undo', what: 'slides' }], list, {}).ops[0].what === 'slides', 'merge: the undo target survives patch validation');
+  ok(!E.localPatch('combine the PTS and REB columns', list, {})?.ops?.some(op => op.op === 'undo'), 'merge: "combine" with no slide word is not a merge');
+  for (const text of ['split into 2 slides', 'make it a carousel of 3', 'split it in half', 'spread it across 2 slides']) ok(E.localPatch(text, list, {}).ops.some(op => op.op === 'slides'), `merge words do not catch a split: "${text}"`);
+  const big = { ...grid, fields: { ...grid.fields, rows: Array.from({ length: 32 }, (_, i) => ({ rank: i + 1, team: `T${i}`, change: '-' })) } };
+  ok(/^A carousel holds 5 slides, so it's 5, not 6\./.test(E.localPatch('6 slides', big, {}).reply), 'grid: asking for 6 slides says why it is 5');
+  ok(/^Each slide needs at least 4 teams, so it's 2 slides, not 5\./.test(E.localPatch('split into 5 slides', grid, {}).reply), 'grid: too few teams for the asked count says why');
+  const page = read('frameup-brief-edit.js');
+  ok(/op\.what === 'slides'/.test(page) && /filter\(e => e\.slidesBefore\)\.pop\(\)/.test(page), 'page: a merge undoes the last split, wherever it is in the list');
+}
+
 console.error = quiet.error;
 console.warn = quiet.warn;
 console.log(`brief split tests: ${passed} passed`);

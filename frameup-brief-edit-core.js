@@ -201,6 +201,10 @@
   const UNIT = '(?:boxes|box|teams?|cells?|tiles?|spots?|logos?|rows?|squares?|entries|entry|players?|names?|places?)';
   const SPLIT_WORDS = /\b(?:carousel|slides?|posts?|pages?|split|spread|break (?:it |this |them |the list |the table )?(?:up|into|down|across|over)|across|in (?:half|two)|halves)\b/;
   const SPLIT_SURE = /\b(?:carousel|slides?|posts?|pages?)\b/;
+  // Back on one slide ("merge the slides", "undo the split", "put it back on
+  // one slide"): the last split is undone. These carry slide / split words,
+  // so without this they read as ANOTHER split (bug found 2026-12-05).
+  const MERGE = /\b(?:merge|combine|join|unsplit|un-split|re-?join)\b|\bundo (?:the |that |this )?(?:split|carousel|slides?)\b|\b(?:back )?(?:on|onto|in|into|to) (?:one|a single|1|just one) (?:slide|post|page|image|design)\b|\b(?:one|single|1) (?:slide|post|page) again\b|\bback together\b|\bno (?:more )?(?:carousel|split)\b/;
   const NEW_SLIDE = /\b(?:cover|intro|title slide|headline slide|opener|add (?:a |an |one |another )?(?:\w+ )?(?:slide|post|page))\b/;
   function listPatch(text, design, ws) {
     const C = core();
@@ -240,7 +244,9 @@
         const first = C.listRowsOf(split.parts[0]);
         const last = C.listRowsOf(split.parts[split.parts.length - 1]);
         const rankOf = (row, i) => Number(row?.rank) || i + 1;
-        return done(splitOps(split.parts), `Split the ranking over a carousel of ${split.parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], n - 1)} on slide ${split.parts.length}. Same title on each.`, 'slides');
+        // Fewer slides than asked: say why (the carousel's 5, or 4 teams a slide).
+        const fewer = Number.isFinite(asked) && asked > split.parts.length ? (asked > 5 && split.parts.length === 5 ? `A carousel holds 5 slides, so it's 5, not ${asked}. ` : `Each slide needs at least ${RANK_MIN} teams, so it's ${split.parts.length} slides, not ${asked}. `) : '';
+        return done(splitOps(split.parts), `${fewer}Split the ranking over a carousel of ${split.parts.length}: ranks ${rankOf(first[0], 0)}-${rankOf(first[first.length - 1], first.length - 1)} on this slide, through ${rankOf(last[last.length - 1], n - 1)} on slide ${split.parts.length}. Same title on each.`, 'slides');
       }
       const want = Number.isFinite(asked) ? asked : Math.max(2, C.slidesFor(design));
       const split = C.splitList(design, want);
@@ -295,7 +301,7 @@
   // slide (a cover, an intro: "add a cover slide on Klay").
   function splitAsk(instruction) {
     const text = clean(instruction).toLowerCase();
-    const split = SPLIT_WORDS.test(text) && !(/\b(?:headline|title|lines?|text|words?|name)\b/.test(text) && !SPLIT_SURE.test(text));
+    const split = SPLIT_WORDS.test(text) && !MERGE.test(text) && !(/\b(?:headline|title|lines?|text|words?|name)\b/.test(text) && !SPLIT_SURE.test(text));
     return { split, newSlide: NEW_SLIDE.test(text) };
   }
   // The AI path's rule for lists (the server checks every patch with it):
@@ -350,6 +356,10 @@
     const no = reply => ({ ops: [], reply, kind: 'none', engine: 'rules' });
     // Lists (Ranked List, Rankings Table, Stat Table, Power Rankings Grid):
     // a carousel split of the rows, or fewer rows. Pure row maths, no AI.
+    // Only with a slide word ("combine the PTS and REB columns" is not a merge).
+    if (MERGE.test(text) && /\b(?:split|unsplit|un-split|slides?|carousel|posts?|pages?|together)\b/.test(text)) {
+      return done([{ op: 'undo', what: 'slides' }], 'Put it back on one slide: the last split is undone.', 'undo');
+    }
     if (core()?.listLimits?.(design.template)) {
       const listed = listPatch(text, design, ws);
       if (listed) return listed;
@@ -515,7 +525,7 @@
           return;
         }
         case 'undo':
-          out.push({ op: 'undo' });
+          out.push(op.what === 'slides' ? { op: 'undo', what: 'slides' } : { op: 'undo' });
           return;
         default:
       }

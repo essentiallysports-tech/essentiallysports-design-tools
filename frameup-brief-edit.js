@@ -417,8 +417,11 @@
     const E = Core();
     const ops = patch.ops || [];
     if (ops.some(op => op.op === 'undo')) {
-      const last = historyOf(s).filter(e => !e.undone).pop();
-      if (!last) { setStatus('info', 'There is no AI edit to undo yet.'); return; }
+      // "Merge the slides": the last split, wherever it sits in the list.
+      const wantsSplit = ops.some(op => op.op === 'undo' && op.what === 'slides');
+      const live = historyOf(s).filter(e => !e.undone);
+      const last = wantsSplit ? live.filter(e => e.slidesBefore).pop() : live.pop();
+      if (!last) { setStatus('info', wantsSplit ? 'There is no split to undo here. To change slides yourself, use the slide picker under the canvas.' : 'There is no AI edit to undo yet.'); return; }
       await undoEntry(last.id);
       return;
     }
