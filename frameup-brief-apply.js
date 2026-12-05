@@ -68,16 +68,60 @@
         break;
       }
       case 'twitter-multi': {
-        const list = (ctx.tweets || []).slice(0, 3).map(tweetCard);
-        state.multiTweets = [0, 1, 2].map(i => list[i] || null);
+        const list = (ctx.tweets || []).slice(0, 4).map(tweetCard);
+        state.multiTweets = [0, 1, 2, 3].map(i => list[i] || null);
         state.multiTweetHeadline = f.headline || '';
         call('syncMultiTweetFields');
         break;
       }
       // Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid
       // (social-templates-4-editor.js): the data, then a photo per empty slot.
-      default: window.ESSocialTpl4?.applyBrief(option, ctx); break;
+      // Quote Card: the people the slide's image note names (never printed).
+      default: {
+        // The note is the person's own ask, so it wins over the plan's people.
+        const photo = option.directions?.photo || ctx.directions?.photo || null;
+        const people = photo?.people || [];
+        let f2 = option;
+        if (option.template === 'quote-card') f2 = { ...option, fields: { ...f, people: (people.length ? people : (f.people || []).length ? f.people : [f.speaker]).filter(Boolean).slice(0, 2) } };
+        // Stat Table: "(Highlight X in green)" on the slide, when the plan left it out.
+        if (option.template === 'stat-table' && !f.highlight) {
+          const want = highlightWanted(option, ctx);
+          if (want) f2 = { ...option, fields: { ...f, highlight: { row: want.row || want.name || want.text, color: want.hex || want.color } } };
+        }
+        window.ESSocialTpl4?.applyBrief(f2, photo?.mood ? { ...ctx, photoMood: photo.mood } : ctx);
+        break;
+      }
     }
+  }
+
+  // "Highlight X in green" on a ranked list: that row gets a colour band.
+  // From the plan's fields, the slide's directions, or the brief itself.
+  function highlightWanted(option, ctx) {
+    const pick = value => (Array.isArray(value) ? value.find(Boolean) : value) || null;
+    const own = pick(option.listicle?.highlight) || pick(option.fields?.highlight) || pick(option.directions?.highlight) || pick(ctx.directions?.highlight);
+    if (own) return own;
+    // The whole brief only when it is one slide (a note on slide 4 never
+    // colours a row on slide 2).
+    const core = window.FrameUpBriefCore;
+    const brief = String(ctx.brief || '');
+    if (!core?.readDirections || (core.readSections && core.readSections(brief).length > 1)) return null;
+    return pick(core.readDirections(brief).highlight);
+  }
+  function applyRowHighlight(option, ctx) {
+    const T4 = window.ESSocialTemplates4;
+    const want = highlightWanted(option, ctx);
+    if (!T4 || !want) return;
+    const key = option.template === 'listicle-type-1' ? 'listicleData' : 'listicleType2Data';
+    const data = state[key];
+    if (!data || !Array.isArray(data.rows)) return;
+    const visible = data.rows.map(row => (row.hidden ? '' : row.entity));
+    const at = T4.matchRow(visible, want.row || want.name || want.text);
+    if (at < 0) return;
+    const resolved = window.ESSocialTpl4?.highlightFrom?.({ row: visible[at], color: want.color || want.hex }, String(option.sport || '').toLowerCase());
+    const color = want.hex || resolved?.color || T4.colorFor(want.color) || '';
+    if (!color) return;
+    state[key] = { ...data, rows: data.rows.map((row, i) => ({ ...row, highlight: i === at ? color : '' })) };
+    call(option.template === 'listicle-type-1' ? 'syncListicleControls' : 'syncListicleType2Controls');
   }
 
   const PHOTO_OWN = new Set(['asap-template-1', 'twitter-quote', 'bullets-photo']);
@@ -153,6 +197,7 @@
       await api.apply(spec);
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
       if (option.template === 'long-quote') setLongQuoteName(option, ctx);
+      if (option.template === 'listicle-type-1' || option.template === 'listicle-type-2') applyRowHighlight(option, ctx);
       return;
     }
     await api.ready();

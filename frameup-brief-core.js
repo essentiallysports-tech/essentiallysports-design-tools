@@ -97,7 +97,7 @@
         photo: false,
         layouts: ['default'],
         use: 'Two to five players in rows, each with a headshot, the name and the same 1-4 stat columns (blue labels over dark number boxes): stat leaders from one game, a team\'s top performers, a few players compared on the same numbers. Use it when the brief gives several players\' lines ("Brown 25/11/5, Edgecombe 21/3/5"). FrameUp finds each player\'s headshot in the ES Image Pool.',
-        shape: '{"title": "4-80 chars, the headline (2 lines)", "league": "nba|nfl|mlb|nhl|wnba", "team": "the team when every player is on one team, else empty", "columns": ["1-5 chars each, 1 to 4 stat labels, e.g. PTS, REB, AST"], "rows": [{"name": "2-28 chars, the player", "team": "the player\'s team or empty", "stats": ["1-6 chars each, one value per column, in column order"]}, 2 to 5 rows, in the brief\'s order]}',
+        shape: '{"title": "4-80 chars, the headline (2 lines)", "league": "nba|nfl|mlb|nhl|wnba", "team": "the team when every player is on one team, else empty", "columns": ["1-5 chars each, 1 to 4 stat labels, e.g. PTS, REB, AST"], "rows": [{"name": "2-28 chars, the player", "team": "the player\'s team or empty", "stats": ["1-6 chars each, one value per column, in column order"]}, 2 to 5 rows, in the brief\'s order], "highlight": {"row": "only when the brief asks to highlight one player: that row\'s name", "color": "the colour the brief names (a colour word, a hex or a team)"} (leave out otherwise)}',
       },
       'bullets-photo': {
         label: 'Bullets + Photo',
@@ -133,8 +133,41 @@
         photo: false,
         needs: 'tweets',
         layouts: ['default'],
-        use: 'Two or three X posts stacked, with an optional headline pill. The posts come from the links: you write only the headline.',
+        use: 'Two to four X posts stacked (reactions, replies), with an optional headline pill. The posts come from the links: you write only the headline.',
         shape: '{"headline": "0-22 chars, a short hook above the posts (empty is fine)"}',
+      },
+      // Brief templates (social-templates-4.js): every word on them is the person's.
+      'quote-card': {
+        label: 'Quote Card',
+        photo: true,
+        verbatim: true,
+        layouts: ['default'],
+        use: 'Someone\'s quote with who said it: 1-2 photos on top (the speaker, or the people the brief asks to see), the quote large under them with an ES quote mark, the speaker in a blue name pill, an optional heading. Use it for any slide whose main copy is a quote with its speaker ("..." - Name, or Name said: "..."). FrameUp finds the photos in the ES Image Pool.',
+        shape: '{"title": "0-80 chars, the slide\'s own heading word for word, or empty", "quote": "8-360 chars, the quote copied character for character (line breaks kept)", "speaker": "2-40 chars, who said it, as the brief types it", "context": "0-60 chars, their role only when the brief gives it, else empty", "people": ["1-2 names: who the photos show (the brief\'s image note, else the speaker)"]}',
+      },
+      'multi-panel': {
+        label: 'Multi-Panel',
+        photo: false,
+        verbatim: true,
+        layouts: ['default'],
+        use: 'Two to four sections side by side (or 2 x 2), each a title bar (a team gets its colour and logo), an optional label line and 1-6 lines: trade packages ("1. Team" / "They receive:" / players and picks), landing spots, several groups with their own bullets. Every line word for word.',
+        shape: '{"title": "4-80 chars, the slide heading word for word", "sections": [{"head": "2-40 chars, the section title as written", "sub": "0-40 chars, a label line under it as written, or empty", "lines": ["1-70 chars each, 1 to 6 lines, word for word, in order"]}, 2 to 4 sections, in the brief\'s order]}',
+      },
+      bracket: {
+        label: 'Bracket',
+        photo: false,
+        verbatim: true,
+        layouts: ['default'],
+        use: 'A playoff bracket: rounds of seeded matchups with the pick and the score, up to two sides (conferences) meeting in a final. Wider than 4 rounds it spans 2 slides that join into one picture. Use it when the brief lays out matchups round by round (predictions, a full bracket). FrameUp reads the games from the brief itself.',
+        shape: '{"title": "4-80 chars, the heading word for word", "sides": [{"name": "the side or conference as written, or empty", "rounds": [{"name": "the round as written", "games": [{"a": {"seed": "2", "name": "team as written"}, "b": {"seed": "7", "name": "team"}, "winner": "a|b|empty", "score": "as written, or empty"}]}]}], "final": {"name": "the final round as written", "label": "its heading line, or empty", "champion": "the winner line as written, or empty", "games": [one game]} or null}',
+      },
+      question: {
+        label: 'Question',
+        photo: false,
+        verbatim: true,
+        layouts: ['default'],
+        use: 'A closing question or call to comment in the person\'s own words, big in an ES blue block, with an optional heading and lead-in line. Use it for a last slide that asks the audience something ("Which team are you most excited about?").',
+        shape: '{"title": "0-80 chars, the slide heading word for word, or empty", "body": "0-260 chars, a lead-in line from the brief word for word, or empty", "question": "4-200 chars, the question exactly as written"}',
       },
     },
     newsletter: {
@@ -336,6 +369,8 @@
           if (rows.some(row => !row.name || row.stats.length !== columns.length || row.stats.some(v => !v))) return { error: 'each stat table row needs a name (2-28 chars) and one value (1-6 chars) per column' };
           const league = ['nba', 'nfl', 'mlb', 'nhl', 'wnba'].includes(String(f.league || '').toLowerCase()) ? String(f.league).toLowerCase() : 'nba';
           const fields = { title, league, team: clean(f.team || '').slice(0, 40), columns: columns.map(c => c.toUpperCase()), rows };
+          const highlight = checkHighlight(f.highlight, rows.map(row => row.name));
+          if (highlight) fields.highlight = highlight;
           return { fields, lines: [title, ...rows.flatMap(row => [row.name, ...row.stats.map((v, i) => `${v} ${fields.columns[i]}`)])] };
         }
         case 'bullets-photo': {
@@ -371,6 +406,10 @@
           if (headline === null) return { error: 'tweet headline is max 22 chars' };
           return { fields: { headline }, lines: headline ? [headline] : [] };
         }
+        case 'quote-card': return checkQuoteCard(f, brief);
+        case 'multi-panel': return checkMultiPanel(f, brief);
+        case 'bracket': return checkBracket(f, brief);
+        case 'question': return checkQuestion(f, brief);
         default: return { error: `unsupported template "${template}"` };
       }
     }
@@ -461,7 +500,8 @@
     const all = [...new Set(String(text || '').match(URL_RE) || [])].map(url => url.replace(/[.,;:!?]+$/, ''));
     return {
       es: all.filter(url => isEsHost(hostOf(url)) && !isTweet(url)).slice(0, 2),
-      tweets: all.filter(isTweet).slice(0, 3),
+      // Up to 8: a Multiple Tweets slide holds 4, and a carousel may have two.
+      tweets: all.filter(isTweet).slice(0, 8),
       other: all.filter(url => !isEsHost(hostOf(url)) && !isTweet(url)).slice(0, 3),
     };
   }
@@ -501,15 +541,25 @@
     // offered that the words don't hold (no quote without quoted words, no
     // score from "4-6 weeks").
     const ask = readAsk(original || text);
-    if (!ask.quotes.length && ask.format !== 'quote' && ask.format !== 'two-quote') { scores.delete('quote'); scores.delete('long-quote'); scores.delete('double-entity-quote'); }
+    if (!ask.quotes.length && ask.format !== 'quote' && ask.format !== 'two-quote') { scores.delete('quote'); scores.delete('long-quote'); scores.delete('double-entity-quote'); scores.delete('quote-card'); }
     if (!ask.record && ask.format !== 'result') scores.delete('team-record');
     if (!ask.h2h && ask.format !== 'comparison') scores.delete('stats-double-ent');
-    const WHY = { listicle: ask.grid ? 'The whole league\'s power rankings' : ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'stat-rows': 'Stat lines for several players', panels: 'Several players, a photo and a line each', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', bullets: 'A headline with its bullet facts', story: 'A story told in a few lines', tweet: 'It links an X post' };
+    const WHY = { listicle: ask.grid ? 'The whole league\'s power rankings' : ask.table ? 'Your ranking, in order' : 'It asks for a ranked list', 'stat-rows': 'Stat lines for several players', panels: 'Several players, a photo and a line each', 'two-quote': 'Two people are quoted', quote: 'Someone is quoted', comparison: 'It compares two sides', stats: 'It is a stat line', result: 'It has a score or record', timeline: 'It moves through time', bullets: 'A headline with its bullet facts', story: 'A story told in a few lines', tweet: 'It links an X post', groups: 'Several groups, each with its own lines', bracket: 'Matchups laid out round by round', question: 'It asks the audience a question' };
     askTemplates(ask).forEach((value, index) => {
       if (/^twitter/.test(value) && !tweets) return;
       add(value, 6 - index * 0.5, WHY[ask.format] || 'What the brief asks for');
     });
     if (!scores.has('cover')) add('cover', 1, 'A headline over a photo');
+    // A question used as a hook: Question is offered, never ahead of the lead.
+    if (ask.question && ask.format !== 'question' && !tweets) add('question', 1.5, 'It ends on a question to the audience');
+    // A shape only one template draws (groups, a bracket, a closing question,
+    // a quote with its speaker on a carousel slide): that template leads.
+    const only = askTemplates(ask)[0];
+    if (['groups', 'bracket', 'question'].includes(ask.format) || only === 'quote-card') {
+      const top = Math.max(...[...scores.values()].filter(item => item.value !== only).map(item => item.score), 0);
+      const mine = scores.get(only)?.score || 0;
+      if (mine <= top) add(only, top - mine + 1, WHY[ask.format] || 'What the brief asks for');
+    }
     // A headline with bullet facts: the bullet card leads, the Cover follows.
     if (ask.format === 'bullets' && scores.get('cover')?.score >= scores.get('asap-template-1')?.score) add('asap-template-1', scores.get('cover').score - scores.get('asap-template-1').score + 0.5, 'A headline with its bullet facts');
     // A headline with up to four points about one person: Bullets + Photo follows (never leads).
@@ -604,8 +654,11 @@
       if (template === 'stat-table') {
         const read = readStatRows(brief);
         if (!read) return null;
-        const title = recase(readAsk(brief).headline || clean(String(brief || '').split(/[\n:]/)[0]).replace(/[.!?]+$/, ''));
-        return title.length >= 4 && title.length <= 80 ? { title, league: read.league, columns: read.columns, rows: read.rows } : null;
+        const ask = readAsk(brief);
+        const title = recase(ask.headline || clean(String(brief || '').split(/[\n:]/)[0]).replace(/[.!?]+$/, ''));
+        // "(Highlight X in green)": that row gets the band.
+        const highlight = checkHighlight((ask.directions?.highlight || []).map(h => ({ row: h.text, color: h.hex || h.color })), read.rows.map(row => row.name));
+        return title.length >= 4 && title.length <= 80 ? { title, league: read.league, columns: read.columns, rows: read.rows, ...(highlight ? { highlight } : {}) } : null;
       }
       if (template === 'power-rankings') {
         const T4 = tpl4();
@@ -627,6 +680,35 @@
         const bullets = ask.bullets.map(clean).filter(b => b.length >= 8 && b.length <= 170).slice(0, 4);
         const title = recase(ask.headline || '');
         return bullets.length >= 1 && title.length >= 4 && title.length <= 80 ? { title, bullets } : null;
+      }
+      // The four brief templates: every word comes from the brief, checked by
+      // checkFields against it (so a fill can never reword).
+      if (['quote-card', 'multi-panel', 'bracket', 'question'].includes(template)) {
+        const ask = readAsk(brief);
+        const own = fields => {
+          const out = checkFields('instagram', template, fields, { brief });
+          return out.error ? null : out.fields;
+        };
+        if (template === 'quote-card') {
+          const said = ask.quotes.find(q => q.name) || ask.quotes[0];
+          if (!said || !said.name) return null;
+          const after = String(brief || '').match(new RegExp(`${said.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*,\\s*([^\\n"“]{2,60})`));
+          const head = ask.headline && !foldText(said.text).includes(foldText(ask.headline).replace(/^"|"$/g, '')) && !foldText(ask.headline).includes(foldText(said.text)) ? ask.headline : '';
+          const people = ask.directions?.photo?.people?.length ? ask.directions.photo.people : [said.name];
+          return own({ title: head, quote: said.text, speaker: said.name, context: after ? clean(after[1]).replace(/[.]+$/, '') : '', people });
+        }
+        if (template === 'multi-panel') {
+          const read = ask.groups || readGroups(stripInstructions(brief), { title: ask.headline });
+          return read ? own(read) : null;
+        }
+        if (template === 'bracket') {
+          if (!ask.bracket && !(tpl4() && tpl4().bracket.parse(brief))) return null;
+          return own({ title: ask.headline || '' });
+        }
+        if (template === 'question') {
+          const read = ask.question || readQuestion({ headline: ask.headline, bullets: ask.bullets }, stripInstructions(brief));
+          return read ? own(read) : null;
+        }
       }
       if (template === 'twitter-quote' || template === 'twitter-multi') {
         const words = text.split(/[,.;:!?"“—\n]/)[0] || '';
@@ -858,13 +940,39 @@
   }
   // Quotes with their speakers ("Jokic fires back: "..."").
   const SPEAKER_STOP = /^(?:on|says|said|sed|responds|responded|fires|hits|back|after|tonight|told|on|the|radio|about|when|to|reacts?|reacting|admits|explains|adds|added|—|-)$/i;
-  function readQuotes(text) {
+  // Words that start a line but are never a speaker on their own.
+  const NOT_A_NAME = /^(?:he|she|they|we|i|you|his|her|their|what|who|why|how|when|where|here|there|this|that|these|those|it|its|in|on|at|full|the|a|an|and|but|so|then|now|today|tonight|watch|listen|read|quote|quotes|slide|cover|headline|title|said|says)$/i;
+  // opts.title: the slide's title (a title above a quote is not its speaker).
+  function readQuotes(text, { title = '' } = {}) {
     const source = String(text || '');
     const out = [];
     let last = 0;
+    const titleN = foldText(title);
+    const isHeader = line => SLIDE_RE.test(line) || COVER_RE.test(line) || (titleN && foldText(line) === titleN);
     for (const match of source.matchAll(/["“]([^"”]{2,400})["”]/g)) {
-      const before = source.slice(last, match.index);
+      const above = source.slice(last, match.index).split('\n');
+      let before = above.pop();
       last = match.index + match[0].length;
+      // A dash line right after the quote ("..." / "— Name, role") names its
+      // speaker and wins over anything above it.
+      const after = source.slice(last, last + 120).match(/^[ \t]*,?[ \t]*\n?[ \t]*[-–—~]+[ \t]*([A-Z][\w.'’-]*(?:[ \t]+(?:[A-Z][\w.'’-]*|de|da|van|von|del|di|le|la)){0,3})/);
+      if (after) {
+        const words = after[1].split(/\s+/);
+        while (words.length > 1 && /^(?:de|da|van|von|del|di|le|la)$/i.test(words[words.length - 1])) words.pop();
+        out.push({ name: words.join(' '), text: clean(match[1]) });
+        continue;
+      }
+      // Only the quote's own line names its speaker, or the line above when
+      // it introduces it ("Coach Reyes said:", "Coach Ana Ruiz after the
+      // loss"); a slide header or title above is not a name.
+      if (!clean(before) && above.length) {
+        const prev = above[above.length - 1];
+        const words = clean(prev).split(/\s+/).filter(Boolean);
+        const intro = /:\s*$|\b(?:said|says|told|added|admitted|explained|wrote|posted)\b/i.test(prev);
+        const short = words.length >= 2 && words.length <= 8 && !/[.!?]\s*$/.test(prev) && /\b[A-Z][a-z'’.-]+\b/.test(prev);
+        if ((intro || short) && !isHeader(prev)) before = above.pop();
+      }
+      if (isHeader(before)) before = '';
       // The speaker is in the stretch nearest the quote ("..., Mahomes: "...""),
       // else the one before it ("Jalen Brunson 44 PTS, after the game: "...").
       const segments = before.split(/[,;|/]/).reverse();
@@ -874,8 +982,12 @@
         name = [];
         for (const word of words) {
           if (SPEAKER_STOP.test(word) || /\d/.test(word) || name.length >= 3) break;
-          name.push(word.replace(/['’]s$/i, ''));
+          // A name is capitalised words (a "de" / "van" inside one is fine).
+          if (!/^[A-Z"“'‘(]/.test(word) && !(name.length && /^(?:de|da|van|von|del|di|le|la)$/i.test(word))) break;
+          name.push(word.replace(/['’]s$/i, '').replace(/^["“'‘(]+|["”'’),.]+$/g, ''));
         }
+        name = name.filter(Boolean);
+        if (name.length === 1 && NOT_A_NAME.test(name[0])) name = [];
         if (name.length) break;
       }
       out.push({ name: name.join(' '), text: clean(match[1]) });
@@ -896,7 +1008,15 @@
   function readTable(brief) {
     const raw = String(brief || '');
     const lines = raw.split('\n').map(line => line.trim()).filter(Boolean);
-    const isRank = value => /^#?\d{1,2}[.)]?$/.test(value);
+    // "1", "#1", "1.", "T-3" / "T3" (a tie), "=4".
+    const isRank = value => /^(?:#|t-?|=)?\d{1,2}[.)]?$/i.test(value);
+    const MAX_ROWS = 50;
+    // The rank as typed when it is a tie ("T-1", "=4"): rank stays the number.
+    const rankRow = (token, cells) => {
+      const typed = String(token).replace(/^#/, '').replace(/[.)]$/, '');
+      const rank = typed.replace(/\D/g, '');
+      return typed !== rank ? { rank, rankText: (typed.length > 3 ? typed.replace('-', '') : typed).toUpperCase(), cells } : { rank, cells };
+    };
     const instructionTitle = title => (/^(?:make|create|turn|put|use|can you|please)\b/i.test(title) ? '' : title.replace(/[:\-–]\s*$/, '').trim());
     // Sheet / tabs / pipes: each row on one line.
     const split = lines.map(line => line.split(/\t|\s*\|\s*/).map(cell => cell.trim()).filter(Boolean));
@@ -907,26 +1027,26 @@
       const width = rows[0].length;
       const headers = headerCells.length === width ? headerCells.slice(1) : headerCells.slice(-(width - 1));
       const title = instructionTitle(lines.slice(0, Math.max(0, rowStart - (headerCells.length ? 1 : 0))).join(' '));
-      return { title, headers, rows: rows.slice(0, 10).map(cells => ({ rank: cells[0].replace(/\D/g, ''), cells: cells.slice(1) })) };
+      return { title, headers, rows: rows.slice(0, MAX_ROWS).map(cells => rankRow(cells[0], cells.slice(1))) };
     }
     // Web table: one cell per line, columns from "Rank" to the first "1".
     const rankAt = lines.findIndex(line => /^(rank|rk|#|no\.?|pos(ition)?)$/i.test(line));
-    const firstRow = lines.findIndex((line, index) => index > rankAt && line === '1');
+    const firstRow = lines.findIndex((line, index) => index > rankAt && isRank(line) && line.replace(/\D/g, '') === '1');
     if (rankAt >= 0 && firstRow > rankAt + 1 && firstRow - rankAt <= 4) {
       const width = firstRow - rankAt;
       const rows = [];
       for (let at = firstRow; at + width <= lines.length; at += width) {
         const cells = lines.slice(at, at + width);
         if (!isRank(cells[0])) break;
-        rows.push({ rank: cells[0].replace(/\D/g, ''), cells: cells.slice(1) });
+        rows.push(rankRow(cells[0], cells.slice(1)));
       }
-      if (rows.length >= 3) return { title: instructionTitle(lines.slice(0, rankAt).join(' ')), headers: lines.slice(rankAt + 1, firstRow), rows: rows.slice(0, 10) };
+      if (rows.length >= 3) return { title: instructionTitle(lines.slice(0, rankAt).join(' ')), headers: lines.slice(rankAt + 1, firstRow), rows: rows.slice(0, MAX_ROWS) };
     }
     // Numbered lines: "1. Name", "2) Name - value".
     const numbered = lines.map(line => line.match(/^#?(\d{1,2})[.)]\s*(.+)$/)).filter(Boolean);
     if (numbered.length >= 3) {
       const firstAt = lines.findIndex(line => /^#?\d{1,2}[.)]\s/.test(line));
-      const rows = numbered.slice(0, 10).map(m => {
+      const rows = numbered.slice(0, MAX_ROWS).map(m => {
         const parts = m[2].split(/\s+[-–—:]\s+|,\s+/).map(part => clean(part)).filter(Boolean);
         return { rank: String(Number(m[1])), cells: parts.length ? parts : [clean(m[2])] };
       });
@@ -937,13 +1057,13 @@
     const inline = [...flat.matchAll(/(?:^|[:,;]\s*)(\d{1,2})[.)]?\s+([A-Za-z][^,;]*?)(?=\s*(?:[,;]|$))/g)];
     if (inline.length >= 3 && inline.every((m, i) => Number(m[1]) === i + 1)) {
       const head = flat.slice(0, inline[0].index).replace(/[:\s]+$/, '');
-      return { title: instructionTitle(head), headers: [], rows: inline.slice(0, 10).map(m => ({ rank: m[1], cells: [clean(m[2])] })) };
+      return { title: instructionTitle(head), headers: [], rows: inline.slice(0, MAX_ROWS).map(m => ({ rank: m[1], cells: [clean(m[2])] })) };
     }
     // One line numbered without commas: "Top 5 MVP candidates: 1. Jokic 2. SGA 3. Giannis".
     const marks = [...flat.matchAll(/(?:^|\s)(\d{1,2})[.)]\s+(?=[A-Za-z])/g)];
     if (marks.length >= 3 && marks.every((m, i) => Number(m[1]) === i + 1)) {
       const rows = marks.map((m, i) => ({ rank: m[1], cells: [clean(flat.slice(m.index + m[0].length, marks[i + 1] ? marks[i + 1].index : flat.length)).replace(/[,;.]+$/, '')] })).filter(r => r.cells[0]);
-      if (rows.length >= 3) return { title: instructionTitle(clean(flat.slice(0, marks[0].index)).replace(/[:\s]+$/, '')), headers: [], rows: rows.slice(0, 10) };
+      if (rows.length >= 3) return { title: instructionTitle(clean(flat.slice(0, marks[0].index)).replace(/[:\s]+$/, '')), headers: [], rows: rows.slice(0, MAX_ROWS) };
     }
     // "name value" pairs with a ranking cue: "hr leaders - cal raleigh 60, schwarber 56 ... rank em".
     const cue = /\b(?:leaders|table|standings|rank em|rank them|ranked|ranking|top \d+)\b/i.test(flat);
@@ -955,7 +1075,7 @@
       const headerUnit = unit ? unit.toUpperCase() : ((head.match(/\b(hr|hrs|pts|goals|yds|tds)\b/i) || [''])[0] || 'Value').toUpperCase();
       return {
         title: instructionTitle(head), headers: ['Name', '-', headerUnit],
-        rows: pairs.slice(0, 10).map((m, i) => ({ rank: String(i + 1), cells: [m[1].replace(/\b[a-z]/g, c => c.toUpperCase()), '-', m[2].replace(/\s+/g, '').replace(/[a-z%]+$/i, '')] })),
+        rows: pairs.slice(0, MAX_ROWS).map((m, i) => ({ rank: String(i + 1), cells: [m[1].replace(/\b[a-z]/g, c => c.toUpperCase()), '-', m[2].replace(/\s+/g, '').replace(/[a-z%]+$/i, '')] })),
       };
     }
     return null;
@@ -979,21 +1099,149 @@
   // "SLIDE 1 - HEADLINE" / "Slide 2:" lines start a carousel slide; the rest of
   // the slide is its bullets (with or without a bullet mark). Outside slides, a
   // first line followed by 2+ marked lines is a headline with bullets.
-  const SLIDE_RE = /^\s*slide\s*#?\s*(\d{1,2})\b\s*[-–—:.)|]*\s*(.*)$/i;
+  const SLIDE_RE = /^\s*slide\s*#?\s*(\d{1,2})\b(?![-–—]\d|\s*(?:&|\+|to\b|and\b)\s*\d)\s*[-–—:.)|]*\s*(.*)$/i;
+  // "COVER: …", "Cover Slide", "Cover" (only in a brief that also has slides).
+  const COVER_RE = /^\s*(?:cover(?:\s+(?:slide|page))?|title\s+slide|slide\s+cover)\s*(?:#?\s*1\b)?\s*(?:[-–—:.)|]+\s*(.*?)|)\s*$/i;
+  // "Slide Anthony Davis' Best Landing Spots" (no number; only beside numbered slides).
+  const SLIDE_BARE_RE = /^\s*[Ss][Ll][Ii][Dd][Ee]\s*(?:[-–—:.)|]+\s*|\s+(?=["“'‘A-Z]))(.{3,90}?)\s*$/;
+  // "POST 2": a new post in a document that holds several.
+  const POST_RE = /^\s*post\s*#?\s*(\d{1,2})\b\s*[-–—:.)|]*\s*(.*)$/i;
+  // A slide header's label word is not its title ("SLIDE 1 – TITLE").
+  const SLIDE_LABEL_RE = /^(?:title|headline|header|heading|cover|intro|outro|cta|closer|closing|end|ending|hook|question|image|photo|text|copy|caption|body|tweets?|x posts?|reactions?)$/i;
   const BULLET_RE = /^\s*(?:[•●◦○▪▫■□‣⁃∙·*–—-]|\(?[a-z]\))\s*/;
   const stripBullet = line => clean(String(line || '').replace(BULLET_RE, ''));
   // The no-AI fallback's only cleanup (the AI plan reads instructions itself):
   // photo notes in brackets ("(pic left: X)", "[photo: Y]"), "Photo: …" /
   // "Note: …" lines and bare "Left:" / "Right:" labels are instructions, not
   // copy (live 2026-11-30: they were printed on a bullet card).
-  const NOTE_RE = /[([]\s*(?:pic|pics|photo|photos|picture|image|img|visual|graphic|bg|background)\b[^)\]]*[)\]]/gi;
-  const NOTE_LINE_RE = /^\s*(?:pic|photo|picture|image|visual|graphic|background|layout|colou?rs?|design note|note to (?:the )?designer|notes?)\s*(?:left|right)?\s*:.*$/i;
+  const NOTE_RE = /[([]\s*(?:pic|pics|photo|photos|picture|image|images|img|visual|graphic|bg|background)\b[^)\]]*[)\]]/gi;
+  const NOTE_LINE_RE = /^\s*(?:pic|photo|picture|image|visual|graphic|background|layout|colou?rs?|design note|designer note|note to (?:the )?designer|notes?)\s*(?:left|right)?\s*:.*$/i;
   const BARE_LABEL_RE = /^\s*(?:left|right|left side|right side|bullets?|copy|text|body)\s*:?\s*$/i;
+  // Directions are never printed, and are honoured where the design can:
+  //   "(Highlight X in Green)" / "Highlight X in green"  -> highlight a row;
+  //   "IMAGE OF BOTH (NOT HAPPY)", "Image- X", "(image of A and B)" -> photos;
+  //   "Reference: <link>", "Reference Idea: …", a bare "Reference" -> a reference;
+  //   "The design should …", "… like in the reference" -> a design note.
+  // A highlight ask names a row and a colour. Unbracketed it must start with
+  // "highlight" (or its typo); "mark", "colour", "shade" only count inside
+  // brackets. Either way the colour part must be a colour (a word, a hex, or
+  // "<team> colours"): "Mark Andrews with 2 TDs" and "Highlighted by a 14-0
+  // run in the third quarter" are copy.
+  const HIGHLIGHT_RE = /^\s*\(?\s*(?:please\s+)?(highlight|hightlight|highlighted|colou?r|mark|shade)\s+(.+?)\s+(?:in|with|using|as)\s+(.+?)\s*\)?\s*[.!]?\s*$/i;
+  const HIGHLIGHT_INLINE_RE = /\(\s*(?:please\s+)?(?:highlight|hightlight|highlighted|colou?r|mark|shade)\s+[^)]+\)/gi;
+  const COLOUR_WORD_RE = /^(?:(?:bright|light|dark|deep|pale|neon|es|brand|team)\s+)?(?:green|red|crimson|maroon|blue|navy|yellow|gold|orange|purple|violet|pink|magenta|teal|turquoise|cyan|black|grey|gray|silver|brown|white|lime|sky blue)(?:\s+(?:colou?r|band|highlight|background|box))?$/i;
+  function isColourPhrase(value) {
+    const text = clean(value).replace(/^(?:the|a)\s+/i, '').replace(/[.!]+$/, '');
+    if (!text || text.length > 40) return false;
+    if (/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(text) || COLOUR_WORD_RE.test(text)) return true;
+    const T4 = tpl4();
+    if (T4 && T4.colorFor(text)) return true;
+    // "Celtics colours", "their team colors" (1-3 words before it).
+    return /^(?:[A-Za-z0-9.'’&-]+\s+){1,3}colou?rs?$/i.test(text);
+  }
+  // -> { text, color } when the line (or bracket) asks for a highlight, else null.
+  function highlightAsk(line, { bracketed = false } = {}) {
+    const raw = String(line || '').trim();
+    const wrapped = bracketed || /^\(.*\)\s*[.!]?$/.test(raw);
+    const m = raw.match(HIGHLIGHT_RE);
+    if (!m) return null;
+    if (!wrapped && !/^(?:highlight|hightlight)$/i.test(m[1])) return null; // "Highlighted by ..." is a sentence
+    if (!isColourPhrase(m[3])) return null;
+    if (/[.!?]\s*\S/.test(raw.replace(/\s*\)?\s*[.!]?\s*$/, ''))) return null;
+    return { text: m[2], color: m[3] };
+  }
+  const PHOTO_LINE_RE = /^\s*\(?\s*(?:cover\s+)?(?:images?|photos?|pics?|pictures?|visuals?|graphics?)\s*(?:of\b|[-–—:])\s*(.+?)\s*\)?\s*$/i;
+  // A photo note: "Image: X" / "Photo - X" (a label), anything in brackets,
+  // "IMAGE OF X" in capitals, or "Image of <Name> ..." / "of both". A line
+  // like "Photos of the week were wild" or "Image of the season: the catch"
+  // is copy.
+  function isPhotoLine(line) {
+    const raw = String(line || '').trim();
+    const m = raw.match(PHOTO_LINE_RE);
+    if (!m) return false;
+    if (/^\(.*\)\s*$/.test(raw)) return true;
+    if (/^\s*(?:cover\s+)?(?:images?|photos?|pics?|pictures?|visuals?|graphics?)\s*[-–—:]/i.test(raw)) return true;
+    if (/^\s*(?:IMAGES?|PHOTOS?|PICS?|PICTURES?)\s+OF\b/.test(raw)) return true;
+    const rest = m[1].trim();
+    if (/[.!?]\s+\S/.test(rest) || /:/.test(rest)) return false;
+    if (/^(?:both|them|the two|the pair)\b/i.test(rest)) return true;
+    return /^[A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+)+/.test(rest) && !/\b(?:was|were|is|are|has|had|will)\b/i.test(rest);
+  }
+  const PHOTO_TAIL_RE = /\s+(?:images?|photos?|pics?|pictures?|visuals?)\s*(?:of\b|[-–—:])\s*(.+)$/i;
+  const REFERENCE_RE = /^\s*(?:references?|ref|inspo|inspiration)(?:\s+(?:idea|image|post|link|design|example|layout|slide)s?)?\s*(?:[:\-–—]\s*(.*))?$/i;
+  // "SLIDES 2-3 should join as one picture" is a note about slides, not a slide.
+  const DESIGN_NOTE_RE = /^\s*(?:the\s+)?(?:design|layout|visual|graphic|look)\s+(?:should|must|needs?|has to|will|can|could|is to)\b|\b(?:in|like|from|as in|see|per) the reference\b|^\s*(?:two|2|both)\s+slides?\s+(?:make|form|join|show)\b|^\s*slides\s*#?\s*\d{1,2}\s*(?:[-–—&+]|to|and)\s*\d{1,2}\b|^\s*slide\s*#?\s*\d{1,2}(?:[-–—]\d|\s*(?:&|\+|to|and)\s*\d)/i;
+  const isDirectionLine = line => Boolean(highlightAsk(line)) || isPhotoLine(line) || REFERENCE_RE.test(line) || DESIGN_NOTE_RE.test(line);
+  const stripInlineHighlight = line => String(line).replace(HIGHLIGHT_INLINE_RE, m => (highlightAsk(m, { bracketed: true }) ? ' ' : m));
   function stripInstructions(brief) {
     return String(brief || '').replace(/\r/g, '').split('\n')
-      .map(line => line.replace(NOTE_RE, ' ').replace(/[ \t]{2,}/g, ' ').trimEnd())
-      .filter(line => !NOTE_LINE_RE.test(line) && !BARE_LABEL_RE.test(line))
+      .map(line => stripInlineHighlight(line.replace(NOTE_RE, ' ')).replace(/[ \t]{2,}/g, ' ').trimEnd())
+      .filter(line => !NOTE_LINE_RE.test(line) && !BARE_LABEL_RE.test(line) && !isDirectionLine(line))
       .join('\n');
+  }
+  // "(NOT HAPPY)" / ", smiling" -> the mood the photo should show.
+  function photoDirection(text) {
+    let raw = clean(text);
+    if (!raw) return null;
+    // "IMAGE OF X (NOT HAPPY)": the line's closing bracket belongs to the mood.
+    if ((raw.match(/\(/g) || []).length > (raw.match(/\)/g) || []).length) raw += ')';
+    const moods = [...raw.matchAll(/\(([^)]{2,40})\)/g)].map(m => clean(m[1]).toLowerCase());
+    let who = clean(raw.replace(/\([^)]*\)/g, ' '));
+    const tail = who.match(/,\s*([a-z][a-z ]{2,30})$/i);
+    if (tail) { moods.push(tail[1].toLowerCase()); who = who.slice(0, tail.index); }
+    who = who.replace(/^(?:of|the)\s+/i, '');
+    const both = /^(?:both|them both|the two|the pair|both of them|them)$/i.test(who);
+    // Each name is its leading run of capitalised words; what follows it
+    // ("dunking", "at the podium") is how the photo should look.
+    const people = [];
+    if (!both) {
+      who.split(/\s*(?:,|&|\band\b|\bwith\b|\+)\s*/i).forEach(part => {
+        const words = clean(part).split(/\s+/).filter(Boolean);
+        const run = [];
+        for (const w of words) {
+          if (/^[A-Z0-9]/.test(w) || (run.length && /^(?:de|da|van|von|del|di|du|le|la)$/i.test(w))) run.push(w); else break;
+        }
+        while (run.length && /^(?:de|da|van|von|del|di|du|le|la)$/i.test(run[run.length - 1])) run.pop();
+        const name = run.join(' ').replace(/['’]s?$/i, '').replace(/[.,;:]+$/, '');
+        if (name.length >= 2) people.push(name);
+        const rest = clean(words.slice(run.length).join(' '));
+        if (rest && !/^(?:together|both)$/i.test(rest)) moods.push(rest.toLowerCase());
+      });
+    }
+    return { people: [...new Set(people)].slice(0, 4), both, mood: [...new Set(moods)].join(', ') };
+  }
+  // The directions in a stretch of brief (a slide, or the whole brief).
+  // -> { highlight: [{ text, color, hex }], photo: { people, both, mood } | null, reference, notes }
+  function readDirections(text) {
+    const T4 = tpl4();
+    const out = { highlight: [], photo: null, reference: '', notes: [] };
+    const addPhoto = value => {
+      const p = photoDirection(value);
+      if (!p) return;
+      if (!out.photo) out.photo = p;
+      else { out.photo.people = [...new Set([...out.photo.people, ...p.people])].slice(0, 4); out.photo.both = out.photo.both || p.both; out.photo.mood = out.photo.mood || p.mood; }
+    };
+    const addHighlight = (who, colour) => {
+      const name = clean(who).replace(/^(?:the\s+)?(?:row|name|line)\s+(?:for\s+|of\s+)?/i, '');
+      const color = clean(colour).replace(/\s+colou?rs?$/i, '').replace(/^the\s+/i, '');
+      if (name && color) out.highlight.push({ text: name, color, hex: T4 ? T4.colorFor(color) : '' });
+    };
+    String(text || '').replace(/\r/g, '').split('\n').forEach(line => {
+      for (const m of line.matchAll(NOTE_RE)) addPhoto(m[0].slice(1, -1).replace(/^\s*(?:pic|pics|photo|photos|picture|image|images|img|visual|graphic|bg|background)s?\s*(?:on\s+the\s+)?(?:left|right)?\s*(?:of\b|[:\-–—])?\s*/i, ''));
+      for (const m of line.matchAll(HIGHLIGHT_INLINE_RE)) { const h = highlightAsk(m[0], { bracketed: true }); if (h) addHighlight(h.text, h.color); }
+      const bare = stripInlineHighlight(line.replace(NOTE_RE, ' ')).trim();
+      if (!bare) return;
+      const h = highlightAsk(bare);
+      if (h) { addHighlight(h.text, h.color); return; }
+      let m = isPhotoLine(bare) ? bare.match(PHOTO_LINE_RE) : null;
+      if (m) { addPhoto(m[1]); return; }
+      m = bare.match(REFERENCE_RE);
+      if (m) { const ref = clean(m[1] || ''); if (ref && !out.reference) out.reference = ref; else if (!ref) out.notes.push('reference'); return; }
+      if (DESIGN_NOTE_RE.test(bare)) { out.notes.push(clean(bare)); return; }
+      const note = bare.match(NOTE_LINE_RE);
+      if (note) { const v = clean(bare.replace(/^[^:]*:/, '')); if (/^\s*(?:pic|photo|picture|image|visual)/i.test(bare)) addPhoto(v); else if (v) out.notes.push(v); }
+    });
+    return out;
   }
   const LABEL_LEAD_RE = /^\s*(?:headline|title|cover)\s*:\s*/i;
   // The no-AI read of a two-sided brief ("Left: • … / Right: • …", with
@@ -1070,20 +1318,91 @@
   function peopleIn(name) {
     return clean(name).split(/\s+(?:and|&|vs\.?|versus|v\.?|with)\s+|\s*[\/,;|+]\s*/i).map(clean).filter(Boolean);
   }
-  function readSections(brief) {
-    const lines = stripInstructions(brief).split('\n');
+  // A document with several posts ("POST 2" lines). -> [{ index, n, title, text }]
+  // (one entry, the whole brief, when it has no post markers).
+  function readPosts(brief) {
+    const lines = String(brief || '').replace(/\r/g, '').split('\n');
+    // One post (no "POST N" lines): the whole brief.
+    if (!lines.some(line => POST_RE.test(line))) return [{ index: 0, n: 1, title: '', text: lines.join('\n') }];
+    const posts = [];
+    let cur = { n: 1, head: '', lines: [] };
+    lines.forEach(line => {
+      const m = line.match(POST_RE);
+      if (m) {
+        if (cur.lines.some(l => clean(l)) || posts.length) posts.push(cur);
+        cur = { n: Number(m[1]), head: clean(m[2]), lines: [] };
+        return;
+      }
+      cur.lines.push(line);
+    });
+    posts.push(cur);
+    return posts.filter(post => post.lines.some(l => clean(l)) || post.head).map((post, index) => {
+      // The post's title: its POST line's own words, else its first slide's title.
+      const secs = post.head ? [] : readSections(post.lines.join('\n'));
+      const first = clean(stripInstructions(post.lines.join('\n')).split('\n').find(l => clean(l)) || '');
+      const cover = first.match(COVER_RE);
+      const title = post.head || secs[0]?.title || (cover ? clean(cover[1] || '') : '') || first;
+      return { index, n: post.n, title: clean(title).slice(0, 120), text: post.lines.join('\n') };
+    });
+  }
+  // The names a "both" photo direction means: the full names the post uses
+  // whose surname is in the slide's title ("… Brunson Exchange …").
+  function bothPeople(title, postText) {
+    const head = ` ${clean(title).toLowerCase().replace(/[^a-z0-9' -]+/g, ' ')} `;
+    const names = [...new Set(namesIn(postText).filter(name => name.split(' ').length >= 2 && name.split(' ').length <= 3))];
+    const hit = names.filter(name => head.includes(` ${name.split(' ').pop().toLowerCase().replace(/['’]s$/, '')} `) || head.includes(` ${name.split(' ').pop().toLowerCase()}'s `));
+    return [...new Set(hit)].slice(0, 2);
+  }
+  function readSections(brief, { post = 0 } = {}) {
+    const posts = readPosts(brief);
+    const source = posts.length > 1 ? posts[Math.max(0, Math.min(posts.length - 1, Number(post) || 0))].text : String(brief || '');
+    const raw = source.replace(/\r/g, '').split('\n');
+    // Covers and number-less "Slide …" lines count only beside numbered slides.
+    const numbered = raw.some(line => SLIDE_RE.test(line));
     const sections = [];
     let cur = null;
-    lines.forEach(line => {
-      const m = line.match(SLIDE_RE);
-      if (m) { cur = { n: Number(m[1]), title: clean(m[2]).replace(/^[-–—:]\s*/, ''), lines: [] }; sections.push(cur); return; }
+    let lastN = 0;
+    // Directions above the first slide ("Cover image: X") belong to it.
+    const before = [];
+    const start = (n, title) => { cur = { n, title: title || '', lines: sections.length ? [] : before.splice(0) }; sections.push(cur); lastN = n; };
+    raw.forEach(line => {
+      if (!cur && numbered && clean(line) && isDirectionLine(clean(line))) { before.push(line); return; }
+      let m = line.match(SLIDE_RE);
+      if (m) { start(Number(m[1]), m[2]); return; }
+      if (numbered) {
+        m = line.match(COVER_RE);
+        if (m && !sections.some(sec => sec.n === 1)) { start(1, m[1] || ''); return; }
+        m = line.match(SLIDE_BARE_RE);
+        if (m && !/[.!]$/.test(m[1])) { start(lastN + 1, m[1]); return; }
+      }
       if (cur && clean(line)) cur.lines.push(line);
     });
     return sections.map(section => {
-      const rows = section.lines.map(stripBullet).filter(Boolean);
-      const title = (section.title || rows.shift() || '').replace(LABEL_LEAD_RE, '');
-      return { n: section.n, title, bullets: rows.slice(0, 12), text: [title, ...rows].join('\n') };
-    }).filter(section => section.title);
+      // A direction on the header line itself ("SLIDE 3 Image- X").
+      let head = stripInlineHighlight(section.title.replace(NOTE_RE, ' '));
+      const dirLines = [];
+      const tail = head.match(PHOTO_TAIL_RE);
+      if (tail) { dirLines.push(`Image: ${tail[1]}`); head = head.slice(0, tail.index); }
+      if (isPhotoLine(head)) { dirLines.push(head); head = ''; }
+      const directions = readDirections([section.title.match(NOTE_RE)?.join(' ') || '', ...dirLines, ...section.lines].join('\n'));
+      const body = stripInstructions(section.lines.join('\n')).split('\n');
+      const tweets = [...new Set((body.join('\n').match(URL_RE) || []).map(url => url.replace(/[.,;:!?]+$/, '')).filter(isTweet))];
+      // A dash line under a quote is its attribution ("— Name"), not a bullet: its dash stays.
+      const kept = body.filter(line => clean(line));
+      const rows = kept.map((line, i) => (/^\s*[-–—~]+\s*[A-Z]/.test(line) && i > 0 && /["”]\s*$/.test(kept[i - 1]) ? clean(line) : stripBullet(line)))
+        .filter(Boolean).filter(row => !/^https?:\/\/\S+$/.test(row));
+      let title = clean(head).replace(/^[-–—:]\s*/, '').replace(/\s*[-–—:]$/, '');
+      const label = SLIDE_LABEL_RE.test(title) ? title.toLowerCase() : '';
+      if (label) title = '';
+      // A slide of headed groups with no title of its own keeps no title (its
+      // first group head is not a headline).
+      const groupsOnly = !title && rows.length >= 4 && readGroups(rows.join('\n'))?.title === '';
+      if (!groupsOnly) title = (title || rows.shift() || '').replace(LABEL_LEAD_RE, '');
+      if (directions.photo?.both && !directions.photo.people.length) directions.photo.people = bothPeople(title, source);
+      return { n: section.n, title, label, bullets: rows.slice(0, 40), text: [title, ...rows].join('\n'), tweets, directions };
+    }).filter(section => section.title || section.tweets.length || section.bullets.length)
+      // A cover beside "SLIDE 1": number the slides in order.
+      .map((section, i, all) => (new Set(all.map(sec => sec.n)).size < all.length ? { ...section, n: i + 1 } : section));
   }
   // -> { headline, bullets } for a headline + bullet facts brief, else null.
   function readBullets(brief) {
@@ -1164,7 +1483,18 @@
       case 'stat-rows': return ['stat-table', 'listicle-type-1'];
       case 'panels': return ['three-up', 'asap-template-1', 'cover'];
       case 'two-quote': return ['double-entity-quote'];
-      case 'quote': return quoteFits || !ask.quotes.length ? ['quote', 'long-quote'] : ['long-quote', 'quote'];
+      // A quote with its speaker: the Quote Card prints it whole with the
+      // name; it leads when the quote is too long for the big-word Quote or
+      // the slide is part of a carousel (its words must stay as written).
+      case 'quote': {
+        const said = ask.quotes[0];
+        if (said?.name && (!quoteFits || ask.section)) return ['quote-card', 'long-quote', 'quote'];
+        const base = quoteFits || !ask.quotes.length ? ['quote', 'long-quote'] : ['long-quote', 'quote'];
+        return said?.name ? [...base, 'quote-card'] : base;
+      }
+      case 'groups': return ['multi-panel', 'asap-template-1'];
+      case 'bracket': return ['bracket', 'asap-template-1', 'cover'];
+      case 'question': return ['question', 'cover'];
       case 'comparison': return ['stats-double-ent'];
       case 'stats': return ask.stats.length >= 4 || ask.stats.some(stat => stat.value.length >= 5) || ask.needsResearch ? ['player-stat-line', 'stats-single-ent'] : ['stats-single-ent', 'player-stat-line'];
       case 'result': return ['team-record'];
@@ -1269,21 +1599,111 @@
     return { league, columns, rows };
   }
 
-  function readAsk(brief) {
-    const full = stripInstructions(brief);
-    const sections = readSections(full);
+  // opts.post: which post of a several-post document (0 = the first).
+  // opts.last: the slide is the carousel's last (a question there closes it).
+  function readAsk(brief, { post = 0, last = false } = {}) {
+    const posts = readPosts(brief);
+    const pick = posts.length > 1 ? posts[Math.max(0, Math.min(posts.length - 1, Number(post) || 0))].text : String(brief || '');
+    const full = stripInstructions(pick);
+    const sections = readSections(pick);
     const own = sections.length ? null : readBullets(full);
-    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true } : own);
+    const ask = readOneAsk(sections.length ? sections[0].text : full, sections.length ? { headline: sections[0].title, bullets: sections[0].bullets, section: true, label: sections[0].label || '', n: sections[0].n, last: last === true || undefined } : own);
     ask.sections = sections;
+    ask.directions = sections.length ? sections[0].directions : readDirections(pick);
+    ask.posts = posts.length > 1 ? posts.map(({ index, n, title }) => ({ index, n, title })) : [];
     return ask;
   }
+  // Two to four headed groups, each with its own lines:
+  //   "1. Team" / "They receive:" / lines ...   (numbered heads)
+  //   "EAST" / lines ... "WEST" / lines ...      (ALL-CAPS heads)
+  //   "Option A:" / lines ...                    (heads ending in a colon)
+  // opts.title: the slide title (never a group). -> { title, sections } | null
+  function readGroups(text, { title = '' } = {}) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n').map(line => stripBullet(line)).filter(Boolean)
+      .filter(line => !/^https?:\/\/\S+$/.test(line));
+    let body = lines;
+    let head = clean(title);
+    if (head && body.length && foldText(body[0]) === foldText(head)) body = body.slice(1);
+    const NUM = /^#?(\d{1,2})[.)]\s+(.{2,40})$/;
+    const capsHead = line => line.length <= 40 && /[A-Z]{2}/.test(line) && line === line.toUpperCase() && !/[.!?]$/.test(line) && !/\d{2,}/.test(line);
+    const colonHead = line => line.length <= 40 && /:$/.test(line) && !/^(?:they|he|she|it|we|you)\b/i.test(line);
+    const build = isHead => {
+      const groups = [];
+      let lead = [];
+      body.forEach(line => {
+        if (isHead(line)) { groups.push({ head: line, sub: '', lines: [] }); return; }
+        if (!groups.length) { lead.push(line); return; }
+        const g = groups[groups.length - 1];
+        if (!g.lines.length && !g.sub && line.length <= 40 && /:$/.test(line)) { g.sub = line; return; }
+        g.lines.push(line);
+      });
+      return { lead, groups };
+    };
+    // A label line that repeats ("They receive:", "Outgoing:"): the short
+    // line right above each one heads a group ("Northfield Comets").
+    const labelCount = new Map();
+    body.forEach(line => { if (line.length <= 40 && /:$/.test(line)) labelCount.set(foldText(line), (labelCount.get(foldText(line)) || 0) + 1); });
+    const labelHeads = new Set();
+    body.forEach((line, i) => {
+      const next = body[i + 1];
+      if (next && (labelCount.get(foldText(next)) || 0) >= 2 && line.length <= 40 && !/[.!?:]$/.test(line) && !labelCount.has(foldText(line))) labelHeads.add(i);
+    });
+    for (const mode of ['num', 'caps', 'colon', 'label']) {
+      if (mode === 'label' && labelHeads.size < 2) continue;
+      let at = -1;
+      const isHead = mode === 'num' ? line => NUM.test(line) && !/[.!?]$/.test(line) : mode === 'caps' ? capsHead : mode === 'colon' ? colonHead
+        : () => { at += 1; return labelHeads.has(at); };
+      const { lead, groups } = build(isHead);
+      if (groups.length < 2 || groups.length > 4) continue;
+      if (groups.some(g => g.lines.length < 1 || g.lines.length > 6 || g.lines.some(line => line.length > 70))) continue;
+      // Numbered heads must count 1, 2, 3 ... (a ranking's notes are a list).
+      if (mode === 'num' && !groups.every((g, i) => Number(g.head.match(NUM)[1]) === i + 1)) continue;
+      if (mode === 'caps' && groups.every(g => g.lines.every(capsHead))) continue;
+      if (!head && lead.length === 1 && lead[0].length <= 80) head = lead[0];
+      else if (lead.length) continue; // loose lines no group owns would be lost
+      return {
+        title: head,
+        sections: groups.map(g => ({ head: mode === 'colon' ? g.head.replace(/:$/, '') : g.head, sub: g.sub, lines: g.lines })),
+      };
+    }
+    return null;
+  }
+  // A closing question to the audience: the headline is the question with at
+  // most one line, or a short slide that ends on one. -> { title, body, question } | null
+  // "Who wins it? Tell us below!" (a call to comment after the question).
+  const CTA_RE = /\b(?:comment|comments|tell us|let us know|let me know|drop (?:a|your|it)|sound off|below|vote|reply|share your|your (?:take|pick|picks|thoughts|turn|call|verdict)|over to you|you decide|what do you think|who you got)\b/i;
+  const asksQuestion = value => /\?\s*$/.test(value) || (/\?\s+[^?]{2,60}[!.]?\s*$/.test(value) && CTA_RE.test(value.split('?').pop()));
+  function readQuestion(shape, text) {
+    const head = clean(shape?.headline || '');
+    const bullets = (shape?.bullets || []).map(clean).filter(Boolean);
+    const lastOf = list => list[list.length - 1];
+    if (head && asksQuestion(head) && bullets.length <= 1 && head.length <= 200) return { title: '', body: bullets[0] || '', question: head };
+    if (head && bullets.length && bullets.length <= 2 && asksQuestion(lastOf(bullets)) && lastOf(bullets).length <= 200) {
+      return { title: head, body: bullets.length === 2 ? bullets[0] : '', question: lastOf(bullets) };
+    }
+    if (!head) {
+      const lines = String(text || '').split('\n').map(clean).filter(Boolean);
+      if (lines.length && lines.length <= 3 && asksQuestion(lastOf(lines)) && lines.join(' ').length <= 320) {
+        return { title: lines.length === 3 ? lines[0] : '', body: lines.length >= 2 ? lines[lines.length - 2] : '', question: lastOf(lines) };
+      }
+    }
+    return null;
+  }
+  // A question leads only on a closing slide: a QUESTION / CTA label, the
+  // carousel's last slide, or a call to comment. A question used as a hook
+  // ("Can anyone stop them?") keeps its own template; Question is offered after it.
+  const questionLeads = (question, shape, raw) => Boolean(question) && (
+    /^(?:question|cta|closer|closing|end|ending|outro)$/i.test(shape?.label || '') || shape?.last === true
+    // A later slide that is only the question (slide 1's question is a hook).
+    || (shape?.section && Number(shape.n) > 1 && !question.title && !question.body)
+    || CTA_RE.test(`${question.title} ${question.question} ${question.body}`) || /\b(?:closing question|call to action|cta)\b/i.test(String(raw || '')));
   function readOneAsk(brief, shape = null) {
     const raw = String(brief || '');
     const text = clean(raw.replace(URL_RE, ' '));
     const labelled = raw.match(/^\s*headline\s*:\s*(.+)$/im);
     const ask = (labelled ? clean(labelled[1]) : text.slice(0, 240)).toLowerCase();
     const table = readTable(raw);
-    const quotes = readQuotes(raw);
+    const quotes = readQuotes(raw, { title: shape?.headline || '' });
     const { stats, h2h, subject: statSubject } = readStatsAsk(raw.replace(URL_RE, ' '));
     const record = readRecord(text.replace(/["“][^"”]*["”]/g, ' '));
     const timeline = readTimeline(raw);
@@ -1311,9 +1731,19 @@
     const grid = /\bpower rankings?\b/.test(ask) && !(n && n < 12) && (!table || table.rows.length >= 12) && Boolean(gridLeague && gridLeague !== 'wnba' || /\bweek \d{1,2}\b/.test(ask))
       ? { league: gridLeague && gridLeague !== 'wnba' ? gridLeague : 'nfl' } : null;
     // Several players, a photo and a line each (an injury report, who is out).
+    // Matchups round by round (Team vs Team, three or more): a bracket.
+    const T4 = tpl4();
+    const bracket = T4 ? T4.bracket.parse(raw) : null;
+    const bracketGames = bracket ? bracket.sides.reduce((n, side) => n + side.rounds.reduce((m, r) => m + r.games.length, 0), 0) + (bracket.final ? 1 : 0) : 0;
+    const groups = readGroups(raw, { title: shape?.headline || '' });
+    const question = !table && !quotes.length ? readQuestion(shape, raw) : null;
     const panels = /\binjury report\b|\binjur(?:y|ies) (?:update|list|roundup)\b|\binjured list\b|\bwho(?:'s| is) out\b|\bstatus report\b|\bplayers to watch\b/.test(ask);
-    if (statRows && !h2h) { format = 'stat-rows'; }
+    if (bracket && bracketGames >= 3) { format = 'bracket'; }
+    else if (statRows && !h2h) { format = 'stat-rows'; }
     else if (grid) { format = 'listicle'; }
+    // Groups win over a list read from a number in the copy ("4 picks"); a
+    // brief that asks for a ranking by name stays a list.
+    else if (groups && !/\blisticle\b|\branked list\b|\brank(?:ed|ings?)?\b|\bcountdown\b|\btop\s+\d/.test(ask)) { format = 'groups'; }
     else if (table) { format = 'listicle'; n = table.rows.length; }
     else if (listAsk) format = 'listicle';
     else if (quotes.length >= 2) format = 'two-quote';
@@ -1341,9 +1771,10 @@
     // still makes it a result (audit 2026-12-04).
     const recordInBulletsOnly = format === 'result' && record && !readRecord(shape?.headline || '');
     if ((format === 'open' || format === 'timeline' || recordInBulletsOnly) && shape?.headline && bullets.length >= (shape.section ? 1 : 2)) format = 'bullets';
+    if (question && ['open', 'bullets', 'story'].includes(format) && !tweets && questionLeads(question, shape, raw)) format = 'question';
     else if (format === 'open' && !tweets && text.length >= 200 && (text.match(/[.!?](?:\s|$)/g) || []).length >= 3) format = 'story';
     if (n !== null) n = Math.max(3, Math.min(10, n));
-    const needsResearch = format === 'stat-rows' ? false
+    const needsResearch = format === 'stat-rows' || format === 'groups' || format === 'bracket' || format === 'question' ? false
       : format === 'panels' ? namesIn(raw).length < 2
       : format === 'listicle' && grid ? !(table && table.rows.length >= 8)
       : format === 'listicle' ? !table
@@ -1365,6 +1796,10 @@
       format, n: format === 'listicle' ? n : null, locked: !['open', 'timeline', 'tweet'].includes(format), needsResearch,
       table, quotes, stats, h2h, record, timeline, tweets, raw, statRows, grid, subject: clean(subject), subjects: [...new Set(names)].slice(0, 4), topic: topicOf(shape?.headline ? `${clean(subject)} ${shape.headline}` : text),
       headline: shape?.headline ? clean(shape.headline) : (labelled ? clean(labelled[1]) : ''), bullets,
+      section: Boolean(shape?.section),
+      groups: format === 'groups' ? groups : null,
+      bracket: format === 'bracket' ? bracket : null,
+      question: question || null,
     };
   }
 
@@ -1386,6 +1821,10 @@
       'bullets-photo': '{"title": "He had to wait his turn", "bullets": ["Drafted in the *second round* in 2022", "Sat behind a veteran for *two seasons*", "Now he has the job"]}',
       'three-up': '{"title": "The injury report", "panels": [{"name": "Joel Embiid", "caption": "Left knee soreness"}, {"name": "Paul George", "caption": "Low back and sciatica"}]}',
       'power-rankings': '{"title": "NFL Week 9 power rankings", "league": "nfl", "rows": [{"rank": 1, "team": "Bills", "change": "-"}, {"rank": 2, "team": "Bears", "change": "+2"}, ... all 32 teams]}',
+      'quote-card': '{"title": "", "quote": "We are not done yet. Not even close.", "speaker": "Dana Reyes", "context": "head coach", "people": ["Dana Reyes"]} for "We are not done yet. Not even close." - Dana Reyes, head coach',
+      'multi-panel': '{"title": "Where could he land?", "sections": [{"head": "1. Portland", "sub": "They receive:", "lines": ["Marcus Vell", "2029 first-round pick"]}, {"head": "2. Austin", "sub": "They receive:", "lines": ["Marcus Vell", "Theo Brandt"]}]}',
+      bracket: '{"title": "Cup predictions", "sides": [{"name": "", "rounds": [{"name": "Quarterfinals", "games": [{"a": {"seed": "1", "name": "Hawks"}, "b": {"seed": "8", "name": "Owls"}, "winner": "a", "score": "3-1"}]}]}], "final": {"name": "Final", "label": "", "champion": "Hawks", "games": [one game]}}',
+      question: '{"title": "Over to you", "body": "", "question": "Which rookie impressed you most?"}',
       'asap-template-1': '{"title": "Aaron Donald has already completed 2 workouts with Rams", "rows": ["5th August - 1st workout with Rams", "7th August - 2nd workout with Rams"]}; a Google Doc slide "SLIDE 1 - HEADLINE" + bullets -> that headline as the title, one row per bullet',
     },
   };
@@ -1599,6 +2038,213 @@
     return { fields, lines: [header, quote, attribution].filter(Boolean) };
   }
 
+  // ─── The person's own words, found in the brief ──────────────────────────
+  // A folded copy of the brief (case, curly quotes, dashes and spaces made
+  // even) with a map back to the original characters, so a value the model
+  // returns is swapped for the brief's own spelling, casing and line breaks.
+  const foldChar = ch => {
+    if (/[‘’‚‛′`]/.test(ch)) return "'";
+    if (/[“”„‟″]/.test(ch)) return '"';
+    if (/[‐-―−]/.test(ch)) return '-';
+    const low = ch.toLowerCase();
+    return low.length === 1 ? low : ch;
+  };
+  function briefIndex(brief) {
+    const src = String(brief || '').replace(/\r/g, '');
+    let flat = '';
+    const map = [];
+    let space = false;
+    for (let i = 0; i < src.length; i += 1) {
+      const ch = src[i];
+      if (/\s/.test(ch)) { if (flat && !space) { flat += ' '; map.push(i); space = true; } continue; }
+      space = false;
+      flat += foldChar(ch);
+      map.push(i);
+    }
+    return { src, flat, map };
+  }
+  const foldText = value => {
+    let out = '';
+    let space = false;
+    for (const ch of String(value ?? '').replace(/<[^>]*>/g, ' ').trim()) {
+      if (/\s/.test(ch)) { if (out && !space) { out += ' '; space = true; } continue; }
+      space = false;
+      out += foldChar(ch);
+    }
+    return out.trim();
+  };
+  // -> the brief's own text for value ('' for an empty value, null when the
+  // brief does not have it).
+  function fromBrief(value, idx) {
+    const want = foldText(value);
+    if (!want) return '';
+    const at = idx.flat.indexOf(want);
+    if (at < 0) return null;
+    return idx.src.slice(idx.map[at], idx.map[at + want.length - 1] + 1).trim();
+  }
+  const keepLines = value => String(value ?? '').replace(/\r/g, '').split('\n').map(line => line.replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n');
+
+  // A row the brief asks to highlight: { row, color } -> { row (the table's
+  // own name), color (a hex, or a team name the editor turns into its colour) }
+  // or null when no row matches.
+  function checkHighlight(raw, names) {
+    const T4 = tpl4();
+    const list = (Array.isArray(names) ? names : []).map(name => clean(name));
+    const pick = Array.isArray(raw) ? raw.find(h => h && typeof h === 'object') : raw;
+    if (!pick || typeof pick !== 'object' || !list.length) return null;
+    const wanted = clean(pick.row ?? pick.name ?? pick.text ?? '');
+    if (!wanted) return null;
+    const at = T4 ? T4.matchRow(list, wanted) : list.findIndex(name => name.toLowerCase() === wanted.toLowerCase());
+    if (at < 0) return null;
+    const typed = clean(pick.color ?? pick.colour ?? '').slice(0, 40);
+    const hex = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(typed) ? typed.toUpperCase() : (T4 ? T4.colorFor(typed) : '');
+    return { row: list[at], color: hex || typed || '#0A7DFA' };
+  }
+
+  function checkQuoteCard(f, brief) {
+    const T4 = tpl4();
+    const unq = value => (T4 ? T4.unquote(value) : String(value || '').trim());
+    const idx = brief ? briefIndex(brief) : null;
+    let quote = unq(keepLines(f.quote));
+    let speaker = clean(f.speaker).replace(/^[-–—~]+\s*/, '');
+    let title = clean(f.title);
+    let context = clean(f.context);
+    if (idx) {
+      const q = fromBrief(quote, idx);
+      if (q === null) return { error: 'the quote must be copied word for word from the brief; never reword it' };
+      quote = unq(q);
+      const who = fromBrief(speaker, idx);
+      if (!who) return { error: 'the speaker must be the name as the brief types it' };
+      speaker = clean(who).replace(/^[-–—~]+\s*/, '');
+      // A heading or role the brief does not have is left off (never invented).
+      title = fromBrief(title, idx) || '';
+      context = fromBrief(context, idx) || '';
+    }
+    if (quote.length < 8 || quote.length > 360) return { error: 'the quote card needs the quote (8-360 chars)' };
+    if (speaker.length < 2 || speaker.length > 40) return { error: 'the quote card needs who said it (2-40 chars)' };
+    // A name, not a phrase from a title ("What", "in full").
+    const nameWords = speaker.replace(/^(?:coach|dr\.?|mr\.?|mrs\.?|ms\.?)\s+/i, '').split(/\s+/);
+    if (nameWords.some(w => !/^[A-Z0-9"“'‘(]/.test(w) && !/^(?:de|da|van|von|del|di|du|le|la|jr\.?|sr\.?)$/i.test(w)) || (nameWords.length === 1 && NOT_A_NAME.test(nameWords[0]))) {
+      return { error: 'the speaker must be the name of who said it, as the brief types it' };
+    }
+    if (title.length > 80) return { error: 'the quote card heading is 0-80 chars' };
+    if (context.length > 60) context = '';
+    const people = (Array.isArray(f.people) ? f.people : []).map(name => within(name, 2, 40)).filter(Boolean).slice(0, 2);
+    // people: only names the plan gave; empty lets the slide's photo note
+    // (directions.photo.people) or the speaker fill the photos.
+    const fields = { title, quote, speaker, context, people };
+    return { fields, lines: [title, quote, speaker, context].filter(Boolean) };
+  }
+
+  function checkMultiPanel(f, brief) {
+    const idx = brief ? briefIndex(brief) : null;
+    const own = (value, what) => {
+      if (!idx) return clean(value);
+      const hit = fromBrief(value, idx);
+      if (hit === null) throw new Error(`${what} "${clean(value).slice(0, 40)}" is not in the brief; copy it word for word`);
+      return clean(hit);
+    };
+    let title = clean(f.title);
+    if (idx) title = fromBrief(title, idx) || '';
+    if (title.length > 80) return { error: 'the multi-panel heading is 0-80 chars' };
+    const list = Array.isArray(f.sections) ? f.sections : [];
+    if (list.length < 2 || list.length > 4) return { error: 'the multi-panel needs 2-4 sections' };
+    let sections;
+    try {
+      sections = list.map(section => {
+        const s = section && typeof section === 'object' ? section : {};
+        const head = own(s.head ?? s.title ?? '', 'the section title');
+        const sub = s.sub ? own(s.sub, 'the label line') : '';
+        const lines = (Array.isArray(s.lines) ? s.lines : Array.isArray(s.bullets) ? s.bullets : []).map(line => clean(typeof line === 'string' ? line : line?.text)).filter(Boolean).map(line => own(line, 'the line'));
+        return { head, sub, lines, team: clean(s.team || '').slice(0, 40) };
+      });
+    } catch (error) { return { error: error.message }; }
+    if (sections.some(s => s.head.length < 2 || s.head.length > 40)) return { error: 'each multi-panel section needs a title of 2-40 chars' };
+    if (sections.some(s => s.sub.length > 40)) return { error: 'a multi-panel label line is 0-40 chars' };
+    if (sections.some(s => s.lines.length < 1 || s.lines.length > 6 || s.lines.some(line => line.length > 70))) return { error: 'each multi-panel section needs 1-6 lines of 1-70 chars' };
+    // Every line of every group the brief holds is on the design (none dropped or cut).
+    if (brief) {
+      const heads = list => list.map(sec => foldText(sec.head).replace(/:$/, '')).sort().join('|');
+      const reads = [readGroups(stripInstructions(brief)), ...readSections(brief).map(sec => readGroups(sec.bullets.join('\n'), { title: sec.title }))];
+      const read = reads.find(r => r && r.sections.length === sections.length && heads(r.sections) === heads(sections));
+      if (read) {
+        const typed = new Set(read.sections.flatMap(sec => sec.lines.map(foldText)));
+        const shown = new Set(sections.flatMap(sec => sec.lines.map(foldText)));
+        const missing = [...typed].filter(line => !shown.has(line));
+        if (missing.length) return { error: `every line of each group must be on the design; missing ${missing.length} (e.g. "${read.sections.flatMap(sec => sec.lines).find(line => missing.includes(foldText(line))).slice(0, 40)}")` };
+      }
+    }
+    const fields = { title, sections: sections.map(s => (s.team ? s : { head: s.head, sub: s.sub, lines: s.lines })) };
+    return { fields, lines: [title, ...sections.flatMap(s => [s.head, s.sub, ...s.lines])].filter(Boolean) };
+  }
+
+  function checkBracket(f, brief) {
+    const T4 = tpl4();
+    if (!T4) return { error: 'the bracket template is not loaded' };
+    const idx = brief ? briefIndex(brief) : null;
+    let shape = null;
+    if (brief) {
+      // The games come from the brief itself, character for character.
+      const read = T4.bracket.parse(stripInstructions(brief));
+      if (read) shape = read;
+    }
+    if (!shape) {
+      // The plan's own games: each team and score must be in the brief (never
+      // invented); a round name, label or champion the brief lacks is left off.
+      const own = value => (idx ? fromBrief(clean(value), idx) : clean(value));
+      const team = t => {
+        const cell = t && typeof t === 'object' ? t : { name: t };
+        const name = own(cell.name || '');
+        if (!name) throw new Error(`the team "${clean(cell.name).slice(0, 30)}" is not in the brief; copy each team as the brief types it`);
+        return { seed: idx && cell.seed && !own(String(cell.seed)) ? '' : clean(cell.seed || ''), name: clean(name) };
+      };
+      const game = g => ({ a: team(g?.a), b: team(g?.b), winner: g?.winner, score: g?.score && own(g.score) ? clean(own(g.score)) : '' });
+      try {
+        const sides = (Array.isArray(f.sides) ? f.sides : []).map(side => ({
+          name: clean(own(side?.name || '') || ''),
+          rounds: (Array.isArray(side?.rounds) ? side.rounds : []).map(r => ({ name: clean(own(r?.name || '') || ''), games: (Array.isArray(r?.games) ? r.games : []).map(game) })),
+        }));
+        const fin = f.final && typeof f.final === 'object' ? f.final : null;
+        const final = fin ? { name: clean(own(fin.name || '') || ''), label: clean(own(fin.label || '') || ''), champion: clean(own(fin.champion || '') || ''), games: (Array.isArray(fin.games) ? fin.games : []).slice(0, 1).map(game) } : null;
+        shape = { sides, final };
+      } catch (error) { return { error: error.message }; }
+    }
+    let title = clean(f.title);
+    if (idx) {
+      title = fromBrief(title, idx) || '';
+      if (!title) {
+        // No heading the brief has: its first line that is not a game or a round.
+        const first = stripInstructions(brief).split('\n').map(line => stripBullet(line)).find(line => line && line.length <= 80 && !/\s(?:vs\.?|v\.?|versus)\s/i.test(line));
+        title = first ? clean(first.replace(SLIDE_RE, '$2')) : '';
+      }
+    }
+    if (title.length < 2 || title.length > 80) return { error: 'the bracket needs a heading of 2-80 chars from the brief' };
+    const data = T4.bracket.normalizeData({ title, sides: shape.sides, final: shape.final });
+    const games = data.sides.reduce((n, side) => n + side.rounds.reduce((m, r) => m + r.games.length, 0), 0) + (data.final ? 1 : 0);
+    if (games < 2) return { error: 'the bracket needs at least 2 games (Team vs Team, round by round)' };
+    const fields = { title: data.title, sides: data.sides, final: data.final, span: data.span };
+    return { fields, lines: T4.textLines('bracket', data) };
+  }
+
+  function checkQuestion(f, brief) {
+    const idx = brief ? briefIndex(brief) : null;
+    let question = keepLines(f.question);
+    let title = clean(f.title);
+    let body = keepLines(f.body);
+    if (idx) {
+      const q = fromBrief(question, idx);
+      if (!q) return { error: 'the question must be copied word for word from the brief' };
+      question = q;
+      title = fromBrief(title, idx) || '';
+      body = fromBrief(body, idx) || '';
+      if (foldText(body) === foldText(question) || foldText(title) === foldText(question)) { if (foldText(body) === foldText(question)) body = ''; else title = ''; }
+    }
+    if (question.length < 4 || question.length > 200) return { error: 'the question card needs the question (4-200 chars)' };
+    if (title.length > 80) return { error: 'the question card heading is 0-80 chars' };
+    if (body.length > 260) return { error: 'the question card lead-in is 0-260 chars' };
+    return { fields: { title, body, question }, lines: [title, body, question].filter(Boolean) };
+  }
+
   function promptTemplates(workspace, values, generateShapes = {}) {
     return values.map(value => {
       const own = templateOf(workspace, value) || {};
@@ -1697,8 +2343,24 @@
   // A list option for the Social carousel: more rows than a slide holds ->
   // the first slide's rows here, the later slides in option.carousel
   // ([{ n, slot, option }], slot 1 = the second slide). Already short: as is.
+  // A bracket wider than 4 rounds is one picture across 2 slides: -> 1 or 2.
+  function bracketSpan(fields) {
+    const T4 = tpl4();
+    if (!T4 || !fields || typeof fields !== 'object') return 1;
+    return T4.bracket.span(T4.bracket.normalizeData({ title: fields.title || 'Bracket', sides: fields.sides, final: fields.final }));
+  }
+  // The bracket's 2nd slide (part 1 of the same picture), or the option as is.
+  function bracketPages(option) {
+    if (!option || option.template !== 'bracket' || bracketSpan(option.fields) < 2) return option;
+    const fields = { ...option.fields, part: 0 };
+    const second = { ...option, fields: { ...option.fields, part: 1 }, id: option.id ? `${option.id}-s2` : undefined };
+    delete second.carousel;
+    const rest = (option.carousel || []).map(slide => ({ ...slide, n: slide.n + 1, slot: slide.slot + 1 }));
+    return { ...option, fields, carousel: [{ n: 2, slot: 1, part: 1, option: second }, ...rest] };
+  }
   function paginate(option, workspace = 'instagram') {
     if (workspace !== 'instagram' || !option) return option;
+    if (option.template === 'bracket') return bracketPages(option);
     const need = slidesFor(option);
     if (need < 2) return option;
     const split = splitList(option, need);
@@ -1716,12 +2378,13 @@
   }
 
   return {
-    LIST_DEFAULT, listRules, listLimits, listRowsOf, withRows, splitSizes, slidesFor, splitList, paginate, rankSpan,
+    LIST_DEFAULT, listRules, listLimits, listRowsOf, withRows, splitSizes, slidesFor, splitList, paginate, rankSpan, bracketSpan, bracketPages,
     VERSION, WORKSPACES, TEMPLATES, REWRITES,
     clean, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
     readAsk, askTemplates, readStatRows, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
     readQuoteOfTheDay, quoteOfTheDayColour, QOTD_HEADER,
+    readDirections, readPosts, readGroups, readQuestion, checkHighlight, fromBrief, briefIndex, isDirectionLine, highlightAsk, isPhotoLine,
   };
 }));

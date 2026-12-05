@@ -93,6 +93,8 @@
       playerSrc: cleanImageSource(source.playerSrc),
       playerName: cleanText(source.playerName, LIMITS.assetName),
       hidden: Boolean(source.hidden),
+      // A row the person asked to stand out ("highlight X in green"): its colour, else ''.
+      highlight: cleanHex(source.highlight, ''),
     };
   }
 

@@ -42,6 +42,18 @@
     return root && root.FrameUpCompose ? root.FrameUpCompose : null;
   })();
   const compose = () => COMPOSE || (root && root.FrameUpCompose) || null;
+  // The list-look templates' row matcher and colour names (social-templates-4.js).
+  const tpl4 = () => {
+    if (root && root.ESSocialTemplates4) return root.ESSocialTemplates4;
+    try { return typeof require === 'function' ? require('./social-templates-4.js') : null; } catch (error) { return null; }
+  };
+
+  // The brief reader's direction test (frameup-brief-core.js), shared so the
+  // layout never prints a line the brief reader treats as a direction.
+  const briefCore = () => {
+    if (root && root.FrameUpBriefCore) return root.FrameUpBriefCore;
+    try { return typeof require === 'function' ? require('./frameup-brief-core.js') : null; } catch (error) { return null; }
+  };
 
   // ─── Canvas and zones ────────────────────────────────────────────────────
   const W = 1080;
@@ -228,6 +240,14 @@
       data.rows = research.items.map((it, i) => ({ rank: String(it.rank || i + 1), name: clean(it.name), team: clean(it.team || ''), value: clean(it.value || it.metric1 || ''), note: clean(it.metric2 || ''), photo: String(it.photo || '') })).filter(r => r.name);
     }
     data.rows = data.rows.slice(0, 10);
+    // "Highlight X in green" (the slide's directions): that row stands out.
+    const wantHi = (Array.isArray(a.directions?.highlight) ? a.directions.highlight : []).find(h => h && (h.text || h.row || h.name)) || (a.highlight && typeof a.highlight === 'object' ? a.highlight : null);
+    if (wantHi && data.rows.length) {
+      const T4 = tpl4();
+      const at = T4 ? T4.matchRow(data.rows.map(r => r.name), wantHi.text || wantHi.row || wantHi.name) : -1;
+      const color = normHex(wantHi.hex) || normHex(wantHi.color) || (T4 ? normHex(T4.colorFor(wantHi.color)) : '');
+      if (at >= 0 && color) { data.highlight = { index: at, color }; data.rows[at].hi = true; }
+    }
     // Schedule lines handed in as bullets too (the brief's AI plan): one list, the schedule.
     if (data.schedule.length && data.bullets.length) data.bullets = data.bullets.filter(b => !data.schedule.some(s => norm(s.what) === norm(b.text) || norm(`${s.when} - ${s.what}`) === norm(b.text)));
     data.versus = readVersus(versus);
@@ -248,9 +268,26 @@
       && !/^(?:make|create|design|do|give|build|need|want|show|rank|list|top\s+\d|can you|could you|please|i need|i want)\b/i.test(oneLine)
       && data.stats.length < 2 && !data.quotes.length && !data.rows.length && !data.compare && !data.schedule.length && !data.timeline.length) data.headline = oneLine;
     // A story's own sentences (after a labelled headline), kept word for word.
+    // Never the headline, a quote, a bullet or a direction a second time:
+    // each already has its own slot (owner: "it repeats the title and the quote").
     if (data.headline && !data.bullets.length && !data.timeline.length && !data.rows.length && !data.versus && !givenSides.length) {
-      const rest = clean(text.replace(/^\s*headline\s*:.*$/im, '').replace(/^\s*slide\s*\d+\s*[-:–].*$/im, ''));
-      if (rest && norm(rest) !== norm(data.headline) && rest.length >= 30 && rest.length <= 400) data.body = rest;
+      const headN = norm(data.headline);
+      const quoteNs = data.quotes.map(q => norm(q.text));
+      const bulletNs = data.bullets.map(b => norm(b.text));
+      let rest = text.replace(/^\s*headline\s*:.*$/im, '').replace(/^\s*slide\s*\d+\b.*$/im, '').replace(/https?:\/\/\S+/g, ' ');
+      // Quoted spans and the dash attribution right after them.
+      rest = rest.replace(/["“][^"”]{2,400}["”](?:[ \t]*,?[ \t]*\n?[ \t]*[-–—~]+[ \t]*[^\n]{1,60})?/g, ' ');
+      rest = rest.split('\n').filter(line => {
+        const n = norm(line);
+        if (!n) return false;
+        if (n === headN || quoteNs.includes(n) || bulletNs.includes(n)) return false;
+        // Directions (never printed): image notes, highlight asks, references, design notes.
+        const core = briefCore();
+        if (core && core.isDirectionLine) return !core.isDirectionLine(line.trim());
+        return !/^\(\s*(?:images?|photos?|pics?|pictures?|visuals?|highlight|hightlight|colou?r|mark)\b.*\)\s*$|^\s*(?:images?|photos?|pics?|pictures?|visuals?)\s*[-–—:]|^\s*(?:highlight|hightlight)\s+.+\s+in\s+\S+(?:\s+\S+)?\s*$|^\s*(?:references?|inspo)\b|^\s*(?:the\s+)?(?:design|layout)\s+(?:should|must|needs?)\b|\bthe reference\b/i.test(line);
+      }).join(' ');
+      rest = clean(rest);
+      if (rest && norm(rest) !== headN && !quoteNs.includes(norm(rest)) && rest.length >= 30 && rest.length <= 400) data.body = rest;
     }
     // Where the numbers may come from: the brief, the research, the researched rows.
     data.facts = [
@@ -335,6 +372,7 @@
   function tokenMap(p = {}) {
     return {
       bg: p.bg, bg2: p.bg2, ink: p.ink, inkSmall: p.inkSmall || p.ink, inkSoft: p.inkSoft || p.ink, accent: p.accent, accent2: p.accent2 || p.accent,
+      highlight: p.highlight || p.accent,
       paper: p.paper, paperInk: p.paperInk, box: p.box || p.accent, boxInk: p.boxInk || p.onAccent || '#FFFFFF', boxHi: p.boxHi || p.boxInk,
       tag: p.tag || p.accent, tagInk: p.tagInk || p.onAccent, rule: p.rule || p.inkSoft, deep: p.deep, onAccent: p.onAccent, mist: p.mist || p.bg,
       white: '#FFFFFF', black: '#000000', 'es-blue': '#0A7DFA', 'es-navy': '#033162',
@@ -426,6 +464,18 @@
           // One column: each item steps by (dx, dy). Grid: col * dx across, row * dy down.
           const shiftX = cols > 1 ? ox + col * dx : ox + k * dx;
           const sy = cols > 1 ? oy + row * dy : oy + k * dy;
+          const hi = over === 'rows' && data.highlight && data.highlight.index === index;
+          // The highlighted row: a band behind the whole item, in $highlight.
+          if (hi) {
+            const boxes = (layer.layers || []).filter(ch => ch && typeof ch === 'object' && Number(ch.w) > 0 && Number(ch.h) > 0);
+            if (boxes.length) {
+              const x0 = Math.min(...boxes.map(ch => Number(ch.x) || 0)) + shiftX;
+              const y0 = Math.min(...boxes.map(ch => Number(ch.y) || 0)) + sy;
+              const x1 = Math.max(...boxes.map(ch => (Number(ch.x) || 0) + Number(ch.w))) + shiftX;
+              const y1 = Math.max(...boxes.map(ch => (Number(ch.y) || 0) + Number(ch.h))) + sy;
+              out.push({ type: 'shape', shape: 'rect', x: x0 - 12, y: y0 - 8, w: x1 - x0 + 24, h: y1 - y0 + 16, color: '$highlight', opacity: 0.24, group: `${over}-${index}`, rowHighlight: true });
+            }
+          }
           (layer.layers || []).forEach(child => {
             if (!child || typeof child !== 'object') return;
             const c = JSON.parse(JSON.stringify(child));
@@ -434,8 +484,9 @@
             c.group = `${over}-${index}`;
             c.__item = item;
             c.__index = index;
-            if (c.highlightFirst && k === 0 && c.highlightColor) c.color = c.highlightColor;
-            delete c.highlightFirst; delete c.highlightColor;
+            if (c.highlightFirst && k === 0 && c.highlightColor && !data.highlight) c.color = c.highlightColor;
+            if (c.highlightRow && hi) c.color = '$highlight';
+            delete c.highlightFirst; delete c.highlightColor; delete c.highlightRow;
             out.push(c);
           });
         }
@@ -477,7 +528,7 @@
     const issues = [];
     const s = spec && typeof spec === 'object' ? spec : {};
     const tone = TONES.includes(s.tone) ? s.tone : 'dark';
-    const palette = paletteFor(opts.palette || {}, tone);
+    const palette = { ...paletteFor(opts.palette || {}, tone), ...(data.highlight?.color ? { highlight: data.highlight.color } : {}) };
     const map = tokenMap(palette);
     const expanded = expand(s.layers, data, issues);
     const photos = data.photos || [];
@@ -938,7 +989,13 @@
       const free = L.filter(l => l.free && norm(l.text) === norm(need.text));
       const count = uses.length + free.length;
       if (!count && !need.soft) errors.push({ rule: 'user-text', msg: `missing ${need.slot}: "${need.text.slice(0, 60)}" must appear word for word` });
-      if (count > 1 && need.slot === 'headline') warnings.push({ rule: 'user-text', msg: 'the headline appears more than once' });
+      // Each piece of the person's copy once (a repeated title or quote reads
+      // as a mistake): the same slot field bound twice, or bound and also
+      // written as free text. (A side's label and its text are two fields.)
+      const perSlot = new Map();
+      uses.forEach(l => perSlot.set(l.slot, (perSlot.get(l.slot) || 0) + 1));
+      const repeats = Math.max(0, ...perSlot.values()) + (uses.length ? free.length : Math.max(0, free.length - 1) + (free.length ? 1 : 0));
+      if (repeats > 1 && !need.soft) errors.push({ rule: 'user-text', msg: `${need.slot} appears ${repeats} times ("${need.text.slice(0, 40)}"); show it once` });
     });
     bound.filter(l => l.user && (l.type === 'text' || l.type === 'pill')).forEach((l, i) => {
       const hit = lookup(data, slotForLookup(l.slot));

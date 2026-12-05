@@ -98,6 +98,8 @@
       logoSrc: cleanLogoSource(source.logoSrc),
       logoName: cleanText(source.logoName, LIMITS.logoName),
       hidden: Boolean(source.hidden),
+      // A row the person asked to stand out ("highlight X in green"): its colour, else ''.
+      highlight: cleanHex(source.highlight, ''),
     };
   }
 

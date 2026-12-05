@@ -149,13 +149,13 @@ const TEMPLATES = {
     label: 'Rankings Table',
     use: 'A ranked TABLE: a title plus 3-10 rows, each a name and two short values (e.g. QB | Coach | Seasons, Team | Record | Win %). Use for any top-N, record or ranking with columns.',
     photo: false,
-    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "entityHeader": "max 14", "metric1Header": "max 14", "metric2Header": "max 14", "rows": [{"rank": "1", "entity": "max 26 chars", "metric1": "max 14", "metric2": "max 14", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order)}',
+    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "entityHeader": "max 14", "metric1Header": "max 14", "metric2Header": "max 14", "rows": [{"rank": "1", "entity": "max 26 chars", "metric1": "max 14", "metric2": "max 14", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order), "highlight": {"row": "only when the brief asks to highlight one row: its entity", "color": "the colour the brief names"} (leave out otherwise)}',
   },
   'listicle-type-2': {
     label: 'Ranked List',
     use: 'A ranked LIST of people or teams: a title plus 3-10 rows, each a name and one subtitle (their team or one fact). Use for top-N lists without number columns.',
     photo: false,
-    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "rows": [{"rank": "1", "entity": "max 26 chars", "subtitle": "max 28 chars", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order)}',
+    shape: '{"title": "max 60 chars; use one \\n to split into two lines of max 30", "rows": [{"rank": "1", "entity": "max 26 chars", "subtitle": "max 28 chars", "team": "the team that row achieved it with, full name (e.g. New England Patriots); empty only if truly unknown"}] (3-10 rows, in rank order), "highlight": {"row": "only when the brief asks to highlight one row: its entity", "color": "the colour the brief names"} (leave out otherwise)}',
   },
   'stats-double-ent': {
     label: 'Head-to-Head Stats',
@@ -306,6 +306,9 @@ function checkFields(postType, fields = {}) {
       } : {};
       if (table && Object.values(headers).some(value => !value)) return { error: 'listicle-type-1 needs three headers of max 14 chars' };
       const listicle = { title: titleLines.join('\n'), ...headers, rows };
+      // "Highlight X in green": the row the brief names, matched to a row.
+      const highlight = fields.highlight && BRIEF_CORE?.checkHighlight ? BRIEF_CORE.checkHighlight(fields.highlight, rows.map(row => row.entity)) : null;
+      if (highlight) listicle.highlight = highlight;
       return { lines: [], fields: listicle, listicle };
     }
     default:
@@ -1567,7 +1570,7 @@ function readBriefFor(brief, found, allowedTypes) {
 // The eval hook (scripts/eval-generate.mjs): what the code reads the brief as.
 // -> { template, templates, count, needsResearch, subject }
 function briefIntent(brief, found = {}) {
-  const intent = INTENT.readIntent(brief, { now: new Date(clock.now()) });
+  const intent = generateIntent(INTENT.readIntent(brief, { now: new Date(clock.now()) }));
   const fam = INTENT.family(intent);
   // Generate has no Timeline or X post template: those briefs are a Cover here.
   const templates = (fam.primary || []).filter(type => TEMPLATES[type]);
@@ -1642,10 +1645,23 @@ const intentDeps = {
   // The understand step (generate-plan: reason = Opus 5.5 with the context pack; -fast = Sonnet 5.5).
   aiPlan: args => aiCall({ feature: args.track?.feature || 'generate-plan', ...(args.tier ? { tier: args.tier } : {}), system: args.system, messages: args.messages, json: true, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: 'instagram', fallbackTier: 'best' }),
 };
+// Generate builds only its own TEMPLATES. A brief read as a shape only the
+// brief box draws (groups, a bracket, a closing question: Multi-Panel,
+// Bracket, Question) is not locked here, so Generate answers it as before
+// instead of keeping only Covers.
+const BRIEF_ONLY_FORMATS = new Set(['groups', 'bracket', 'question']);
+function generateIntent(intent) {
+  if (!intent || !BRIEF_ONLY_FORMATS.has(intent.format)) return intent;
+  const fam = INTENT.family(intent);
+  const keep = list => (list || []).filter(type => TEMPLATES[type]);
+  if (keep(fam.primary).some(type => type !== 'cover')) return { ...intent, family: { primary: keep(fam.primary), strict: keep(fam.strict), allowed: keep(fam.allowed) } };
+  return { ...intent, format: 'open', locked: false, family: { primary: [], strict: [], allowed: [] }, why: (intent.why || []).filter(line => !/^asks for a (?:groups|bracket|question)$/.test(line)) };
+}
 async function understandBrief({ brief, formats, token, email }) {
   const canAi = gatewayConfigured() && !inFreeMode();
   const track = { feature: 'design-research', task: 'design-research-intent', email, token };
-  const { intent, cost: readCost } = await INTENT.understand(brief, { aiText: canAi ? intentDeps.aiText : null, track, now: new Date(clock.now()) });
+  const { intent: read, cost: readCost } = await INTENT.understand(brief, { aiText: canAi ? intentDeps.aiText : null, track, now: new Date(clock.now()) });
+  const intent = generateIntent(read);
   let cost = readCost;
   // Who it is about: a first name or nickname gets its full name.
   if (intent.subject && intent.format !== 'listicle') {
@@ -2676,7 +2692,7 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 // Pure helpers, exported for scripts/test-es-generate.mjs.
-exports._test = { intentDeps, briefIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoPickParts, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
+exports._test = { intentDeps, briefIntent, generateIntent, creative, onBrand, searchPhotos, classicPhotos, verifiedPhotosFor, IMAGE_SEARCH_CACHE, PHOTO_PICK_CACHE, readBrief: readBriefFor, directorAllowed, directorNote, designsPerDirection, pastPostCard, REWRITES, clock, DIRECTOR_START_BY_MS, TEMPLATES, checkFields, checkSpec, classifyTools, buildArgs, extractJson, draftPlan, chunkWords, keyTerms, mainWord, sportFromUrl, brandHints, parseEsArticles, buildPrompt, parseTableBrief, tableDesign, fakeQuote, squash, repairPrompt, nameCandidates, esCoverage, sceneText, pickPhoto, photoPickParts, photoCandidates, COVERAGE_CACHE, pickProvider, chat };
 
 // ── Reels 2.0: lane B ── ES data for the Reels ideas room and news reels
 // (netlify/functions/_reel-ideas.js). Additive: the same functions Generate

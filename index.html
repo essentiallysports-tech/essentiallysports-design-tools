@@ -892,20 +892,21 @@
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .advanced-card,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .canvas-primary-actions,
   body:is([data-instagram-post-type="listicle-type-1"], [data-instagram-post-type="listicle-type-2"]) .image-tool-rail,
-  /* Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid
+  /* Stat Table, Bullets + Photo, Three-Up Panels, Power Rankings Grid,
+     Quote Card, Multi-Panel, Bracket, Question
      (social-templates-4-editor.js): their own fields; only Bullets + Photo
      keeps the image tools (its photo is the main photo; the others have
      photo slots in their fields). */
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .text-card > .tod-row,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .text-card > .input-wrap,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .color-card,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) #pill-position-card,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .advanced-card,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .canvas-primary-actions,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .studio-control-dock > .studio-dock-section,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .studio-control-dock > .studio-ai-section,
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) [data-studio-accordion-section="images"],
-  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"]) .image-tool-rail {
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .text-card > .tod-row,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .text-card > .input-wrap,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .color-card,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) #pill-position-card,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="bullets-photo"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .advanced-card,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .canvas-primary-actions,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .studio-control-dock > .studio-dock-section,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .studio-control-dock > .studio-ai-section,
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) [data-studio-accordion-section="images"],
+  body:is([data-instagram-post-type="stat-table"], [data-instagram-post-type="three-up"], [data-instagram-post-type="power-rankings"], [data-instagram-post-type="quote-card"], [data-instagram-post-type="multi-panel"], [data-instagram-post-type="bracket"], [data-instagram-post-type="question"]) .image-tool-rail {
     display: none !important;
   }
   body:is([data-instagram-post-type="twitter-quote"], [data-instagram-post-type="twitter-multi"]) .text-card > .tod-row,
@@ -8477,6 +8478,10 @@ body[data-current-page="faq"] .faq-cta-art img {
           <option value="asap-template-1">Timeline</option>
           <option value="bullets-photo">Bullets + Photo</option>
           <option value="three-up">Three-Up Panels</option>
+          <option value="multi-panel">Multi-Panel</option>
+          <option value="quote-card">Quote Card</option>
+          <option value="bracket">Bracket</option>
+          <option value="question">Question</option>
           <option value="twitter-quote">Tweet / X Post</option>
           <option value="twitter-multi">Multiple Tweets</option>
         </select>
@@ -8598,6 +8603,17 @@ body[data-current-page="faq"] .faq-cta-art img {
             <button class="tweet-fetch-button" type="button" data-multi-tweet-fetch="2">Generate</button>
           </div>
           <div class="twitter-quote-status" data-multi-tweet-status="2" aria-live="polite"></div>
+        </div>
+        <div class="multi-tweet-slot" data-multi-tweet="3">
+          <span class="section-label">Tweet 4 (optional)</span>
+          <div class="tweet-fetch-row">
+            <div class="tweet-fetch-input-wrap">
+              <input class="pill-entry" type="url" inputmode="url" data-multi-tweet-url="3" placeholder="Paste X/Twitter post link" spellcheck="false" aria-label="Tweet 4 link">
+              <button class="tweet-fetch-clear" type="button" data-multi-tweet-clear="3" aria-label="Clear tweet 4" title="Clear link">×</button>
+            </div>
+            <button class="tweet-fetch-button" type="button" data-multi-tweet-fetch="3">Generate</button>
+          </div>
+          <div class="twitter-quote-status" data-multi-tweet-status="3" aria-live="polite"></div>
         </div>
         <button class="quote-switch is-active" id="multi-tweet-hide-mentions" type="button" role="switch" aria-checked="true" title="Removes the @handles a reply starts with. @mentions inside the sentence stay.">
           <span>Hide reply @mentions</span>
@@ -8869,6 +8885,10 @@ body[data-current-page="faq"] .faq-cta-art img {
       <div class="listicle-fields tpl4-fields" id="bullets-photo-fields" aria-label="Bullets and photo"></div>
       <div class="listicle-fields tpl4-fields" id="three-up-fields" aria-label="Three-up panels"></div>
       <div class="listicle-fields tpl4-fields" id="power-rankings-fields" aria-label="Power rankings grid"></div>
+      <div class="listicle-fields tpl4-fields" id="quote-card-fields" aria-label="Quote card"></div>
+      <div class="listicle-fields tpl4-fields" id="multi-panel-fields" aria-label="Multi-panel"></div>
+      <div class="listicle-fields tpl4-fields" id="bracket-fields" aria-label="Bracket"></div>
+      <div class="listicle-fields tpl4-fields" id="question-fields" aria-label="Question"></div>
     </div>
 
     <div class="card pill-position-card" id="pill-position-card">
@@ -10350,6 +10370,10 @@ function createDesignerState(defaultBottomAnchor) {
     bulletsPhotoData: ESSocialTemplates4.bulletsPhoto.createDefaultData(),
     threeUpData: ESSocialTemplates4.threeUp.createDefaultData(),
     powerRankingsData: ESSocialTemplates4.powerRankings.createDefaultData(),
+    quoteCardData: ESSocialTemplates4.quoteCard.createDefaultData(),
+    multiPanelData: ESSocialTemplates4.multiPanel.createDefaultData(),
+    bracketData: ESSocialTemplates4.bracket.createDefaultData(),
+    questionData: ESSocialTemplates4.question.createDefaultData(),
     lines: [],
     textByContext: {},
     designByContext: {},
@@ -15043,6 +15067,39 @@ const INSTAGRAM_POST_TYPES = {
     render: drawPowerRankingsPost,
     getPayload: () => window.ESSocialTpl4.payload('power-rankings'),
   },
+  // Quote Card, Multi-Panel, Bracket, Question: the same files (brief templates).
+  'quote-card': {
+    label: 'Quote Card',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawQuoteCardPost,
+    getPayload: () => window.ESSocialTpl4.payload('quote-card'),
+  },
+  'multi-panel': {
+    label: 'Multi-Panel',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawMultiPanelPost,
+    getPayload: () => window.ESSocialTpl4.payload('multi-panel'),
+  },
+  bracket: {
+    label: 'Bracket',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawBracketPost,
+    getPayload: () => window.ESSocialTpl4.payload('bracket'),
+  },
+  question: {
+    label: 'Question',
+    placeholder: '',
+    supportsSwipe: true,
+    maxLines: 0,
+    render: drawQuestionPost,
+    getPayload: () => window.ESSocialTpl4.payload('question'),
+  },
   'listicle-type-1': {
     label: 'Rankings Table',
     placeholder: '',
@@ -16631,7 +16688,8 @@ function drawTwitterMultiPost(ctx, W, H, scale) {
   const tweets = getMultiTweets();
   const cardW = W - sx(96);
   const cardX = Math.round((W - cardW) / 2);
-  const gap = sx(50);
+  // Four posts sit closer together so all four keep readable text.
+  const gap = sx(tweets.length > 3 ? 28 : 50);
   const headlineText = String(state.multiTweetHeadline || '').trim().toUpperCase();
   const pillScale = 0.5;
   const pillH = headlineText ? sx(PILL_H * pillScale) : 0;
@@ -16681,10 +16739,18 @@ function drawTwitterMultiPost(ctx, W, H, scale) {
     y += pillH + pillGap;
   }
 
+  // Four long posts that still overflow at the smallest text: the stack is
+  // scaled down to fit the safe area (never drawn past the bottom).
+  const stackH = layouts.reduce((sum, layout) => sum + layout.height, 0) + gap * (layouts.length - 1);
+  const fit = Math.min(1, Math.max(0.5, (bottom - y) / Math.max(1, stackH)));
+  state.multiTweetsShrunk = fit < 1;
+  ctx.save();
+  if (fit < 1) { ctx.translate(cardX + (cardW * (1 - fit)) / 2, y); ctx.scale(fit, fit); ctx.translate(-cardX, -y); }
   tweets.forEach((tweet, index) => {
     drawTweetCard(ctx, tweet, cardX, y, cardW, layouts[index], scale, textSize);
     y += layouts[index].height + gap;
   });
+  ctx.restore();
 
   drawSwipeButton(ctx, W, H, scale);
   if (scale === 1) {
@@ -16992,6 +17058,20 @@ function drawListicleLogo(ctx, row, x, y, width, height, scale) {
   ctx.restore();
 }
 
+// A row the person asked to stand out ("highlight X in green"): a tint of the
+// colour with a solid edge (reads for any colour on the light paper).
+function drawListicleRowHighlight(ctx, x, y, w, h, color, scale) {
+  ctx.save();
+  ctx.globalAlpha = 0.2;
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, Math.round(5 * scale));
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
+}
+
 function drawListicleType1Post(ctx, W, H, scale) {
   const data = getListicleData();
   ctx.clearRect(0, 0, W, H);
@@ -17042,6 +17122,7 @@ function drawListicleType1Post(ctx, W, H, scale) {
   rowsToRender.forEach((row, index) => {
     const top = rowTopPx + index * rowHeightPx;
     const centerY = top + rowHeightPx / 2;
+    if (row.highlight) drawListicleRowHighlight(ctx, left, top + sx(2), right - left, rowHeightPx - sx(8), row.highlight, scale);
     drawListicleRankPill(ctx, row.rank, row.accent, left, centerY, scale, contentScale);
 
     const logoFrameSize = Math.round(sx(106) * contentScale);
@@ -17455,6 +17536,7 @@ function drawListicleType2Post(ctx, W, H, scale) {
   rowsToRender.forEach((row, index) => {
     const top = rowStartPx + index * pitchPx;
     const bottom = top + rowHeightPx;
+    if (row.highlight) drawListicleRowHighlight(ctx, left, top - sx(14) * contentScale, right - left, rowHeightPx + sx(12) * contentScale, row.highlight, scale);
     const rankX = sx(49);
     const rankY = top;
     const rankWidth = sx(92) * contentScale;

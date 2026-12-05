@@ -134,7 +134,7 @@ ${guideRules()}
 
 ## Words and numbers (hard rules)
 - The person's words (headline, bullets, quotes, steps) are used WORD FOR WORD: always "bind" their slot, never retype or shorten them. Only casing and line breaks may change.
-- Bind EVERY bullet / step / row / quote / metric / side fact (factsA, factsB) in the data (none dropped), each exactly once. Bind the headline once when the data has one. Two sides (versus): each side's name and facts stay on that side (left = versus.a, photo "subject"; right = versus.b, photo "subject.1").
+- Bind EVERY bullet / step / row / quote / metric / side fact (factsA, factsB) in the data (none dropped), each exactly once. Bind the headline once when the data has one, and the body once when the data has one. Never show the same words twice: no free text that repeats the headline, a quote or a bullet. Two sides (versus): each side's name and facts stay on that side (left = versus.a, photo "subject"; right = versus.b, photo "subject.1").
 - "text" is only for short design copy where the brief gives none (a kicker like "FAMILY TIES", "BEFORE", "VS", a title when there is no headline), at most 6 words, never a paraphrase of the person's text.
 - Numbers only from the data (stats, rows, record, the brief). Ordinals 1..N come from "item.n" / "item.rank". Never invent a number, a name or a fact.
 - No placeholders, no empty boxes: every text layer has words, every photo slot a listed photo.
@@ -155,6 +155,7 @@ function dataBlock(data, { structure, other, photos }) {
   if (data.headline) lines.push(`headline: "${data.headline}" (${data.headline.length} chars)`);
   if (data.subject) lines.push(`subject: "${data.subject}"`);
   if (data.record) lines.push(`record: "${data.record}"`);
+  if (data.body) lines.push(`body: "${clean(data.body).slice(0, 400)}" (${clean(data.body).length} chars; bind "body" once, a short paragraph under the headline)`);
   const list = (name, arr, fields) => {
     if (!arr?.length) return;
     lines.push(`${name} (${arr.length}; item fields: ${fields.join(', ')}, n):`);
@@ -163,6 +164,7 @@ function dataBlock(data, { structure, other, photos }) {
   list('bullets', data.bullets, ['text']);
   list('timeline', data.timeline, ['date', 'text']);
   list('rows', data.rows, ['rank', 'name', 'team', 'value', 'note']);
+  if (data.highlight && data.rows?.[data.highlight.index]) lines.push(`  highlight: the brief asks to highlight rows.${data.highlight.index} ("${clean(data.rows[data.highlight.index].name)}") in ${data.highlight.color}. Use a repeat over rows: that row gets a $highlight band automatically; give its name text "highlightRow": true to colour it $highlight. Never write the request itself on the design.`);
   if (data.rows?.length) lines.push(`  row photos: ${data.rows.filter(r => r.photo).length} of ${data.rows.length} rows have a checked ES photo (photo "item" inside a repeat over rows${data.rows.every(r => r.photo) ? '' : '; only use row photos if every shown row has one'})`);
   list('stats', data.stats, ['value', 'label', 'who']);
   list('quotes', data.quotes, ['text', 'by']);
