@@ -446,10 +446,47 @@ const BRIEF = [
   ok(!E.localPatch('combine the PTS and REB columns', list, {})?.ops?.some(op => op.op === 'undo'), 'merge: "combine" with no slide word is not a merge');
   for (const text of ['split into 2 slides', 'make it a carousel of 3', 'split it in half', 'spread it across 2 slides']) ok(E.localPatch(text, list, {}).ops.some(op => op.op === 'slides'), `merge words do not catch a split: "${text}"`);
   const big = { ...grid, fields: { ...grid.fields, rows: Array.from({ length: 32 }, (_, i) => ({ rank: i + 1, team: `T${i}`, change: '-' })) } };
-  ok(/^A carousel holds 5 slides, so it's 5, not 6\./.test(E.localPatch('6 slides', big, {}).reply), 'grid: asking for 6 slides says why it is 5');
+  // The carousel holds 10 slides (2026-12-05, was 5): 6 slides of a 32-team grid is fine now.
+  const six = E.localPatch('6 slides', big, {});
+  ok(six.ops.find(op => op.op === 'slides')?.count === 6 && !/carousel holds/.test(six.reply), 'grid: 6 slides of 32 teams is 6 slides (the carousel holds 10)');
+  const huge = { ...grid, fields: { ...grid.fields, rows: Array.from({ length: 48 }, (_, i) => ({ rank: i + 1, team: `T${i}`, change: '-' })) } };
+  ok(/^A carousel holds 10 slides, so it's 10, not 12\./.test(E.localPatch('12 slides', huge, {}).reply), 'grid: asking for 12 slides says why it is 10');
   ok(/^Each slide needs at least 4 teams, so it's 2 slides, not 5\./.test(E.localPatch('split into 5 slides', grid, {}).reply), 'grid: too few teams for the asked count says why');
   const page = read('frameup-brief-edit.js');
   ok(/op\.what === 'slides'/.test(page) && /filter\(e => e\.slidesBefore\)\.pop\(\)/.test(page), 'page: a merge undoes the last split, wherever it is in the list');
+}
+
+// ─── The carousel holds 10 slides (owner, 2026-12-05) ──────────────────────
+{
+  const C = require('../frameup-brief-core.js');
+  const R = require('../frameup-rules.js');
+  eq([R.LIST.maxSlides, C.LIST_DEFAULT.maxSlides, C.listLimits('stat-table').maxSlides], [10, 10, 10], 'ten: rules, core default and list limits agree on 10 slides');
+  const mk = n => Array.from({ length: n }, (_, i) => ({ rank: String(i + 1), entity: `Skater ${String.fromCharCode(65 + (i % 26))}${i}`, subtitle: 'goals', team: '' }));
+  const ranked = n => ({ workspace: 'instagram', template: 'listicle-type-1', fields: { title: 'MOST GOALS', rows: mk(n) }, listicle: { title: 'MOST GOALS', rows: mk(n) }, lines: [] });
+  // 34 rows -> 7 slides (5,5,5,5,5,5,4), every row once, in order.
+  const paged = C.paginate(ranked(34));
+  eq(paged.carousel.length, 6, 'ten: 34 rows paginate to 7 slides (slide 1 + 6 more)');
+  eq(paged.carousel.map(c => c.slot), [1, 2, 3, 4, 5, 6], 'ten: the later slides fill slots 1-6 in order');
+  const all = [...rowsOf(paged), ...paged.carousel.flatMap(c => rowsOf(c.option))].map(r => r.entity);
+  eq(all, mk(34).map(r => r.entity), 'ten: every row once, in order, across 7 slides');
+  // 50 rows fill exactly 10 slides; 51 rows would need 11 (left on one option, as before).
+  eq(C.paginate(ranked(50)).carousel.length, 9, 'ten: 50 rows fill all 10 slides');
+  ok(!C.paginate(ranked(51)).carousel, 'ten: 51 rows need 11 slides, more than the carousel holds: not paginated');
+  // Edit with AI: "split it into 8 slides" on a 40-row list.
+  const eight = E.localPatch('split it into 8 slides', ranked(40), {});
+  eq(eight.ops.find(op => op.op === 'slides')?.count, 8, 'ten: "split it into 8 slides" makes 8 slides');
+  eq(eight.ops.find(op => op.op === 'slides')?.slides.length, 7, 'ten: slides 2-8 come with the patch');
+  // 60 rows at 5 a slide need 12: the reply names the real limit.
+  ok(/the carousel holds 10\./.test(E.localPatch('split it into 12 slides', ranked(60), {}).reply), 'ten: 60 rows say the carousel holds 10');
+  // Patch validation keeps up to 9 later slides and a count of up to 10.
+  const opt = n => ({ template: 'cover', fields: { pills: [`Slide ${n}`] } });
+  const norm = E.normalizeOps([{ op: 'slides', count: 14, slides: Array.from({ length: 12 }, (_, i) => ({ n: i + 2, ...opt(i + 2) })) }], { workspace: 'instagram', template: 'cover', fields: { pills: ['x'] } }, {});
+  eq([norm.ops[0].count, norm.ops[0].slides.length], [10, 9], 'ten: a slides op is held to 10 slides (9 after this one)');
+  // No 5-slide caps left in the page code this lane owns.
+  const page = read('index.html');
+  ok(/const MAX_INSTAGRAM_SLIDES = 10;/.test(page) && /length: MAX_INSTAGRAM_SLIDES/.test(page), 'ten: the editor makes MAX_INSTAGRAM_SLIDES slide states');
+  ok(!/data-carousel-slide="[1-9]"/.test(page), 'ten: slide buttons 2-10 are made from the slide states, not written in the markup');
+  ok(!/Math\.min\(5,/.test(read('frameup-brief.js')) && !/: 5\) - 1/.test(read('frameup-brief-apply.js')) && !/Math\.min\(5,/.test(read('frameup-brief-edit-core.js')), 'ten: no Math.min(5, …) slide caps in brief, apply or edit-core');
 }
 
 console.error = quiet.error;

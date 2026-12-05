@@ -1,7 +1,7 @@
 // FrameUp autosave: keeps the editor's work in this browser so a refresh,
 // a closed tab or a crash never loses it.
 //
-// What is saved: every design state (5 Social slides, 3 YouTube variations,
+// What is saved: every design state (the Social slides, up to 10, 3 YouTube variations,
 // Newsletter with all its assets and infographic edits, Reels) plus the HTML
 // widget forms (Desktop News Layout, Trivia, Ticker, List, List V2).
 // Photos are saved too, as files in the browser's own database (IndexedDB),
@@ -514,7 +514,17 @@
 
   function applyEditor(saved) {
     const states = saved.states || {};
-    (states.instagram || []).forEach((slide, index) => assignState(instagramSlideStates[index], slide));
+    // Social slides by position. A save with fewer slides than the carousel
+    // holds (drafts from the 5-slide days) empties the slides after it, so
+    // nothing from the design open before stays behind.
+    const savedSlides = Array.isArray(states.instagram) ? states.instagram : [];
+    instagramSlideStates.forEach((target, index) => {
+      if (index < savedSlides.length) { assignState(target, savedSlides[index]); return; }
+      if (!savedSlides.length) return;
+      const fresh = createDesignerState(WORKSPACES.instagram.defaultBottomAnchor);
+      Object.keys(target).forEach(key => { delete target[key]; });
+      Object.assign(target, fresh);
+    });
     Object.keys(youtubeVariationStates).forEach(key => assignState(youtubeVariationStates[key], states.youtube?.[key]));
     assignState(newsletterState, states.newsletter);
     assignState(reelsState, states.reels);

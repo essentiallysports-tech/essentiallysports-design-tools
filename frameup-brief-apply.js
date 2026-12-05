@@ -316,14 +316,23 @@
   }
   const apply = (option, ctx) => serial(() => applyNow(option, ctx));
 
+  // How many slides the carousel holds: the editor's own array, else the
+  // shared rule (frameup-rules.js LIST.maxSlides), else 10.
+  const carouselSize = () => {
+    const states = window.FrameUpEditorBridge?.instagramSlideStates;
+    if (Array.isArray(states) && states.length) return states.length;
+    const n = Number(window.FrameUpRules?.LIST?.maxSlides);
+    return Number.isInteger(n) && n >= 1 ? n : 10;
+  };
+
   // A carousel brief ("SLIDE 1 …", "SLIDE 2 …"): slides 2..N go to the next
-  // carousel slides in order (the carousel holds five), then the editor
+  // carousel slides in order (up to carouselSize()), then the editor
   // returns to the first one. ctxFor(i) -> the apply ctx for slide i (0-based
   // in the list); step(task) wraps each slide's apply in its own undo step.
   // -> how many slides were filled.
   async function applySlides(slides, ctxFor, step = task => task()) {
     if (activeWorkspace !== 'instagram' || !has('switchInstagramSlide') || !Array.isArray(slides)) return 0;
-    const room = Math.max(0, (Array.isArray(window.FrameUpEditorBridge?.instagramSlideStates) ? window.FrameUpEditorBridge.instagramSlideStates.length : 5) - 1);
+    const room = Math.max(0, carouselSize() - 1);
     let filled = 0;
     for (const [i, slide] of slides.slice(0, room).entries()) {
       if (!slide?.option?.template) continue;
@@ -345,7 +354,7 @@
   // snapshots come back for "Put them back". -> [{ slot, snapshot }]
   async function clearSlidesAfter(lastSlot, step = task => task()) {
     if (activeWorkspace !== 'instagram' || !has('switchInstagramSlide') || !has('resetInstagramSlide')) return [];
-    const total = Array.isArray(window.FrameUpEditorBridge?.instagramSlideStates) ? window.FrameUpEditorBridge.instagramSlideStates.length : 5;
+    const total = carouselSize();
     const cleared = [];
     for (let slot = Math.max(1, lastSlot + 1); slot < total; slot += 1) {
       if (has('instagramSlideIsBlank') && call('instagramSlideIsBlank', window.FrameUpEditorBridge?.instagramSlideStates?.[slot])) continue;
@@ -729,7 +738,7 @@
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 
   window.FrameUpBriefApply = Object.freeze({
-    APPLIERS, LAYOUTS, apply, applyNow, applySlides, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
+    APPLIERS, LAYOUTS, apply, applyNow, applySlides, carouselSize, clearSlidesAfter, putBackSlides, thumb, serial, setPhoto, setPalette, brandPalette, pickPalette, applyPosition, canApplyInPlace, applyInPlace, swapPhoto, isHtml, widgetSnapshot, editorReady,
     currentText, placeKey, currentTemplate, checks, repair, rechunk, has, call, wait, nextFrame,
   });
 })();

@@ -970,10 +970,13 @@
         if (filled && !listSlides.length) session.notes = [`Slides 2-${filled + 1} of the carousel were filled from your brief (Undo works on each slide).`, ...session.notes];
         if (filled && listSlides.length && !session.notes.some(note => /at most \d+ entries/.test(note))) session.notes = [`A slide shows at most 5 entries, so the list continues on slide${filled > 1 ? 's' : ''} 2${filled > 1 ? `-${filled + 1}` : ''}.`, ...session.notes];
       }
-      // A carousel brief of N slides: slides N+1..5 still holding an earlier
-      // draft are emptied (each its own undo step) so they never ship with
-      // it; "Put them back" restores them in one click.
-      const count = Math.min(5, Math.max(Number(data.slideCount) || 0, slides.length ? slides.length + 1 : 0));
+      // A carousel brief of N slides: the slides after the last one still
+      // holding an earlier draft are emptied (each its own undo step) so they
+      // never ship with it; "Put them back" restores them in one click. The
+      // last slide is the highest slot filled, so a gap (a slide that could
+      // not be designed) never clears a slide just filled after it.
+      const lastSlot = slides.reduce((most, s, i) => Math.max(most, Number.isInteger(s?.slot) && s.slot >= 1 ? s.slot : i + 1), 0);
+      const count = Math.min(Apply().carouselSize?.() || 10, Math.max(Number(data.slideCount) || 0, slides.length ? lastSlot + 1 : 0));
       if (count >= 2) {
         const cleared = await Apply().clearSlidesAfter(count - 1, asOneStep);
         if (cleared.length) {
