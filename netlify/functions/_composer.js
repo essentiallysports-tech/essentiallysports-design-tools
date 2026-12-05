@@ -386,6 +386,15 @@ function proTeam(name) {
   return (LOGOS.search(clean(name), { limit: 6 }) || []).find(e => e.kind === 'team' && PRO_LEAGUES.has(String(e.league || '').toLowerCase())
     && [e.name, e.short, e.nickname, ...(e.aliases || [])].filter(Boolean).some(x => String(x).toLowerCase() === n)) || null;
 }
+// A name names a team when it is one of the team's own names (or whole words
+// of one, "New York" for the New York Knicks), never a prefix of one.
+function namesTeam(name, entry) {
+  const n = clean(name).toLowerCase();
+  if (!n || !entry) return false;
+  const esc = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return [entry.name, entry.short, entry.nickname, entry.abbr, ...(entry.aliases || []), ...(entry._keys || [])].filter(Boolean).map(x => String(x).toLowerCase())
+    .some(k => k === n || new RegExp(`(?:^|\\s)${esc(n)}(?:\\s|$)`).test(k) || new RegExp(`(?:^|\\s)${esc(k)}(?:\\s|$)`).test(n));
+}
 function readCreative(brief, found = {}, tools = {}) {
   let text = String(brief || '');
   // A vague ask: the story comes from the latest ES research on its topic.
@@ -428,7 +437,10 @@ function readCreative(brief, found = {}, tools = {}) {
     if (ALIAS_NAMES.canonical(name)) { if (!people.includes(name)) people.push(name); return; }
     if (ALIAS_NAMES.isDivision(name) || ALIAS_NAMES.isPlainPhrase(name)) return;
     const kit = sport ? findTeam(sport, name) : '';
-    const entry = LOGOS.findTeam(name, sport || undefined) || proTeam(name);
+    // The library's fuzzy match must really be named by these words ("Black" in
+    // "a Black wife" is not the Blackhawks: live, a Knicks story went Chicago red).
+    const found = LOGOS.findTeam(name, sport || undefined);
+    const entry = (found && namesTeam(name, found) ? found : null) || proTeam(name);
     // gen5: a team from another sport is not this story's team ("UK suppliers"
     // in a golf story is not Kentucky); abbreviations need the sport's own match.
     const otherSport = entry && sport && entry.league && findSport(entry.league) && findSport(entry.league) !== sport && !kit;

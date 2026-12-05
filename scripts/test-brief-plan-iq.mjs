@@ -240,7 +240,9 @@ const F1 = [
   // A lone "Slide 6" the model numbered 6: it is slide 1.
   const lone = 'Slide 6 – THE COMEBACK\nThey trailed by 24 at halftime.\nThey won by 3.';
   const p6 = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 6, role: 'headline', text: 'THE COMEBACK' }, { id: 'c2', slide: 6, role: 'bullet', text: 'They trailed by 24 at halftime.' }], slides: [{ n: 6, designs: [{ template: 'asap-template-1', uses: ['c1', 'c2'], fields: { title: 'THE COMEBACK', rows: ['They trailed by 24 at halftime.', 'They won by 3.'] } }] }] }, lone);
-  eq([p6.copy.map(c => c.slide), p6.slides.map(sl => sl.n)], [[1, 1], [1]], 'reader: a lone "Slide 6" is planned as slide 1');
+  // (The line the model left out of its copy comes back as slide 1's copy too.)
+  eq([p6.copy.map(c => c.slide), p6.slides.map(sl => sl.n)], [[1, 1, 1], [1]], 'reader: a lone "Slide 6" is planned as slide 1');
+  eq(p6.copy.filter(c => c.restored).map(c => [c.role, c.text]), [['bullet', 'They won by 3.']], 'reader: a slide line missing from the plan\'s copy is restored, in its place');
 
   // A slide of only X posts gets its tweet card, whatever the model gave.
   const tweetDoc = 'COVER: THE FANS REACT\nSLIDE 2 – REACTIONS\nhttps://x.com/a/status/111\nhttps://twitter.com/b/status/222';
@@ -256,7 +258,8 @@ const F1 = [
   // planned nothing for is marked for FrameUp's own fill (no extra AI call).
   const doc = 'COVER: THE DRAFT CLASS\nSlide 2: The top pick\nHe averaged 24 points.\nSLIDE 3 - The sleeper\nHe went 31st.';
   const p = PLAN.normalisePlan({ copy: [{ id: 'c1', slide: 2, role: 'headline', text: 'Slide 2: The top pick' }], slides: [{ n: 1, designs: [] }] }, doc);
-  eq(p.copy.map(c => [c.slide, c.text]), [[2, 'The top pick']], 'reader: "Slide 2: The top pick" given as copy is "The top pick"');
+  // (Slide 2's line the model left out comes back as its copy; the sections it planned nothing for stay FrameUp's own fill.)
+  eq(p.copy.map(c => [c.slide, c.text]), [[2, 'The top pick'], [2, 'He averaged 24 points.']], 'reader: "Slide 2: The top pick" given as copy is "The top pick"');
   eq(p.slides.map(sl => [sl.n, Boolean(sl.added)]), [[1, false], [2, true], [3, true]], 'reader: sections with no plan are added and marked');
   // A slide's X posts: its own only (none readable: none, never another slide's).
   const plan = { slides: [{ n: 2, tweets: ['https://x.com/a/status/1'] }, { n: 3 }] };

@@ -90,7 +90,7 @@ function systemPrompt() {
   return `You are FrameUp's senior layout designer for EssentiallySports (ES) Social posts. You design ONE new, modern 1080x1350 layout that fits the brief's actual data, in ES brand language, as a JSON scene spec that FrameUp's renderer draws.
 
 ## Modern layout principles
-- A clear grid (8px steps, 50px margins, 24px gutters); align edges; equal rhythm for repeated items.
+- A clear grid (8px steps, 50px margins, 24px gutters); align edges; equal gaps between repeated items (the code re-spaces lists from their measured heights).
 - One focal point (the hero number, the photo, or the headline), strong hierarchy (sizes step down 1.5x or more), high contrast, real negative space. Never clutter: fewer, bigger elements.
 - The layout fits the text, never the reverse: size boxes for the real words (long bullets need wide boxes; short labels can be big).
 - Readable on a 390px phone: sentences (body, quote) at least ${LAYOUT.MIN_BODY}px on the 1080 canvas (minSize >= 28), labels at least 24px. Scale type UP to fill the room it has: short lines and few items deserve big display type, not small text in big boxes.
@@ -104,7 +104,9 @@ function systemPrompt() {
 - Photos stay visible (checked: es-overlay). Over a face the overlays (mist, gradients, see-through rects, a faded photo) average at most ${Math.round(LAYOUT.MAX_FACE_OVERLAY * 100)}% dark, and at least ${Math.round(LAYOUT.MIN_CLEAR_PHOTO * 100)}% of every photo shows through ${Math.round(LAYOUT.MAX_FACE_OVERLAY * 100)}% or less. The 90% mist belongs on the text side only (it starts below the faces); never a dark rect over a whole photo, never a photo faded (opacity) into a dark background. Both options are photo-led and bright: make the second option differ in composition (where the photos, headline and facts go), not by being darker.
 - The headline is ES pills: {"type":"text","role":"headline","font":"pill","box":{"color":"$box"},"color":"$boxInk"} ($white boxes with $black words over a busy photo, $black with $white on paper), 2-4 lines, 84px or more, in a column wide enough for that (a 40+ character headline needs 700px or more).
 - Name tags are pills ({"type":"pill","role":"name"}); dates and labels are small tag pills.
-- Facts and supporting lines: Acumin caps ("font":"display") in white over the mist, or Roboto ("font":"body") for whole sentences. Few, big, left-aligned to the grid.
+- Facts and supporting lines: Acumin ("font":"display") in white over the mist, or Roboto ("font":"body"). Caps only for headlines, labels, names and short lines (6 words or fewer); a sentence keeps its typed case ("case":"as-is"). Few, big, left-aligned to the grid.
+- Lists read in the brief's order, top to bottom. A line ending in ":" is a lead-in: the next item follows it directly, and a design never ends on it. An item marked (quote) is the quote: set it as one (role "quote"), in its place in the list.
+- Markers: ONE system per item, a dot on a rule OR a number, never both; each marker sits on its item's first line, inside the same repeat; a rule runs from the first marker to the last, no further.
 - Team colours are the accents ($box, $accent, $mist); large fields only in $bg, $bg2, $deep, $mist, $paper, $box.
 - Never a dashboard card: no floating rounded tiles as the structure, no thin vertical accent bars beside text, no rows of small grey boxes.
 - Our templates and board, in words: ${STYLE_REFS}
@@ -134,9 +136,9 @@ ${guideRules()}
 
 ## Words and numbers (hard rules)
 - The person's words (headline, bullets, quotes, steps) are used WORD FOR WORD: always "bind" their slot, never retype or shorten them. Only casing and line breaks may change.
-- Bind EVERY bullet / step / row / quote / metric / side fact (factsA, factsB) in the data (none dropped), each exactly once. Bind the headline once when the data has one, and the body once when the data has one. Never show the same words twice: no free text that repeats the headline, a quote or a bullet. Two sides (versus): each side's name and facts stay on that side (left = versus.a, photo "subject"; right = versus.b, photo "subject.1").
+- Bind EVERY bullet / step / row (and its value) / quote / metric / side fact (factsA, factsB) in the data (none dropped), each exactly once. Bind the headline once when the data has one, and the body once when the data has one. Never show the same words twice: no free text that repeats the headline, a quote or a bullet. Two sides (versus): each side's name and facts stay on that side (left = versus.a, photo "subject"; right = versus.b, photo "subject.1").
 - "text" is only for short design copy where the brief gives none (a kicker like "FAMILY TIES", "BEFORE", "VS", a title when there is no headline), at most 6 words, never a paraphrase of the person's text.
-- Numbers only from the data (stats, rows, record, the brief). Ordinals 1..N come from "item.n" / "item.rank". Never invent a number, a name or a fact.
+- Numbers only from the data (stats, rows, record, the brief). Ordinals 1..N come from "item.n" / "item.rank". Never invent a number, a name or a fact; "subject" prints only when the brief typed that name.
 - No placeholders, no empty boxes: every text layer has words, every photo slot a listed photo.
 
 ## Output
@@ -159,7 +161,7 @@ function dataBlock(data, { structure, other, photos }) {
   const list = (name, arr, fields) => {
     if (!arr?.length) return;
     lines.push(`${name} (${arr.length}; item fields: ${fields.join(', ')}, n):`);
-    arr.forEach((it, i) => lines.push(`  ${name}.${i}: ${fields.map(f => `${f}="${clean(it[f]).slice(0, 220)}"${f === 'text' && it[f] ? ` (${clean(it[f]).length} chars)` : ''}`).filter(x => !x.endsWith('=""')).join(' | ')}`));
+    arr.forEach((it, i) => lines.push(`  ${name}.${i}: ${fields.map(f => `${f}="${clean(it[f]).slice(0, 220)}"${f === 'text' && it[f] ? ` (${clean(it[f]).length} chars)` : ''}`).filter(x => !x.endsWith('=""')).join(' | ')}${it.quote ? ' (quote)' : ''}`));
   };
   list('bullets', data.bullets, ['text']);
   list('timeline', data.timeline, ['date', 'text']);
@@ -214,7 +216,7 @@ const faceNote = p => {
 // layoutInput) instead of the code's readAsk: its headline, bullets, quotes
 // and the two sides of a comparison, word for word. timeoutMs caps each
 // designer call (the brief's own minute).
-async function design({ brief, research = null, rows = null, photos = null, subject = '', swipe = false, structures = null, track = {}, deps = {}, free = false, ask: givenAsk = null, versus = null, timeoutMs = 0, count = 2 } = {}) {
+async function design({ brief, research = null, rows = null, photos = null, subject = '', swipe = false, structures = null, track = {}, deps = {}, free = false, ask: givenAsk = null, versus = null, timeoutMs = 0, count = 2, lines = null } = {}) {
   const started = clock.now();
   const ask = givenAsk ? { ...CORE.readAsk(''), ...givenAsk } : CORE.readAsk(brief);
   // The whole time this run may take (the caller's budget, else the module's own).
@@ -245,7 +247,7 @@ async function design({ brief, research = null, rows = null, photos = null, subj
     if (found?.photos?.length) pool = found.photos.filter(p => p.verified !== false);
     cost += Number(found?.cost) || 0;
   }
-  const data = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who, photos: pool.slice(0, 4), versus });
+  const data = LAYOUT.dataFrom({ brief, ask, research, rows, subject: who, photos: pool.slice(0, 4), versus, lines });
   const palette = paletteFor(brief);
   const picks = (Array.isArray(structures) && structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)).length ? structures.filter(id => LAYOUT.STRUCTURE_BY_ID[id]?.fits(data)) : LAYOUT.structuresFor(data, 2)).slice(0, Math.max(1, Math.min(2, Number(count) || 2)));
   if (!picks.length) return { layouts: [], data: summary(data, shape), notes: ['This brief has nothing a new layout can show yet.'], ms: clock.now() - started, costUsd: cost };
@@ -306,7 +308,15 @@ function check(spec, data, { palette, swipe, structure }) {
   const { scene, issues } = LAYOUT.compile(s, data, { palette, swipe });
   const v = LAYOUT.validate(scene, data);
   const errors = [...issues, ...v.errors];
-  return { ok: !errors.length, errors, warnings: v.warnings, fixes: v.fixes, scene: v.scene };
+  if (errors.length) return { ok: false, errors, warnings: v.warnings, fixes: v.fixes, scene: v.scene };
+  // The QA pass (measured lists, markers on their items, typed case, seams);
+  // what it cannot fix fails the layout like any rule (repair turn, then the
+  // code's own version).
+  const p = LAYOUT.polish(v.scene, data);
+  const v2 = LAYOUT.validate(p.scene, data);
+  const polished = v2.ok ? p.scene : v.scene;
+  const left = v2.ok ? p.problems : LAYOUT.polish(v.scene, data, { checkOnly: true }).problems;
+  return { ok: !left.length, errors: left, warnings: v.warnings, fixes: [...(v.fixes || []), ...(v2.ok ? p.fixes : [])], scene: polished, polished: v2.ok ? p.fixes : [], ...(v2.ok ? {} : { polishBroke: v2.errors.slice(0, 3) }) };
 }
 // What the page needs to know about the data (ranking, the panel labels).
 function summary(data, shape) {

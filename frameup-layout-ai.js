@@ -528,6 +528,35 @@
     return data;
   }
 
+  // ─── The QA pass with the renderer's own text metrics ────────────────────
+  // frameup-layout-ai-core polish() measures with estimates on the server;
+  // here it measures the real lines (frameup-compose fitText) before a
+  // layout is drawn, scored or shown. -> measure(layer) for polish().
+  function realMeasure() {
+    const P = Compose()?._pill;
+    if (!P?.fitText || typeof document === 'undefined') return null;
+    const g = document.createElement('canvas').getContext('2d');
+    return layer => {
+      try {
+        const fit = P.fitText(g, { ...layer, text: String(layer.text || '') });
+        const n = fit.lines.length;
+        const height = fit.vm.height(n, fit.lines);
+        const firstMid = fit.vm.box ? (fit.vm.box.h || height / n) / 2 : fit.vm.firstOf(fit.lines) - fit.vm.cap / 2;
+        return { size: fit.size, lines: n, height, firstMid, overflow: Boolean(fit.overflow) };
+      } catch (error) { return null; }
+    };
+  }
+  // -> { scene, problems }: the polished scene when it still passes every rule,
+  // else the scene as it was (with what polish could not fix).
+  function tidy(C, scene, data, measure) {
+    if (!C.polish) return { scene, problems: [] };
+    const opts = measure ? { measure } : {};
+    const p = C.polish(scene, data || {}, opts);
+    const v = C.validate(JSON.parse(JSON.stringify(p.scene)), data || {});
+    if (v.ok) return { scene: v.scene, problems: p.problems, fixes: p.fixes };
+    return { scene, problems: C.polish(scene, data || {}, { ...opts, checkOnly: true }).problems, fixes: [] };
+  }
+
   // ─── The visual critic loop (one improvement round) ──────────────────────
   // layouts: [{ id, scene, name }] -> the same, improved, with score (0-10),
   // verdict and thumb. critique(body) defaults to the server; tests pass a stub.
@@ -536,7 +565,14 @@
     const C = Core();
     onStep('draw');
     const drawn = [];
-    for (const l of layouts) {
+    // (One small render first: the fonts are loaded before anything is measured.)
+    if (layouts[0]?.scene) await snapshot(layouts[0].scene, 54).catch(() => null);
+    const measure = realMeasure();
+    for (const raw of layouts) {
+      // The QA pass first (real text metrics): a layout it cannot fix is dropped.
+      const t = tidy(C, raw.scene, data, measure);
+      if (t.problems.length) continue;
+      const l = { ...raw, scene: t.scene };
       const shot = await snapshot(l.scene, CRITIC_W);
       const measured = (shot.report.items || []).filter(i => i.overflow).map(i => `${i.role || i.type} text is cut off at ${Math.round(i.size)}px`)
         .concat((shot.report.missing || []).map(() => 'a photo did not load'));
@@ -563,8 +599,9 @@
       const ops = [...autoOps, ...(v?.ops || [])];
       if (ops.length) {
         const r = C.applyOps(scene, ops, { data, gate: true });
-        scene = r.scene;
-        applied = r.applied;
+        // The round's moves are re-checked by the QA pass; a round that leaves a fault is undone.
+        const t2 = tidy(C, r.scene, data, measure);
+        if (!t2.problems.length) { scene = t2.scene; applied = r.applied; }
       }
       // Not ES-looking (the critic's "eslook" under its bar): FrameUp's own ES
       // version of the same structure stands in, else the layout is dropped.
@@ -574,7 +611,9 @@
         const built = spec ? C.compile(spec, data || {}, { palette: scene.layout?.base || {} }) : null;
         const ok = built && !built.issues.length && C.validate(JSON.parse(JSON.stringify(built.scene)), data || {}).ok;
         if (!ok) continue;
-        scene = built.scene;
+        const t3 = tidy(C, built.scene, data, measure);
+        if (t3.problems.length) continue;
+        scene = t3.scene;
         applied = [];
         replaced = true;
       }

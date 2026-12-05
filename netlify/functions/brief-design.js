@@ -704,6 +704,8 @@ async function planLayouts(plan, { n = 1, count = 2, brief, track, elapsed, canA
     res = await LAYOUT_AI.design({
       // (This slide's own words: the whole brief would print other slides' copy.)
       brief: PLAN.slideText(plan, n) || brief, ask: input.ask, versus: input.versus, subject: input.subject, photos, swipe: n > 1, count,
+      // Every line of the slide must print (checked on the layout itself).
+      lines: input.versus ? null : PLAN.slideOwnLines(plan, n),
       track: { ...track, feature: LAYOUT_AI.FEATURE }, deps: { aiCall: deps.aiLayout },
       free: !canAi || budget < 12000, timeoutMs: budget,
     });
@@ -2043,7 +2045,7 @@ exports.handler = withAiMode(async function handler(event) {
       // Two sides: each photo on the side of the person it shows, never the
       // subject's alternates on the other side.
       const sided = input?.versus ? sidePhotoSlots(photos, input, cut(body.subject, 80)) : photos;
-      const result = await LAYOUT_AI.design({ brief, research, rows, photos: sided.length ? sided : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}) });
+      const result = await LAYOUT_AI.design({ brief, research, rows, photos: sided.length ? sided : null, subject: cut(body.subject, 80) || input?.subject || '', swipe: body.swipe === true, structures: Array.isArray(body.structures) ? body.structures.slice(0, 2).map(String) : null, track, deps: layoutDeps, free: free || !gatewayConfigured(), ...(input ? { ask: input.ask, versus: input.versus } : {}), ...(plan?.copy.length && !input?.versus ? { lines: PLAN.slideOwnLines(plan, 1) } : {}) });
       return json(200, { ...result, mode: free ? 'free' : (gatewayConfigured() ? 'ai' : 'code') });
     }
     // LAYOUT-AI lane (end)

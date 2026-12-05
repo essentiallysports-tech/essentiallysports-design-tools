@@ -182,12 +182,42 @@
     return m ? { name: clean(m[1]), value: clean(m[2]) } : { name: clean(cell), value: '' };
   }
 
+  // A quote on a slide that also has lines (bullets) is read in its place:
+  // "But Hart had a different take:" then the quote. It joins the bullets at
+  // its position in the brief (marked quote: true, styled as the quote),
+  // never a separate block that may print first, last or not at all, and
+  // never twice (a read that put it in both lists). Mutates data.
+  function foldQuotes(data, text) {
+    if (!data.bullets.length || !data.quotes.length) return;
+    const src = norm(text);
+    const at = t => { const i = src.indexOf(norm(t)); return i < 0 ? -1 : i; };
+    data.quotes.forEach(q => {
+      const qn = norm(q.text);
+      const hit = data.bullets.find(b => { const bn = norm(b.text); return bn === qn || (qn.length >= 12 && bn.includes(qn)); });
+      if (hit) { hit.quote = true; if (q.by && !hit.by) hit.by = q.by; return; }
+      const item = { text: q.text, quote: true, ...(q.by ? { by: q.by } : {}) };
+      const qAt = at(q.text);
+      let pos = -1;
+      if (qAt >= 0) pos = data.bullets.findIndex(b => at(b.text) > qAt);
+      if (qAt < 0) { const lead = data.bullets.map(b => /:\s*$/.test(b.text)).lastIndexOf(true); pos = lead >= 0 ? lead + 1 : -1; }
+      if (pos < 0 || pos >= data.bullets.length) data.bullets.push(item); else data.bullets.splice(pos, 0, item);
+    });
+    data.quotes = [];
+  }
+
   // versus (from the brief's AI plan, QA-EDITOR lane): two sides, each a name
   // and its own facts as the person wrote them ("Left: • Pick No. 5, Clippers
   // • Age 19 / Right: …"): { a: { name, facts: [text] }, b: { … } }.
-  function dataFrom({ brief = '', ask = null, research = null, photos = [], rows = null, subject = '', team = '', versus = null } = {}) {
+  // lines: the slide's own copy lines as the person wrote them (the brief
+  // server's read). Every one must print (validate: user-text), whatever
+  // slot the read filed it in, so a line an upstream read lost is caught.
+  function dataFrom({ brief = '', ask = null, research = null, photos = [], rows = null, subject = '', team = '', versus = null, lines = null } = {}) {
     const a = ask || {};
     const text = String(brief || '');
+    // A name prints only when the person typed it (a speaker, the subject):
+    // never a name the server resolved ("Josh Hart" for a brief that says "Hart").
+    const briefWords = new Set(words(text));
+    const typed = value => { const w = words(value); return w.length > 0 && w.every(x => briefWords.has(x)); };
     const data = {
       brief: text,
       headline: clean(a.headline || ''),
@@ -199,7 +229,7 @@
       timeline: [],
       rows: [],
       stats: (a.stats || []).map(s => ({ value: clean(s.value), label: clean(s.label), who: clean(s.who || '') })).filter(s => s.value),
-      quotes: (a.quotes || []).map(q => ({ text: clean(q.text), by: clean(q.name || q.by || '') })).filter(q => q.text),
+      quotes: (a.quotes || []).map(q => ({ text: clean(q.text), by: typed(q.name || q.by || '') ? clean(q.name || q.by || '') : '' })).filter(q => q.text),
       compare: null,
       schedule: readSchedule(text),
       sides: [],
@@ -208,7 +238,10 @@
       photos: (photos || []).filter(p => p && (p.url || p.src || p.missing)).map(p => (!(p.url || p.src) ? { url: '', missing: true, title: '', focus: null, verified: true, person: clean(p.person || '') } : { url: String(p.url || p.src), title: clean(p.title || ''), focus: p.focus || null, verified: p.verified !== false, person: clean(p.person || ''), ...(Number(p.width) > 0 && Number(p.height) > 0 ? { width: Number(p.width), height: Number(p.height) } : {}) })),
       facts: [],
       sources: [],
+      lines: (Array.isArray(lines) ? lines : []).map(clean).filter(Boolean).slice(0, 24),
     };
+    // A quote on a slide of lines is one of its lines, in reading order (after its lead-in).
+    foldQuotes(data, text);
     // Stat pairs the brief reader doesn't know ("20 SB, 146 R"): number + a short caps label.
     if (!data.bullets.length && !data.quotes.length && !(a.table?.rows?.length) && !(rows && rows.length) && !(research?.items?.length)) {
       const seen = new Set(data.stats.map(st => `${st.value}|${st.label}`));
@@ -260,7 +293,7 @@
     const givenSides = (a.sides || []).map(sd => ({ label: clean(sd.label), text: clean(sd.text) })).filter(sd => sd.label && sd.text);
     if (givenSides.length === 2 && !data.versus) { data.sides = givenSides; data.sidesGiven = true; }
     else if (!data.timeline.length && !data.rows.length) data.sides = readSides(data.headline || text.split('\n')[0]);
-    if (research?.quote?.text && !data.quotes.length) data.quotes = [{ text: clean(research.quote.text), by: clean(research.quote.by || research.quote.speaker || '') }];
+    if (research?.quote?.text && !data.quotes.length && !data.bullets.length) data.quotes = [{ text: clean(research.quote.text), by: typed(research.quote.by || research.quote.speaker || '') ? clean(research.quote.by || research.quote.speaker) : '' }];
     // A one-line brief that is a statement (not an instruction) is its own headline, word for word.
     const oneLine = clean(text.replace(/https?:\/\/\S+/g, ' '));
     // (One sentence only: prose of several sentences is a story, not a headline.)
@@ -435,6 +468,7 @@
   function isUserField(coll, field) {
     return (['facts', 'factsA', 'factsB'].includes(coll) && field === 'text') || (coll === 'bullets' && field === 'text') || (coll === 'quotes' && field === 'text') || (coll === 'timeline' && field === 'text') || (coll === 'sides' && field === 'text') || (coll === 'schedule' && field === 'what');
   }
+  const typedIn = (data, value) => { const b = new Set(words(data.brief || '')); const w = words(value); return w.length > 0 && w.every(x => b.has(x)); };
   const caseFor = layer => layer.case || (layer.font === 'display' || layer.font === 'pill' || layer.box || layer.type === 'pill' ? 'upper' : 'as-is');
   const applyCase = (text, how) => (how === 'upper' ? upper(text) : how === 'title' ? titleCase(text) : clean(text));
 
@@ -478,7 +512,13 @@
           }
           (layer.layers || []).forEach(child => {
             if (!child || typeof child !== 'object') return;
+            // Per-item variants: a quote line ("onlyQuote": its quote mark) and the rest ("notQuote": a plain marker).
+            if ((child.onlyQuote && !item.quote) || (child.notQuote && item.quote)) return;
             const c = JSON.parse(JSON.stringify(child));
+            delete c.onlyQuote; delete c.notQuote;
+            // A quote line is set as the quote: role quote, the words as typed (never forced caps).
+            if (item.quote && (c.type === 'text') && /^item(?:\.text)?$/.test(String(c.bind || ''))) { c.role = 'quote'; if (!c.box) c.case = 'as-is'; if (c.quoteStyle && typeof c.quoteStyle === 'object') Object.assign(c, c.quoteStyle); }
+            delete c.quoteStyle;
             c.x = (Number(c.x) || 0) + shiftX;
             c.y = (Number(c.y) || 0) + sy;
             c.group = `${over}-${index}`;
@@ -548,6 +588,8 @@
       if (layer.border && typeof layer.border === 'object') layer.border = { ...layer.border, color: resolveColor(layer.border.color, map) || map.ink };
       // Text slots: filled from the data, word for word.
       if (layer.bind && (layer.type === 'text' || layer.type === 'pill')) {
+        // The subject / team the server resolved prints only when the person typed that name.
+        if (/^(?:subject|team)$/.test(String(layer.bind)) && !typedIn(data, lookup(data, layer.bind).value)) return;
         const hit = lookup(data, layer.bind, item, index);
         if (!hit.ok) { issues.push({ rule: 'empty-slot', msg: `layer ${i + 1}: "${layer.bind}" has no data` }); return; }
         layer.slot = item ? String(layer.bind).replace(/^item/, `${item.__of}.${index}`) : String(layer.bind);
@@ -788,8 +830,14 @@
           const b = wordsBox(t);
           const ov = overlap(b, zone);
           if (ov <= 0 || ov / (Math.min(b.w * b.h, zone.w * zone.h) || 1) < 0.04) return;
+          // The head itself (the top of a checked subject box) is the hard line.
+          const head = zone.from === 'box' ? { ...zone, h: zone.h * 0.55 } : null;
+          const onHead = head && overlap(b, head) / (Math.min(b.w * b.h, head.w * head.h) || 1) >= 0.04;
           const msg = `${t.id || `#${k + 1}`} ${t.role || t.type} covers ${who(p)}'s face (${zone.from === 'box' ? 'the photo\'s subject box' : 'the upper-middle third of the photo'}, y ${Math.round(zone.y)}-${Math.round(zone.y + zone.h)}, x ${Math.round(zone.x)}-${Math.round(zone.x + zone.w)}): ${split ? 'in a two-photo split put the headline in a band above or below the faces, or on the seam only where both faces are clear' : 'move the words below the face or onto a solid band'}`;
-          if (split) errors.push({ rule: 'es-face', msg }); else warnings.push({ rule: 'es-face', msg });
+          // A covered face is an error on every layout whose photo has a checked
+          // subject box (owner, 2026-12-05: headline pills over a chin shipped as
+          // warnings); a guessed face zone (no box) stays a warning.
+          if (split || onHead) errors.push({ rule: 'es-face', msg }); else warnings.push({ rule: 'es-face', msg });
         });
       }
       // OVERLAY_RULE: the photo stays visible; the dark mist belongs on the text side.
@@ -904,6 +952,8 @@
     else (data.bullets || []).slice(0, 8).forEach((b, i) => need.push({ slot: `bullets.${i}`, text: b.text }));
     (data.quotes || []).slice(0, 2).forEach((q, i) => need.push({ slot: `quotes.${i}`, text: q.text }));
     (data.rows || []).forEach((r, i) => need.push({ slot: `rows.${i}`, text: r.name, field: 'name' }));
+    // A ranking's values are its point: when every row has one, every value shows.
+    if ((data.rows || []).length && data.rows.every(r => r.value)) data.rows.forEach((r, i) => need.push({ slot: `rows.${i}.value`, text: r.value, value: true }));
     if (data.compare) {
       need.push({ slot: 'compare.a', text: data.compare.a.name, field: 'name' }, { slot: 'compare.b', text: data.compare.b.name, field: 'name' });
       data.compare.metrics.forEach((m, i) => need.push({ slot: `compare.metrics.${i}`, text: m.label, field: 'label', soft: true }));
@@ -918,6 +968,32 @@
       });
     }
     return need;
+  }
+  // A list reads in the brief's order: item k+1 sits below item k (or at the
+  // top of the next column). A lead-in ending in ":" is followed by its line
+  // (the quote), never set after it or apart from it.
+  const ORDERED = ['bullets', 'timeline', 'factsA', 'factsB', 'schedule', 'sides'];
+  function readingOrder(L) {
+    const out = [];
+    ORDERED.forEach(coll => {
+      const at = new Map();
+      L.forEach(l => {
+        const m = String(l.slot || '').match(new RegExp(`^${coll}\\.(\\d+)(?:\\.(?:text|what))?$`));
+        if (!m || !(l.type === 'text' || l.type === 'pill')) return;
+        const b = boxOf(l);
+        const i = Number(m[1]);
+        if (!at.has(i) || b.y < at.get(i).y) at.set(i, b);
+      });
+      const idx = [...at.keys()].sort((x, y) => x - y);
+      for (let k = 1; k < idx.length; k += 1) {
+        const a = at.get(idx[k - 1]); const b = at.get(idx[k]);
+        const below = b.y >= a.y + 4;
+        const sameRow = Math.abs(b.y - a.y) < 40 && b.x > a.x;
+        const nextCol = b.x >= a.x + Math.min(a.w, 300) * 0.8;
+        if (!below && !sameRow && !nextCol) out.push({ rule: 'reading-order', msg: `${coll}.${idx[k]} is placed before ${coll}.${idx[k - 1]}: lines read in the brief's order, top to bottom (a line ending in ":" is followed by the next line)` });
+      }
+    });
+    return out;
   }
   const slotBase = slot => String(slot || '').replace(/\.(?:text|name|what|label)$/, '');
 
@@ -997,6 +1073,18 @@
       const repeats = Math.max(0, ...perSlot.values()) + (uses.length ? free.length : Math.max(0, free.length - 1) + (free.length ? 1 : 0));
       if (repeats > 1 && !need.soft) errors.push({ rule: 'user-text', msg: `${need.slot} appears ${repeats} times ("${need.text.slice(0, 40)}"); show it once` });
     });
+    // Every line of the brief prints (data.lines, the slide's own copy as the
+    // person wrote it), whatever slot it went to: a line an upstream read lost
+    // is caught here, on every lane (owner, 2026-12-05: the quote went missing).
+    if (data.lines?.length) {
+      const printed = new Set(words(L.filter(isWordy).map(l => (l.type === 'number' ? `${l.prefix || ''}${l.value || ''}${l.suffix || ''} ${l.label || ''}` : String(l.text || ''))).join(' ')));
+      data.lines.forEach(line => {
+        const want = words(line).filter(w => w.length > 1);
+        const miss = want.filter(w => !printed.has(w));
+        if (want.length && miss.length > (want.length > 10 ? 1 : 0)) errors.push({ rule: 'user-text', msg: `the brief's line "${clean(line).slice(0, 70)}" is missing: every line of the brief prints, in order` });
+      });
+    }
+    readingOrder(L).forEach(e => errors.push(e));
     bound.filter(l => l.user && (l.type === 'text' || l.type === 'pill')).forEach((l, i) => {
       const hit = lookup(data, slotForLookup(l.slot));
       if (hit.ok && norm(l.text) !== norm(hit.value)) errors.push({ rule: 'user-text', msg: `${tag(l, i)}: the person's words were changed` });
@@ -1039,6 +1127,353 @@
   }
   const slotForLookup = slot => String(slot || '');
 
+  // ─── 5b. Post-layout QA and auto-repair (owner, 2026-12-05) ──────────────
+  // The senior designer's last pass, deterministic, on every layout before it
+  // is shown: the server runs it with estimated text metrics (estimateFit),
+  // the page again with the renderer's own (frameup-compose fitText). It
+  //   - keeps sentences in their typed case (caps only for headlines, labels,
+  //     names and short lines) and at a readable size;
+  //   - lays every single-column list (bullets, steps, a side's facts) out from
+  //     its measured heights: type scaled within limits to fill the room, equal
+  //     gaps, the block anchored low when it floats over a photo (with its
+  //     headline), centred in its panel otherwise;
+  //   - binds markers to their item: one marker system per item (a dot OR a
+  //     number), each on its item's first line, the rule from the first marker
+  //     to the last;
+  //   - matches a mist to the panel it fades into (no hard seam);
+  //   - reports what it cannot fix (an empty lower band, text that is cut off)
+  //     as problems: the layout is then dropped for the next one.
+  // -> { scene, fixes: [names], problems: [{ rule, msg }] }
+  const STACK_COLLS = ['bullets', 'timeline', 'factsA', 'factsB', 'schedule'];
+  const STACK_END = 1212;               // a list over the swipe zone's column ends here
+  const STACK_END_CLEAR = 1290;         // ...one that stays left of it may run lower
+  const MAX_GROW = 1.6;
+  // How big list type may grow: sentences less than short lines, fewer items more.
+  const capFor = (n, sentence, font) => (font === 'body' ? (n <= 3 ? 58 : 50) : sentence ? (n <= 3 ? 80 : n <= 5 ? 66 : 56) : (n <= 3 ? 104 : n <= 5 ? 88 : 72));
+  const DEAD_BAND = 190;                // an empty lower band taller than this (14%) is a fault
+  const isSentence = t => { const c = clean(t); return words(c).length >= 7 || c.length > 44; };
+  // Average glyph widths (em) of the ES faces, caps and mixed case, calibrated
+  // against the renderer (frameup-compose fitText, Acumin / Roboto).
+  const CHAR_W = { display: { caps: 0.42, mixed: 0.41 }, condensed: { caps: 0.52, mixed: 0.48 }, body: { caps: 0.62, mixed: 0.5 }, pill: { caps: 0.45, mixed: 0.45 } };
+  function estimateFit(layer) {
+    const font = layer.box ? 'pill' : (layer.font || 'display');
+    const raw = clean(layer.text);
+    const text = font === 'pill' ? raw.toUpperCase() : raw;
+    const caps = text === text.toUpperCase();
+    const ratio = (CHAR_W[font] || CHAR_W.display)[caps ? 'caps' : 'mixed'];
+    const lh = layer.lineHeight || (font === 'body' || font === 'condensed' ? 1.18 : 0.9);
+    const maxLines = layer.maxLines || 3;
+    const tokens = text.split(' ').filter(Boolean);
+    const box = Boolean(layer.box);
+    const lay = size => {
+      const cw = size * ratio;
+      const avail = (Number(layer.w) || Number(layer.maxW) || 0) - (box ? size * 0.55 : 0);
+      let n = 1; let line = 0;
+      for (const t of tokens) {
+        const tw = t.length * cw;
+        if (tw > avail) return null;
+        if (line && line + cw * 0.55 + tw > avail) { n += 1; line = tw; } else line += (line ? cw * 0.55 : 0) + tw;
+      }
+      const cap = 0.72 * size;
+      const step = box ? size * 0.82 : Math.max(size * lh, caps ? cap * 1.12 : size);
+      const first = box ? size * 0.94 : caps ? cap : size * 0.78;
+      const tail = box || caps ? 0 : size * 0.22;
+      return { n, height: first + (n - 1) * step + tail, firstMid: box ? first / 2 : first - cap / 2 };
+    };
+    const start = Number(layer.size) || 60;
+    const min = Math.min(start, Number(layer.minSize) || 24);
+    for (let size = start; size >= min; size -= Math.max(1, Math.round(size * 0.04))) {
+      const r = lay(size);
+      if (r && r.n <= maxLines && r.height <= (Number(layer.h) || 0) + 1) return { size, lines: r.n, height: r.height, firstMid: r.firstMid, overflow: false };
+    }
+    const r = lay(min);
+    const ok = Boolean(r && r.n <= maxLines + 2 && r.height <= (Number(layer.h) || 0) + 1);
+    return { size: min, lines: r ? r.n : maxLines, height: r ? Math.min(r.height, Math.max(Number(layer.h) || 0, r.height)) : Number(layer.h) || 0, firstMid: r ? r.firstMid : min * 0.36, overflow: !ok, estimated: true };
+  }
+  const isMarkerShape = l => l.type === 'shape' && ['circle', 'ring', 'rect'].includes(l.shape) && (l.w || 0) <= 64 && (l.h || 0) <= 64 && !l.rowHighlight;
+  const isOrdinal = l => Boolean(l.ordinal || l.marker) && (l.type === 'text' || l.type === 'pill' || l.type === 'number');
+  const isSeparator = l => l.type === 'shape' && l.shape === 'rect' && (l.h || 0) <= 6 && (l.w || 0) >= 160;
+  const isVRule = l => l.type === 'shape' && l.shape === 'rect' && (l.w || 0) <= 14 && (l.h || 0) >= 60;
+  const hOverlap = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  function itemKey(l) {
+    const g = String(l.group || '').match(/^([A-Za-z]+)-(\d+)$/);
+    if (g) return { coll: g[1], idx: Number(g[2]) };
+    const m = String(l.slot || '').match(/^([A-Za-z]+)\.(\d+)/);
+    return m ? { coll: m[1], idx: Number(m[2]) } : null;
+  }
+  function polish(scene, data = {}, opts = {}) {
+    const out = JSON.parse(JSON.stringify(scene || {}));
+    const L = Array.isArray(out.layers) ? out.layers : [];
+    const fixes = [];
+    const problems = [];
+    if (!L.length) return { scene: out, fixes, problems };
+    const real = typeof opts.measure === 'function';
+    const measure = l => (real ? (opts.measure(l) || estimateFit(l)) : estimateFit(l));
+    const fix = what => { if (!fixes.includes(what)) fixes.push(what); };
+    const inkOf = l => {
+      if (l.type !== 'text') return { x: l.x || 0, y: l.y || 0, w: l.w || l.maxW || 0, h: l.h || 0, m: null };
+      const m = measure(l);
+      const h = Math.min(Math.max(m.height, 1), Math.max(l.h || 0, m.height));
+      const y = l.valign === 'bottom' ? (l.y || 0) + (l.h || 0) - h : l.valign === 'middle' ? (l.y || 0) + ((l.h || 0) - h) / 2 : (l.y || 0);
+      return { x: l.x || 0, y, w: l.w || 0, h, m };
+    };
+    const edit = !opts.checkOnly;
+    // 1. Readable type: sentences as typed (and every item of a list that
+    // holds one, so a list never mixes caps and typed lines), never below the
+    // body minimum.
+    const itemField = slot => { const m = String(slot || '').match(/^(\w+)\.\d+\.(\w+)$/); return m ? `${m[1]}.${m[2]}` : ''; };
+    const sentenceLists = new Set(L.filter(l => l.type === 'text' && itemField(l.slot)).filter(l => { const hit = lookup(data, l.slot); return hit.ok && hit.user && isSentence(hit.value); }).map(l => itemField(l.slot)));
+    if (edit) L.forEach(l => {
+      if (l.type !== 'text') return;
+      if (l.slot && !l.box && !['headline', 'label', 'name', 'number', 'kicker'].includes(l.role)) {
+        const hit = lookup(data, l.slot);
+        if (hit.ok && hit.user && (isSentence(hit.value) || sentenceLists.has(itemField(l.slot))) && isAllCaps(l.text) && !isAllCaps(hit.value)) { l.text = clean(hit.value); fix('typed-case'); }
+      }
+      if ((['body', 'quote'].includes(l.role) || (l.user && l.role !== 'headline')) && !l.ordinal) {
+        if (Number(l.size) && l.size < MIN_BODY) { l.size = MIN_BODY; fix('min-size'); }
+        if (!Number(l.minSize) || l.minSize < MIN_BODY_FIT) l.minSize = MIN_BODY_FIT;
+      }
+    });
+    // 2. Lists: measured heights, equal gaps, markers on their items.
+    const owner = new Map();
+    const stacked = new Set();
+    if (edit) STACK_COLLS.forEach(coll => {
+      const items = new Map();
+      L.forEach(l => { const k = itemKey(l); if (k && k.coll === coll) { if (!items.has(k.idx)) items.set(k.idx, []); items.get(k.idx).push(l); } });
+      if (items.size < 2) return;
+      const list = [...items.entries()].sort((a, b) => a[0] - b[0]).map(([idx, layers]) => {
+        const main = layers.filter(l => l.type === 'text' && new RegExp(`^${coll}\\.${idx}(?:\\.(?:text|what))?$`).test(l.slot || '') && !l.ordinal).sort((a, b) => (b.w * b.h) - (a.w * a.h))[0] || null;
+        return { idx, layers, main };
+      });
+      if (list.some(it => !it.main)) return;
+      // One column, in order (a grid or a two-column list keeps its own rhythm).
+      if (list.some(it => Math.abs((it.main.x || 0) - (list[0].main.x || 0)) > 40)) return;
+      if (list.some((it, i) => i && (it.main.y || 0) <= (list[i - 1].main.y || 0))) return;
+      // Items with a card or photo behind them keep their boxes.
+      if (list.some(it => it.layers.some(l => (l.type === 'photo' || (l.type === 'shape' && !isMarkerShape(l) && !isSeparator(l) && !isVRule(l)))))) return;
+      // Markers placed on their own (outside the repeat) join the item beside them.
+      L.forEach(l => {
+        if (itemKey(l) || !(isMarkerShape(l) || isOrdinal(l)) || owner.has(l)) return;
+        const cy = (l.y || 0) + (l.h || 0) / 2;
+        const it = list.find(x => (l.x || 0) < (x.main.x || 0) && (x.main.x || 0) - (l.x || 0) <= 220 && cy >= (x.main.y || 0) - 40 && cy <= (x.main.y || 0) + Math.max(60, inkOf(x.main).h));
+        if (it) { it.layers.push(l); owner.set(l, it); }
+      });
+      list.forEach(it => {
+        it.markers = it.layers.filter(l => isMarkerShape(l) || isOrdinal(l));
+        it.seps = it.layers.filter(isSeparator);
+        it.content = it.layers.filter(l => !it.markers.includes(l) && !it.seps.includes(l) && isWordy(l));
+      });
+      const rules = L.filter(l => isVRule(l) && !itemKey(l));
+      // One marker system per item: a dot on a rule, else the number.
+      list.forEach(it => {
+        const dots = it.markers.filter(isMarkerShape);
+        const nums = it.markers.filter(isOrdinal).filter(l => !l.marker);
+        if (!dots.length || !nums.length) return;
+        const dotX = dots[0].x + (dots[0].w || 0) / 2;
+        const onRule = rules.some(r => Math.abs(r.x + r.w / 2 - dotX) <= 40) || dots.some(d => d.shape === 'circle');
+        (onRule ? nums : dots).forEach(l => { l.__drop = true; });
+        it.markers = it.markers.filter(l => !l.__drop);
+        fix('one-marker');
+      });
+      // Measure.
+      list.forEach(it => {
+        it.parts = it.content.map(l => ({ l, ink: inkOf(l) }));
+        it.top = Math.min(...it.parts.map(p => p.ink.y));
+        it.parts.forEach(p => { p.rel = p.ink.y - it.top; });
+      });
+      const first = list[0]; const last = list[list.length - 1];
+      let top0 = first.top;
+      const span = { x: Math.min(...list.flatMap(it => it.parts.map(p => p.ink.x))), w: 0 };
+      span.w = Math.max(...list.flatMap(it => it.parts.map(p => p.ink.x + p.ink.w))) - span.x;
+      const mine = new Set(list.flatMap(it => it.layers));
+      const n = list.length;
+      let limit = span.x + span.w > ZONES.swipe.x - 4 ? STACK_END : STACK_END_CLEAR;
+      // Whatever sits under the list (a stat, a photo, the next panel) stays clear.
+      L.forEach(l => {
+        if (mine.has(l) || l.__drop || l.type === 'background' || isVRule(l)) return;
+        if (l.type === 'shape' && (l.shape === 'gradient' || ['vignette', 'grain', 'texture'].includes(l.shape) || (l.opacity ?? 1) < 0.9 || (l.h || 0) < 40)) return;
+        if (!isWordy(l) && l.type !== 'photo' && l.type !== 'shape') return;
+        const b = isWordy(l) ? inkOf(l) : boxOf(l);
+        if (b.y < last.top + 10 || hOverlap(b, span) <= 0) return;
+        limit = Math.min(limit, b.y - 32);
+      });
+      const lastBottom = Math.max(...last.parts.map(p => p.ink.y + p.ink.h));
+      limit = Math.max(limit, lastBottom);
+      let avail = limit - top0;
+      const texts = list.flatMap(it => it.parts.filter(p => p.l.type === 'text'));
+      // One size for every item's line (the smallest fit), then scaled together.
+      const mains = new Set(list.map(it => it.main));
+      const fitted = new Map(texts.map(p => [p.l, Math.max(['body', 'quote'].includes(p.l.role) ? MIN_BODY : 0, p.ink.m ? p.ink.m.size : (p.l.size || 40))]));
+      const mainBase = Math.min(...[...mains].map(l => fitted.get(l)));
+      const anySentence = [...mains].some(l => isSentence(l.text));
+      const base = new Map(texts.map(p => [p.l, mains.has(p.l) ? mainBase : fitted.get(p.l)]));
+      const capOf = l => (mains.has(l) ? capFor(n, anySentence, l.font) : Math.max(base.get(l), Math.min(capFor(n, isSentence(l.text), l.font), base.get(l) * 1.25)));
+      const floor = l => Math.max(['body', 'quote'].includes(l.role) ? MIN_BODY : MIN_BODY_FIT, Math.min(Number(l.minSize) || MIN_BODY_FIT, base.get(l)));
+      const sizeAt = (l, f) => Math.round(f >= 1 ? Math.max(base.get(l), Math.min(capOf(l), base.get(l) * f)) : Math.max(floor(l), base.get(l) * f));
+      const layoutAt = f => list.map(it => {
+        const parts = it.parts.map(p => {
+          if (p.l.type !== 'text') return { p, rel: p.rel, h: p.ink.h };
+          const size = sizeAt(p.l, f);
+          const m = measure({ ...p.l, size, minSize: Math.min(size, Number(p.l.minSize) || size), h: 4000, maxLines: Math.max(p.l.maxLines || 3, (p.ink.m?.lines || 1)) + 2 });
+          return { p, rel: p.rel, h: m.height, size: m.size, lines: m.lines, firstMid: m.firstMid };
+        });
+        // Parts stacked inside the item (a date pill over its line) keep their order, re-flowed.
+        parts.sort((a, b) => a.rel - b.rel);
+        let bottom = 0;
+        parts.forEach((q, j) => {
+          const prev = parts.slice(0, j).filter(o => hOverlap(o.p.ink, q.p.ink) > 0);
+          if (prev.length) { const gap = Math.max(6, q.p.rel - Math.max(...prev.map(o => o.p.rel + o.p.ink.h))); q.rel = Math.max(...prev.map(o => o.rel + o.h)) + gap; }
+          bottom = Math.max(bottom, q.rel + q.h);
+        });
+        return { it, parts, h: bottom };
+      });
+      const totalOf = lay => lay.reduce((a, x) => a + x.h, 0);
+      const avgSize = f => (texts.length ? texts.reduce((a, p) => a + sizeAt(p.l, f), 0) / texts.length : 40);
+      const idealGap = f => Math.max(28, Math.min(72, Math.round(avgSize(f) * 0.9)));
+      const minGap = 20;
+      let f = 1;
+      let lay = layoutAt(1);
+      const need = t => totalOf(t) + minGap * (n - 1);
+      if (need(lay) > avail) {
+        // Too tight: the list may start higher, up to the words above it.
+        const above = L.filter(l => !mine.has(l) && !l.__drop && isWordy(l)).map(inkOf).filter(b => b.y + b.h <= top0 + 4 && hOverlap(b, span) > 0);
+        const ceiling = Math.max(CONTENT_TOP, ...above.map(b => b.y + b.h + 36));
+        top0 = Math.max(ceiling, Math.min(top0, limit - need(lay)));
+        avail = limit - top0;
+      }
+      if (need(lay) > avail) {
+        for (let g = 0.96; g >= 0.6; g -= 0.04) { const t = layoutAt(g); lay = t; f = g; if (need(t) <= avail) break; }
+        // No room even at the smallest readable size: the list keeps its own layout.
+        if (need(lay) > avail + 1) return;
+      } else {
+        for (let g = 1.04; g <= MAX_GROW + 0.001; g += 0.04) {
+          const t = layoutAt(g);
+          if (totalOf(t) + idealGap(g) * (n - 1) > avail) break;
+          lay = t; f = g;
+        }
+      }
+      const total = totalOf(lay);
+      const maxGap = Math.max(64, Math.round(idealGap(f) * 1.6));
+      let gap = n > 1 ? (avail - total) / (n - 1) : 0;
+      gap = Math.max(minGap, Math.min(maxGap, gap));
+      const leftover = Math.max(0, avail - total - gap * (n - 1));
+      // The headline right above the list: it moves with a list that floats over a photo.
+      const head = L.find(l => !mine.has(l) && l.role === 'headline' && isWordy(l) && (() => { const b = inkOf(l); return b.y + b.h <= top0 + 4 && top0 - (b.y + b.h) <= 260 && hOverlap(b, span) > 0; })());
+      let free = false;
+      if (head) {
+        const hb = inkOf(head);
+        const seam = L.some(l => (l.type === 'photo' && (l.y || 0) + (l.h || 0) < H - 20 && (l.y || 0) + (l.h || 0) >= hb.y - 60 && (l.y || 0) + (l.h || 0) <= top0 + 60)
+          || (l.type === 'shape' && l.shape === 'rect' && (l.w || 0) >= W * 0.6 && (l.opacity ?? 1) >= 0.9 && (l.y || 0) >= hb.y - 60 && (l.y || 0) <= top0 + 60));
+        const overPhoto = L.some(l => l.type === 'photo' && (l.y || 0) <= hb.y && (l.y || 0) + (l.h || 0) >= limit - 20);
+        free = !seam && overPhoto;
+      }
+      // Over a photo the list and its headline sit low together; under a fixed
+      // headline (a panel, a plain page) the list still ends near the foot.
+      const shift = Math.round(free ? leftover : leftover - Math.min(leftover / 2, 80));
+      // Apply.
+      let cursor = top0 + shift;
+      lay.forEach((x, i) => {
+        const newTop = Math.round(cursor);
+        x.parts.forEach(q => {
+          const l = q.p.l;
+          if (l.type === 'text') {
+            l.size = q.size; l.minSize = Math.min(Number(l.minSize) || q.size, q.size);
+            l.h = Math.ceil(q.h) + 6; l.valign = 'top';
+            l.maxLines = Math.max(l.maxLines || 1, q.lines);
+          }
+          l.y = newTop + Math.round(q.rel);
+          q.top = l.y;
+        });
+        // Markers on the item's first line (its top-most part).
+        const anchor = x.parts.slice().sort((a, b) => a.top - b.top)[0];
+        const anchorMid = anchor.p.l.type === 'text' ? anchor.top + (anchor.firstMid || measure(anchor.p.l).firstMid) : anchor.top + (anchor.p.l.h || 0) / 2;
+        const firstH = anchor.p.l.type === 'text' ? 2 * (anchor.firstMid || 20) : (anchor.p.l.h || 40);
+        x.it.markers.forEach(mk => {
+          if (mk.type === 'text') {
+            const mm = measure({ ...mk, valign: 'top' });
+            mk.size = mm.size; mk.valign = 'top'; mk.h = Math.ceil(mm.height) + 4;
+            mk.y = Math.round(mm.height > firstH * 1.5 ? anchor.top : anchorMid - mm.firstMid);
+          } else mk.y = Math.round(anchorMid - (mk.h || 0) / 2);
+        });
+        x.it.markMid = anchorMid;
+        const bottom = newTop + x.h;
+        x.it.seps.forEach(sp => { if (i < lay.length - 1) sp.y = Math.round(bottom + gap / 2 - (sp.h || 2) / 2); else sp.__drop = true; });
+        cursor = bottom + gap;
+      });
+      if (head && shift > 0 && free) {
+        head.y = Math.round((head.y || 0) + shift);
+        // A kicker pill stacked right on the headline moves with it.
+        L.forEach(l => { if (l !== head && !mine.has(l) && isWordy(l) && (l.role === 'kicker' || l.role === 'label') && (l.y || 0) + (l.h || 0) <= (head.y - shift) + 4 && (head.y - shift) - ((l.y || 0) + (l.h || 0)) <= 140 && hOverlap(boxOf(l), boxOf(head)) > 0) l.y = Math.round((l.y || 0) + shift); });
+        fix('anchored-low');
+      }
+      // The rule runs from the first marker to the last.
+      const dotXs = list.flatMap(it => it.markers.filter(isMarkerShape).map(m => m.x + (m.w || 0) / 2));
+      rules.forEach(r => {
+        const rx = r.x + r.w / 2;
+        const near = dotXs.length ? dotXs.some(dx => Math.abs(dx - rx) <= 40) : (rx < (first.main.x || 0) && (first.main.x || 0) - rx <= 160);
+        if (!near || !(r.y + r.h >= top0 - 120 && r.y <= limit + 40)) return;
+        const y0 = Math.round(first.markMid); const y1 = Math.round(last.markMid);
+        if (y1 - y0 < 20) { r.__drop = true; return; }
+        r.y = y0; r.h = y1 - y0;
+        fix('rule-to-items');
+      });
+      mine.forEach(l => stacked.add(l));
+      fix('list-rhythm');
+    });
+    // 3. A mist fades into the colour of the panel under it (no hard seam).
+    if (edit) L.forEach((m, mi) => {
+      if (!(m.type === 'shape' && m.shape === 'gradient' && (m.dir || 'down') === 'down')) return;
+      const end = (m.y || 0) + (m.h || 0);
+      if (end >= H - 4) return;
+      const photo = L.slice(0, mi).find(p => p.type === 'photo' && Math.abs((p.y || 0) + (p.h || 0) - end) <= 40 && hOverlap(boxOf(p), boxOf(m)) > W * 0.5);
+      if (!photo) return;
+      const px = W / 2; const py = Math.min(H - 1, end + 20);
+      const panel = L.slice(0, L.length).filter((l, k) => k !== mi && l.type === 'shape' && ['rect'].includes(l.shape) && (l.opacity ?? 1) >= 0.9 && px >= (l.x || 0) && px <= (l.x || 0) + (l.w || 0) && py >= (l.y || 0) && py <= (l.y || 0) + (l.h || 0)).pop();
+      const bg = L.find(l => l.type === 'background');
+      const under = normHex(panel ? panel.color : (bg?.fill?.colors || [])[bg?.fill?.colors?.length > 1 && bg.fill.kind === 'linear' ? bg.fill.colors.length - 1 : 0]);
+      if (under && normHex(m.color) !== under) { m.color = under; fix('seamless-mist'); }
+    });
+    // 3b. The last block ends high in a box that runs on down: its type grows
+    // to fill the box (within limits), then the words sit at the box's foot.
+    if (edit) {
+      const live = L.filter(l => !l.__drop && isWordy(l));
+      const bottomOf = l => { const b = inkOf(l); return b.y + b.h; };
+      const low = live.slice().sort((a, b) => bottomOf(b) - bottomOf(a))[0];
+      if (low && low.type === 'text' && !stacked.has(low) && (H - SAFE) - bottomOf(low) > DEAD_BAND) {
+        const now = measure(low);
+        const cap = low.role === 'headline' || low.box ? Math.min(150, now.size * 1.35) : low.role === 'number' ? now.size : Math.max(now.size, Math.min(isSentence(low.text) ? (low.font === 'body' ? 58 : 96) : 120, now.size * 1.35));
+        let best = now.size;
+        for (let sz = Math.round(now.size * 1.04); sz <= cap; sz = Math.round(sz * 1.04) + 1) { const m = measure({ ...low, size: sz, minSize: sz }); if (m.overflow || m.size < sz) break; best = sz; }
+        if (best > now.size) { low.size = best; low.minSize = Math.min(Number(low.minSize) || best, best); fix('fill-type'); }
+        if ((H - SAFE) - bottomOf(low) > DEAD_BAND && low.valign !== 'bottom' && (low.y || 0) + (low.h || 0) - bottomOf(low) > 40) { low.valign = 'bottom'; fix('anchored-low'); }
+      }
+    }
+    // 4. Grid: words that almost sit on the 50px margin sit on it; whole pixels.
+    if (edit) L.forEach(l => {
+      if (isWordy(l) && Number.isFinite(l.x) && l.x > SAFE && l.x - SAFE <= 12) { if (Number.isFinite(l.w)) l.w += l.x - SAFE; l.x = SAFE; fix('grid'); }
+      ['x', 'y', 'w', 'h'].forEach(k => { if (Number.isFinite(l[k])) l[k] = Math.round(l[k]); });
+    });
+    out.layers = L.filter(l => !l.__drop);
+    out.layers.forEach(l => { delete l.__drop; });
+    // 5. What is left: problems (the layout is dropped for the next one).
+    const wordy = out.layers.filter(isWordy);
+    if (real) wordy.forEach(l => { if (l.type === 'text' && measure(l).overflow) problems.push({ rule: 'clipped', msg: `${l.id || l.role} text does not fit its box at its smallest size` }); });
+    const inkBottom = Math.max(0, ...wordy.map(l => { const b = inkOf(l); return b.y + b.h; }));
+    const dead = (H - SAFE) - inkBottom;
+    if (wordy.length && dead > DEAD_BAND) {
+      // A band the photo fills is not dead space.
+      let shown = 0; let total = 0;
+      for (let i = 0; i < 12; i += 1) for (let j = 0; j < 6; j += 1) {
+        const x = (i + 0.5) * W / 12; const y = inkBottom + 10 + (j + 0.5) * (dead - 10) / 6;
+        total += 1;
+        const at = out.layers.map((l, k) => ({ l, k })).filter(o => o.l.type === 'photo' && x >= (o.l.x || 0) && x <= (o.l.x || 0) + (o.l.w || 0) && y >= (o.l.y || 0) && y <= (o.l.y || 0) + (o.l.h || 0)).pop();
+        if (at) { const d = overlayAt(out.layers, at.k, x, y); if (d != null && d <= 0.6) shown += 1; }
+      }
+      if (shown / total < 0.5) problems.push({ rule: 'balance', msg: `the lower ${Math.round(dead)}px of the canvas is empty (the words end at y ${Math.round(inkBottom)}): fill the canvas down to y~1200 (bigger type, spread rows, or the photo there)` });
+    }
+    return { scene: out, fixes, problems };
+  }
+
   // ─── 6. Code-built specs (free mode, tests, stubs) ───────────────────────
   // Same format the designer writes, so they also serve as examples.
   const head = (data, y = CONTENT_TOP, h = 230, opts = {}) => (data.headline
@@ -1071,7 +1506,9 @@
   // A list's type size: as big as its rows allow (Acumin caps for short lines, Roboto for sentences).
   const listType = (list, rowH, maxShort = 60, maxLong = 44) => {
     const long = isLong(list);
-    return { font: long ? 'body' : 'display', size: Math.round(Math.max(MIN_BODY, Math.min(long ? maxLong : maxShort, rowH / (long ? 2.6 : 1.5)))), long };
+    // Caps only for short lines: a sentence keeps the case it was typed in.
+    const caps = !list.some(it => isSentence(it.text || it.what || ''));
+    return { font: long ? 'body' : 'display', size: Math.round(Math.max(MIN_BODY, Math.min(long ? maxLong : maxShort, rowH / (long ? 2.6 : 1.5)))), long, case: caps ? 'upper' : 'as-is' };
   };
   const hasPhoto = d => (d.photos || []).some(p => p && p.url);
   const photoAt = (d, i) => ((d.photos || [])[i]?.url ? d.photos[i] : null);
@@ -1102,7 +1539,7 @@
           { type: 'repeat', over: items, x: 0, y: startY, dy: step, layers: [
             { type: 'shape', shape: 'circle', x: 84, y: 4, w: 44, h: 44, color: '$accent' },
             ...(dated ? [tagPill('item.date', 160, 0, { h: 50, maxW: 460, bg: '$box', ink: '$boxInk' })] : []),
-            { type: 'text', role: 'body', bind: 'item.text', x: 160, y: dated ? 62 : 0, w: W - SAFE - 160, h: textH, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
+            { type: 'text', role: 'body', bind: 'item.text', x: 160, y: dated ? 62 : 0, w: W - SAFE - 160, h: textH, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.case },
           ] },
         ],
       };
@@ -1126,7 +1563,7 @@
           pillHead(d, { x: SAFE, y: headTop, w: W - SAFE * 2, h: headH }, { size: 100, valign: photo ? 'bottom' : 'top', ...(photo ? {} : { bg: '$black', ink: '$white' }) }),
           { type: 'repeat', over: items, x: SAFE, y: top, dy: rowH, layers: [
             { type: 'text', role: 'number', bind: 'item.n', x: 0, y: 6, w: ord, h: rowH - 12, font: 'display', size: ord, minSize: 40, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
-            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ord + 30, y: 8, w: W - SAFE * 2 - ord - 30, h: rowH - 18, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'middle', case: t.long ? 'as-is' : 'upper' },
+            { type: 'text', role: 'body', bind: items === 'schedule' ? 'item.what' : 'item.text', x: ord + 30, y: 8, w: W - SAFE * 2 - ord - 30, h: rowH - 18, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'middle', case: t.case },
             { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: W - SAFE * 2, h: 2, color: '$rule' },
           ] },
         ],
@@ -1153,8 +1590,9 @@
           ...(d.body && !list.length ? [{ type: 'text', role: 'body', bind: 'body', x: SAFE, y: startY, w: W - SAFE * 2, h: 1206 - startY, font: 'body', size: 46, minSize: 30, maxLines: 10, lineHeight: 1.2, color: '$ink', align: 'left', valign: 'top' }] : []),
           ...(d.quotes?.length && !list.length && !d.body ? [{ type: 'text', role: 'quote', bind: 'quotes.0.text', x: SAFE, y: startY, w: W - SAFE * 2, h: 1206 - startY, font: 'display', size: 84, minSize: 34, maxLines: 8, color: '$ink', align: 'left', valign: 'top' }] : []),
           ...(list.length ? [{ type: 'repeat', over: items, x: SAFE, y: startY, dy: step, layers: [
-            { type: 'shape', shape: 'rect', x: 0, y: 12, w: 18, h: 18, color: '$accent' },
-            { type: 'text', role: 'body', bind: 'item.text', x: 40, y: 0, w: W - SAFE * 2 - 40, h: step - 14, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
+            { type: 'shape', shape: 'rect', x: 0, y: 12, w: 18, h: 18, color: '$accent', notQuote: true },
+            { type: 'text', role: 'label', text: '“', marker: true, onlyQuote: true, x: 0, y: 0, w: 38, h: 60, font: 'display', size: 76, minSize: 60, maxLines: 1, color: '$accent', align: 'left', valign: 'top', guard: false },
+            { type: 'text', role: 'body', bind: 'item.text', x: 40, y: 0, w: W - SAFE * 2 - 40, h: step - 14, font: t.font, size: t.size, minSize: 28, maxLines: t.long ? 4 : 2, lineHeight: t.long ? 1.16 : 1, color: '$ink', align: 'left', valign: 'top', case: t.case },
           ] }] : []),
         ],
       };
@@ -1192,6 +1630,7 @@
       const title = titleFor(d);
       const rest = d.rows.slice(3, 9);
       const photos = d.rows.slice(0, 3).every(r => r.photo);
+      const values = d.rows.every(r => r.value);
       const stripH = !rest.length ? 1350 : rest.length <= 2 ? 1000 : 760;
       const w1 = 440;
       const w2 = (W - w1) / 2;
@@ -1213,14 +1652,16 @@
           const w = Math.min(c.x + c.w - 24, W - SAFE) - x;
           return [
             ...(photos ? [] : [{ type: 'text', role: 'number', bind: `rows.${c.k}.rank`, x, y: 380, w, h: 220, font: 'display', size: c.k === 0 ? 240 : 180, minSize: 60, maxLines: 1, color: c.k === 0 ? '$boxInk' : '$accent', align: 'left', valign: 'top' }]),
-            ...(photos ? [{ type: 'pill', role: 'label', bind: `rows.${c.k}.rank`, x, y: stripH - 250, h: c.k === 0 ? 96 : 72, maxW: 120, color: c.k === 0 ? '$boxInk' : '$tagInk', bg: c.k === 0 ? '$box' : '$tag' }] : []),
-            { type: 'text', role: 'name', bind: `rows.${c.k}.name`, x, y: stripH - 150, w, h: 120, font: 'display', size: c.k === 0 ? 64 : 48, minSize: 26, maxLines: 2, lineHeight: 0.95, color: '$white', align: 'left', valign: 'bottom' },
+            ...(photos ? [{ type: 'pill', role: 'label', bind: `rows.${c.k}.rank`, x, y: stripH - (values ? 300 : 250), h: c.k === 0 ? 96 : 72, maxW: 120, color: c.k === 0 ? '$boxInk' : '$tagInk', bg: c.k === 0 ? '$box' : '$tag' }] : []),
+            { type: 'text', role: 'name', bind: `rows.${c.k}.name`, x, y: stripH - (values ? 190 : 150), w, h: 120, font: 'display', size: c.k === 0 ? 64 : 48, minSize: 26, maxLines: 2, lineHeight: 0.95, color: '$white', align: 'left', valign: 'bottom' },
+            ...(values ? [{ type: 'text', role: 'number', bind: `rows.${c.k}.value`, x, y: stripH - 62, w, h: 50, font: 'display', size: c.k === 0 ? 48 : 40, minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'top' }] : []),
           ];
         }),
       ];
       if (rest.length) layers.push({ type: 'repeat', over: 'rows', from: 3, count: rest.length, x: SAFE, y: listY, cols: listCols, dx: listCols > 1 ? colW + 30 : 0, dy: rowH, layers: [
         { type: 'text', role: 'label', bind: 'item.rank', x: 0, y: 6, w: 80, h: rowH - 12, font: 'display', size: Math.min(80, Math.round(rowH * 0.55)), minSize: 24, maxLines: 1, color: '$accent', align: 'left', valign: 'middle' },
-        { type: 'text', role: 'name', bind: 'item.name', x: 96, y: 6, w: colW - 110, h: rowH - 12, font: 'display', size: Math.min(58, Math.round(rowH * 0.4)), minSize: 24, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
+        { type: 'text', role: 'name', bind: 'item.name', x: 96, y: 6, w: colW - 110 - (values ? 170 : 0), h: rowH - 12, font: 'display', size: Math.min(58, Math.round(rowH * 0.4)), minSize: 24, maxLines: 2, color: '$ink', align: 'left', valign: 'middle' },
+        ...(values ? [{ type: 'text', role: 'number', bind: 'item.value', x: colW - 170, y: 6, w: 160, h: rowH - 12, font: 'display', size: Math.min(52, Math.round(rowH * 0.38)), minSize: 24, maxLines: 1, color: '$accent', align: 'right', valign: 'middle' }] : []),
         { type: 'shape', shape: 'rect', x: 0, y: rowH - 2, w: colW, h: 2, color: '$rule' },
       ] });
       return { structure: 'podium', name: 'Top 3 podium', tone: 'dark', why: 'The top three as big photos, No. 1 the biggest; the rest follow in order.', layers };
@@ -1322,7 +1763,7 @@
       ['a', 'b'].forEach((k, i) => {
         if (v[k].name) layers.push(namePill(`versus.${k}.name`, xs[i], nameY, { maxW: colW, bg: '$box', ink: '$boxInk' }));
         layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x: xs[i], y: top, dy: rowH, layers: [
-          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: colW, h: rowH - 12, font: t.font, size: t.size, minSize: 30, maxLines: t.long ? 4 : 3, lineHeight: t.long ? 1.14 : 0.98, color: '$white', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
+          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: colW, h: rowH - 12, font: t.font, size: t.size, minSize: 30, maxLines: t.long ? 4 : 3, lineHeight: t.long ? 1.14 : 0.98, color: '$white', align: 'left', valign: 'top', case: t.case },
         ] });
       });
       return { structure: 'split-facts', name: 'Side by side', tone: 'dark', why: 'Each player on their own half: photo, name and facts.', layers };
@@ -1352,7 +1793,7 @@
         const t = listType(facts, rowH - 10, 52, 34);
         if (v[k].name) layers.push(namePill(`versus.${k}.name`, x, nameY, { maxW: 440, bg: '$box', ink: '$boxInk' }));
         layers.push({ type: 'repeat', over: `facts${k.toUpperCase()}`, x, y: top, dy: rowH, layers: [
-          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: 440, h: rowH - 10, font: t.font, size: t.size, minSize: 30, maxLines: t.long ? 4 : 3, lineHeight: t.long ? 1.14 : 0.98, color: '$ink', align: 'left', valign: 'top', case: t.long ? 'as-is' : 'upper' },
+          { type: 'text', role: 'body', bind: 'item.text', x: 0, y: 0, w: 440, h: rowH - 10, font: t.font, size: t.size, minSize: 30, maxLines: t.long ? 4 : 3, lineHeight: t.long ? 1.14 : 0.98, color: '$ink', align: 'left', valign: 'top', case: t.case },
         ] });
       };
       panel('a', W / 2 + SAFE - 10, CONTENT_TOP + 20, seam - headH / 2 - 30);
@@ -1801,6 +2242,7 @@
     clean, norm, digitsIn, num,
     dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
     paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,
+    polish, estimateFit, readingOrder,
     fallbackSpec, applyOps, retone, applyEditPatch, editable, labelFor, slotify, fillTemplate, rankOptions, setSlot, withSamples, SAMPLE_PHOTOS,
   };
 }));

@@ -289,7 +289,56 @@ function normalisePlan(parsed, brief, opts = {}) {
   // The structure read travels with the plan (not enumerable: it stays out of
   // JSON replies and repair prompts).
   Object.defineProperty(plan, 'read', { value: { skeleton, brief: String(brief || ''), tweets: Array.isArray(opts.tweets) ? opts.tweets.filter(Boolean) : [] }, enumerable: false, writable: true });
-  return skeleton.slides?.length ? applyStructure(plan) : plan;
+  return skeleton.slides?.length ? restoreDropped(applyStructure(plan)) : plan;
+}
+
+// Every line the person wrote on a slide is its copy, whatever the model did
+// with it (owner, 2026-12-05: the plan left the quote "But you have to deal
+// with a Black wife..." out of its copy, so every design and both new layouts
+// ended on "But Hart had a different take:"). A slide line that no copy item
+// holds and that is not a direction comes back as copy, in its place: a
+// quoted line as the quote, the rest as a bullet. A quoted line is never an
+// instruction, and a whole quoted sentence filed as the speaker is the quote.
+// (Tables, grouped sections and X-post slides keep their own reading.)
+const STOP_WORDS = new Set('the and but for with from that this was were are has had have who what when his her their they them you your our its into over after before about than then just also not all out off one two'.split(' '));
+const QUOTED_LINE = /^\s*["“'‘].{8,}["”'’]\s*[.!?]?\s*$/;
+function restoreDropped(plan) {
+  if (!plan || !plan.read?.skeleton?.slides?.length || plan.read.skeleton.unsure) return plan;
+  let added = 0;
+  const source = norm(plan.read.brief || '');
+  plan.read.skeleton.slides.forEach(sk => {
+    const n = sk.n;
+    if (!n || n > MAX_SLIDES || sk.table || sk.groups || sk.tweetsOnly) return;
+    const mine = () => plan.copy.filter(c => c.slide === n);
+    // (A section the model planned nothing for is FrameUp's own fill, from these lines.)
+    if (!mine().length) return;
+    // A whole quoted sentence filed as the speaker / caption: the quote.
+    mine().forEach(c => { if (['speaker', 'caption'].includes(c.role) && QUOTED_LINE.test(c.text) && wordsOf(c.text).length >= 4) c.role = 'quote'; });
+    const lines = [sk.title, ...(sk.items || [])].map(line => CORE.clean(line)).filter(Boolean);
+    lines.forEach(line => {
+      const quoted = QUOTED_LINE.test(line);
+      const words = wordsOf(line);
+      if (words.length < 2 || !source.includes(norm(line))) return;
+      if (!quoted && CORE.isDirectionLine && CORE.isDirectionLine(line)) return;
+      const told = plan.instructions.find(i => { const t = norm(i.text); return t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)); });
+      if (told && !quoted) return;
+      // (A bare lead-in such as "Left:" is a label, not a line.)
+      if (/^[^:]{1,40}:\s*$/.test(line) && words.length <= 3) return;
+      // Held: its words are in the slide's copy (one item, or spread over several
+      // as stats are), its sides' names or its photo directions.
+      const have = new Set([...mine().map(c => c.text), ...(plan.sides || []).filter(x => x.slide === n).map(x => x.name), ...(plan.photos || []).filter(x => x.slide === n).map(x => x.who)].flatMap(wordsOf));
+      // (Lost: most of its own words are nowhere in the copy. A line the model
+      // trimmed to a headline, or spread over stats, is held.)
+      const key = words.filter(w => w.length > 2 && !STOP_WORDS.has(w));
+      const held = (key.length ? key : words).filter(w => !have.has(w)).length * 2 < (key.length ? key : words).length;
+      if (held) return;
+      if (told) plan.instructions = plan.instructions.filter(i => i !== told);
+      const text = line.replace(LABEL_LEAD, '');
+      const role = quoted ? 'quote' : (line === CORE.clean(sk.title) && !mine().some(c => ['headline', 'title'].includes(c.role)) ? 'headline' : 'bullet');
+      plan.copy.push({ id: `k${added += 1}`, role, slide: n, text, restored: true });
+    });
+  });
+  return plan;
 }
 
 // Model slide number -> the brief's section, when the plan's copy says so
@@ -793,13 +842,18 @@ function designProblems(design, plan, n, { partner = null } = {}) {
       if (rows < Math.min(sk.table.rows.length, 10)) problems.push({ code: 'dropped', msg: `it shows ${rows} of the table's ${sk.table.rows.length} rows: keep every row` });
       tableProblems(design, sk.table).forEach(p => problems.push(p));
     }
-    if (plan.read.skeleton.slides.length > 1 || sk.table || sk.groups) {
+    // (Every slide, a one-slide brief too: live, a one-slide brief lost its quote unseen.)
+    {
       const words = new Set(squash(text).trim().split(' '));
       const told = plan.instructions.map(i => norm(i.text));
       const lines = [sk.title, ...sk.items].filter(Boolean).filter(line => !told.some(t => t && (t.includes(norm(line)) || norm(line).includes(t) && t.length > 6)));
       // (A bare lead-in such as "Left:" or "They receive:" may sit as a panel's label: not counted.)
+      // (A one-slide brief: a line counts as left out when most of its own words
+      // are missing, so a quote dropped whole is caught and a trimmed title is not.)
+      const one = plan.read.skeleton.slides.length <= 1 && !sk.table && !sk.groups;
       const missing = lines.filter(line => !/^[^:]{1,40}:\s*$/.test(line) || line.split(' ').length > 3).map(line => line.replace(LABEL_LEAD, '')).filter(line => {
         const want = wordsOf(line).filter(w => w.length > 1);
+        if (one) { const key = want.filter(w => w.length > 2 && !STOP_WORDS.has(w)); const k = key.length ? key : want; return k.length >= 2 && k.filter(w => !words.has(w)).length * 2 >= k.length; }
         return want.length && want.filter(w => !words.has(w)).length > (want.length > 8 ? 1 : 0);
       });
       if (sk.table && LIST_TEMPLATES.has(design.template)) missing.length = 0;
@@ -1086,13 +1140,22 @@ function layoutMisses(plan, n, scene) {
   // (A table: every row's name and values, as typed.)
   // (And every other line of the slide, whatever role the plan gave it: live,
   // a layout printed a table's header row and footnote and none of its 6 rows.)
-  const told = plan.instructions.map(i => norm(i.text));
-  const tableWords = new Set(sk?.table ? squash([...(sk.table.headers || []), sk.table.rankHeader || '', ...sk.table.rows.flatMap(r => [r.rank, ...r.cells])].join(' ')).trim().split(' ') : []);
-  const ownLines = sk ? [sk.title, ...sk.items].filter(Boolean).filter(line => !told.some(t => t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)))).filter(line => !wordsOf(line).every(w => tableWords.has(w))).map(line => line.replace(LABEL_LEAD, '')) : [];
+  const ownLines = slideOwnLines(plan, n);
   const want = sk?.groups?.length >= 2
     ? sk.groups.flatMap(g => [g.title, ...g.lines])
     : [...(sk?.table ? sk.table.rows.flatMap(r => r.cells) : []), ...plan.copy.filter(c => c.slide === n && ['headline', 'title', 'subhead', 'bullet', 'text', 'quote'].includes(c.role)).map(c => c.text), ...ownLines];
   return want.filter(line => { const w = wordsOf(line); return w.length && w.some(x => !have.has(x)); });
+}
+
+// The lines slide n prints, as the person wrote them (its title and items,
+// minus instructions and a table's own cells): a new layout must hold every
+// one (layoutMisses here, frameup-layout-ai-core validate via data.lines).
+function slideOwnLines(plan, n) {
+  const sk = skeletonSlide(plan, n);
+  if (!sk) return [];
+  const told = plan.instructions.map(i => norm(i.text));
+  const tableWords = new Set(sk.table ? squash([...(sk.table.headers || []), sk.table.rankHeader || '', ...sk.table.rows.flatMap(r => [r.rank, ...r.cells])].join(' ')).trim().split(' ') : []);
+  return [sk.title, ...sk.items].filter(Boolean).filter(line => QUOTED_LINE.test(line) || !(CORE.isDirectionLine && CORE.isDirectionLine(CORE.clean(line)))).filter(line => !told.some(t => t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)))).filter(line => !wordsOf(line).every(w => tableWords.has(w))).map(line => line.replace(LABEL_LEAD, ''));
 }
 
 // A new layout's own literal words that are not the person's (live: a
@@ -1395,4 +1458,4 @@ function withSlides(plan, slides) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
