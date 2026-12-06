@@ -1,0 +1,226 @@
+{
+  "_note": "SYNTHETIC raw ES newspaper API reply for scripts/test-newsroom-server.mjs. Made-up players, pages and ids in the real shape. Hostile values are on purpose: tags in text, javascript: and http: links, a non-ES photo host, a bad colour, a face box outside 0..1, orphan picks, an ungrounded pick, sig and ed null.",
+  "news": {
+    "generated_at": "2026-12-01T12:00:00Z",
+    "window_hours": 36,
+    "sources": ["EssentiallySports", "Wire Desk", "Sample Sports Daily"],
+    "pages": [
+      { "id": "p-gridiron", "name": "Gridiron Daily", "login": "gridiron-login-secret", "accent": "#0a7dfa", "base": "#0B1F3A", "tag": "#NFL #NFLNews", "dna": "", "logo": "https://example.com/logo.png", "registry": { "owner": "someone" } },
+      { "id": "p-hoops-king", "name": "Dawson Nation", "accent": "#FDB927", "base": "#141414", "tag": "#RayDawson #KingRay", "dna": "Ray Dawson only. Anti-Dawson takes go to an NBA news page." },
+      { "id": "p-retro", "name": "Hoops Retro", "accent": "red", "base": "#17408B", "tag": "", "dna": "Retro and nostalgia ONLY: legends, throwbacks, where-are-they-now. No current NBA news." },
+      { "id": "p-racing", "name": "Racing Corner", "accent": "#E10600", "base": "javascript:alert(1)", "tag": "#F1 #Racing", "dna": "" },
+      { "id": "p-qb", "name": "QB Room", "accent": "#123456", "base": "#000000", "tag": "#NFL", "dna": "Quarterbacks only." },
+      { "id": "p-quiet", "name": "Quiet <b>Page</b>", "accent": "#00AA55", "base": "#101010", "tag": "#Curling #CurlingNews #Stones #Rocks #Ice #Sweep #Skip #Hammer #Extra", "dna": "" }
+    ],
+    "stories": [
+      {
+        "id": "es-9000001",
+        "source": "EssentiallySports",
+        "sport": "NFL",
+        "title": "Ravens Quarterback Marcus Hale Throws Four Touchdowns in Comeback Win",
+        "link": "https://www.essentiallysports.com/nfl-sample-marcus-hale-four-touchdowns/",
+        "date": "2026-12-01T11:00:00Z",
+        "summary": "Marcus Hale led a fourth-quarter comeback on Sunday. The Ravens trailed by ten points at halftime.",
+        "hero": { "id": 111, "name": "Marcus Hale", "count": 40 },
+        "cast": [{ "id": 111, "name": "Marcus Hale", "count": 40, "in_title": true, "lead": true }],
+        "pages": ["p-gridiron"],
+        "cats": ["nfl", "baltimore-ravens"],
+        "outlets": 6,
+        "coverage": [
+          { "source": "Sample Sports Daily", "title": "Hale rallies Ravens past Steelers", "link": "https://sample-sports.example.com/hale-rallies", "date": "2026-12-01T10:40:00Z" },
+          { "source": "Reddit r/nfl", "title": "Marcus Hale tonight: 4 TD, 312 yards", "link": "http://insecure.example.com/thread", "date": "2026-12-01T10:50:00Z", "social": { "platform": "reddit", "sub": "nfl", "upvotes": 900, "comments": 210, "url": "https://www.reddit.com/r/nfl/comments/sample/" } }
+        ],
+        "images": [
+          { "media_id": 7001, "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/sample-hale-1.jpg", "file": "/esimg/wp-content/uploads/sample-hale-1.jpg?width=1080", "alt": "Marcus Hale", "credit": "Imago", "licensed": true, "w": 1080, "h": 720, "subject_ok": true, "face": { "ok": true, "faces": 1, "box": [0.4, 0.1, 0.2, 0.3] }, "verified": true },
+          { "media_id": 7002, "src": "https://evil.example.com/hale.jpg", "alt": "Not an ES photo", "credit": "Unknown", "licensed": false, "verified": true, "face": { "ok": true, "faces": 1, "box": [0.1, 0.1, 0.2, 0.2] } },
+          { "media_id": 7003, "src": "http://image-cdn.essentiallysports.com/wp-content/uploads/sample-hale-2.jpg", "alt": "Insecure link", "verified": false }
+        ],
+        "together": [],
+        "ed": {
+          "facts": [
+            "Marcus Hale threw four touchdown passes in a 31-27 win over the Steelers.",
+            "Hale finished with 312 passing yards."
+          ],
+          "quote": { "text": "We kept believing in each other all night", "speaker": "Marcus Hale" },
+          "check": { "status": "ok", "issues": ["The story does not say when Hale signed his extension."] },
+          "sensitive": "none",
+          "upcoming": false,
+          "data": {
+            "stats": [
+              { "value": "312", "label": "PASSING YARDS" },
+              { "value": "4", "label": "TOUCHDOWNS" },
+              { "value": "31-27", "label": "FINAL SCORE" }
+            ],
+            "roles": [{ "name": "Marcus Hale", "line": "Ravens quarterback, four touchdowns" }]
+          }
+        },
+        "sig": { "heat": 80, "line": "sample", "lunar": { "i24": 1200000, "trend": "up" }, "outlets": 6 }
+      },
+      {
+        "id": "w-hostile01",
+        "source": "<b>Wire Desk</b>",
+        "sport": "NBA",
+        "title": "Ray Dawson <img src=x onerror=\"window.__xss=1\">Scores 40 in Overtime Thriller",
+        "link": "javascript:alert(1)",
+        "date": "2026-12-01T10:00:00Z",
+        "summary": "<script>window.__xss=1</script>Ray Dawson scored 40 points as the Hawks won in overtime.",
+        "hero": { "id": 222, "name": "Ray Dawson", "count": 900 },
+        "cast": [{ "id": 222, "name": "Ray <i>Dawson</i>", "count": 900, "in_title": true, "lead": true }],
+        "pages": ["p-hoops-king", "p-does-not-exist"],
+        "cats": ["nba", "<bad>"],
+        "outlets": 2,
+        "coverage": [
+          { "source": "Wire Desk", "title": "Dawson drops 40 in overtime win", "link": "javascript:alert(2)", "date": "2026-12-01T09:50:00Z" },
+          { "source": "Sample Sports Daily", "title": "Hawks edge rivals in overtime", "link": "https://sample-sports.example.com/hawks-ot", "date": "2026-12-01T09:55:00Z" }
+        ],
+        "images": [
+          { "media_id": 7101, "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/sample-dawson.jpg", "alt": "Ray Dawson <svg onload=alert(1)>", "credit": "Imago", "licensed": true, "w": 1080, "h": 1080, "subject_ok": true, "face": { "ok": true, "faces": 1, "box": [1.4, -0.2, 0.5, 2] }, "verified": true }
+        ],
+        "together": [],
+        "ed": null,
+        "sig": null
+      },
+      {
+        "id": "es-9000003",
+        "source": "EssentiallySports",
+        "sport": "NBA",
+        "title": "Where Are They Now: Champion Guard Leo Brandt Opens a Youth Camp",
+        "link": "https://www.essentiallysports.com/nba-sample-leo-brandt-camp/",
+        "date": "2026-12-01T06:00:00Z",
+        "summary": "Leo Brandt, a title-winning guard from the 1990s, opened a youth basketball camp in his home town.",
+        "hero": { "id": 333, "name": "Leo Brandt", "count": 12 },
+        "cast": [{ "id": 333, "name": "Leo Brandt", "count": 12, "in_title": true, "lead": true }],
+        "pages": ["p-retro"],
+        "cats": ["nba"],
+        "outlets": 1,
+        "coverage": [],
+        "images": [
+          { "media_id": 7301, "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/sample-brandt.jpg", "alt": "Leo Brandt", "credit": "Imago", "licensed": true, "w": 1080, "h": 720, "subject_ok": true, "face": null, "verified": false }
+        ],
+        "ed": {
+          "facts": ["Leo Brandt opened a youth basketball camp in his home town."],
+          "quote": null,
+          "check": { "status": "ok", "issues": [] },
+          "sensitive": "none",
+          "upcoming": false,
+          "data": { "stats": [], "timeline": [{ "when": "1998", "what": "Brandt wins his only title" }], "roles": [] }
+        },
+        "sig": { "heat": 30, "lunar": { "i24": 50000, "trend": "down" }, "outlets": 1 }
+      },
+      {
+        "id": "es-9000004",
+        "source": "EssentiallySports",
+        "sport": "NBA",
+        "title": "Ray Dawson Out Two Weeks With Ankle Sprain",
+        "link": "https://www.essentiallysports.com/nba-sample-ray-dawson-ankle/",
+        "date": "2026-12-01T09:00:00Z",
+        "summary": "Ray Dawson will miss two weeks with an ankle sprain, the Hawks said on Monday.",
+        "hero": { "id": 222, "name": "Ray Dawson", "count": 900 },
+        "cast": [{ "id": 222, "name": "Ray Dawson", "count": 900, "in_title": true, "lead": true }],
+        "pages": ["p-hoops-king", "p-retro"],
+        "cats": ["nba"],
+        "outlets": 4,
+        "coverage": [{ "source": "Sample Sports Daily", "title": "Hawks lose Dawson for two weeks", "link": "https://sample-sports.example.com/dawson-ankle", "date": "2026-12-01T08:55:00Z" }],
+        "images": [],
+        "ed": {
+          "facts": ["Ray Dawson will miss two weeks with an ankle sprain."],
+          "quote": { "text": "We will be careful with him", "speaker": "Hawks coach" },
+          "check": { "status": "ok", "issues": [] },
+          "sensitive": "injury",
+          "upcoming": false,
+          "data": { "stats": [] }
+        },
+        "sig": { "heat": 75, "lunar": { "i24": 800000, "trend": "up" }, "outlets": 4 }
+      },
+      {
+        "id": "w-9000005",
+        "source": "Sample Sports Daily",
+        "sport": "F1",
+        "title": "Kai Moreno Takes Pole in the Desert Grand Prix",
+        "link": "https://sample-sports.example.com/moreno-pole",
+        "date": "2026-12-01T08:00:00Z",
+        "summary": "Kai Moreno took pole position by a tenth of a second.",
+        "hero": { "id": 555, "name": "Kai Moreno", "count": 50 },
+        "cast": [{ "id": 555, "name": "Kai Moreno", "count": 50, "in_title": true, "lead": true }],
+        "pages": [],
+        "cats": ["f1"],
+        "outlets": 3,
+        "coverage": [],
+        "images": [],
+        "ed": null,
+        "sig": { "heat": 55, "lunar": { "i24": 200000, "trend": "" }, "outlets": 3 }
+      },
+      {
+        "id": "w-old0006",
+        "source": "Sample Sports Daily",
+        "sport": "NFL",
+        "title": "Old Story From Two Days Ago About the Bears",
+        "link": "https://sample-sports.example.com/old-bears",
+        "date": "2026-11-29T10:00:00Z",
+        "summary": "This story is outside the window.",
+        "pages": ["p-gridiron"],
+        "cats": ["nfl"],
+        "outlets": 9,
+        "images": [],
+        "ed": null,
+        "sig": null
+      },
+      {
+        "id": "es-9000007",
+        "source": "EssentiallySports",
+        "sport": "NFL",
+        "title": "Bears Defense Holds Lions to 10 Points in Divisional Win",
+        "link": "https://www.essentiallysports.com/nfl-sample-bears-defense/",
+        "date": "2026-12-01T02:00:00Z",
+        "summary": "Chicago's defense allowed just 10 points. The Bears improved to 7-5.",
+        "pages": ["p-gridiron"],
+        "cats": ["nfl", "chicago-bears"],
+        "outlets": 2,
+        "coverage": [],
+        "images": [],
+        "ed": null,
+        "sig": { "heat": 40, "lunar": { "i24": 90000, "trend": "up" }, "outlets": 2 }
+      }
+    ],
+    "feeds": { "Sample RSS": { "count": 12 } },
+    "tag_lookups": { "nfl": ["p-gridiron"] }
+  },
+  "ai": {
+    "es-9000001": [{ "file": "/m/ai/es-9000001-p-gridiron.png", "page": "p-gridiron", "model": "sample", "credits": 7 }]
+  },
+  "picks": {
+    "p-gridiron": [
+      {
+        "id": "es-9000007",
+        "selected": true,
+        "bucket": "REPORT",
+        "template": "report",
+        "hook": "PRIDE",
+        "angle": "The defense carried the day.",
+        "why": "Clean, sourced result.",
+        "card": { "kicker": "Defense Wins", "headline": "Bears Hold Lions to 10", "highlight": "10", "dek": "Chicago's defense allowed just 10 points." },
+        "discussion": 50,
+        "social": 40,
+        "heat": 40,
+        "score": 70
+      },
+      {
+        "id": "es-9000001",
+        "selected": false,
+        "bucket": "STATS",
+        "template": "statTiles",
+        "hook": "CURIOSITY",
+        "angle": "Comeback story.",
+        "why": "Big numbers.",
+        "card": { "kicker": "Comeback", "headline": "Hale Throws 5 Touchdowns", "highlight": "5 Touchdowns", "dek": "Hale said \"We were never worried\" after the win." },
+        "heat": 80,
+        "score": 88
+      },
+      { "id": "es-missing", "selected": true, "bucket": "REPORT", "card": { "headline": "Ghost story" }, "score": 99 }
+    ],
+    "p-nowhere": [
+      { "id": "es-9000001", "selected": true, "bucket": "REPORT", "card": { "headline": "Wrong page" }, "score": 50 }
+    ]
+  },
+  "editorial_at": "2026-12-01T11:58:00Z"
+}

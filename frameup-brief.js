@@ -764,7 +764,7 @@
     els.chip.hidden = !photo;
     if (photo) {
       els.chipImg.src = photo.url;
-      els.chipText.textContent = 'Your photo';
+      els.chipText.textContent = photo.label || 'Your photo';
     } else {
       els.chipImg.removeAttribute('src');
     }
@@ -1056,6 +1056,8 @@
       posts: Array.isArray(data.posts) && data.posts.length ? data.posts.filter(item => item && Number.isInteger(item.index)) : postIndex != null && before ? before.posts : [],
       post: Number.isInteger(data.post) ? data.post : postIndex,
       directions: data.directions && typeof data.directions === 'object' ? data.directions : null,
+      // Newsroom hand-off (start()): the fan page's colours for the design.
+      colors: opts.colors || null,
     };
     // Which path designed it (plan-reason / plan-fast / fallback-versus / legacy), for QA.
     try { root.dataset.briefPath = data.debug?.path || ''; } catch (error) { /* no root */ }
@@ -1111,6 +1113,9 @@
     }
     running = null;
     setBusy(false);
+    // Newsroom page colours count for this first design only: later re-applies
+    // (Edit with AI, another option, a swatch) keep what the editor chose.
+    session.colors = null;
     session.readyMs = Math.round(performance.now() - started);
     root.dataset.readyMs = String(session.readyMs);
     setView('result');
@@ -1120,6 +1125,7 @@
     // LAYOUT-AI lane: the new layouts join the options when they are ready.
     const layoutSession = session;
     layoutRun?.attach({ getSession: () => (session === layoutSession ? session : null), host: () => els.layoutSlot || null, refresh: () => { if (session === layoutSession) { renderOptions(); paintResult(); } }, announce });
+    return true;
   }
 
 
@@ -1132,7 +1138,7 @@
       subject: session.subject,
       tweets: session.tweets,
       cutouts: session.cutouts,
-      photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '' } : null,
+      photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '', ...(Array.isArray(photo.focus) ? { focus: photo.focus } : {}) } : null,
       // Head-to-Head / Two-Person Quote: who the main photo shows, and the other person's photo.
       photoWho: photo?.topic ? '' : (session.subject || ''),
       photoTopic: Boolean(photo?.topic),
@@ -1145,7 +1151,36 @@
       factsText: session.article?.title || '',
       // Slide 1's directions from the server plan (highlight, photo people and mood): never printed, honoured.
       ...(session.directions ? { directions: session.directions } : {}),
+      // Newsroom: the page accent, first design only (frameup-brief-apply.js).
+      ...(session.colors ? { colors: session.colors } : {}),
     };
+  }
+
+  // Newsroom hand-off (newsroom-handoff.js): fill the brief, attach the
+  // verified ES photo (same-origin proxy, cropped around its face box) as the
+  // design photo, use the page accent on this first design, then design.
+  // Only called after a click in Newsroom. -> true when a design was made.
+  async function start(opts = {}) {
+    await libs;
+    for (let i = 0; i < 50 && !root?.isConnected; i++) {
+      try { mount(); } catch (error) { /* the editor is still loading */ }
+      if (root?.isConnected) break;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    if (!root?.isConnected || !els.input) return false;
+    const brief = String(opts.brief || '').trim().slice(0, MAX_BRIEF);
+    if (brief.length < 3) return false;
+    els.input.value = brief;
+    const photo = opts.photo;
+    const proxied = photo && typeof photo.url === 'string' && /^\/api\/es-image-search\?image=https%3A%2F%2F/.test(photo.url);
+    // The face box (0..1 x, y, w, h): the apply step crops around it (setPhoto focus).
+    const box = Array.isArray(photo?.face?.box) && photo.face.box.length === 4 && photo.face.box.every(n => Number.isFinite(Number(n))) ? photo.face.box.map(n => Math.min(1, Math.max(0, Number(n)))) : null;
+    setOwnPhoto(proxied ? { url: photo.url, title: String(photo.title || '').slice(0, 120), sourceUrl: String(photo.sourceUrl || ''), own: true, label: 'ES photo', ...(box ? { focus: box } : {}) } : null);
+    const hex = value => (/^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value).toUpperCase() : '');
+    const colors = opts.palette && hex(opts.palette.accent) ? { accent: hex(opts.palette.accent) } : null;
+    // true only when a design was made (run() returns early when this isn't an
+    // editor or a newer run took over).
+    return (await run({ brief, colors })) === true;
   }
 
   async function openOption(index, { reason = 'open' } = {}) {
@@ -1858,7 +1893,7 @@
   }).catch(error => console.warn('[brief] could not start:', error));
 
   window.FrameUpBrief = Object.freeze({
-    VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: () => openDock(), close: () => closeDock(),
+    VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: () => openDock(), close: () => closeDock(), start,
     session: () => session, applied: () => applied, origin: originNow, enabled,
     // Edit with AI (frameup-brief-edit.js).
     edit: Object.freeze({

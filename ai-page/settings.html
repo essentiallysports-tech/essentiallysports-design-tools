@@ -30,7 +30,7 @@
   <script src="../site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="../site-chrome.js?v=20261120-rel2"></script>
 <script src="../frameup-ai-mode.js?v=20261129-aicore1"></script>
-<script src="../app-shell.js?v=20261129-aicore1"></script>
+<script src="../app-shell.js?v=20261207-nr1"></script>
 <link rel="stylesheet" href="../frameup-tour.css?v=20261130-polish2">
 <script src="../frameup-tour.js?v=20261117-tour1"></script>
 <script src="../tours/updates.js?v=20261121-notes"></script>
@@ -290,7 +290,7 @@
       // The live limit comes from /api/ai-status (the sidebar card uses the same);
       // $50 is only the fallback (POLICY in _ai-gateway.js, owner 2026-11-29).
       let LIMIT = Number(window.FrameUpUsage?.limit) || 50;
-      const FEATURES = [[/^generate-scene-image/, 'Scene images'], [/^generate/, 'Generate'], [/^trend/, 'Trends'], [/^video-ads/, 'Video Ads'], [/^reels/, 'Reels Studio'], [/^merch/, 'Merch Designs']];
+      const FEATURES = [[/^generate-scene-image/, 'Scene images'], [/^generate/, 'Generate'], [/^trend/, 'Trends'], [/^video-ads/, 'Video Ads'], [/^reels/, 'Reels Studio'], [/^merch/, 'Merch Designs'], [/^newsroom/, 'Newsroom']];
       const money = value => `$${(Math.round(value * 100) / 100).toFixed(2)}`;
       const esc = value => String(value).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
 

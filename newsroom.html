@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Newsroom | FrameUp</title>
+  <meta name="description" content="FrameUp Newsroom: the ES newspaper feed ranked for each fan page, with a one-click hand-off to the Social Media editor.">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="preload" href="/vendor/supabase-js-2.118.0.min.js" as="script" integrity="sha384-UagCvVPT5XXA0Hx+nJYUAGBFseHT9zBgpJMSebsAxl9lciTwbT+39j5VfRjdP5Tp" crossorigin="anonymous">
+  <script src="frameup-errors.js?v=20261121-rel2"></script>
+  <script src="es-auth-config.js?v=20260707-auth4"></script>
+  <script src="es-auth.js?v=20261127-ux1"></script>
+  <script src="frameup-track.js?v=20261130-scale1"></script>
+  <script>
+    window.ESAuth?.requireAuth(`newsroom.html${window.location.search}${window.location.hash}`);
+  </script>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://image-cdn.essentiallysports.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Condensed:wght@700;800&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="theme.css?v=20261130-esselect">
+  <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
+  <link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
+  <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
+  <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
+  <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
+  <link rel="stylesheet" href="trends.css?v=20261130-polish2c">
+  <link rel="stylesheet" href="newsroom.css?v=20261207-nr1">
+  <script src="theme.js?v=20261120-rel2"></script>
+  <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
+  <script src="site-chrome.js?v=20261120-rel2"></script>
+  <script src="frameup-ai-mode.js?v=20261129-aicore1"></script>
+  <script src="app-shell.js?v=20261207-nr1"></script>
+  <script src="frameup-update-check.js?v=20261201-busy2"></script>
+  <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
+  <script src="frameup-tour.js?v=20261117-tour1"></script>
+  <script src="tours/updates.js?v=20261121-notes"></script>
+  <script src="tours/tours.js?v=20261201-simple1"></script>
+  <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
+  <script src="es-motion.js?v=20261115-ds1"></script>
+  <script src="league-logos.js?v=20261128-nba1"></script>
+</head>
+<body class="nr-body">
+  <nav class="navbar">
+    <a class="navbar-logo" href="index.html" aria-label="EssentiallySports home">
+      <img src="brand-logo-blue.svg" alt="EssentiallySports">
+    </a>
+    <div class="navbar-menu">
+      <div class="nav-dropdown">
+        <a class="nav-trigger has-chevron" href="index.html#intro" aria-haspopup="true" aria-expanded="false">Resources</a>
+        <div class="nav-dropdown-menu" role="menu" aria-label="Resources">
+          <a href="index.html#logo-guidelines" data-route="logo-guidelines" role="menuitem">Logo Guidelines</a>
+          <a href="index.html#social-guidelines" data-route="social-guidelines" role="menuitem">Social Media Guidelines</a>
+          <a href="index.html#video-guidelines" data-route="video-guidelines" role="menuitem">Video Guidelines</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <a class="nav-trigger has-chevron" href="index.html#frames" data-route="frames" aria-haspopup="true" aria-expanded="false">Design Tools</a>
+        <div class="nav-dropdown-menu" role="menu" aria-label="Design workspaces">
+          <a href="index.html#frames" data-route="frames" role="menuitem">Home</a>
+          <a href="index.html#instagram" data-route="instagram" role="menuitem">Social Media</a>
+          <a href="index.html#youtube" data-route="youtube" role="menuitem">YouTube</a>
+          <a href="index.html#newsletter" data-route="newsletter" role="menuitem">Newsletter</a>
+          <a href="reels.html" role="menuitem">Reel Captions</a>
+        </div>
+      </div>
+      <a href="design-request.html">Design Request</a>
+      <a href="generate.html">Generate</a>
+      <a href="gallery.html">Gallery</a>
+      <a href="image-pool.html">ES Image Pool</a>
+      <a href="dashboard.html" data-admin-only hidden aria-hidden="true">Dashboard</a>
+      <a href="index.html#faq" data-route="faq">FAQ</a>
+      <a href="tool-feedback.html">Tool Feedback</a>
+    </div>
+    <div class="navbar-right">
+      <div class="profile-menu" id="profile-menu"></div>
+      <a class="navbar-icon-btn" href="https://www.facebook.com/essentiallysports" title="Facebook" aria-label="Facebook"><img src="social-icons/nav-facebook.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://twitter.com/es_sportsnews" title="X" aria-label="X"><img src="social-icons/nav-x.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.linkedin.com/company/essentiallysports" title="LinkedIn" aria-label="LinkedIn"><img src="social-icons/nav-linkedin.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.instagram.com/essentiallysports" title="Instagram" aria-label="Instagram"><img src="social-icons/nav-instagram.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.youtube.com/essentiallysports" title="YouTube" aria-label="YouTube"><img src="social-icons/nav-youtube.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://news.google.com/publications/CAAqBwgKMJqW_gwwkoGBAw" title="Google News" aria-label="Google News"><img src="social-icons/nav-google-news.svg" alt=""></a>
+    </div>
+  </nav>
+
+  <main class="nr-page ais-page" id="main">
+    <!-- No top bar (as Trends): the sidebar's AI Studio group links the AI pages. The title stays for screen readers. -->
+    <h1 class="es-sr-only" id="nr-title">Newsroom</h1>
+
+    <section class="ais-wrap ais-work td-view nr-view" id="nr-view" aria-labelledby="nr-title" data-density="cards" data-state="loading">
+      <div class="td-toolbar nr-toolbar">
+        <span class="td-status" id="nr-live"><span class="es-live-dot" aria-hidden="true"></span><span id="nr-updated">Loading the newsroom…</span></span>
+        <div class="td-stats" id="nr-stats" aria-live="polite"></div>
+        <div class="td-toolbar__actions">
+          <div class="nr-pick" id="nr-pick" hidden>
+            <span class="nr-swatch" id="nr-swatch" aria-hidden="true"><span class="nr-swatch__base"></span></span>
+            <label class="es-sr-only" for="nr-page">Fan page</label>
+            <select class="es-select es-select--sm nr-pick__select" id="nr-page"></select>
+          </div>
+          <button class="es-btn es-btn--sm nr-ai" type="button" id="nr-ai" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/></svg><span id="nr-ai-label">AI editor</span></button>
+          <button class="es-btn es-btn--sm td-refresh es-refresh" type="button" id="nr-refresh" aria-label="Refresh the newsroom"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg><span>Refresh</span></button>
+        </div>
+      </div>
+      <div class="nr-filters" id="nr-filters" hidden>
+        <div class="es-search nr-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <input type="search" id="nr-search" placeholder="Search stories" aria-label="Search this page's stories" autocomplete="off" enterkeyhint="search">
+        </div>
+        <label class="es-sr-only" for="nr-source">Source</label>
+        <select class="es-select es-select--sm nr-source" id="nr-source" hidden></select>
+        <div class="trends-filters nr-chips" id="nr-chips" role="group" aria-label="Filter stories"></div>
+        <div class="es-segmented es-segmented--sm nr-sort" id="nr-sort" role="radiogroup" aria-label="Sort stories">
+          <button class="es-segmented__item" type="button" role="radio" data-sort="picks" aria-checked="true">Editor’s picks</button>
+          <button class="es-segmented__item" type="button" role="radio" data-sort="new" aria-checked="false" tabindex="-1">Newest</button>
+          <button class="es-segmented__item" type="button" role="radio" data-sort="pages" aria-checked="false" tabindex="-1">Most pages</button>
+        </div>
+      </div>
+      <div class="es-callout trends-notice" id="nr-notice" role="status" hidden></div>
+      <div id="nr-body"></div>
+      <div class="es-empty trends-empty" id="nr-empty" hidden></div>
+      <p class="trends-note" id="nr-note" hidden>From the ES newspaper feed: stories from the last 36 hours, ranked for each fan page by page fit, freshness, reach and photos. Unchecked, sensitive and other outlets’ stories rank lower and say so. Card copy marked AI is an idea, not a fact. Check facts before you post.</p>
+      <p class="es-sr-only" id="nr-announce" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <footer class="site-footer" aria-label="Site footer"></footer>
+
+  <script src="newsroom-caption.js?v=20261207-nr1"></script>
+  <script src="newsroom-view.js?v=20261207-nr1"></script>
+</body>
+</html>

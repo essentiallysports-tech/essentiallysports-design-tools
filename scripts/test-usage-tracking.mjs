@@ -506,6 +506,8 @@ const TAKES = [
   ['gallery.html', /track\?\.\('open', \{ tool: 'gallery', action: 'make-another'/, 'Gallery make another'],
   ['trends-view.js', /track\?\.\('copy', \{ tool: 'trends'/, 'Trends copy headline / kit / shortlist'],
   ['trends-view.js', /track\?\.\('open', \{ tool: 'trends', action: 'design-post'/, 'Trends design post'],
+  ['newsroom-view.js', /track\?\.\('copy', \{ tool: 'newsroom', action: what/, 'Newsroom copy caption / story link (text, not an export)'],
+  ['newsroom-handoff.js', /track\?\.\('copy', \{ tool: 'newsroom', action: 'caption'/, 'Newsroom caption copy from the editor toast (text, not an export)'],
   ['frameup-home-today.js', /track\?\.\('open', \{ tool: 'home'/, 'Home trend hand-offs'],
   ['design-system.html', /track\?\.\('copy', \{ tool: 'design-system', action: 'token'/, 'UI Library token copy'],
 ];
@@ -535,6 +537,8 @@ const EXPORT_POINTS = {
   'image-pool.html': [4, 'ES photo download (grid link + its dataset.download index + viewer, exported) and photo link copy (exported dest link)'],
   'design-request.html': [1, 'legacy editor copy; its export goes through recordDesignExport'],
   'trends-view.js': [2, 'headline / kit / shortlist text copies: logged as copy (not an export)'],
+  'newsroom-view.js': [1, 'caption / story link text copies: logged as copy (not an export)'],
+  'newsroom-handoff.js': [1, 'caption copy from the editor toast: logged as copy (not an export)'],
   'frameup-posted.js': [2, 're-copies the same link / HTML with UTM tags (already counted)'],
   'design-system.html': [1, 'UI Library token copy (copy, not an export)'],
   'login.html': [1, 'copies sign-in diagnostics for support (not an export)'],

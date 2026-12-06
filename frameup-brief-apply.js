@@ -32,12 +32,50 @@
     }
     state.photo = img;
     state.photoName = img ? (photo.title || 'Photo') : '';
-    state.photoOffsetX = 0;
-    state.photoOffsetY = 0;
+    // A face box (Newsroom's verified ES photo) moves the crop toward the face;
+    // every other photo stays centred as before.
+    const focus = img ? focusOffsets(img, photo?.focus) : null;
+    state.photoOffsetX = focus ? focus.x : 0;
+    state.photoOffsetY = focus ? focus.y : 0;
     state.photoScale = 1;
     call('saveMediaContext');
     call('syncPhotoControls');
     return img ? 'photo' : 'none';
+  }
+
+  // Offsets (-100..100, the editor's photo controls) that put a face box near
+  // the middle of a 4:5 post (a little above centre for head room). A
+  // positive offset moves the photo right / down, showing more of its left /
+  // top. null without a usable box.
+  function focusOffsets(img, box) {
+    if (!Array.isArray(box) || box.length !== 4 || !img?.width || !img?.height) return null;
+    const [bx, by, bw, bh] = box.map(n => Math.min(1, Math.max(0, Number(n) || 0)));
+    if (!bw || !bh) return null;
+    const frame = 1080 / 1350;
+    const aspect = img.width / img.height;
+    const axis = (centre, want, overflowShare) => (overflowShare > 0.001 ? Math.round(Math.max(-100, Math.min(100, ((want - centre) * 200) / overflowShare))) : 0);
+    // Share of the drawn photo that falls outside the frame on each axis.
+    const overX = aspect > frame ? 1 - frame / aspect : 0;
+    const overY = aspect < frame ? 1 - aspect / frame : 0;
+    return { x: axis(bx + bw / 2, 0.5, overX), y: axis(by + bh / 2, 0.4, overY) };
+  }
+
+  // After a template placed ctx.photo itself: crop it around its face box
+  // (only when the placed photo IS that photo; nothing else changes).
+  function focusPlacedPhoto(ctx) {
+    const url = ctx?.photo?.url;
+    if (!Array.isArray(ctx?.photo?.focus) || !url || !state.photo) return;
+    let placed = '';
+    try { placed = new URL(state.photo.src || '', window.location.href).href; } catch (error) { return; }
+    let want = '';
+    try { want = new URL(url, window.location.href).href; } catch (error) { return; }
+    if (placed !== want) return;
+    const focus = focusOffsets(state.photo, ctx.photo.focus);
+    if (!focus) return;
+    state.photoOffsetX = focus.x;
+    state.photoOffsetY = focus.y;
+    call('saveMediaContext');
+    call('syncPhotoControls');
   }
 
   // ─── Social ───────────────────────────────────────────────────────────────
@@ -209,6 +247,7 @@
     };
     if (api.SUPPORTED.includes(option.template)) {
       await api.apply(spec);
+      focusPlacedPhoto(ctx);
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
       if (option.template === 'long-quote') setLongQuoteName(option, ctx);
       if (option.template === 'listicle-type-1' || option.template === 'listicle-type-2') applyRowHighlight(option, ctx);
@@ -265,13 +304,28 @@
     }
     // Edit with AI: "darker" / "lighter" / "next" is picked from the team's
     // colours now on the design, then kept on the option as an index.
+    const userPicked = Boolean(option.palettePick);
     if (option.palettePick) {
       const picked = pickPalette(option.palettePick);
       delete option.palettePick;
       if (Number.isInteger(picked)) { option.palette = picked; ctx = { ...ctx, palette: picked }; }
     }
     if (Number.isInteger(ctx.palette)) setPalette(ctx.palette);
+    // Newsroom: the fan page's accent as the pill colour (only when ctx.colors
+    // is set, so every other design and export is unchanged). ctx.colors is
+    // only set for the hand-off's first design (frameup-brief.js clears it),
+    // and a colour the editor or Edit with AI picks always wins.
+    if (ctx.colors && !userPicked) applyPageColors(ctx.colors);
     call('syncAllCustomSelects');
+  }
+
+  function applyPageColors(colors) {
+    const accent = /^#[0-9a-f]{6}$/i.test(String(colors?.accent || '')) ? String(colors.accent).toUpperCase() : '';
+    if (!accent) return false;
+    const l = luminance(accent);
+    const ink = 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 ? '#FFFFFF' : '#000000';
+    state.pillPalette = { background: accent, foreground: ink, mist: ink };
+    return true;
   }
 
   // ─── Edit with AI: colour picks and the text position ────────────────────
@@ -587,7 +641,8 @@
             const ratio = contrastRatio(pair.background, getTextColorForPair(pair, entry));
             if (ratio > bestRatio + 0.2) { best = i; bestRatio = ratio; }
           });
-          if (best !== state.pillPaletteIdx) { ctx = { ...ctx, palette: best }; fixed.push(issue.rule); }
+          // The repaired palette replaces the page accent too (ctx.colors off).
+          if (best !== state.pillPaletteIdx) { ctx = { ...ctx, palette: best, colors: null }; fixed.push(issue.rule); }
         }
       } else if (issue.fix === 'aligned' && next.layout !== 'aligned') {
         next = { ...next, layout: 'aligned' };

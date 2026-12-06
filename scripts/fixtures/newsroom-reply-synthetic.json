@@ -1,0 +1,1080 @@
+{
+  "ok": true,
+  "configured": true,
+  "admin": true,
+  "edition": "2026-12-07T09:00:00.000Z",
+  "fetchedAt": "2026-12-07T09:01:00.000Z",
+  "windowHours": 36,
+  "counts": {
+    "stories": 9,
+    "sources": 5,
+    "pages": 7,
+    "orphanPicks": 1
+  },
+  "sources": [
+    "Campus Report",
+    "EssentiallySports",
+    "Gridiron Wire <script>window.__xss=4</script>",
+    "Hoops Daily",
+    "Paddock Post"
+  ],
+  "pages": [
+    {
+      "id": "9100001",
+      "name": "Gridiron Sunday Crew",
+      "accent": "#FF7A1A",
+      "base": "#0B1F3A",
+      "tags": [
+        "NFL",
+        "NFLNews"
+      ],
+      "dna": "",
+      "hasPicks": true
+    },
+    {
+      "id": "9100002",
+      "name": "Hoops Late Night",
+      "accent": "#F2A900",
+      "base": "#1D1160",
+      "tags": [
+        "NBA"
+      ],
+      "dna": "",
+      "hasPicks": false
+    },
+    {
+      "id": "9100003",
+      "name": "Paddock Talk F1",
+      "accent": "#E10600",
+      "base": "#15151E",
+      "tags": [
+        "F1",
+        "Formula1"
+      ],
+      "dna": "",
+      "hasPicks": true
+    },
+    {
+      "id": "9100004",
+      "name": "Retro Hardwood",
+      "accent": "#C9082A",
+      "base": "#17408B",
+      "tags": [
+        "NBA",
+        "Throwback"
+      ],
+      "dna": "Retro and nostalgia ONLY: legends and throwbacks.",
+      "hasPicks": false
+    },
+    {
+      "id": "9100005",
+      "name": "Ringside Nightly",
+      "accent": "#DE1224",
+      "base": "#1A0B0B",
+      "tags": [
+        "Boxing"
+      ],
+      "dna": "",
+      "hasPicks": false
+    },
+    {
+      "id": "9100006",
+      "name": "Fairway Legends",
+      "accent": "#F5C518",
+      "base": "#111111",
+      "tags": [
+        "Golf"
+      ],
+      "dna": "",
+      "hasPicks": false
+    },
+    {
+      "id": "9100007",
+      "name": "Sideline <img src=x onerror=\"window.__xss=11\"> Fans & \"Friends\"",
+      "accent": "red;background:url(javascript:window.__xss=12)",
+      "base": "expression(alert(1))",
+      "tags": [
+        "NFL",
+        "<b>Hot</b>"
+      ],
+      "dna": "",
+      "hasPicks": false
+    }
+  ],
+  "stories": [
+    {
+      "id": "es-9000001",
+      "source": "EssentiallySports",
+      "sport": "NFL",
+      "title": "Harbor City Hawks Lose Quarterback Dante Rivers to an Ankle Injury in the First Quarter",
+      "link": "https://www.essentiallysports.com/nfl-news-synthetic-hawks-lose-dante-rivers/",
+      "date": "2026-12-07T07:48:00Z",
+      "summary": "Dante Rivers was carted off in the first quarter against the Lakeside Mariners. The Hawks ruled him out for the rest of the game, and backup Cole Benton finished it.",
+      "isEs": true,
+      "hero": {
+        "name": "Dante Rivers"
+      },
+      "cast": [
+        {
+          "name": "Dante Rivers",
+          "lead": true,
+          "inTitle": true
+        },
+        {
+          "name": "Cole Benton",
+          "lead": false,
+          "inTitle": false
+        }
+      ],
+      "pages": [
+        "9100001",
+        "9100007"
+      ],
+      "cats": [
+        "nfl",
+        "harbor-city-hawks"
+      ],
+      "outlets": 8,
+      "coverage": [
+        {
+          "source": "Gridiron Wire",
+          "title": "Hawks rule out Dante Rivers with an ankle injury",
+          "link": "https://news.example.com/hawks-rivers-ankle",
+          "date": "2026-12-07T07:30:00Z"
+        },
+        {
+          "source": "Reddit r/nfl",
+          "title": "Dante Rivers has been ruled out for the rest of the game",
+          "link": "https://www.reddit.com/r/nfl/comments/synthetic1/",
+          "date": "2026-12-07T07:36:00Z",
+          "social": {
+            "platform": "reddit",
+            "sub": "nfl",
+            "upvotes": 273,
+            "comments": 107,
+            "url": "https://www.reddit.com/r/nfl/comments/synthetic1/"
+          }
+        },
+        {
+          "source": "Coast Sports Daily",
+          "title": "Cole Benton steps in after Rivers goes down",
+          "link": "https://coast.example.com/benton-steps-in",
+          "date": "2026-12-07T08:00:00Z"
+        }
+      ],
+      "images": [
+        {
+          "id": "synthetic-rivers-1-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-rivers-1.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-rivers-1.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-rivers-1.jpg%3Fwidth%3D1080",
+          "alt": "Dante Rivers",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 1,
+            "box": [
+              0.42,
+              0.14,
+              0.16,
+              0.24
+            ]
+          }
+        },
+        {
+          "id": "synthetic-rivers-2-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-rivers-2.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-rivers-2.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-rivers-2.jpg%3Fwidth%3D1080",
+          "alt": "Dante Rivers",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": false,
+          "face": null
+        }
+      ],
+      "ed": {
+        "facts": [
+          "Dante Rivers was ruled out with an ankle injury in the first quarter.",
+          "Backup Cole Benton completed 14 of 22 passes in relief."
+        ],
+        "quote": {
+          "text": "We'll know more after the scans tomorrow.",
+          "speaker": "Coach Lena Ortiz"
+        },
+        "data": {
+          "stats": [
+            {
+              "value": "14/22",
+              "label": "BENTON PASSING"
+            }
+          ],
+          "timeline": [
+            {
+              "when": "First quarter",
+              "what": "Rivers carted off"
+            }
+          ],
+          "roles": [
+            {
+              "name": "Cole Benton",
+              "line": "Backup QB, finished the game"
+            }
+          ]
+        },
+        "checked": true,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": {
+        "heat": 92,
+        "trend": "up",
+        "i24": 4200000,
+        "outlets": 8
+      },
+      "bucket": "REPORT"
+    },
+    {
+      "id": "es-9000002",
+      "source": "EssentiallySports",
+      "sport": "NFL",
+      "title": "Hawks Fans Rally Outside the Stadium After a Fourth Straight Loss",
+      "link": "https://www.essentiallysports.com/nfl-news-synthetic-hawks-fans-rally/",
+      "date": "2026-12-07T05:54:00Z",
+      "summary": "About 300 fans gathered outside the stadium on Sunday, asking for changes at the top. The Hawks have lost four straight games.",
+      "isEs": true,
+      "hero": null,
+      "cast": [],
+      "pages": [
+        "9100001"
+      ],
+      "cats": [
+        "nfl",
+        "harbor-city-hawks"
+      ],
+      "outlets": 3,
+      "coverage": [
+        {
+          "source": "Gridiron Wire",
+          "title": "Hawks fans gather after the fourth loss in a row",
+          "link": "https://news.example.com/hawks-fans-gather",
+          "date": "2026-12-07T06:00:00Z"
+        }
+      ],
+      "images": [
+        {
+          "id": "synthetic-hawks-fans-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-hawks-fans.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-hawks-fans.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-hawks-fans.jpg%3Fwidth%3D1080",
+          "alt": "Harbor City Hawks fans",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 4,
+            "box": [
+              0.1,
+              0.2,
+              0.8,
+              0.5
+            ]
+          }
+        }
+      ],
+      "ed": {
+        "facts": [
+          "The Hawks have lost four straight games.",
+          "About 300 fans gathered outside the stadium on Sunday."
+        ],
+        "quote": null,
+        "data": {
+          "stats": [
+            {
+              "value": "4",
+              "label": "STRAIGHT LOSSES"
+            },
+            {
+              "value": "300",
+              "label": "FANS OUTSIDE"
+            }
+          ],
+          "timeline": [],
+          "roles": []
+        },
+        "checked": true,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": {
+        "heat": 71,
+        "trend": "up",
+        "i24": 980000,
+        "outlets": 3
+      },
+      "bucket": "STATS"
+    },
+    {
+      "id": "w-9000003",
+      "source": "Gridiron Wire <script>window.__xss=4</script>",
+      "sport": "NFL",
+      "title": "Coach says \"we'll be back\" <img src=x onerror=\"window.__xss=1\"> after the loss",
+      "link": "javascript:window.__xss=2",
+      "date": "2026-12-07T03:00:00Z",
+      "summary": "<script>window.__xss=3</script>The coach spoke for ten minutes & took questions <b>about the defence</b>.",
+      "isEs": false,
+      "hero": null,
+      "cast": [],
+      "pages": [
+        "9100001",
+        "9100007"
+      ],
+      "cats": [
+        "nfl"
+      ],
+      "outlets": 2,
+      "coverage": [
+        {
+          "source": "Bad Link Daily",
+          "title": "A link that must not be clickable",
+          "link": "javascript:window.__xss=5",
+          "date": "2026-12-07T03:00:00Z"
+        },
+        {
+          "source": "Plain HTTP Times",
+          "title": "An http link that must not be clickable",
+          "link": "http://insecure.example.com/story",
+          "date": "2026-12-07T03:00:00Z"
+        },
+        {
+          "source": "Safe Source",
+          "title": "A safe https link <img src=x onerror=\"window.__xss=6\">",
+          "link": "https://safe.example.com/story",
+          "date": "2026-12-07T04:00:00Z"
+        }
+      ],
+      "images": [
+        {
+          "id": "evil",
+          "src": "https://evil.example.com/x.jpg",
+          "thumb": "javascript:window.__xss=7",
+          "design": "https://evil.example.com/x.jpg",
+          "alt": "<img src=x onerror=\"window.__xss=8\">",
+          "credit": "x",
+          "licensed": true,
+          "w": 10,
+          "h": 10,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 1,
+            "box": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "ed": null,
+      "sig": null,
+      "bucket": "REPORT"
+    },
+    {
+      "id": "es-9000004",
+      "source": "EssentiallySports",
+      "sport": "NBA",
+      "title": "Jalen Price Scores 41 as the Metro Comets Beat the Bay Kings",
+      "link": "https://www.essentiallysports.com/nba-news-synthetic-jalen-price-41/",
+      "date": "2026-12-07T06:48:00Z",
+      "summary": "Jalen Price scored 41 points with 12 assists and 9 rebounds as the Comets beat the Kings 118-109.",
+      "isEs": true,
+      "hero": {
+        "name": "Jalen Price"
+      },
+      "cast": [
+        {
+          "name": "Jalen Price",
+          "lead": true,
+          "inTitle": true
+        }
+      ],
+      "pages": [
+        "9100002"
+      ],
+      "cats": [
+        "nba",
+        "metro-comets"
+      ],
+      "outlets": 6,
+      "coverage": [
+        {
+          "source": "Hoops Daily",
+          "title": "Price drops 41 on the Kings",
+          "link": "https://hoops.example.com/price-41",
+          "date": "2026-12-07T07:00:00Z"
+        }
+      ],
+      "images": [
+        {
+          "id": "synthetic-price-1-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-price-1.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-price-1.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-price-1.jpg%3Fwidth%3D1080",
+          "alt": "Jalen Price",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 1,
+            "box": [
+              0.5,
+              0.1,
+              0.14,
+              0.22
+            ]
+          }
+        },
+        {
+          "id": "synthetic-price-2-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-price-2.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-price-2.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-price-2.jpg%3Fwidth%3D1080",
+          "alt": "Jalen Price",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 1,
+            "box": [
+              0.3,
+              0.12,
+              0.2,
+              0.3
+            ]
+          }
+        }
+      ],
+      "ed": {
+        "facts": [
+          "Jalen Price scored 41 points against the Bay Kings.",
+          "The Comets won 118-109."
+        ],
+        "quote": {
+          "text": "I just kept shooting.",
+          "speaker": "Jalen Price"
+        },
+        "data": {
+          "stats": [
+            {
+              "value": "41",
+              "label": "PTS"
+            },
+            {
+              "value": "12",
+              "label": "AST"
+            },
+            {
+              "value": "9",
+              "label": "REB"
+            }
+          ],
+          "timeline": [],
+          "roles": []
+        },
+        "checked": true,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": {
+        "heat": 88,
+        "trend": "up",
+        "i24": 12600000,
+        "outlets": 6
+      },
+      "bucket": "STATS"
+    },
+    {
+      "id": "w-9000005",
+      "source": "Hoops Daily",
+      "sport": "NBA",
+      "title": "Where Are They Now: The 1998 Comets Backcourt",
+      "link": "https://hoops.example.com/where-are-they-now-1998-comets",
+      "date": "2026-12-06T13:00:00Z",
+      "summary": "A look back at the guards who led the 1998 Comets to the conference finals, and what they do today.",
+      "isEs": false,
+      "hero": null,
+      "cast": [],
+      "pages": [
+        "9100004"
+      ],
+      "cats": [
+        "nba",
+        "throwback"
+      ],
+      "outlets": 1,
+      "coverage": [],
+      "images": [
+        {
+          "id": "synthetic-comets-1998-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-comets-1998.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-comets-1998.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-comets-1998.jpg%3Fwidth%3D1080",
+          "alt": "The 1998 Comets",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": false,
+          "face": null
+        }
+      ],
+      "ed": {
+        "facts": [
+          "The 1998 Comets reached the conference finals."
+        ],
+        "quote": null,
+        "data": {
+          "stats": [],
+          "timeline": [
+            {
+              "when": "1998",
+              "what": "Conference finals"
+            }
+          ],
+          "roles": []
+        },
+        "checked": false,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": null,
+      "bucket": "FEATURE"
+    },
+    {
+      "id": "w-9000006",
+      "source": "Paddock Post",
+      "sport": "F1",
+      "title": "Five-Second Penalty Drops Rookie Finn Adler to Fourth in the Desert",
+      "link": "https://paddock.example.com/adler-penalty",
+      "date": "2026-12-07T04:36:00Z",
+      "summary": "Finn Adler crossed the line third, but a five-second penalty for leaving the track dropped him to fourth.",
+      "isEs": false,
+      "hero": {
+        "name": "Finn Adler"
+      },
+      "cast": [
+        {
+          "name": "Finn Adler",
+          "lead": true,
+          "inTitle": true
+        }
+      ],
+      "pages": [
+        "9100003"
+      ],
+      "cats": [
+        "f1"
+      ],
+      "outlets": 4,
+      "coverage": [
+        {
+          "source": "Grid Talk",
+          "title": "Stewards hand Adler a five-second penalty",
+          "link": "https://gridtalk.example.com/adler",
+          "date": "2026-12-07T05:00:00Z"
+        }
+      ],
+      "images": [
+        {
+          "id": "synthetic-adler-1-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-adler-1.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-adler-1.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-adler-1.jpg%3Fwidth%3D1080",
+          "alt": "Finn Adler",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 1,
+            "box": [
+              0.36,
+              0.18,
+              0.18,
+              0.26
+            ]
+          }
+        }
+      ],
+      "ed": {
+        "facts": [
+          "Finn Adler finished third on the road but a five-second penalty dropped him to fourth.",
+          "The penalty cost his team 3 points in the constructors' standings."
+        ],
+        "quote": {
+          "text": "I gave the place back as soon as I could.",
+          "speaker": "Finn Adler"
+        },
+        "data": {
+          "stats": [
+            {
+              "value": "5s",
+              "label": "PENALTY"
+            },
+            {
+              "value": "3",
+              "label": "POINTS LOST"
+            }
+          ],
+          "timeline": [],
+          "roles": []
+        },
+        "checked": true,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": {
+        "heat": 64,
+        "trend": "",
+        "i24": 310000,
+        "outlets": 4
+      },
+      "bucket": "QUOTE"
+    },
+    {
+      "id": "es-9000007",
+      "source": "EssentiallySports",
+      "sport": "Boxing",
+      "title": "Rosa Vega Retains Her Title With a Split Decision Over Mia Kerr",
+      "link": "https://www.essentiallysports.com/boxing-news-synthetic-rosa-vega-retains/",
+      "date": "2026-12-07T03:42:00Z",
+      "summary": "Rosa Vega kept her belt on a split decision after twelve close rounds with Mia Kerr.",
+      "isEs": true,
+      "hero": {
+        "name": "Rosa Vega"
+      },
+      "cast": [
+        {
+          "name": "Rosa Vega",
+          "lead": true,
+          "inTitle": true
+        },
+        {
+          "name": "Mia Kerr",
+          "lead": false,
+          "inTitle": true
+        }
+      ],
+      "pages": [
+        "9100005"
+      ],
+      "cats": [
+        "boxing"
+      ],
+      "outlets": 5,
+      "coverage": [
+        {
+          "source": "Ring Report",
+          "title": "Vega edges Kerr on the cards",
+          "link": "https://ring.example.com/vega-kerr",
+          "date": "2026-12-07T04:00:00Z"
+        }
+      ],
+      "images": [
+        {
+          "id": "synthetic-vega-1-jpg",
+          "src": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-vega-1.jpg",
+          "thumb": "https://image-cdn.essentiallysports.com/wp-content/uploads/synthetic-vega-1.jpg?width=480",
+          "design": "/api/es-image-search?image=https%3A%2F%2Fimage-cdn.essentiallysports.com%2Fwp-content%2Fuploads%2Fsynthetic-vega-1.jpg%3Fwidth%3D1080",
+          "alt": "Rosa Vega",
+          "credit": "Imago",
+          "licensed": true,
+          "w": 1080,
+          "h": 720,
+          "verified": true,
+          "face": {
+            "ok": true,
+            "faces": 1,
+            "box": [
+              0.44,
+              0.12,
+              0.15,
+              0.25
+            ]
+          }
+        }
+      ],
+      "ed": {
+        "facts": [
+          "Rosa Vega retained her title on a split decision.",
+          "The fight went the full twelve rounds."
+        ],
+        "quote": null,
+        "data": {
+          "stats": [
+            {
+              "value": "12",
+              "label": "ROUNDS"
+            }
+          ],
+          "timeline": [],
+          "roles": []
+        },
+        "checked": true,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": {
+        "heat": 58,
+        "trend": "up",
+        "i24": 450000,
+        "outlets": 5
+      },
+      "bucket": "REPORT"
+    },
+    {
+      "id": "es-9000008",
+      "source": "EssentiallySports",
+      "sport": "NFL",
+      "title": "Hawks Sign a Veteran Kicker Before Week 14",
+      "link": "https://www.essentiallysports.com/nfl-news-synthetic-hawks-sign-kicker/",
+      "date": "2026-12-06T03:00:00Z",
+      "summary": "The Hawks signed a veteran kicker to the active roster on Thursday.",
+      "isEs": true,
+      "hero": null,
+      "cast": [],
+      "pages": [
+        "9100001"
+      ],
+      "cats": [
+        "nfl"
+      ],
+      "outlets": 1,
+      "coverage": [],
+      "images": [],
+      "ed": null,
+      "sig": null,
+      "bucket": "REPORT"
+    },
+    {
+      "id": "w-9000009",
+      "source": "Campus Report",
+      "sport": "CFB",
+      "title": "Valley State Earns a Playoff Spot After a 31-28 Win",
+      "link": "https://campus.example.com/valley-state-playoff",
+      "date": "2026-12-07T00:00:00Z",
+      "summary": "Valley State beat Ridge Tech 31-28 to earn a playoff spot.",
+      "isEs": false,
+      "hero": null,
+      "cast": [],
+      "pages": [],
+      "cats": [
+        "cfb",
+        "nfl-draft"
+      ],
+      "outlets": 2,
+      "coverage": [
+        {
+          "source": "Campus Wire",
+          "title": "Valley State holds on, 31-28",
+          "link": "https://campuswire.example.com/valley-31-28",
+          "date": "2026-12-07T00:00:00Z"
+        }
+      ],
+      "images": [],
+      "ed": {
+        "facts": [
+          "Valley State beat Ridge Tech 31-28."
+        ],
+        "quote": null,
+        "data": {
+          "stats": [
+            {
+              "value": "31-28",
+              "label": "FINAL"
+            }
+          ],
+          "timeline": [],
+          "roles": []
+        },
+        "checked": true,
+        "sensitive": "none",
+        "upcoming": false
+      },
+      "sig": {
+        "heat": 40,
+        "trend": "down",
+        "i24": 52000,
+        "outlets": 2
+      },
+      "bucket": "STATS"
+    }
+  ],
+  "picks": {
+    "9100001": [
+      {
+        "id": "es-9000001",
+        "selected": true,
+        "bucket": "REPORT",
+        "template": "report",
+        "hook": "CURIOSITY",
+        "angle": "Who steps in now: the backup's first start decides the Hawks' season.",
+        "why": "A big injury, and fans want to know what happens next.",
+        "card": {
+          "kicker": "Injury Update",
+          "headline": "Hawks Lose Rivers Early",
+          "highlight": "Rivers",
+          "dek": "Dante Rivers was ruled out with an ankle injury in the first quarter."
+        },
+        "score": 94,
+        "heat": 92,
+        "from": "api",
+        "grounded": true,
+        "issues": []
+      },
+      {
+        "id": "es-9000002",
+        "selected": true,
+        "bucket": "STATS",
+        "template": "statTiles",
+        "hook": "PRIDE",
+        "angle": "Four losses in a row and the fans have had enough.",
+        "why": "Strong fan reaction and two clear numbers.",
+        "card": {
+          "kicker": "Fan Protest",
+          "headline": "Hawks Win 41-3 Next Week",
+          "highlight": "41-3",
+          "dek": "About 300 fans gathered outside the stadium on Sunday."
+        },
+        "score": 80,
+        "heat": 71,
+        "from": "api",
+        "grounded": false,
+        "issues": [
+          "41-3 isn't in the story"
+        ]
+      },
+      {
+        "id": "w-9000003",
+        "selected": false,
+        "bucket": "REPORT",
+        "template": "report",
+        "hook": "TWO_SIDES",
+        "angle": "Angle with markup <img src=x onerror=\"window.__xss=9\">",
+        "why": "<b>why</b>",
+        "card": {
+          "kicker": "",
+          "headline": "",
+          "highlight": "",
+          "dek": ""
+        },
+        "score": 60,
+        "heat": 40,
+        "from": "api",
+        "grounded": true,
+        "issues": []
+      }
+    ],
+    "9100003": [
+      {
+        "id": "w-9000006",
+        "selected": true,
+        "bucket": "QUOTE",
+        "template": "quote",
+        "hook": "INJUSTICE",
+        "angle": "A rookie loses a podium on a stewards call: fans will split on it.",
+        "why": "A clear call, a sourced quote and a split fan reaction.",
+        "card": {
+          "kicker": "Stewards Decide",
+          "headline": "Adler Drops To Fourth",
+          "highlight": "Fourth",
+          "dek": "Finn Adler finished third on the road but a five-second penalty dropped him to fourth."
+        },
+        "score": 77,
+        "heat": 64,
+        "from": "api",
+        "grounded": true,
+        "issues": []
+      }
+    ]
+  },
+  "ranked": {
+    "9100001": [
+      {
+        "id": "es-9000001",
+        "score": 94,
+        "from": "pick",
+        "reasons": [
+          "page",
+          "fresh",
+          "outlets",
+          "heat",
+          "photo",
+          "es"
+        ],
+        "selected": true
+      },
+      {
+        "id": "es-9000002",
+        "score": 80,
+        "from": "pick",
+        "reasons": [
+          "page",
+          "fresh",
+          "heat",
+          "photo",
+          "es"
+        ],
+        "selected": true
+      },
+      {
+        "id": "w-9000003",
+        "score": 60,
+        "from": "pick",
+        "reasons": [
+          "page",
+          "unchecked"
+        ],
+        "selected": false
+      },
+      {
+        "id": "w-9000009",
+        "score": 31,
+        "from": "rank",
+        "reasons": [
+          "tag"
+        ]
+      },
+      {
+        "id": "es-9000008",
+        "score": 22,
+        "from": "rank",
+        "reasons": [
+          "page",
+          "es",
+          "unchecked"
+        ]
+      }
+    ],
+    "9100002": [
+      {
+        "id": "es-9000004",
+        "score": 90,
+        "from": "rank",
+        "reasons": [
+          "page",
+          "fresh",
+          "outlets",
+          "heat",
+          "photo",
+          "es"
+        ]
+      },
+      {
+        "id": "w-9000005",
+        "score": 18,
+        "from": "rank",
+        "reasons": [
+          "tag",
+          "unchecked"
+        ]
+      }
+    ],
+    "9100003": [
+      {
+        "id": "w-9000006",
+        "score": 77,
+        "from": "pick",
+        "reasons": [
+          "page",
+          "fresh",
+          "outlets",
+          "photo"
+        ],
+        "selected": true
+      }
+    ],
+    "9100004": [
+      {
+        "id": "w-9000005",
+        "score": 41,
+        "from": "rank",
+        "reasons": [
+          "page",
+          "dna-hit",
+          "unchecked"
+        ]
+      },
+      {
+        "id": "es-9000004",
+        "score": 21,
+        "from": "rank",
+        "reasons": [
+          "tag",
+          "dna-miss",
+          "photo",
+          "es"
+        ],
+        "offRule": true
+      }
+    ],
+    "9100005": [
+      {
+        "id": "es-9000007",
+        "score": 70,
+        "from": "rank",
+        "reasons": [
+          "page",
+          "fresh",
+          "outlets",
+          "photo",
+          "es"
+        ]
+      }
+    ],
+    "9100007": [
+      {
+        "id": "es-9000001",
+        "score": 75,
+        "from": "rank",
+        "reasons": [
+          "page",
+          "fresh",
+          "photo",
+          "es"
+        ]
+      },
+      {
+        "id": "w-9000003",
+        "score": 30,
+        "from": "rank",
+        "reasons": [
+          "page",
+          "unchecked"
+        ]
+      }
+    ]
+  },
+  "publish": {
+    "connected": false
+  }
+}

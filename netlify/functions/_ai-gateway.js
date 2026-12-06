@@ -158,6 +158,7 @@ const FEATURE_NAMES = [
   // (current lists, season numbers, exact quotes) and the self-check critic.
   ['design-research', 'Web research for designs'],
   ['trend', 'AI headline ideas'],
+  ['newsroom-editor', 'The Newsroom AI editor'],
   ['video-ads-find-clips', 'Clip search'],
   ['video-ads-moments-with-clips', 'Clip search'],
   ['video-ads-copy', 'AI ad copy'],
@@ -340,6 +341,8 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'design-research-critic', tier: 'reason', timeoutMs: 15000, why: 'Self-check critic on locked asks' },
   // Trend Design (trend-design.js)
   { feature: 'trend', tier: 'fast', timeoutMs: 35000, why: 'Headline ideas per trend card (automatic, frequent)' },
+  // Newsroom (newsroom.js, admins only)
+  { feature: 'newsroom-editor', tier: 'fast', timeoutMs: 25000, why: 'Newsroom AI editor: card copy for one page (user click)' },
   // Video Ads (video-ads.js, _ad-rating.js)
   { feature: 'video-ads-find-clips', tier: 'search', timeoutMs: 45000, why: 'Finds the moment and where its clips live' },
   { feature: 'video-ads-find-clips-grok', tier: 'search', direct: true, why: 'X search through Grok (needs X access, so Grok stays)' },
