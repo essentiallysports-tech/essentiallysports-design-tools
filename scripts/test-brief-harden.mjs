@@ -272,21 +272,26 @@ test('the carousel chip counts the slides only when it could show (never on a gr
   assert.match(fs.readFileSync(path.join(ROOT, 'scripts/check-brief-edit-grid.mjs'), 'utf8'), /the edit finishes \(buttons back on\)/);
 });
 
-test('a one-line slide has a design of another kind, so no three Covers in a row', async () => {
+test('a one-line statement never goes in the Question card (round 2: stats in capitals)', async () => {
   const sk = { n: 3, title: '', items: ['The pass rush has 24 sacks in that stretch.'], tweets: [], dir: { highlight: [] }, table: null, groups: null, quote: null, carouselTitle: 'THE DEFENSE IS CARRYING THEM' };
   const ways = PLAN.fallbackDesigns(sk).map(way => way[0]);
   assert.equal(ways[0].template, 'cover');
-  const other = ways.find(d => d.template !== 'cover');
-  assert.ok(other, JSON.stringify(ways));
-  assert.equal(other.fields.question, 'The pass rush has 24 sacks in that stretch.');
-  assert.ok(!JSON.stringify(other).includes('CARRYING'), 'never the cover headline again');
+  assert.ok(!ways.some(d => d.template === 'question'), JSON.stringify(ways));
+  assert.ok(!JSON.stringify(ways).includes('CARRYING'), 'never the cover headline again');
   const brief = 'SLIDE 1\nTHE DEFENSE IS CARRYING THEM\nSLIDE 2\nThey have allowed 17 points or fewer in seven straight games.\nSLIDE 3\nThe pass rush has 24 sacks in that stretch.\nSLIDE 4\nOpponents are converting just 29% of third downs.\nSLIDE 5\nThe secondary has not allowed a 100-yard receiver since Week 4.\nSLIDE 6\nThe coordinator turned down two interviews.\nSLIDE 7\nIs this the best defense of the era?';
   const res = await design(brief);
   assert.equal(res.status, 200);
-  const kinds = [res.body.options[0].template, ...(res.body.slides || []).map(s => s.option.template)];
-  for (let i = 2; i < kinds.length; i += 1) assert.ok(!(kinds[i] === kinds[i - 1] && kinds[i] === kinds[i - 2]), `three alike: ${kinds.join(', ')}`);
+  const all = [res.body.options[0], ...(res.body.slides || []).map(s => s.option)];
+  // Only a real question ("…?") is ever on the Question card.
+  all.filter(o => o.template === 'question').forEach(o => assert.match(String(o.fields.question), /\?\s*$/, JSON.stringify(o.fields)));
   const flat = text => ` ${String(text).replace(/[^\w%?]+/g, ' ').trim()} `;
   ['They have allowed 17 points', 'The pass rush has 24 sacks', 'Is this the best defense of the era?'].forEach(line => assert.ok(flat(printed(res.body)).includes(flat(line)), line));
+  // Real-brief shapes from the round-2 report (synthetic wording): a stat
+  // line, a team need, a trade line: none is a Question card.
+  for (const line of ['21 podiums', 'HAWKS - Interior line', 'Rays get: LHP Ty Moss, SS Dan Ortiz']) {
+    const one = { n: 3, title: '', items: [line], tweets: [], dir: { highlight: [] }, table: null, groups: null, quote: null, carouselTitle: 'X' };
+    assert.ok(!PLAN.fallbackDesigns(one).some(way => way[0].template === 'question'), line);
+  }
   // A closing question with a call to comment and an emoji is still the closing question.
   const ask = { n: 10, title: '', items: ['Which team is in the most trouble? Comment below 👇'], tweets: [], dir: { highlight: [] }, table: null, groups: null, quote: null, question: STRUCT.readSkeleton('COVER\nA\nSlide 2\nWhich team is in the most trouble? Comment below 👇').slides[1].question };
   assert.equal(ask.question, true);

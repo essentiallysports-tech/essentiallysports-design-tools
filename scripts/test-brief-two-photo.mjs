@@ -168,6 +168,19 @@ const twoPlan = (headline, pills, people) => ({
   eq(body.intent?.twoPhoto, { split: 'side' }, 'e2e: the reply says the two-photo Cover was used');
   ok(!JSON.stringify(body.options.map(o => o.fields)).match(/image of/i), 'e2e: the photo note is never printed');
 }
+// Round 2 (2026-12-08): a group photo note with words after it, "IMAGE OF
+// BOTH staring each other down", still gives the two-photo Cover (it was read
+// as copy, so the second photo was never searched and the Cover had one).
+for (const note of ['IMAGE OF BOTH staring each other down', 'image of both, shaking hands pregame', 'IMAGE OF BOTH at the net after the final']) {
+  reset();
+  const doc = `Cover Slide\nRuiz and Okafor Are Done Talking\n${note}\nslide 2 - THE NUMBERS\nThey have 14 titles between them.`;
+  planQueue.push(twoPlan('Ruiz and Okafor Are Done Talking', ['Ruiz and Okafor', 'Are Done Talking'], ['Dario Ruiz', 'Kofi Okafor']));
+  const { status, body } = await call({ mode: 'design', workspace: 'instagram', brief: doc, layouts: false });
+  eq(status, 200, `e2e "${note}": 200`);
+  eq(body.directions?.photo?.people, ['Dario Ruiz', 'Kofi Okafor'], `e2e "${note}": both people`);
+  ok(body.options[0].twoPhoto && body.intent?.twoPhoto?.split, `e2e "${note}": the two-photo Cover leads`);
+  ok(!/image of|staring|shaking hands|at the net/i.test(JSON.stringify(body.options.map(o => o.fields))), `e2e "${note}": the note is never printed`);
+}
 {
   reset();
   const doc = 'Brennan vs Castillo, Round 3\n(both players, facing off)';

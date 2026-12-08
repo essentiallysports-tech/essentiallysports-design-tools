@@ -326,7 +326,9 @@ function restoreDropped(plan) {
       const lead = leadsQuote(lines, li);
       if (words.length < 2 || !source.includes(norm(line))) return;
       if (!quoted && !lead && CORE.isDirectionLine && CORE.isDirectionLine(line)) return;
-      const told = plan.instructions.find(i => { const t = norm(i.text); return t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)); });
+      // (A slide label filed with its heading, "SLIDE 1 - THE CENTER", tells
+      // only the label: the heading is copy and comes back.)
+      const told = plan.instructions.find(i => { const t = norm(i.kind === 'label' ? headerLabelOnly(i.text) : i.text); return t && (t.includes(norm(line)) || (norm(line).includes(t) && t.length > 6)); });
       if (told && !quoted && !lead) return;
       // (A bare lead-in such as "Left:" is a label, not a line.)
       if (!lead && /^[^:]{1,40}:\s*$/.test(line) && words.length <= 3) return;
@@ -338,7 +340,12 @@ function restoreDropped(plan) {
       // (Lost: most of its own words are nowhere in the copy. A line the model
       // trimmed to a headline, or spread over stats, is held.)
       const key = words.filter(w => w.length > 2 && !STOP_WORDS.has(w));
-      const held = (key.length ? key : words).filter(w => !have.has(w)).length * 2 < (key.length ? key : words).length;
+      // (A heading the model filed inside a slide label, "SLIDE 1 - THE
+      // CENTER", is held only by copy that has it whole: "This center has 4
+      // points" shares a word with it, but the heading is not on the slide.)
+      const inLabel = plan.instructions.some(i => i.kind === 'label' && norm(i.text) !== norm(line) && norm(i.text).includes(norm(line)) && headerLabelOnly(i.text) !== String(i.text || ''));
+      const held = inLabel ? printedCopy.some(c => norm(c.text).includes(norm(line)))
+        : (key.length ? key : words).filter(w => !have.has(w)).length * 2 < (key.length ? key : words).length;
       if (held) return;
       if (told) plan.instructions = plan.instructions.filter(i => i !== told);
       const text = line.replace(LABEL_LEAD, '');
@@ -652,13 +659,10 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     // printed the cover's headline again on every third slide (live
     // 2026-12-08), so a line a Cover holds stays a Cover like its siblings.
     if (!coverHolds && !title && !sk.question && sk.carouselTitle && statement.length >= 8 && statement.length <= 170 && squash(statement) !== squash(sk.carouselTitle)) out.push([{ template: 'bullets-photo', why: 'Your line under the carousel headline', uses: [], built: 'structure', fields: { title: CORE.clean(sk.carouselTitle), bullets: [statement] } }]);
-    // A design of another kind for the same line, so a run of one-line
-    // slides is never three Covers in a row (the variety swap picks it): the
-    // line alone, big in a text block, nothing added and no other line
-    // reprinted. (Not for a question: its own Question card comes first.
-    // varietyOnly: never offered as slide 1's second option, where a cover
-    // headline in a question block reads as a question.)
-    if (coverHolds && !sk.question && statement.length >= 4 && statement.length <= 200) out.push([{ template: 'question', why: 'Your line, big in a text block', uses: [], built: 'structure', fields: { title: '', body: '', question: statement, text: statement }, varietyOnly: true }]);
+    // (No Question card for a line that is not a question: as a variety swap
+    // it put stats and team needs in the closing-question block, in capitals
+    // the person never typed (round 2, 2026-12-08). A run of one-line Covers
+    // breaks with a new layout where the words have a number, else stays.)
   }
   return withTweetPart(out, sk, tweets);
 }
@@ -816,6 +820,8 @@ function nearTyped(leaf, sources) {
         if (skeys[q] === keys[k]) { k += 1; j = q; } else skipped.push(stoks[q]);
       }
       if (k < keys.length || !skipped.length || skipped.length > 2) continue;
+      // (A bracketed word, "(image)" / "[pic]", is a direction, never put back.)
+      if (skipped.some(w => /[()[\]{}]/.test(w))) continue;
       // (Only words missing inside the run: the run ends on the field's last word.)
       const typed = stoks.slice(i, j + 1).join(' ').replace(/:$/, toks[toks.length - 1].endsWith(':') ? ':' : '');
       return { text: typed, dropped: skipped.map(w => w.replace(/[^\p{L}\p{N}#%'-]+/gu, '')).filter(Boolean) };
@@ -1095,8 +1101,13 @@ function blockingInstructions(plan) {
   if (!sks.length) return plan.instructions;
   const key = t => norm(String(t || '').replace(/[:\s]+$/, ''));
   const lines = new Set();
+  const rows = new Set();
   sks.forEach(sk => {
     if (sk.table) [sk.table.rankHeader, ...(sk.table.headers || [])].map(key).filter(Boolean).forEach(k => lines.add(k));
+    // (The whole header row, "Team | GP | W | L | OTL | PTS", filed as one
+    // note: the table's own column names, never a direction. Live round 2:
+    // every table design was refused and the reply fell back to two Covers.)
+    if (sk.table && (sk.table.headers || []).length) rows.add(squash([sk.table.rankHeader, ...sk.table.headers].filter(Boolean).join(' ')).trim()).add(squash(sk.table.headers.join(' ')).trim());
     (sk.groups || []).forEach(g => { const k = key(g.title); if (k) lines.add(k); });
     // A short heading line of the slide with lines under it ("Semifinal 1",
     // "Round 1", "Final") that the model filed as a label is the person's
@@ -1108,16 +1119,23 @@ function blockingInstructions(plan) {
       lines.add(key(line));
     });
   });
-  return plan.instructions.filter(i => !(lines.has(key(i.text)) && (i.kind === 'label' || sks.some(sk => sk.table || sk.groups))));
+  return plan.instructions.filter(i => !(lines.has(key(i.text)) && (i.kind === 'label' || sks.some(sk => sk.table || sk.groups))) && !rows.has(squash(i.text).trim()));
 }
 // A skeleton slide without the lines the plan filed as directions ("image of
 // ohtani bat flip", "use headshots for each player, ES blue bg"), so
 // FrameUp's own designs of it (fallbackDesigns) never print a note as a
 // bullet or a row. A table's headers and a group's title stay (they are copy
 // the model may file as a label). -> the slide (a copy when lines went).
+const HEADER_LABEL_RE = /^\s*((?:cover(?:\s+(?:slide|page))?|slide\s*#?\s*\d{1,2}|post\s*#?\s*\d{1,2}|page\s*\d{1,2})\s*(?:[:.\-\u2013\u2014|]+|\s)\s*)(\S.*)$/i;
+function headerLabelOnly(text) {
+  const m = String(text || '').match(HEADER_LABEL_RE);
+  return m ? m[1].replace(/[\s:.\-\u2013\u2014|]+$/, '') : String(text || '');
+}
 function withoutInstructions(plan, sk) {
   if (!sk || !plan || !Array.isArray(plan.instructions) || !plan.instructions.length) return sk;
-  const told = blockingInstructions(plan).map(i => norm(String(i.text || '').replace(/[:\s]+$/, ''))).filter(t => t.length >= 4);
+  // (A slide label the model filed with its heading, "SLIDE 5 - THE POWER
+  // FORWARD": the label part is the direction, the heading after it is copy.)
+  const told = blockingInstructions(plan).map(i => norm(headerLabelOnly(i.text).replace(/[:\s]+$/, ''))).filter(t => t.length >= 4);
   if (!told.length) return sk;
   const isNote = line => {
     const l = norm(String(line || '').replace(/[:\s]+$/, ''));

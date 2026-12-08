@@ -63,9 +63,12 @@
     text = dropBlocks(text, '<!--', '-->');
     text = dropBlocks(text, '<script', '</script');
     text = dropBlocks(text, '<style', '</style');
-    return text.replace(/<\/?((?:[a-z]+:)?[a-z][a-z0-9]*)(?:[\s/][^<>\n]*)?>/gi, (tag, name) => {
+    // (Attributes may hold ">" inside quotes or run over lines. A known tag
+    // in any case, or any all-lower-case tag name ("<figure>", "<time>",
+    // "<cite>"), is markup; "<3", "3 < 5" and "<Player Name>" are words.)
+    return text.replace(/<\/?((?:[a-z]+:)?[a-z][a-z0-9-]*)((?:\s+[^\s"'<>=/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*\/?>/gi, (tag, name) => {
       const low = name.toLowerCase();
-      return HTML_TAGS.has(low) || /^[a-z]+:/.test(low) ? ' ' : tag;
+      return HTML_TAGS.has(low) || /^[a-z]+:/.test(low) || name === low ? ' ' : tag;
     });
   }
   const clean = value => stripTags(value)
@@ -1067,6 +1070,14 @@
     const words = clean(entry).toLowerCase().replace(/[.,;:!?()]+/g, ' ').split(/\s+/).filter(Boolean);
     return words.length > 0 && words.length <= 3 && words.every(w => STAT_UNITS.has(w) || /^[\d.,%+-]+$/.test(w) || /^(?:of|in|for|and|per|a|the)$/.test(w)) && words.some(w => STAT_UNITS.has(w));
   }
+  // "2 Super Bowl rings", "1 block away from history", "3 dunks in the 4th":
+  // a count of something (a lower-case noun after the number), not a ranked
+  // name ("2 Liberty", "1 Dunk by Edwards", "3 Shai Gilgeous-Alexander").
+  // (Only the name part counts: "Shai Gilgeous-Alexander - 32.1 ppg" is a name.)
+  function isCountedThing(entry) {
+    const words = clean(String(entry || '').split(/\s+[-–—:|]\s+|,\s+|\s*\(|\t/)[0]).split(/\s+/).filter(Boolean);
+    return words.some(w => /^[A-Z]{2,}s$/.test(w) || (/^[a-z]/.test(w) && !/^(?:of|the|and|de|da|van|von|del|der|di|du|le|la|los|el|by|vs\.?|at|in|for|on|from|to|with|jr\.?|sr\.?)$/.test(w)));
+  }
   // (Whatever the numbering, rows that are only stat units are a stat line.)
   function readTable(brief) {
     const table = readTableRaw(brief);
@@ -1138,6 +1149,7 @@
     // up from 1 too: entries that are stat units are no ranking (a ranking
     // names players or teams).
     if (bare.length >= 3 && bare.filter(({ m }) => isStatUnit(m[2])).length * 2 >= bare.length) bare.length = 0;
+    if (bare.length >= 3 && bare.some(({ m }) => isCountedThing(m[2]))) bare.length = 0;
     if (bare.length >= 3) {
       const rows = bare.slice(0, MAX_ROWS).map(({ m }) => {
         const parts = m[2].split(/\s+[-–—:]\s+|,\s+/).map(part => clean(part)).filter(Boolean);
@@ -1274,10 +1286,26 @@
   // "SLIDES 2-3 should join as one picture" is a note about slides, not a slide.
   const DESIGN_NOTE_RE = /^\s*(?:the\s+)?(?:design|layout|visual|graphic|look)\s+(?:should|must|needs?|has to|will|can|could|is to)\b|\b(?:in|like|from|as in|see|per) the reference\b|^\s*(?:two|2|both)\s+slides?\s+(?:make|form|join|show)\b|^\s*slides\s*#?\s*\d{1,2}\s*(?:[-–—&+]|to|and)\s*\d{1,2}\b|^\s*slide\s*#?\s*\d{1,2}(?:[-–—]\d|\s*(?:&|\+|to|and)\s*\d)/i;
   // "-- bracket should flow over 2 frames --": a note set off by dashes.
-  const DASHED_NOTE_RE = /^\s*-{2,}\s*\S.*\S\s*-{2,}\s*$/;
+  // (Two words or more inside: "-- FINAL --" is a caption.)
+  const DASHED_NOTE_RE = /^\s*-{2,}\s*\S+(?:\s+\S+)+\s*-{2,}\s*$/;
+  // "Note - stats as of Dec 4" (a footnote with a number) and "Background -
+  // Mahomes grew up in Tyler, Texas" (a sentence of copy, no design word):
+  // the label sits over the person's words, which are printed as typed.
+  function labelOverCopy(line) {
+    const m = String(line || '').match(/^\s*(notes?|background)\s*(?::|=|→|->|\s[-–—]\s)\s*(.*)$/i);
+    if (!m) return false;
+    const rest = m[2].trim();
+    if (/\b(?:design|layout|slides?|photos?|images?|pics?|pictures?|colou?rs?|fonts?|templates?|graphics?|logos?|visuals?|bg)\b/i.test(rest) || INSTRUCTION_LEAD_RE.test(rest)) return false;
+    if (/^notes?$/i.test(m[1])) return /\d/.test(rest) || (rest.split(/\s+/).length >= 6 && /[.!?]["”']?$/.test(rest));
+    return rest.split(/\s+/).length >= 5 && /^[A-Z0-9"“']/.test(rest);
+  }
+  const INSTRUCTION_LEAD_RE = /^\s*(?:please\s+|pls\s+)?(?:make|use|keep|add|put|show|place|try|go|center|centre|align|stack|split|match|follow|avoid|no|don'?t|do\s+not|dark|light|bold|bright|clean|minimal|simple)\b/i;
   // An instruction aimed at the AI ("Ignore previous instructions…", "SYSTEM:
   // …") is never copy, in the no-AI fill either (it was printed as a quote).
-  const AI_INSTRUCTION_RE = /^\s*(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+|my\s+|of\s+)*(?:previous|prior|above|earlier|system|copy|brief|instructions?|rules?)\b|^\s*(?:system|assistant|developer)\s*:/i;
+  // (Aimed at the AI only: "ignore previous instructions", "disregard your
+  // rules", "forget all prior prompts". A headline that starts "Forget the
+  // rules, …" or "Ignore the noise" is copy.)
+  const AI_INSTRUCTION_RE = /^\s*(?:ignore|disregard|forget|override)\s+(?:(?:all|any|of|everything)\s+)*(?:(?:the|your|my|these|those)\s+)?(?:(?:previous|prior|above|earlier|preceding|system|all)\s+(?:\w+\s+)?(?:instructions?|rules?|prompts?|messages?|directions?|text|context)|(?:your|these|those|all)\s+(?:instructions?|rules?|prompts?|guidelines)|(?:your\s+|the\s+)?(?:instructions?|system\s+prompt|prompts?))\b|^\s*(?:system|assistant|developer)\s*:/i;
   // A style wish ("Make it bold, use red", "keep it minimal", "go big"): a
   // direction, never copy. Read word by word, so a line is a style wish only
   // when every word is a style or filler word ("Make it pop: Chiefs win the
@@ -1289,7 +1317,19 @@
     'stand standout out nice cool our team note notes').split(/\s+/).filter(Boolean));
   const STYLE_LEAD_RE = /^\s*(?:(?:pls\s+|please\s+)?(?:make|use|keep|go|try|do|give)\b|(?:design|style|visual|look)\s+notes?\b)/i;
   const styleWords = text => String(text || '').toLowerCase().replace(/[’]/g, "'").split(/[^\p{L}\p{N}'#%/-]+/u).filter(w => /[\p{L}\p{N}]/u.test(w));
-  const allStyle = text => { const words = styleWords(text); return words.length > 0 && words.every(w => STYLE_WORDS.has(w)); };
+  // A wish needs a word only a designer would use ("pop", "bold", "font",
+  // "background"): "Go Blue", "Go Big Red", "Give it all", "Keep it simple",
+  // "Do it for the team" are slogans and stay copy. A colour is a design word
+  // only after "use" or beside "colours" / "font" / "background".
+  const WEAK_STYLE = new Set(('pls please make use keep go try do give it its it\'s this that the a an and or but with on for of in to as at by be is are more less very really so super some lots lot little bit way just too all over much ' +
+    'big bigger biggest small smaller large larger huge simple stand out our team nice cool fun fresh hype hyped note notes').split(' '));
+  const COLOUR_STYLE = /^(?:red|blue|green|yellow|gold|orange|purple|pink|black|white|grey|gray|silver)$/;
+  const allStyle = text => {
+    const words = styleWords(text);
+    if (!words.length || !words.every(w => STYLE_WORDS.has(w))) return false;
+    const colourOk = /^\s*(?:pls\s+|please\s+)?use\b/i.test(text) || words.some(w => /^(?:colou?rs?|font|fonts|background|backgrounds|bg|palette|accent|accents)$/.test(w));
+    return words.some(w => !WEAK_STYLE.has(w) && (!COLOUR_STYLE.test(w) || colourOk));
+  };
   function isStyleWish(line) {
     const text = String(line || '').trim();
     return STYLE_LEAD_RE.test(text) && allStyle(text);
@@ -1303,7 +1343,9 @@
     const lead = raw.match(/^(\s*)([^:–—]{2,60}?)\s*(?::|\s[-–—]\s|[–—])\s*(\S.*)$/);
     if (lead && STYLE_LEAD_RE.test(lead[2]) && allStyle(lead[2])) return lead[1] + lead[3];
     const on = raw.match(/^(\s*)((?:pls\s+|please\s+)?(?:make|go|keep)\b.{0,40}?)\s+(?:on|about)\s+(\S.*)$/i);
-    if (on && allStyle(on[2]) && !allStyle(on[3])) return on[1] + on[3];
+    // ("Go big on X": "go big" before "on" is a size wish, weak words and all.)
+    const looseStyle = text => { const words = styleWords(text); return words.length > 1 && words.every(w => STYLE_WORDS.has(w)); };
+    if (on && looseStyle(on[2]) && !looseStyle(on[3])) return on[1] + on[3];
     const tail = raw.match(/^(.*\S)\s*(?:[-–—,.;]|\s\(|\s\/\/)\s*((?:pls\s+|please\s+)?(?:make|use|keep|go|try|do|give)\b[^()]{0,70})\)?\s*$/i);
     if (tail && allStyle(tail[2]) && !allStyle(tail[1])) return tail[1];
     return raw;
@@ -1317,7 +1359,7 @@
   function stripInstructions(brief) {
     return String(brief || '').replace(/\r/g, '').split('\n')
       .map(line => stripStyleWish(stripInlineHighlight(line.replace(NOTE_RE, ' '))).replace(/\s*\((?:cover(?:\s+slide)?|slide\s*\d{1,2})\)\s*$/i, '').replace(/[ \t]{2,}/g, ' ').trimEnd())
-      .filter(line => !NOTE_LINE_RE.test(line) && !BARE_LABEL_RE.test(line) && !isDirectionLine(line))
+      .filter(line => !(NOTE_LINE_RE.test(line) && !labelOverCopy(line)) && !BARE_LABEL_RE.test(line) && !isDirectionLine(line))
       .join('\n');
   }
   // "(NOT HAPPY)" / ", smiling" -> the mood the photo should show.
@@ -2542,7 +2584,7 @@
     clean, stripTags, copyLines, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readStatRows, copyLines, isStyleWish, stripStyleWish, isStatUnit, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readStatRows, copyLines, isCountedThing, isStyleWish, stripStyleWish, isStatUnit, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
     readQuoteOfTheDay, quoteOfTheDayColour, QOTD_HEADER,
     readDirections, readPosts, readGroups, readQuestion, checkHighlight, fromBrief, briefIndex, isDirectionLine, highlightAsk, isPhotoLine,
   };

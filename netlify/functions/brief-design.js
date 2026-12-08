@@ -961,7 +961,10 @@ const HEAD_KEYS = /^(?:title|headline)$/;
 function typedPass({ workspace, options, slides, brief, ctx }) {
   const notes = [];
   if (workspace !== 'instagram') return { options, notes };
-  const sources = String(brief || '').replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').split('\n').map(line => line.trim()).filter(Boolean);
+  // (Bracketed directions, "(image)", "[pic of both]", "(cover)", are never
+  // the person's words to restore.)
+  const sources = String(brief || '').replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').split('\n')
+    .map(line => line.replace(/\s*[([]\s*(?:(?:use\s+)?(?:an?\s+)?(?:images?|img|photos?|pics?|pictures?|visuals?|graphics?|headshots?)\b|cover\b|slide\s*\d|highlight)[^)\]]*[)\]]/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim()).filter(Boolean);
   if (!sources.length) return { options, notes };
   const shortened = [];
   // A heading or the Cover's words that lost a word or two get them back.
@@ -1960,7 +1963,8 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       if (before && !(before.more || []).length && swap(before, k)) { run = 1; runOf = [x]; return; }
       const target = layable(x) ? x : (before && layable(before) && !wantLayout.includes(before) ? before : null);
       // (Counted as broken: the new layout made below is its own design.)
-      if (target === x) { wantLayout.push(x); prev = `pending-${x.n}`; run = 1; runOf = []; }
+      // (The slide before it is the second try when this one's layout comes back empty.)
+      if (target === x) { wantLayout.push(x); if (before && !(before.more || []).length && layable(before)) x.layoutBackup = before; prev = `pending-${x.n}`; run = 1; runOf = []; }
       else if (target) { wantLayout.push(target); run = 1; runOf = [x]; }
       else {
         // Nothing else holds these words: at least the photo bullet card and
@@ -1984,7 +1988,22 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
         const t = varietyTrace.find(v => v.n === x.n && v.want === 'layout');
         if (t) Object.assign(t, { made: m.options.length, kept: ok.length, ...(m.why?.length ? { why: m.why } : {}), ...(m.options.length && !ok.length ? { misses: PLAN.layoutMisses(plan, x.n, m.options[0].scene).slice(0, 3) } : {}) });
         if (ok.length) x.option = { ...ok[0], id: x.option.id, rank: 0 };
+        else if (x.layoutBackup) x.retryLayout = true;
       });
+      // A run whose third slide had nothing a layout could show ("This brief
+      // has nothing a new layout can show yet"): the slide before it gets
+      // the one new layout instead (one more call, only after an empty one).
+      const retry = picks.filter(x => x.retryLayout && x.layoutBackup).slice(0, 1);
+      if (retry.length && timeLeft() > 22000) {
+        const x = retry[0].layoutBackup;
+        const m = await planLayouts(plan, { n: x.n, count: 1, brief: words0, track, elapsed, canAi, personJob, sport: ctx.sport, team: plan.team || intent.team || '' }).catch(() => null);
+        if (m) {
+          cost += m.cost;
+          const ok = m.options.filter(o => !PLAN.layoutMisses(plan, x.n, o.scene).length).map(o => { const clean = PLAN.dropInventedLayers(plan, x.n, o.scene, o.layoutData); return clean.dropped.length ? { ...o, scene: clean.scene } : o; });
+          varietyTrace.push({ n: x.n, from: x.option.template, want: 'layout', backupFor: retry[0].n, made: m.options.length, kept: ok.length });
+          if (ok.length) x.option = { ...ok[0], id: x.option.id, rank: 0 };
+        }
+      }
     }
   }
   const carousel = numberSlides(slides, { workspace, directionsFor, skeleton });
@@ -2048,6 +2067,19 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     const typed = typedPass({ workspace, options, slides, brief, ctx });
     options = typed.options;
     notes.push(...typed.notes);
+    // Two options that print the same template, layout and words are one
+    // option (live round 2: two identical Quote Cards, the plan's and FrameUp's;
+    // after the typed pass, which can make two near-twins the same).
+    {
+      const seen = new Set();
+      options = options.filter(option => {
+        const key = `${option.template}|${option.layout || ''}|${JSON.stringify(option.fields || {})}|${JSON.stringify((option.scene?.layers || []).map(l => l.text || ''))}|${JSON.stringify((option.carousel || []).map(c => c?.option?.fields || null))}|${option.twoPhoto ? 'two' : ''}`;
+        if (option.template === 'ai-layout' && !option.scene) return true;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
     const shown = [...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])];
     const skip = [...lostSlides, ...carousel.cut.map(c => Math.round(c.n)), ...carousel.short.map(c => Math.round(c.n))];
     // (A model note that names a line does not count: it may be dropped below.)
@@ -2099,8 +2131,12 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // Nor one about a template the person is not shown ("not printed on the
   // Quote Card" when no Quote Card was kept).
   const shownTemplates = new Set([...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])].filter(Boolean).map(o => o.template));
-  const unshown = Object.keys(CORE.templatesFor(workspace)).filter(id => !shownTemplates.has(id)).map(id => CORE.labelOf(workspace, id)).filter(label => label && /[\s-]/.test(label));
-  const aboutUnshown = note => unshown.some(label => new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(note));
+  const unshownLabels = Object.keys(CORE.templatesFor(workspace)).filter(id => !shownTemplates.has(id)).map(id => CORE.labelOf(workspace, id)).filter(Boolean);
+  const unshown = unshownLabels.filter(label => /[\s-]/.test(label));
+  const reLabel = label => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // (A one-word label counts only named as a design: "The Timeline option".)
+  const aboutUnshown = note => unshown.some(label => new RegExp(`\\b${reLabel(label)}\\b`, 'i').test(note))
+    || unshownLabels.some(label => !/[\s-]/.test(label) && new RegExp(`\\b${reLabel(label)}\\s+(?:option|design|card|template|layout)s?\\b`, 'i').test(note));
   // A model note's claims, checked against the reply: every name it gives
   // ("Phoenix Mercury, New York Liberty") and every line it quotes is in the
   // brief or on a design shown, and every kind of design it speaks of ("the

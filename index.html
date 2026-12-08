@@ -20270,12 +20270,21 @@ function designSignature(snapshot) {
   let refId = 0;
   return JSON.stringify(snapshot, function signatureValue(key, value) {
     if (key === 'isDraggingText') return undefined;
+    // Where render last drew the text (hit boxes, bounds) and a text block
+    // position render placed itself are derived, not edits: a 1 px re-flow
+    // after a brief fill made Undo record and pop a step that changed nothing.
+    if (key === 'lastTextBounds' || key === 'textHitRects') return undefined;
+    if ((key === 'textBlockX' || key === 'textBlockY') && this && typeof this === 'object' && !this.textBlockUserMoved) return undefined;
     // The automatic swipe button is derived (render sets it from the slide's
     // place in the carousel), not an edit: a snapshot taken before render set
     // it must still match, or every Undo re-applied a stale entry that render
     // changed straight back and Undo / Redo stuck on a carousel. A swipe the
     // person set by hand (swipeMode 'manual') is still an edit.
-    if (this === snapshot && (key === 'swipeMode' || key === 'swipeButton') && snapshot.swipeMode !== 'manual') return undefined;
+    // (The same derived value is copied into each saved per-slide design,
+    // designByContext[*] / protectedPillDesignByContext[*], on every slide
+    // switch: those copies are skipped the same way, or the first Undo after
+    // a brief fill only recorded and popped a swipe change.)
+    if ((key === 'swipeMode' || key === 'swipeButton') && this && typeof this === 'object' && ((this.swipeMode ?? snapshot?.swipeMode) !== 'manual')) return undefined;
     if (value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
       if (!seen.has(value)) seen.set(value, `ref:${refId += 1}:${value.src ? String(value.src).slice(-48) : value.constructor?.name}`);
       return seen.get(value);
@@ -25992,7 +26001,7 @@ loadFont().then(() => render());
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261208-bh1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261205-iq1">
-<script src="frameup-brief.js?v=20261208-bh3"></script>
+<script src="frameup-brief.js?v=20261208-bh4"></script>
 <script src="newsroom-handoff.js?v=20261207-nr1"></script>
 </body>
 </html>

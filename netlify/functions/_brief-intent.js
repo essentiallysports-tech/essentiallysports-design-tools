@@ -130,7 +130,9 @@ function bareListBrief(lines) {
   let lastText = '';
   const close = () => {
     // (Stat units one a line, "1 TD / 2 INT / 3 sacks", are a stat line, not a ranking.)
+    // (Nor counts of things, "2 Super Bowl rings": a ranking names players or teams.)
     if (run.length >= 3 && run.filter(r => CORE.isStatUnit(r.entity)).length * 2 >= run.length) run = [];
+    if (run.length >= 3 && run.some(r => CORE.isCountedThing(r.entity))) run = [];
     if (run.length >= 3 && (!best || run.length > best.rows.length)) best = { title, rows: run };
     run = [];
   };
@@ -141,7 +143,8 @@ function bareListBrief(lines) {
     const last = run.length ? Number(run[run.length - 1].rank) : -1;
     if (!(run.length && (rank === last + 1 || rank === last))) {
       close();
-      if (rank > 2) return;
+      // (A run starts at 1, as the core reader's does.)
+      if (rank > 1) return;
       title = lastText;
     }
     const rest = clean(match[2]);

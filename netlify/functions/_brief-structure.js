@@ -246,6 +246,11 @@ function readPhoto(rest) {
   // (A whole group phrase, "both players" / "the two of them", has no mood to split off.)
   const group = GROUP_WORDS.test(text) ? null : text.match(new RegExp(`^((?:the\\s+)?two\\s+of\\s+them|both(?:\\s+of\\s+them|\\s+${BOTH_NOUN})?|them\\s+both|the\\s+(?:two|pair|duo))\\b[\\s,;\u2013\u2014-]*(.+)$`, 'i'));
   if (group && group[2]) { mood = clean([group[2], mood].filter(Boolean).join(', ')); text = clean(group[1]); }
+  else {
+    // "LeBron and Curry staring each other down": the names, then what they do.
+    const lead = whoLead(text);
+    if (lead && /^[a-z]+ing\b/.test(lead.tail)) { mood = clean([lead.tail, mood].filter(Boolean).join(', ')); text = clean(lead.who); }
+  }
   // A trailing mood after the names: "Jokic celebrating", "both on draft night".
   const split = text.match(/^(.*?)(?:\s*[,;–—-]\s*|\s+)((?:looking|who\s+(?:is|are)|while|on|at|during|after|before|in|mid[- ]\w+|celebrat\w*|smil\w*|laugh\w*|not\s|hug\w*|walk\w*|shak\w*|crying|upset|angry|happy|sad|dejected|frustrated)\b.*)$/i);
   if (split && split[1] && !/^(?:on|at|in)$/i.test(split[1])) {
@@ -363,7 +368,9 @@ function readLine(line) {
   m = bare.match(PHOTO_OF_RE);
   if (m && looksLikeWho(m[1])) { addPhoto(dir, readPhoto(m[1])); return { text: '', dir, tweets, others }; }
   m = bare.match(GROUP_LINE_RE);
-  if (m) { addPhoto(dir, readPhoto(m[2])); return { text: '', dir, tweets, others }; }
+  // (With words after the group, "Both legends, still chasing a ring", the
+  // line may be a slide's copy: the section decides, see groupTail.)
+  if (m) { addPhoto(dir, readPhoto(m[2])); return { text: '', dir, tweets, others, groupTail: clean(m[2]) !== clean(m[2].replace(/[\s,;:\u2013\u2014-]+[a-z].*$|\s*[([].*$/i, '')) ? rest : '' }; }
   const h = readHighlight(bare);
   if (h) { dir.highlight.push(h); return { text: '', dir, tweets, others }; }
   // "Note: Stats as of Dec. 4" (a footnote with a date or number, often the
@@ -401,8 +408,26 @@ function looksLikeWho(rest) {
   if (text.length > 70 || /[.!?]$/.test(text)) return false;
   if (GROUP_WORDS.test(text)) return true;
   const words = text.split(' ');
-  return words.every(w => /^[A-Z0-9"'’(]/.test(w) || /^(?:and|&|with|of|the|on|at|in|vs\.?|both|after|before|during|not|his|her|their)$/i.test(w) || MOOD_WORDS.test(w));
+  if (words.every(w => /^[A-Z0-9"'’(]/.test(w) || /^(?:and|&|with|of|the|on|at|in|vs\.?|both|after|before|during|not|his|her|their)$/i.test(w) || MOOD_WORDS.test(w))) return true;
+  // Who, then what they are doing: "both staring each other down", "both,
+  // shaking hands pregame", "LeBron and Curry at the net after the final".
+  // (The doing part is a gerund or a place word, never a verb in the past:
+  // "Photos of LeBron went viral" stays copy.)
+  const lead = whoLead(text);
+  return Boolean(lead && !/\d/.test(lead.tail) && lead.tail.split(' ').length <= 9);
 }
+// "both staring each other down" -> { who: 'both', tail: 'staring each other down' }
+// (a group word or a run of capitalised names, then a lower-case doing part).
+function whoLead(text) {
+  const t = clean(text);
+  const g = t.match(new RegExp(`^((?:the\\s+)?two\\s+of\\s+them|both(?:\\s+of\\s+them|\\s+${BOTH_NOUN})?|them\\s+both|the\\s+(?:two|pair|duo))\\s*[,;:\u2013\u2014-]?\\s+([a-z].*)$`, 'i'));
+  if (g && TAIL_START_RE.test(g[2])) return { who: g[1], tail: g[2] };
+  const n = t.match(/^((?:[A-Z][\w'’.-]*)(?:\s+(?:(?:and|&|vs\.?)\s+)?[A-Z][\w'’.-]*)*)\s*[,;\u2013\u2014-]?\s+([a-z].*)$/);
+  if (n && TAIL_START_RE.test(n[2])) return { who: n[1], tail: n[2] };
+  return null;
+}
+// What a photo's subject is doing: a gerund or a place/time word.
+const TAIL_START_RE = /^(?:[a-z]+ing|at|on|in|after|before|during|with|mid[- ]\w+|together|face\s+to\s+face|side\s+by\s+side|post[- ]?game|pre[- ]?game)\b/;
 function mergeDir(into, dir) {
   dir.highlight.forEach(h => { if (!into.highlight.some(x => x.text.toLowerCase() === h.text.toLowerCase())) into.highlight.push(h); });
   if (dir.photo) addPhoto(into, dir.photo);
@@ -667,19 +692,29 @@ function readSkeleton(text, { max = MAX_SLIDES } = {}) {
     let title = '';
     const tweets = [];
     if (sec.header?.rest) {
-      const head = readLine(sec.header.rest);
+      let head = readLine(sec.header.rest);
+      // "Slide 2: Both legends, still chasing a ring": words on a slide
+      // header with a tail after the group are that slide's copy.
+      if (head.groupTail && sec.header.kind === 'slide') head = { text: head.groupTail, dir: emptyDirections(), tweets: head.tweets, others: [] };
       mergeDir(dir, head.dir);
       tweets.push(...head.tweets);
       title = ROLE_ONLY_RE.test(head.text) ? '' : roleTitle(head.text);
     }
     const kept = [];
+    const groupLines = [];
     sec.raw.forEach(line => {
       const read = readLine(line);
+      if (read.groupTail) { groupLines.push(read); return; }
       mergeDir(dir, read.dir);
       read.tweets.forEach(u => { if (!tweets.includes(u)) tweets.push(u); });
       if (read.text && read.cut) kept.push(read.text);
       else if (read.text) kept.push(line.replace(URL_RE, ' ').replace(PHOTO_BRACKET_RE, ' ').replace(HIGHLIGHT_BRACKET_RE, m => (readHighlight(m) ? ' ' : m)).replace(/[^\S\t\n]+$/g, ''));
     });
+    // A slide whose only words are "Both QBs, struggling": that is its copy,
+    // not a photo note (a slide never vanishes). Beside other copy it is the
+    // slide's photo note.
+    if (groupLines.length && !title && !kept.length && sec.header?.kind === 'slide') groupLines.forEach(r => kept.push(r.groupTail));
+    else groupLines.forEach(r => mergeDir(dir, r.dir));
     // No title on the header line: a heading-like first line is the title
     // (ALL CAPS, or short with no end stop), never a sentence of body copy,
     // a bullet or a numbered list line.

@@ -182,7 +182,8 @@
   // Each verified photo goes to the side that names its person; a side with
   // no photo stays as the template draws it (never someone else's photo).
   const TWO_PHOTO = new Set(['stats-double-ent', 'double-entity-quote']);
-  const last = name => String(name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).pop() || '';
+  // (Accents folded first, as the server's lastOf does: "Dončić" -> "doncic", never "i".)
+  const last = name => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).pop() || '';
   async function setTwoPhotos(option, ctx) {
     const f = option.fields || {};
     // A stand-in (a team or topic photo, not the person) never goes on a side.
