@@ -1476,8 +1476,53 @@ function withSlides(plan, slides) {
   return next;
 }
 
+// ─── Two-photo Cover ───────────────────────────────────────────────────────
+// Slide 1's photo note names two people ("IMAGE OF BOTH", "photo of A and B",
+// "both players"): the Cover shows both, one verified ES photo each, side by
+// side (or split on a diagonal when the note or headline sets them against
+// each other). Only when each photo is a verified ES Image Pool photo of its
+// own named person (two different photos); otherwise the single-photo Cover
+// stays as it is. The headline (pills) is never touched.
+// -> { options, applied, reason, split?, left?, right? }
+const ES_PHOTO_HOSTS = new Set(['image-cdn.essentiallysports.com', 'www.essentiallysports.com', 'www.staging.essentiallysports.com']);
+const ES_BUCKET_HOST = /^essentiallysports-images-v2prod\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/;
+function esPhoto(p) {
+  if (!p || p.verified !== true || p.topic || p.graphic === true) return false;
+  let source;
+  try { source = new URL(String(p.sourceUrl || '')); } catch (error) { return false; }
+  if (source.protocol !== 'https:' || !(ES_PHOTO_HOSTS.has(source.hostname.toLowerCase()) || ES_BUCKET_HOST.test(source.hostname.toLowerCase()))) return false;
+  const url = String(p.url || '');
+  return url.startsWith('/api/es-image-search?image=') || url === String(p.sourceUrl);
+}
+// (Accents folded: "Jokić" = "Jokic".)
+const lastOf = name => squash(String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')).trim().split(' ').pop() || '';
+const RIVALRY = /\b(?:vs\.?|versus|rival\w*|feud\w*|face[- ]?off|facing\s+off|beef|showdown|duel\w*|clash\w*|head[- ]to[- ]head|square\s+off|staring\s+down|arguing|against\s+each\s+other)\b/i;
+const TWO_PEOPLE = new Set(['stats-double-ent', 'double-entity-quote']);
+const showsTwo = o => Boolean(o && (TWO_PEOPLE.has(o.template) || sidedOption(o) || o.twoPhoto || (o.template === 'quote-card' && (o.fields?.people || []).filter(Boolean).length >= 2)));
+function twoPhotoCover(options, { people = [], main = null, mainWho = '', side = null, sideWho = '', mood = '', headline = '' } = {}) {
+  const list = Array.isArray(options) ? options : [];
+  const same = (a, b) => Boolean(lastOf(a) && lastOf(a) === lastOf(b));
+  const two = (people || []).filter(Boolean).filter((p, i, all) => all.findIndex(q => same(q, p)) === i).slice(0, 2);
+  if (two.length < 2) return { options: list, applied: false, reason: 'one-person' };
+  const at = list.findIndex(o => o && o.template === 'cover' && !o.twoPhoto);
+  if (at < 0) return { options: list, applied: false, reason: 'no-cover' };
+  const mainAt = two.findIndex(p => same(p, mainWho));
+  if (mainAt < 0 || !esPhoto(main)) return { options: list, applied: false, reason: 'no-main-photo' };
+  const other = two[1 - mainAt];
+  const second = same(sideWho, other) ? (side?.photos || []).find(esPhoto) : null;
+  if (!second) return { options: list, applied: false, reason: 'no-second-photo', missing: other };
+  if (String(second.sourceUrl) === String(main.sourceUrl)) return { options: list, applied: false, reason: 'same-photo', missing: other };
+  const [side0, diag] = RULES.TWO_PHOTO?.splits || ['side', 'diagonal'];
+  const split = RIVALRY.test(`${mood || ''} ${headline || ''}`) ? diag : side0;
+  const cover = { ...list[at], twoPhoto: { split, left: two[0], right: two[1] }, why: `${two[0]} and ${two[1]}, a photo each, under your headline` };
+  const rest = list.filter((_, i) => i !== at);
+  // It leads, unless the lead already shows both people (a two-person template or a two-sided layout).
+  const next = showsTwo(list[0]) && at > 0 ? [list[0], cover, ...rest.slice(1)] : [cover, ...rest];
+  return { options: next, applied: true, reason: 'two-photo', split, left: two[0], right: two[1] };
+}
+
 // The copy that should be on slide n (for the reply and Edit with AI).
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { twoPhotoCover, esPhoto, restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

@@ -157,5 +157,25 @@
     uncapped: Object.freeze(['power-rankings']),
   });
 
-  return { VERSION: '2026-12-04', CANVAS, SAFE_AREA, FIT, BANNED, WEAK_WORDS, VOICE, STAT_LABELS, PILL, LIST, pillMetrics, pillMist, pillTextColor, contrastRatio };
+  // Two-photo Cover (Design from a brief, 2026-12-08): a photo note naming two
+  // people ("IMAGE OF BOTH", "photo of A and B") puts a verified ES photo of
+  // each on the Cover, side by side or split on a diagonal (the note or the
+  // headline sets them against each other). Each photo is cropped so its face
+  // centre sits at faceY of the canvas height, the face stays above faceMax
+  // (the headline pills sit below it) and its centre below faceMin (clear of
+  // the ES mark and the top edge), zooming in up to maxZoom when needed.
+  // The pills, the ES mark and the brand colours are the Cover's own.
+  // slant: the diagonal's horizontal travel, top to bottom, as a share of the
+  // width; seam: the dividing line in canvas px (1080 wide).
+  const TWO_PHOTO = Object.freeze({
+    splits: Object.freeze(['side', 'diagonal']),
+    faceY: 0.3,
+    faceMin: 0.2,
+    faceMax: 0.52,
+    maxZoom: 1.6,
+    slant: 0.16,
+    seam: 6,
+  });
+
+  return { VERSION: '2026-12-04', CANVAS, SAFE_AREA, FIT, BANNED, WEAK_WORDS, VOICE, STAT_LABELS, PILL, LIST, TWO_PHOTO, pillMetrics, pillMist, pillTextColor, contrastRatio };
 }));

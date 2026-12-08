@@ -204,6 +204,39 @@
     call('syncEntityPhotoControls2');
   }
 
+  // Two-photo Cover: a photo note naming two people ("IMAGE OF BOTH", "photo
+  // of A and B"). The main photo (state.photo) is one person, ctx.sidePhoto
+  // the other, both verified ES photos the server found for those names. The
+  // canvas (index.html drawCoverTwoPhotos) draws them side by side or on a
+  // diagonal while state.photo is still this photo; a swapped or removed main
+  // photo is the single-photo Cover again. Anything missing or not matching
+  // its person: nothing is set, the Cover keeps its one photo.
+  async function setCoverTwo(option, ctx) {
+    const plan = option.twoPhoto || {};
+    const side = ctx.sidePhoto;
+    if (!ctx.photo?.url || ctx.photoTopic || !side?.url || side.verified === false || !state.photo) return false;
+    const names = [plan.left, plan.right];
+    const at = who => names.findIndex(n => last(n) && last(n) === last(who));
+    const mainAt = at(ctx.photoWho || ctx.subject);
+    const sideAt = at(side.who);
+    if (mainAt < 0 || sideAt < 0 || mainAt === sideAt) return false;
+    let img = null;
+    try { img = await loadImageFromUrl(side.url); } catch (error) { img = null; }
+    if (!img) return false;
+    const face = f => (f && Number.isFinite(f.x) && Number.isFinite(f.y) ? { x: f.x, y: f.y, h: Number(f.h) || 0 } : null);
+    state.coverTwo = {
+      photo: img,
+      name: side.title || side.who || 'Photo',
+      who: side.who || '',
+      face: face(side.face),
+      mainFace: face(ctx.photoFace),
+      split: plan.split === 'diagonal' ? 'diagonal' : 'side',
+      mainSide: mainAt === 0 ? 'left' : 'right',
+      baseSrc: String(state.photo.src || ''),
+    };
+    return true;
+  }
+
   // Long Quote: its name tag is the speaker (the template's default reads
   // "BY ES STAFF", which put a player's words under ES's name). The speaker
   // comes from the brief ("Mahomes on the locker room: "...""), the full name
@@ -245,9 +278,13 @@
       photo: ctx.photo || null,
       photoFallback: ctx.photoFallback !== false,
     };
+    // A design starts without the two-photo Cover; only a Cover option that
+    // asks for it (option.twoPhoto, from the server) sets it again.
+    state.coverTwo = null;
     if (api.SUPPORTED.includes(option.template)) {
       await api.apply(spec);
       focusPlacedPhoto(ctx);
+      if (option.template === 'cover' && option.twoPhoto) await setCoverTwo(option, ctx);
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
       if (option.template === 'long-quote') setLongQuoteName(option, ctx);
       if (option.template === 'listicle-type-1' || option.template === 'listicle-type-2') applyRowHighlight(option, ctx);

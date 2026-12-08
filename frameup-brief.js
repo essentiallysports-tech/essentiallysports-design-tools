@@ -1129,6 +1129,18 @@
   }
 
 
+  // A pool photo's face (0-1): its face box, else its head point, else the top
+  // of the person's box. null when the reply has none.
+  function faceFrom(p) {
+    const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
+    const b = p?.faceBox;
+    if (b && unit(b.x) && unit(b.y) && unit(b.w) && unit(b.h) && b.w > 0 && b.h > 0) return { x: b.x + b.w / 2, y: b.y + b.h / 2, h: b.h };
+    if (p?.focal && unit(p.focal.x) && unit(p.focal.y)) return { x: p.focal.x, y: p.focal.y, h: 0 };
+    const f = p?.focus;
+    if (f && !Array.isArray(f) && unit(f.x) && unit(f.y) && unit(f.w) && unit(f.h) && f.w > 0 && f.h > 0) return { x: f.x + f.w / 2, y: f.y + Math.min(f.h, 0.5) / 3, h: 0 };
+    return null;
+  }
+
   function ctxFor(index) {
     const photo = session.photos[session.photoIndex] || null;
     const option = session.options[index] || {};
@@ -1139,10 +1151,12 @@
       tweets: session.tweets,
       cutouts: session.cutouts,
       photo: photo ? { url: photo.url, title: photo.title, sourceUrl: photo.sourceUrl || '', ...(Array.isArray(photo.focus) ? { focus: photo.focus } : {}) } : null,
+      // Where the main photo's face is (the two-photo Cover keeps both faces clear of the headline).
+      photoFace: photo ? faceFrom(photo) : null,
       // Head-to-Head / Two-Person Quote: who the main photo shows, and the other person's photo.
       photoWho: photo?.topic ? '' : (session.subject || ''),
       photoTopic: Boolean(photo?.topic),
-      sidePhoto: (() => { const side = (session.sidePhotos || [])[0]; const p = side?.photos?.[0]; return p ? { url: p.url, title: p.title || side.who || '', who: side.who || '' } : null; })(),
+      sidePhoto: (() => { const side = (session.sidePhotos || [])[0]; const p = side?.photos?.[0]; return p ? { url: p.url, title: p.title || side.who || '', who: side.who || '', verified: p.verified === true, face: faceFrom(p) } : null; })(),
       // Edit with AI keeps a colour pair / team on the option itself.
       palette: Number.isInteger(option.palette) ? option.palette : paletteFor(session.options, index),
       teamLocked: Boolean(option.teamLocked),
