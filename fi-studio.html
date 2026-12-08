@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hero FI | FrameUp</title>
+  <meta name="description" content="FrameUp Hero FI: the EssentiallySports homepage black and white feature image, made from licensed ES photos.">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="preload" href="/vendor/supabase-js-2.118.0.min.js" as="script" integrity="sha384-UagCvVPT5XXA0Hx+nJYUAGBFseHT9zBgpJMSebsAxl9lciTwbT+39j5VfRjdP5Tp" crossorigin="anonymous">
+  <script src="frameup-errors.js?v=20261121-rel2"></script>
+  <script src="es-auth-config.js?v=20260707-auth4"></script>
+  <script src="es-auth.js?v=20261127-ux1"></script>
+  <script src="frameup-track.js?v=20261130-scale1"></script>
+  <script>
+    window.ESAuth?.requireAuth(`fi-studio.html${window.location.search}${window.location.hash}`);
+  </script>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://image-cdn.essentiallysports.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Condensed:wght@700;800&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="theme.css?v=20261130-esselect">
+  <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
+  <link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
+  <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
+  <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
+  <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
+  <link rel="stylesheet" href="fi-studio.css?v=20261208-fi1">
+  <script src="theme.js?v=20261120-rel2"></script>
+  <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
+  <script src="site-chrome.js?v=20261120-rel2"></script>
+  <script src="frameup-ai-mode.js?v=20261129-aicore1"></script>
+  <script src="app-shell.js?v=20261208-fi1"></script>
+  <script src="frameup-update-check.js?v=20261201-busy2"></script>
+  <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
+  <script src="frameup-tour.js?v=20261117-tour1"></script>
+  <script src="tours/updates.js?v=20261121-notes"></script>
+  <script src="tours/tours.js?v=20261201-simple1"></script>
+  <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
+  <script src="es-motion.js?v=20261115-ds1"></script>
+</head>
+<body class="fi-body">
+  <nav class="navbar">
+    <a class="navbar-logo" href="index.html" aria-label="EssentiallySports home">
+      <img src="brand-logo-blue.svg" alt="EssentiallySports">
+    </a>
+    <div class="navbar-menu">
+      <div class="nav-dropdown">
+        <a class="nav-trigger has-chevron" href="index.html#intro" aria-haspopup="true" aria-expanded="false">Resources</a>
+        <div class="nav-dropdown-menu" role="menu" aria-label="Resources">
+          <a href="index.html#logo-guidelines" data-route="logo-guidelines" role="menuitem">Logo Guidelines</a>
+          <a href="index.html#social-guidelines" data-route="social-guidelines" role="menuitem">Social Media Guidelines</a>
+          <a href="index.html#video-guidelines" data-route="video-guidelines" role="menuitem">Video Guidelines</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <a class="nav-trigger has-chevron" href="index.html#frames" data-route="frames" aria-haspopup="true" aria-expanded="false">Design Tools</a>
+        <div class="nav-dropdown-menu" role="menu" aria-label="Design workspaces">
+          <a href="index.html#frames" data-route="frames" role="menuitem">Home</a>
+          <a href="index.html#instagram" data-route="instagram" role="menuitem">Social Media</a>
+          <a href="index.html#youtube" data-route="youtube" role="menuitem">YouTube</a>
+          <a href="index.html#newsletter" data-route="newsletter" role="menuitem">Newsletter</a>
+          <a href="reels.html" role="menuitem">Reel Captions</a>
+        </div>
+      </div>
+      <a href="design-request.html">Design Request</a>
+      <a href="generate.html">Generate</a>
+      <a href="gallery.html">Gallery</a>
+      <a href="image-pool.html">ES Image Pool</a>
+      <a href="dashboard.html" data-admin-only hidden aria-hidden="true">Dashboard</a>
+      <a href="index.html#faq" data-route="faq">FAQ</a>
+      <a href="tool-feedback.html">Tool Feedback</a>
+    </div>
+    <div class="navbar-right">
+      <div class="profile-menu" id="profile-menu"></div>
+      <a class="navbar-icon-btn" href="https://www.facebook.com/essentiallysports" title="Facebook" aria-label="Facebook"><img src="social-icons/nav-facebook.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://twitter.com/es_sportsnews" title="X" aria-label="X"><img src="social-icons/nav-x.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.linkedin.com/company/essentiallysports" title="LinkedIn" aria-label="LinkedIn"><img src="social-icons/nav-linkedin.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.instagram.com/essentiallysports" title="Instagram" aria-label="Instagram"><img src="social-icons/nav-instagram.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.youtube.com/essentiallysports" title="YouTube" aria-label="YouTube"><img src="social-icons/nav-youtube.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://news.google.com/publications/CAAqBwgKMJqW_gwwkoGBAw" title="Google News" aria-label="Google News"><img src="social-icons/nav-google-news.svg" alt=""></a>
+    </div>
+  </nav>
+
+  <main class="fi-page ais-page" id="main">
+    <h1 class="es-sr-only" id="fi-title">Hero FI</h1>
+    <section class="ais-wrap ais-work fi-view" id="fi-view" aria-labelledby="fi-title" data-state="loading">
+      <header class="fi-head">
+        <div>
+          <p class="fi-head__kicker">AI Studio</p>
+          <h2 class="fi-head__title">Hero FI</h2>
+          <p class="fi-head__lede">The ES homepage feature image: people cut out in black and white, team colours kept, grey paper, a fade to black. Made from licensed ES photos.</p>
+        </div>
+      </header>
+      <div class="es-callout fi-notice" id="fi-notice" role="status" hidden></div>
+
+      <div class="fi-grid" id="fi-grid">
+        <div class="fi-col fi-col--input">
+          <section class="fi-step" aria-labelledby="fi-step1">
+            <h3 class="fi-step__title" id="fi-step1"><span class="fi-step__num" aria-hidden="true">1</span>Who is in it</h3>
+            <div class="es-field">
+              <label class="es-field__label" for="fi-headline">Headline or ES article link</label>
+              <div class="fi-row">
+                <input class="es-input" id="fi-headline" type="text" autocomplete="off" placeholder="Shedeur mimics Deion as Burrow loses it at the sideline">
+                <button class="es-btn es-btn--sm" type="button" id="fi-find">Find people</button>
+              </div>
+              <p class="es-field__hint">Your headline is never rewritten. It only picks the people and shows in the preview.</p>
+            </div>
+            <div class="es-field">
+              <label class="es-field__label" for="fi-name">Or add a person</label>
+              <div class="fi-row">
+                <input class="es-input" id="fi-name" type="text" autocomplete="off" placeholder="Player or coach name">
+                <button class="es-btn es-btn--sm" type="button" id="fi-add">Add</button>
+              </div>
+            </div>
+            <ol class="fi-people" id="fi-people" aria-label="People in the image"></ol>
+            <p class="fi-empty" id="fi-people-empty">Add 1 to 4 people. Each gets an ES Image Pool photo you can swap.</p>
+          </section>
+
+          <section class="fi-step" aria-labelledby="fi-step2">
+            <h3 class="fi-step__title" id="fi-step2"><span class="fi-step__num" aria-hidden="true">2</span>Make it</h3>
+            <button class="es-btn es-btn--primary fi-make" type="button" id="fi-make" disabled>Make Hero FI</button>
+            <p class="es-field__hint" id="fi-cost">One AI restyle per person, about $0.04 each. Layouts and grades are free.</p>
+            <details class="fi-more" id="fi-more">
+              <summary>More options</summary>
+              <div class="fi-more__body">
+                <div class="es-field">
+                  <span class="es-field__label" id="fi-face-label">Faces</span>
+                  <div class="es-segmented es-segmented--sm" role="radiogroup" aria-labelledby="fi-face-label" id="fi-face">
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-face="original">Original face</button>
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="false" tabindex="-1" data-face="ai">AI retouch</button>
+                  </div>
+                  <p class="es-field__hint">Original face keeps every pixel of the licensed photo; the AI only picks the colours. AI retouch shows the AI's version, which may alter details.</p>
+                </div>
+                <div class="es-field">
+                  <span class="es-field__label" id="fi-grade-label">Black and white</span>
+                  <div class="es-segmented es-segmented--sm" role="radiogroup" aria-labelledby="fi-grade-label" id="fi-grade">
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="false" tabindex="-1" data-grade="soft">Soft</button>
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-grade="es">ES</button>
+                    <button class="es-segmented__item" type="button" role="radio" aria-checked="false" tabindex="-1" data-grade="punchy">Punchy</button>
+                  </div>
+                </div>
+                <div class="es-field">
+                  <label class="es-field__label" for="fi-keep">Also keep this colour</label>
+                  <div class="fi-row">
+                    <input class="fi-swatch" id="fi-keep" type="color" value="#bf5700">
+                    <button class="es-btn es-btn--sm" type="button" id="fi-keep-add">Keep it</button>
+                    <button class="es-btn es-btn--sm es-btn--tertiary" type="button" id="fi-keep-clear" hidden>Clear</button>
+                  </div>
+                  <p class="es-field__hint">For when a kit colour turned grey (most useful without AI).</p>
+                </div>
+              </div>
+            </details>
+          </section>
+        </div>
+
+        <div class="fi-col fi-col--output">
+          <section class="fi-step" aria-labelledby="fi-step3">
+            <h3 class="fi-step__title" id="fi-step3"><span class="fi-step__num" aria-hidden="true">3</span>Pick and download</h3>
+            <div class="fi-variants" id="fi-variants" role="radiogroup" aria-label="Layouts"></div>
+            <p class="fi-empty" id="fi-variants-empty">Your four layouts appear here, desktop and mobile side by side.</p>
+            <div class="fi-preview" id="fi-preview" hidden>
+              <div class="es-field">
+                <label class="es-field__label" for="fi-overlay">Headline preview (not saved in the image)</label>
+                <input class="es-input" id="fi-overlay" type="text" autocomplete="off" placeholder="Type or paste the headline to see it on the image">
+              </div>
+              <div class="fi-slots">
+                <figure class="fi-slot fi-slot--d"><div class="fi-slot__frame"><canvas id="fi-slot-d" aria-label="Desktop preview in the homepage slot"></canvas><div class="fi-slot__shade" aria-hidden="true"></div><p class="fi-slot__headline" id="fi-slot-d-text"></p></div><figcaption>Desktop slot (2.27:1)</figcaption></figure>
+                <figure class="fi-slot fi-slot--m"><div class="fi-slot__frame"><canvas id="fi-slot-m" aria-label="Mobile preview in the homepage slot"></canvas><div class="fi-slot__shade" aria-hidden="true"></div><p class="fi-slot__headline" id="fi-slot-m-text"></p></div><figcaption>Mobile slot (0.63:1)</figcaption></figure>
+              </div>
+              <div class="es-callout fi-warn" id="fi-warn" role="status" hidden></div>
+              <div class="fi-downloads">
+                <button class="es-btn" type="button" id="fi-dl-both">Download D + M (.zip)</button>
+                <button class="es-btn es-btn--sm" type="button" id="fi-dl-d">Desktop JPG</button>
+                <button class="es-btn es-btn--sm" type="button" id="fi-dl-m">Mobile JPG</button>
+                <button class="es-btn es-btn--sm" type="button" id="fi-dl-n">Newsletter FI</button>
+                <button class="es-btn es-btn--sm es-btn--tertiary" type="button" id="fi-copy-credit">Copy credits</button>
+              </div>
+              <p class="es-field__hint">Desktop 2560&times;1240, mobile 1478&times;2560, newsletter 1347&times;654. JPG, made in your browser.</p>
+            </div>
+          </section>
+          <footer class="fi-disclosure" id="fi-disclosure" aria-label="How this image was made">
+            <p id="fi-disclosure-text">Cut-out and colours chosen by AI from the licensed photo. Faces are the original photo.</p>
+            <p id="fi-credits"></p>
+          </footer>
+        </div>
+      </div>
+      <p class="es-sr-only" id="fi-announce" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <footer class="site-footer" aria-label="Site footer"></footer>
+
+  <script src="frameup-zip.js?v=20261118-rel1"></script>
+  <script src="fi-render.js?v=20261208-fi1"></script>
+  <script src="fi-studio.js?v=20261208-fi2"></script>
+</body>
+</html>

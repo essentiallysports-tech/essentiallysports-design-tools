@@ -63,6 +63,10 @@ const IMAGE_PRICES = {
   'meta/muse-image-1.0': 0.01,
   'google/gemini-3.1-flash-lite-image': 0.034,
   'google/gemini-3.1-flash-image': 0.067,
+  // Hero FI restyle (image edit, 1K). The Gateway's usage.cost wins when it is
+  // in the reply (measured 0.0422 on 2026-12-08: list price plus reasoning tokens).
+  'google/gemini-nano-banana-2.1': 0.0336,
+  'openai/gpt-image-2': 0.05,
 };
 // USD per 1M tokens. Unknown models count at main rates (scripts/test-ai-guardrails.mjs
 // fails if a default model has no entry).
@@ -159,6 +163,8 @@ const FEATURE_NAMES = [
   ['design-research', 'Web research for designs'],
   ['trend', 'AI headline ideas'],
   ['newsroom-editor', 'The Newsroom AI editor'],
+  ['fi-restyle', 'Hero FI restyle'],
+  ['fi-subjects', 'Hero FI subjects'],
   ['video-ads-find-clips', 'Clip search'],
   ['video-ads-moments-with-clips', 'Clip search'],
   ['video-ads-copy', 'AI ad copy'],
@@ -393,6 +399,9 @@ const FEATURE_ROUTES = Object.freeze([
   // Images and cut-outs (not text calls)
   { feature: 'remove-bg', tier: 'image', direct: true, why: 'Background removal' },
   { feature: 'gen-assets', tier: 'image', direct: true, why: 'Generated art (_asset-service.js)' },
+  // Hero FI (fi-restyle.js, admins first)
+  { feature: 'fi-restyle', tier: 'image', why: 'Hero FI B&W restyle of one licensed photo (aiImageEdit)' },
+  { feature: 'fi-subjects', tier: 'legacy', why: 'Hero FI: the people named in a headline (cheapest light model, JSON)' },
 ]);
 const ROUTE_TIERS = new Set([...TEXT_TIERS, ...OTHER_TIERS, 'legacy']);
 function routeEnvName(name) { return `AI_ROUTE_${String(name || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`; }
@@ -1366,12 +1375,63 @@ async function aiImage({ prompt, model = MODELS.image, size = '1024x1280', timeo
   }
 }
 
+// One image EDIT of a supplied photo (Hero FI restyle). Never used to draw a
+// person from text: the caller sends a licensed photo and an edit prompt.
+// google/* answers through /chat/completions with the photo as an image_url
+// content part; openai/* and bfl/* use the JSON /images/edits form. Cost is
+// the Gateway's own usage.cost when the reply has it, else IMAGE_PRICES.
+// Returns { dataUrl, model, cost, ms }. Throws on any failure. Logged with images: 1.
+async function aiImageEdit({ prompt, images = [], model = 'google/gemini-nano-banana-2.1', timeoutMs = 45000, size = '1536x1024', track } = {}) {
+  if (!process.env.AI_GATEWAY_API_KEY) throw new Error('AI_GATEWAY_API_KEY is not set.');
+  if (trackDisabled(track)) throw featureOffError(track.feature || track.task);
+  assertAiMode();
+  const refs = (Array.isArray(images) ? images : [images]).map(String).filter(url => /^data:image\/(?:png|jpeg|webp);base64,/.test(url) || /^https:\/\//.test(url));
+  if (!refs.length) throw new Error('aiImageEdit needs a photo.');
+  const started = Date.now();
+  const headers = { 'content-type': 'application/json', Authorization: `Bearer ${process.env.AI_GATEWAY_API_KEY}` };
+  try {
+    let dataUrl = '';
+    let usageCost = NaN;
+    if (model.startsWith('google/')) {
+      const content = [{ type: 'text', text: prompt }, ...refs.map(url => ({ type: 'image_url', image_url: { url } }))];
+      const response = await fetch(`${GATEWAY}/chat/completions`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ model, modalities: ['text', 'image'], messages: [{ role: 'user', content }] }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw gatewayError(response.status, data?.error?.message, `Image edit failed: ${response.status}`);
+      dataUrl = String(data?.choices?.[0]?.message?.images?.[0]?.image_url?.url || '');
+      usageCost = Number(data?.usage?.cost);
+    } else {
+      const response = await fetch(`${GATEWAY}/images/edits`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ model, prompt, images: refs.map(url => ({ image_url: url })), size, quality: 'medium', n: 1 }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw gatewayError(response.status, data?.error?.message, `Image edit failed: ${response.status}`);
+      const b64 = data?.data?.[0]?.b64_json;
+      if (b64) dataUrl = `data:image/${b64.startsWith('/9j/') ? 'jpeg' : 'png'};base64,${b64}`;
+      usageCost = Number(data?.usage?.cost);
+    }
+    if (!/^data:image\/(?:png|jpeg|webp);base64,/.test(dataUrl)) throw new Error('The image model returned no image.');
+    const cost = Number.isFinite(usageCost) && usageCost > 0 ? Math.round(usageCost * 1e6) / 1e6 : (IMAGE_PRICES[model] ?? 0.07);
+    const ms = Date.now() - started;
+    await logUsage(track, { model, ok: true, input_tokens: 0, output_tokens: 0, images: 1, cost_usd: cost, duration_ms: ms });
+    return { dataUrl, model, cost, ms };
+  } catch (error) {
+    await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, images: 0, cost_usd: 0, duration_ms: Date.now() - started, error: String(error.message || error).slice(0, 200) });
+    throw error;
+  }
+}
+
 module.exports = {
   POLICY, parseUsd, policyLimit, userWeeklyLimitUsd, nextWeekStartUtc, cronSpendGate, aiBudgetStatus,
   withAiMode, annotateFree, freeModeGate, enterFreeMode, inFreeMode, freeModeReason, freeModeError, freeModeNotice, freeModeInfo,
   isGatewayBudgetReply, markGatewayBudget, gatewayBudgetRecent, FREE_REASONS, FREE_NOTES,
   _resetFreeMode() { gatewayBudgetAt = 0; },
-  gatewayConfigured, aiText, aiImage, aiWebResearch, costUsd, audioCostUsd, isBudgetError, logBackupCall, logUsage,
+  gatewayConfigured, aiText, aiImage, aiImageEdit, aiWebResearch, costUsd, audioCostUsd, isBudgetError, logBackupCall, logUsage,
   userOverHourlyLimit, userOverWeeklyLimit, teamOverWeeklyLimit, weeklyLimitMessage, teamLimitMessage, weekStartUtc,
   aiSpendGate, aiGuardConfig, featureDisabled, trackDisabled, featureOffMessage, featureOffError, modelFor, economyMode, failClosed, teamWeeklyLimitUsd, warnEvent,
   aiTranscribe, transcriptionPlan, transcriptionWords, TRANSCRIPTION_MODEL,

@@ -15,9 +15,12 @@
   // item is adminOnly and /api/newsroom checks is_es_designer_admin); false
   // hides it. newsroomOutbox: the shared Outbox, off until its migration is
   // approved and applied.
-  const FEATURES = Object.freeze({ requests: false, newsroom: 'admins', newsroomOutbox: false });
+  // webFi (Hero FI, 2026-12-08): 'admins' shows it to admins only (adminOnly
+  // item; /api/fi-restyle checks is_es_designer_admin via FI_ACCESS); true for
+  // everyone (set FI_ACCESS in netlify/functions/fi-restyle.js too); false hides it.
+  const FEATURES = Object.freeze({ requests: false, newsroom: 'admins', newsroomOutbox: false, webFi: 'admins' });
   window.FrameUpFeatures = FEATURES;
-  const PAUSED_NAV_IDS = [...(FEATURES.requests ? [] : ['request', 'my-requests']), ...(FEATURES.newsroom ? [] : ['newsroom'])];
+  const PAUSED_NAV_IDS = [...(FEATURES.requests ? [] : ['request', 'my-requests']), ...(FEATURES.newsroom ? [] : ['newsroom']), ...(FEATURES.webFi ? [] : ['hero-fi'])];
   // [qa-auth-errors] Set while this page is being replaced: the redirect stops
   // the parser, DOMContentLoaded fires on a document with no <body>, and the
   // shell used to crash in buildSidebar (a "reading 'prepend'" report from
@@ -65,6 +68,7 @@
     trending: icon('<path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/>'),
     film: icon('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>'),
     shirt: icon('<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>'),
+    heroFi: icon('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h18"/><circle cx="12" cy="9" r="3"/>'),
     newspaper: icon('<path d="M15 18h-5"/><path d="M18 14h-8"/><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="10" y="6" rx="1"/>'),
     sliders: icon('<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>'),
   };
@@ -96,6 +100,7 @@
         { id: 'video-ads', label: 'Video Ads', short: 'Ads', href: 'video-ads.html', icon: 'video', added: '2026-11-16', desc: 'Newsletter sign-up video ads: a trending clip, ES copy styles and a CTA, exported as MP4.' },
         { id: 'reel-maker', label: 'Reels Studio', short: 'Studio', href: 'reel-maker.html', icon: 'film', added: '2026-11-17', desc: 'Turn a trend or a brief into a 20–45 s 9:16 reel: script, ES photos, stat cards, voiceover and captions. No game footage.' },
         { id: 'newsroom', label: 'Newsroom', short: 'News', href: 'newsroom.html', icon: 'newspaper', adminOnly: true, added: '2026-12-07', desc: 'The ES newspaper feed ranked for each fan page. Design a post from any story in one click.' },
+        { id: 'hero-fi', label: 'Hero FI', short: 'FI', href: 'fi-studio.html', icon: 'heroFi', adminOnly: true, added: '2026-12-08', desc: 'The ES homepage black and white feature image: licensed photos cut out, team colours kept, desktop and mobile sizes.' },
       ],
     },
     {
@@ -148,6 +153,7 @@
     'video-ads.html': 'video-ads',
     'merch.html': 'merch',
     'newsroom.html': 'newsroom',
+    'fi-studio.html': 'hero-fi',
     'reel-maker.html': 'reel-maker',
     'design-request.html': 'request',
     'requests.html': 'my-requests',
@@ -298,6 +304,7 @@
     [/^reels/, 'Reels Studio'],
     [/^merch/, 'Merch Designs'],
     [/^newsroom/, 'Newsroom'],
+    [/^fi-/, 'Hero FI'],
   ];
   let usageSlot = null;
   let usageLoading = false;

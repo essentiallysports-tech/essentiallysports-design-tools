@@ -140,6 +140,9 @@
     "api/es-generate-image.js": {
       "maxDuration": 60
     },
+    "api/fi-restyle.js": {
+      "maxDuration": 60
+    },
     "api/trend-design.js": {
       "maxDuration": 60
     },
