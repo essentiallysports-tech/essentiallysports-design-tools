@@ -4,6 +4,48 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-08 — Suhail (Claude, Hero FI: Figma-compare reviewer fixes) (worktree ds-branches/fi-bw, branch feature-image-bw, on f565808, committed, NOT pushed)
+- Workflow step: verify 14 reviewer findings from the Figma comparison (Section 3, 2770:7811; Figma read only), fix the real ones. origin/main still cd11432. $0 spent: no new Gateway calls, everything re-rendered offline from the cached restyles.
+- **Cut-out edges (major):** the photo cut-out is eroded 3 px and feathered 1 px (was 2 / 2). The new defringe() swaps the colour in the partly transparent band, and a ring just outside it, for the mean of nearby fully inside pixels, so the photo's light background never shows as a rim. drawScaled hardens alpha on upscale to about 1 canvas px.
+  - aiSilhouette no longer treats a flat light patch along the outside edge as an enclosed hole. This was biting a notch out of Breece's white T-shirt shoulder (the "light rim").
+- **Short photos (major):** the alpha fade-out at the bottom of a photo is gone.
+  - A body must reach the fade where it is fully opaque under that person: D 0.88 plus 0.15 x its right edge share (the bottom edge on the right side); M 0.75.
+  - The order of fixes: enlarge (up to 1.6x the plan), then move down, then, as a last resort, run the last photo row on down to the bottom edge, opaque, turning into the fade colour over 6% H.
+  - M 2x2 back-row people are "back" and skip this.
+- **Sizes and bleed (major):**
+  - D single head 0.38 H, which is about 18% W (Kelce and Jerry now 18.4% W, against 15-16% before), head top 7%.
+  - D pair 0.34 / 0.32 at 31% / 72%. Trio flanks 0.28.
+  - New bleedEdges(): the outermost D/N people slide out by at most 14% W. A pair reaches within 6% W of the edge, and trio and four flanks go past both edges.
+  - Past MAX_SCALE (2.4 D / 2.8 M), a person is flagged "soft" (a page warning says to pick a bigger ES photo) instead of shrinking the layout. HARD_SCALE 3.2 is the only real limit.
+- **Small lead shrinking everyone (major):**
+  - A side person now keeps its planned head, capped at 98% of max(lead head, own planned head).
+  - The dead `0.92 * min(1, r)` expression is removed.
+  - Test: a 200 px lead with a 1000 px partner. The partner keeps at least 90% of its planned head and is never below 1x.
+- **Team colours (majors):**
+  - Colours come from the team palette (video-ads-teams.js, now loaded by fi-studio.html; person.palette from the Find team). For a single person, it is the palette colour nearest the kit hue; edge washes take the first palette colour that does not merge with the kit (Jaguars gold behind teal Trevor, Jets green behind Breece).
+  - With no team known, the kit colour is used with saturation of at least 0.75. The card shows when anyone has a kit OR a known team.
+  - fadeColour darkens only in HSL lightness, keeping the saturation; #DD1919 is kept as is.
+  - When the kit would merge into the fade (deltaE < 25, or the same hue within 35 degrees), the fade goes to Lab L* < 15. Kelce's red kit gives a dark red; Jerry's navy suit gives (1,33,92), close to Figma's #07103D.
+  - Fades still blend in sRGB like Figma, not in linear RGB.
+- **Jerry residue (major):** the new residueMask() finds kit-coloured AI areas where the photo is grey and textured (someone in front). It cuts them out (closed, plus specks dropped) and sets prep.residueShare. The page shows a "Check the edges" note. It flags only Jerry among the 9 cached subjects. The cut leaves Jerry's right sleeve notched: honest, but the photo is the real fix.
+- **Grade (major):**
+  - Clarity is about 40% lower (es 0.32 to 0.19).
+  - Contrast es 6 to 5.5, with a shadow toe: black 12, and 10/30 maps to 17/28, against 13/20 before.
+  - Dark kit is not saturation-boosted: x0.7 at lum 50 up to x1 at 100, with the boost only from 140. Jerry's photo suit is genuinely royal blue (Figma used a different, navy-suit photo).
+  - There is no unsharp mask in the pipeline. The remaining softness is upscale, now flagged "soft".
+- **M grain (minor):** M uses uncorrelated cells (corr:false), cell 2 at 1478 and amount 16 (high-pass sd ~5.3 at 430, mono). Cell 3 read as square blocks at 1:1. D is unchanged.
+- **M 2x2 (minor):** the back row head top is 8%, and the front faces are clamped inside 2-98% W.
+- **teamPlan crash (minor):** the one-person branch uses `placed.find(lead) || placed[0]` and returns plain when it has no colour. There is a test with an empty-alpha lead.
+- **Variant fallback (minor):** the pick is remembered by id (state.variantId). When Team colours disappears, it falls back to its layout (Lead centre) and returns when the card does. There is a check-fi-ui check.
+- **Ghost logo (minor):** this was skipped as a feature. composeFI({ backdrop }) is implemented (soft-light 50%, centred, 67% W x 82% H) and tested, but the page does not offer it: it needs cleared team marks (owner).
+- Cache keys: fi-render.js and fi-studio.js ?v=20261208-fi5. No pinned test references them.
+- Tests:
+  - test-feature-image: 41 checks. New: the edge ring is not brighter than paper +6 L with no light background in the edge band; short photo opaque and extended; sizes, small lead and soft flag; pair, trio and M 2x2 edges; residue; grade toe, dark-kit saturation, M grain uncorrelated and mono; backdrop; the teamPlan headless lead; palette washes, merge darkening and #DD1919 kept.
+  - check-fi-ui: 0 failures, 0 UI issues.
+  - Also green: test-reload-banner, test-qotd-brief, test-social-template-audit, test-usage-tracking, test-ai-shared-cache, test-ai-counter-cache, test-ai-guardrails, test-vercel-api-adapters.
+- Sheets (Figma | ours): scratchpad fi-bw/out/figma-compare/compare-D.jpg, compare-M.jpg and compare-D-plain-vs-team.jpg (now Team colours pair/trio + plain Kelce). Renders are in the same folder. Driver: fi-bw/figgen/run3.sh + sheets3.sh.
+- Open: (1) M trio lead and M four front-left hit the soft flag (cached ES photos are 1280 px wide), so the owner should pick bigger photos. (2) Kelce in the red kit now has a dark red fade; Figma used his white away kit. (3) Trio washes are orange behind orange kits (Texas and Bengals palettes have no second colour). (4) Ghost logo assets.
+
 ## 2026-12-08 — Suhail (Claude, Hero FI: aligned to the Figma spec) (worktree ds-branches/fi-bw, branch feature-image-bw, rebased on origin/main cd11432, committed, NOT pushed)
 - Source: Figma "ES Design Team Files" (ZtArAy8Oa52pOF92FPl7Zo), Section 3 (2770:7811), 83 D frames (1536x745) and 83 M frames (430x745). Read only; nothing in Figma was edited. Rebase: origin/main had moved 5 commits (brief hardening); the only conflict was this log (both entries kept). No cache-key clashes.
 - **Fade (fi-render.js FADES / FADE_TILT):** D now ramps linearly in luminance from 45% to black at 88% on the left edge (it used to drop early, then hold a shelf, which made a visible band). It is tilted 15% of the height toward the right: the right edge reads 224 at 65% and about 12 in the bottom-right corner, as measured on Belichick and NASCAR. M is black from about 74% (NASCAR M stops), with no tilt. Fades are applied per pixel through a lookup table.

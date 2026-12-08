@@ -78,13 +78,21 @@ await check('paper and team colours (Figma): cool D paper, lavender M, overlay t
   assert.ok(one.tint && one.fade && one.paper === 'neutral' && !one.left, 'one person: tint + coloured D fade');
   assert.equal(F.teamPlan([{ ...person, kit: [200, 30, 40] }], [box(0, 500, true)], 'm').fade, null, 'M always fades to black');
   const two = F.teamPlan([{ ...person, kit: [10, 80, 90] }, { ...person, kit: [230, 200, 130] }], [box(0, 800, true), box(1, 200)], 'd');
-  assert.deepEqual([two.left, two.right, two.fade], [[230, 200, 130], [10, 80, 90], null], 'two: each edge in its own person\'s colour, black fade');
+  assert.deepEqual([two.left, two.right, two.fade], [F.teamColour({ kit: [230, 200, 130] }), F.teamColour({ kit: [10, 80, 90] }), null], 'two: each edge in its own person\'s colour, black fade');
+  assert.ok(F.rgbHsl(two.left)[1] >= 0.74 && F.rgbHsl(two.right)[1] >= 0.74, 'no team palette: the kit colour, saturated (not a dull kit mean)');
+  // With the team known, washes come from the team palette, never the kit
+  // mean; a wash avoids the person's own kit colour (Figma: Jaguars gold
+  // behind teal-kit Trevor; Jets green behind a plain-T-shirt Breece).
+  const jags = ['#006778', '#D7A22A']; const jets = ['#125740', '#FFFFFF'];
+  const pair = F.teamPlan([{ ...person, kit: [67, 97, 113], palette: jags }, { ...person, kit: null, palette: jets }], [box(0, 300, true), box(1, 800)], 'd');
+  assert.deepEqual([pair.left, pair.right], [[0xD7, 0xA2, 0x2A], [0x12, 0x57, 0x40]], `palette washes ${JSON.stringify([pair.left, pair.right])}`);
   const none = F.teamPlan([person, person], [box(0, 300, true), box(1, 700)], 'd');
   assert.ok(!none.tint && !none.left && !none.right, 'no kit colour: plain');
   // Composed: Kelce-like team D ends in red at the bottom-left, pink paper on top; M stays black.
   const block = F.makeImage(40, 40);
   for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) if (Math.hypot(x - 20, y - 10) < 7 || (y > 16 && Math.abs(x - 20) < 16)) block.data.set([120, 120, 120, 255], (y * 40 + x) * 4);
-  const subjects = [{ img: block, lead: true, kit: [221, 25, 25] }];
+  // White away kit (no kit colour) + the Chiefs palette: a red fade (Figma Kelce).
+  const subjects = [{ img: block, lead: true, kit: null, palette: ['#DD1919', '#FFB81C'] }];
   const team = F.VARIANTS.find(v => v.id === 'team');
   const small = t => ({ ...t, width: Math.round(t.width / 10), height: Math.round(t.height / 10) });
   const d = F.composeFI(subjects, small(F.TARGETS.d), team).image;
@@ -95,6 +103,27 @@ await check('paper and team colours (Figma): cool D paper, lavender M, overlay t
   assert.ok(top[0] > top[1] + 6, `pink tinted paper ${top}`);
   const m = F.composeFI(subjects, small(F.TARGETS.m), team).image;
   assert.ok(at(m, 1, m.height - 1).every(v => v < 3), 'M bottom black');
+  // A kit that would merge into its fade (red kit on red, a navy suit on
+  // Cowboys navy) gets a much darker fade (Lab L* < 15, like Figma Jerry's
+  // #07103D); a contrasting kit keeps the colour as given.
+  const redOnRed = F.teamPlan([{ ...person, kit: [190, 44, 48], palette: ['#E31837', '#FFB81C'] }], [box(0, 500, true)], 'd');
+  assert.ok(F.rgbLab(redOnRed.fade)[0] < 15 && redOnRed.fade[0] > redOnRed.fade[1] + 20, `red kit: dark red fade ${redOnRed.fade}`);
+  const navy = F.teamPlan([{ ...person, kit: [35, 49, 91], palette: ['#003594', '#869397'] }], [box(0, 500, true)], 'd');
+  assert.ok(F.rgbLab(navy.fade)[0] < 15 && navy.fade[2] > navy.fade[0] + 20, `navy suit: near-black navy fade ${navy.fade}`);
+  const hsl = F.rgbHsl(navy.fade); assert.ok(hsl[1] > 0.8, `darkened in lightness, saturation kept (${hsl[1]})`);
+  const whiteKit = F.teamPlan([{ ...person, kit: null, palette: ['#DD1919'] }], [box(0, 500, true)], 'd');
+  assert.deepEqual(whiteKit.fade, [221, 25, 25], '#DD1919 accepted as is under a white headline');
+});
+
+await check('Team colours: a headless lead (no box) does not crash, the placed person is used', () => {
+  const empty = F.makeImage(80, 100); // alpha 0 everywhere: no head, no box
+  const body = F.makeImage(80, 100);
+  for (let y = 10; y < 100; y++) for (let x = 20; x < 60; x++) body.data.set([120, 120, 120, 255], (y * 80 + x) * 4);
+  const team = F.VARIANTS.find(v => v.id === 'team');
+  const out = F.composeFI([{ img: empty, lead: true }, { img: body, kit: [200, 20, 20] }], { ...F.TARGETS.d, width: 640, height: 310 }, team);
+  assert.equal(out.boxes.length, 1);
+  assert.ok(out.plan.tint && out.plan.fade, 'the one placed person drives the team look');
+  assert.deepEqual(F.teamPlan([{ img: empty, lead: true }], [], 'd').tint, null, 'nobody placed: plain');
 });
 
 await check('grain is baked into the paper only (people stay clean) and matches Figma strength', () => {
@@ -220,7 +249,7 @@ await check('a tight photo is enlarged to reach the fade, never pushed below the
       assert.ok(b.headW <= lead.headW + 1, 'side never larger than the lead');
     }
   }
-  const big = tight(2, 300);
+  const big = tight(2, 280);
   const one = F.layout([{ img: big, lead: true }], F.TARGETS.d, F.VARIANTS[0])[0];
   const plain = F.placementsFor(1, 'd')[0].head * F.TARGETS.d.height / F.headInfo(big).width;
   assert.ok(one.scale > plain * 1.05, `enlarged (${one.scale} vs ${plain})`);
@@ -236,9 +265,15 @@ await check('layout for 1-4 people follows the Figma placements (D and M), lead 
       assert.equal(boxes.length, n);
       const lead = boxes.find(b => b.lead);
       assert.equal(boxes[boxes.length - 1], lead, 'lead drawn last (in front)');
+      const byX = [...boxes].sort((a, b) => a.headCx - b.headCx);
       for (const b of boxes) {
         const place = places[b.rank];
-        assert.ok(Math.abs(b.headCx / target.width - place.x) < 0.02, `head centre ${b.headCx / target.width} vs ${place.x} (${target.id}, n=${n})`);
+        const dx = b.headCx / target.width - place.x;
+        // D 2+: the outermost people may slide out toward their edge (bleed,
+        // at most 14% W); everyone else sits on the Figma placement.
+        const edge = target.kind !== 'm' && n >= 2 && (b === byX[0] ? -1 : b === byX[byX.length - 1] ? 1 : 0);
+        if (edge) assert.ok(dx * edge > -0.02 && Math.abs(dx) <= 0.145, `edge person slides out only (${dx}, ${target.id}, n=${n})`);
+        else assert.ok(Math.abs(dx) < 0.02, `head centre ${b.headCx / target.width} vs ${place.x} (${target.id}, n=${n})`);
         assert.ok(b.headTop >= target.height * F.LAYOUTS[target.kind].minTop - 1, `head top ${b.headTop} (${target.id}, n=${n})`);
         assert.ok(b.headTop <= (place.top + (b.lead ? 0.12 : 0.04)) * target.height + 1, `head near its planned top (${target.id}, n=${n})`);
         if (!b.lead) assert.ok(b.headW <= lead.headW + 1, 'lead is the largest');
@@ -246,9 +281,9 @@ await check('layout for 1-4 people follows the Figma placements (D and M), lead 
     }
   }
   const at = (n, kind) => F.placementsFor(n, kind);
-  // D: centred one; a pair at 33/73 with the left lead in front; a trio with the lead centre and highest; a four with the lead lower.
+  // D: centred one; a pair at 31/72 with the left lead in front; a trio with the lead centre and highest; a four with the lead lower.
   assert.equal(at(1, 'd')[0].x, 0.5);
-  assert.deepEqual(at(2, 'd').map(p => p.x), [0.33, 0.73]);
+  assert.deepEqual(at(2, 'd').map(p => p.x), [0.31, 0.72]);
   assert.ok(at(3, 'd')[0].x === 0.5 && at(3, 'd')[0].top < at(3, 'd')[1].top, 'D trio: lead centre, highest');
   assert.ok(at(4, 'd').slice(1).every(p => p.top < at(4, 'd')[0].top), 'D four: lead lower than the rest');
   // M: one head half the width; a V for three; 2x2 for four.
@@ -277,6 +312,152 @@ await check('composeFI: exact export sizes, grey paper top, solid black bottom (
     else assert.ok(px(2, image.height - 2) > 200, 'newsletter bottom stays paper');
   }
   assert.deepEqual([F.TARGETS.d.width, F.TARGETS.d.height, F.TARGETS.m.width, F.TARGETS.m.height, F.TARGETS.newsletter.width, F.TARGETS.newsletter.height], [2560, 1240, 1478, 2560, 1347, 654]);
+});
+
+// A person photographed on a light background: the matte is a little too
+// big (as the AI guide's edge band is), so the photo's light background
+// sits inside it.
+function onLightBackground(w = 240, h = 300) {
+  const src = F.makeImage(w, h);
+  const alpha = new Uint8ClampedArray(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const inside = (dx, r) => (x - w / 2) ** 2 + (y - 70) ** 2 < r ** 2 || (y > 120 && Math.abs(x - w / 2) < dx + (y - 120) * 0.35);
+    src.data.set(inside(50, 40) ? [60, 60, 60, 255] : [252, 252, 252, 255], i);
+    if (inside(54, 44)) alpha[y * w + x] = 255; // 4 px of background inside the matte
+  }
+  return { src, alpha };
+}
+
+await check('cut-out edges: no pale rim (a ring just outside the matte is never brighter than the paper by > 6 L)', () => {
+  const { src, alpha } = onLightBackground();
+  const w = src.width; const h = src.height;
+  const shaped = F.shapeMask(alpha, w, h, { erode: 3, feather: 1 });
+  const prepared = { alpha: shaped, keep: new Uint8ClampedArray(w * h), aligned: true, score: 1, keepShare: 0 };
+  const r = F.renderSubject({ src, prepared });
+  const target = { ...F.TARGETS.d, width: 1280, height: 620 };
+  const plain = F.composeFI([], target, F.VARIANTS[0]).image; // paper + grain, same seed
+  const out = F.composeFI([{ img: r.img, lead: true }], target, F.VARIANTS[0]);
+  const box = out.boxes[0];
+  const lum = (img, p) => 0.299 * img.data[p * 4] + 0.587 * img.data[p * 4 + 1] + 0.114 * img.data[p * 4 + 2];
+  let n = 0; let diff = 0; let worst = -Infinity;
+  for (let y = 0; y < target.height * 0.42; y++) for (let x = 0; x < target.width; x++) {
+    const fx = (x + 0.5 - box.x) / box.scale - 0.5; const fy = (y + 0.5 - box.y) / box.scale - 0.5;
+    if (fx < 1 || fy < 1 || fx > w - 2 || fy > h - 2) continue;
+    const a = r.img.data[(Math.round(fy) * w + Math.round(fx)) * 4 + 3];
+    // The ring: just outside the 50% edge (where the old feather showed the photo's white).
+    if (a > 0 && a < 128) {
+      const p = y * target.width + x;
+      const d = lum(out.image, p) - lum(plain, p);
+      diff += d; n++; worst = Math.max(worst, d);
+    }
+  }
+  assert.ok(n > 50, `ring sampled (${n})`);
+  assert.ok(diff / n <= 6, `ring is not brighter than the paper (mean +${(diff / n).toFixed(1)} L)`);
+  // Edge colour comes from inside: a partly transparent pixel is never the background white.
+  let pale = 0;
+  for (let p = 0; p < w * h; p++) { const a = r.img.data[p * 4 + 3]; if (a > 0 && a < 250 && r.img.data[p * 4] > 150) pale++; }
+  assert.equal(pale, 0, 'no light background colour left in the edge band');
+});
+
+await check('a short photo is never faded out: it stays opaque and runs under the fade in the fade colour', () => {
+  const dst = F.makeImage(60, 100, [236, 236, 236, 255]);
+  const img = F.makeImage(20, 50, [120, 120, 120, 255]);
+  const box = { x: 20, y: 0, w: 20, h: 50, scale: 1, extend: true };
+  F.drawScaled(dst, img, box, [0, 0, 0]);
+  const at = y => dst.data[(y * 60 + 30) * 4];
+  assert.equal(at(49), 120, 'the last photo row is fully opaque (no alpha fade)');
+  for (let y = 50; y < 100; y++) assert.ok(at(y) <= 120 && at(y) <= at(y - 1) + 0.5, `below the photo: opaque, darkening toward the fade (${y}: ${at(y)})`);
+  assert.ok(at(99) < 5, `reaches the fade colour (${at(99)})`);
+  assert.equal(dst.data[(70 * 60 + 5) * 4], 236, 'paper beside the person untouched');
+  // In a real compose, every box that ends inside the canvas is extended.
+  const short = F.makeImage(300, 260);
+  for (let y = 0; y < 260; y++) for (let x = 0; x < 300; x++) if ((x - 150) ** 2 + (y - 90) ** 2 < 3600 || (y > 150 && Math.abs(x - 150) < 100)) short.data.set([120, 120, 120, 255], (y * 300 + x) * 4);
+  const out = F.composeFI([{ img: short, lead: true }, { img: short }], { ...F.TARGETS.d, width: 1280, height: 620 }, F.VARIANTS[0]);
+  for (const b of out.boxes) if (b.y + b.h < 619) assert.ok(b.extend, 'short box extended');
+});
+
+await check('sizes: D one person ~18% W head, a small lead never shrinks a big partner, upscale cap flags instead of shrinking', () => {
+  // A person photo of any size (head ~30% of the width).
+  const sized = w => { const h = Math.round(w * 1.25); const img = F.makeImage(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { if ((x - w / 2) ** 2 + (y - h * 0.18) ** 2 < (w * 0.15) ** 2 || (y > h * 0.3 && Math.abs(x - w / 2) < w * 0.3 + (y - h * 0.3) * 0.3)) img.data.set([120, 120, 120, 255], (y * w + x) * 4); } return img; };
+  const d = F.TARGETS.d;
+  const one = F.layout([{ img: sized(1000), lead: true }], d, F.VARIANTS[0])[0];
+  assert.ok(one.headW / d.width >= 0.17 && one.headW / d.width <= 0.23, `D single head ${(one.headW / d.width).toFixed(3)} W`);
+  // 200 px lead + 1000 px partner: the partner keeps (near) its planned head.
+  const boxes = F.layout([{ img: sized(200), lead: true }, { img: sized(1000) }], d, F.VARIANTS[0]);
+  const partner = boxes.find(b => !b.lead); const lead = boxes.find(b => b.lead);
+  const planned = F.placementsFor(2, 'd')[1].head * d.height;
+  assert.ok(partner.headW >= planned * 0.9, `partner head ${partner.headW.toFixed(0)} vs planned ${planned.toFixed(0)}`);
+  assert.ok(partner.scale >= 1, `partner not shrunk below 1x (${partner.scale.toFixed(2)})`);
+  assert.ok(lead.soft && lead.scale <= F.HARD_SCALE + 1e-6, 'the tiny lead is flagged soft, capped only at HARD_SCALE');
+  const out = F.composeFI([{ img: sized(50), lead: true }, { img: sized(250) }], { ...d, width: 640, height: 310 }, F.VARIANTS[0]);
+  assert.ok(out.warnings.includes('soft'), 'soft warning raised');
+});
+
+await check('edges: a D pair starts within 6% W, trio flanks bleed past both edges; M 2x2 back row high, front faces inside', () => {
+  const d = F.TARGETS.d;
+  const pair = F.layout([{ img: person(), lead: true }, { img: person() }], d, F.VARIANTS[0]);
+  assert.ok(Math.min(...pair.map(b => b.bodyL)) <= 0.06 * d.width + 1, `pair left edge ${Math.min(...pair.map(b => b.bodyL)) / d.width}`);
+  assert.ok(Math.max(...pair.map(b => b.bodyR)) >= 0.94 * d.width - 1, 'pair right edge');
+  const trio = F.layout(Array.from({ length: 3 }, (_, i) => ({ img: person(), lead: !i })), d, F.VARIANTS[0]);
+  assert.ok(Math.min(...trio.map(b => b.bodyL)) < 0 && Math.max(...trio.map(b => b.bodyR)) > d.width, 'trio flanks bleed past 0 and 100%');
+  const m = F.TARGETS.m;
+  const four = F.layout(Array.from({ length: 4 }, (_, i) => ({ img: person(), lead: !i })), m, F.VARIANTS[0]);
+  const rows = [...four].sort((a, b) => a.headTop - b.headTop);
+  for (const b of rows.slice(0, 2)) assert.ok(b.headTop <= 0.085 * m.height + 1, `back row head top ${(b.headTop / m.height).toFixed(3)}`);
+  for (const b of rows.slice(2)) assert.ok(b.headCx - b.headW / 2 >= 0.02 * m.width - 1 && b.headCx + b.headW / 2 <= 0.98 * m.width + 1, 'front face inside 2-98% W');
+});
+
+await check('residue: kit-coloured in the AI but grey and textured in the photo is cut away (and flagged)', () => {
+  const w = 200; const h = 200;
+  const src = F.makeImage(w, h);
+  const random = F.rng(5);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const g = 60 + random() * 140;
+    src.data.set(x < 120 ? [30 + random() * 6, 60, 170] : [g, g, g * 0.97], (y * w + x) * 4);
+    src.data[(y * w + x) * 4 + 3] = 255;
+  }
+  const keep = new Uint8ClampedArray(w * h).fill(255); // the AI drew a blue sleeve everywhere
+  const alpha = new Uint8ClampedArray(w * h).fill(255);
+  const res = F.residueMask(src, keep, alpha);
+  assert.ok(res.share > 0.3 && res.share < 0.5, `residue share ${res.share}`);
+  assert.equal(res.mask[100 * w + 170], 1, 'grey textured patch flagged');
+  assert.equal(res.mask[100 * w + 40], 0, 'the real blue jacket kept');
+  // A flat white kit panel (low detail) is not residue.
+  const flat = F.makeImage(w, h, [235, 235, 235, 255]);
+  assert.equal(F.residueMask(flat, keep, alpha).share, 0, 'flat panel kept');
+  // The real fixtures have none.
+  for (const [s, a] of [[fx.manningSrc, fx.manningAi], [fx.dakSrc, fx.dakAi]]) assert.ok((F.prepareSubject({ src: s, ai: a }).residueShare || 0) < 0.002, 'no residue on clean line-ups');
+});
+
+await check('grade: softer clarity, a shadow toe (no crushed blacks), dark kit not over-saturated; M grain mono and not clumped', () => {
+  const c = F.curve('es');
+  assert.ok(c[0] >= 10 && c[0] <= 16, `black point ${c[0]}`);
+  assert.ok(c[30] - c[10] >= 9, `shadow separation ${c[10]}..${c[30]}`);
+  assert.ok(F.GRADES.es.clarity <= 0.2, 'clarity cut ~40%');
+  // A royal-blue suit pixel keeps (or loses) saturation, never gains it.
+  const suit = solid(20, 20, [35, 55, 140]);
+  const keep = new Uint8ClampedArray(400).fill(255);
+  const out = F.gradeWithKeep(suit, keep, null, 'es');
+  const chroma = px => Math.max(...px) - Math.min(...px);
+  assert.ok(chroma([...out.data.slice(0, 3)]) <= chroma([35, 55, 140]), `dark kit chroma ${chroma([...out.data.slice(0, 3)])}`);
+  // M grain: each cell its own speck (neighbour cells uncorrelated).
+  const g = F.grain(400, 400, { seed: 3, tone: 128, amount: 16, cell: 2, corr: false });
+  let cov = 0; let v = 0;
+  for (let y = 0; y < 400; y += 2) for (let x = 0; x < 396; x += 2) { const a = g[y * 400 + x] - 128; const b = g[y * 400 + x + 2] - 128; cov += a * b; v += a * a; }
+  assert.ok(Math.abs(cov / v) < 0.08, `neighbour cells uncorrelated (${(cov / v).toFixed(3)})`);
+  const mImg = F.composeFI([], { ...F.TARGETS.m, width: 296, height: 512 }, F.VARIANTS[0]).image;
+  for (let p = 0; p < 2000; p += 37) { const i = p * 4; const base = F.paperAt('m', 0.5, Math.floor(p / 296) / 512); assert.ok(Math.abs((mImg.data[i] - base[0]) - (mImg.data[i + 1] - base[1])) <= 2, 'mono grain (no chroma noise)'); }
+});
+
+await check('optional ghost backdrop (owner-gated): soft-light at 50%, centred, off by default', () => {
+  const t = { ...F.TARGETS.d, width: 400, height: 194 };
+  const logo = F.makeImage(100, 100, [255, 255, 255, 255]);
+  const off = F.composeFI([], t, F.VARIANTS[0]).image;
+  const on = F.composeFI([], t, F.VARIANTS[0], { backdrop: logo }).image;
+  const at = (img, x, y) => img.data[(y * 400 + x) * 4];
+  assert.ok(at(on, 200, 60) > at(off, 200, 60), 'soft-light lightens the middle');
+  assert.equal(at(on, 5, 60), at(off, 5, 60), 'outside the centred box untouched');
 });
 
 await check('kit colour for Team colours: Manning keeps burnt orange, a grey-only person has none', () => {

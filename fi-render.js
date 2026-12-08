@@ -60,15 +60,21 @@
   // Grade presets: sigmoid contrast and clarity (local contrast). Figma's
   // kit colour is a little stronger than ours was (torso mean S 0.80 vs
   // 0.71-0.76), and its blacks sit at ~14, not 3 (BLACK_POINT).
+  // Clarity is ~40% lower than the first cut (faces read crunchy and
+  // posterised next to Figma's smooth skin), and the curve has a soft toe
+  // (TOE) instead of a hard black clamp, so shadows keep detail.
   const GRADES = {
-    soft: { contrast: 4.5, clarity: 0.18, sat: 1.1 },
-    es: { contrast: 6, clarity: 0.32, sat: 1.2 },
-    punchy: { contrast: 8, clarity: 0.45, sat: 1.28 },
+    soft: { contrast: 4.5, clarity: 0.11, sat: 1.1 },
+    es: { contrast: 5.5, clarity: 0.19, sat: 1.2 },
+    punchy: { contrast: 7, clarity: 0.27, sat: 1.28 },
   };
-  const BLACK_POINT = 10;
+  const BLACK_POINT = 12;
+  // Shadow toe: below TOE.at the curve is blended back toward a gentle
+  // linear ramp (TOE.mix at black), so eye-black and beards keep tone.
+  const TOE = { at: 0.3, mix: 0.45 };
   // Paper grain strength per kind (grain() amount), tuned so the high-pass
   // sd at the Figma frame size matches (D ~5.5 at 1536, M ~5.5 at 430).
-  const GRAIN_AMOUNT = { d: 23, m: 27, n: 20 };
+  const GRAIN_AMOUNT = { d: 23, m: 16, n: 20 };
   // Layout cards. "Team colours" is the lead-centre layout with the team
   // look (tint / washes / coloured D fade); the page shows it only when a
   // kit colour was found.
@@ -199,7 +205,10 @@
   // ─── Paper and fade ─────────────────────────────────────────────────────
   // Mono grain around `tone` (lum sd ~5), seeded so every export matches.
   // cell > 1 gives the coarser clumps the hero shows at full size.
-  function grain(width, height, { seed = 0x2545F491, tone = 236, amount = 17, cell = 1 } = {}) {
+  // corr: false = each cell is its own speck (no neighbour mixing, no fine
+  // jitter), the even mono grain of the Figma M paper; the D paper keeps
+  // its slightly clumped speck.
+  function grain(width, height, { seed = 0x2545F491, tone = 236, amount = 17, cell = 1, corr = true } = {}) {
     const random = rng(seed);
     const gw = Math.ceil(width / cell) + 1;
     const gh = Math.ceil(height / cell) + 1;
@@ -212,8 +221,11 @@
       for (let x = 0; x < width; x++) {
         const gx = Math.floor(x / cell);
         const p = gy * gw + gx;
-        let g = noise[p] * 0.6 + ((gx ? noise[p - 1] : noise[p]) + (gy ? noise[p - gw] : noise[p])) * 0.2;
-        if (fine) g = g * 0.8 + (fine() - 0.5) * 0.35;
+        let g = noise[p];
+        if (corr) {
+          g = noise[p] * 0.6 + ((gx ? noise[p - 1] : noise[p]) + (gy ? noise[p - gw] : noise[p])) * 0.2;
+          if (fine) g = g * 0.8 + (fine() - 0.5) * 0.35;
+        }
         out[y * width + x] = Math.round(tone + g * amount);
       }
     }
@@ -275,7 +287,15 @@
     const lo = sig(0);
     const hi = sig(1);
     const table = new Uint8ClampedArray(256);
-    for (let i = 0; i < 256; i++) table[i] = Math.round(BLACK_POINT + (255 - BLACK_POINT) * (sig(i / 255) - lo) / (hi - lo));
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      let v = (sig(t) - lo) / (hi - lo);
+      if (t < TOE.at) {
+        const w = TOE.mix * (1 - t / TOE.at);
+        v = v * (1 - w) + t * 0.85 * w;
+      }
+      table[i] = Math.round(BLACK_POINT + (255 - BLACK_POINT) * v);
+    }
     return table;
   }
   // Graded B&W luminance for a whole image (clarity, then the contrast curve).
@@ -370,7 +390,25 @@
     }
     const holeBg = new Set();
     if (holes.length && holeCheck) {
-      for (const hid of holes) if (holeCheck(hid, label)) holeBg.add(hid);
+      // A "hole" that runs along the outside background (only the thin
+      // anti-aliased outline between them) is a flat, light patch of kit at
+      // the edge (a white shirt's shoulder), not a gap the person encloses:
+      // removing it bit notches out of the shoulder.
+      const outer = new Float32Array(n);
+      for (let p = 0; p < n; p++) if (label[p] === 1) outer[p] = 1;
+      const nearOuter = boxBlur(outer, w, h, Math.max(3, Math.round(Math.max(w, h) * 0.007)));
+      const touching = new Map();
+      const sizeOf = new Map();
+      for (let p = 0; p < n; p++) {
+        const l = label[p];
+        if (l < 2) continue;
+        sizeOf.set(l, (sizeOf.get(l) || 0) + 1);
+        if (nearOuter[p] > 0) touching.set(l, (touching.get(l) || 0) + 1);
+      }
+      for (const hid of holes) {
+        if ((touching.get(hid) || 0) > 0.05 * (sizeOf.get(hid) || 1)) continue;
+        if (holeCheck(hid, label)) holeBg.add(hid);
+      }
     }
     const alpha = new Uint8ClampedArray(n);
     for (let p = 0; p < n; p++) {
@@ -567,15 +605,44 @@
       if (k > 0) {
         const L = lumOf(d[i], d[i + 1], d[i + 2]);
         const shift = (Lg - L) * 0.7;
-        const cr = clamp(L + (d[i] - L) * g.sat + shift, 0, 255);
-        const cg = clamp(L + (d[i + 1] - L) * g.sat + shift, 0, 255);
-        const cb = clamp(L + (d[i + 2] - L) * g.sat + shift, 0, 255);
+        // Dark kit and suits are not boosted (Jerry's navy suit went royal
+        // blue at 1.2; Figma keeps it a muted navy): 0.7 at lum <= 50,
+        // 1 at 100, the preset's boost from 140 up.
+        const sat = L < 100 ? 0.7 + 0.3 * clamp((L - 50) / 50, 0, 1) : 1 + (g.sat - 1) * clamp((L - 100) / 40, 0, 1);
+        const cr = clamp(L + (d[i] - L) * sat + shift, 0, 255);
+        const cg = clamp(L + (d[i + 1] - L) * sat + shift, 0, 255);
+        const cb = clamp(L + (d[i + 2] - L) * sat + shift, 0, 255);
         r = Lg + (cr - Lg) * k; gg = Lg + (cg - Lg) * k; b = Lg + (cb - Lg) * k;
       }
       o[i] = r; o[i + 1] = gg; o[i + 2] = b;
       o[i + 3] = alpha ? Math.min(d[i + 3], alpha[p]) : d[i + 3];
     }
     return out;
+  }
+
+  // Edge decontamination: where the cut-out is partly transparent (and a
+  // ring just outside it, which bilinear upscaling samples), the colour is
+  // replaced by the mean of nearby fully-inside pixels, so the photo's light
+  // background never shows as a pale rim (Figma's cut-outs are hard, with no
+  // glow). Works in place on a graded RGBA image.
+  function defringe(img, { radius = 0 } = {}) {
+    const w = img.width; const h = img.height; const n = w * h;
+    const d = img.data;
+    const r = radius || Math.max(3, Math.round(Math.max(w, h) * 0.006));
+    const inner = new Float32Array(n);
+    const pr = new Float32Array(n); const pg = new Float32Array(n); const pb = new Float32Array(n);
+    for (let p = 0; p < n; p++) {
+      if (d[p * 4 + 3] < 250) continue;
+      inner[p] = 1; pr[p] = d[p * 4]; pg[p] = d[p * 4 + 1]; pb[p] = d[p * 4 + 2];
+    }
+    const wI = boxBlur(inner, w, h, r);
+    const sr = boxBlur(pr, w, h, r); const sg = boxBlur(pg, w, h, r); const sb = boxBlur(pb, w, h, r);
+    for (let p = 0; p < n; p++) {
+      if (inner[p] || wI[p] < 1e-3) continue;
+      const i = p * 4;
+      d[i] = sr[p] / wI[p]; d[i + 1] = sg[p] / wI[p]; d[i + 2] = sb[p] / wI[p];
+    }
+    return img;
   }
 
   function applyMask(img, alpha) {
@@ -613,7 +680,8 @@
       for (let p = 0; p < keep.length; p++) if (extra[p] > keep[p] && prep.alpha[p]) keep[p] = extra[p];
     }
     const alpha = prep.alpha;
-    const img = gradeWithKeep(src, keep, alpha, preset);
+    const img = defringe(gradeWithKeep(src, keep, alpha, preset));
+    if (prep.residueShare > 0.002) notes.push('Part of this photo inside the cut-out did not match the person (someone in front, or the crowd), so it was cut away. Check the edges, or pick a cleaner photo.');
     return { img, mode: 'original', aligned: prep.aligned, score: prep.score, keepShare: prep.keepShare, fallback, notes };
   }
 
@@ -658,8 +726,24 @@
           if (ax < 0 || ay < 0 || ax > ai.width - 1 || ay > ai.height - 1) continue;
           warped[y * w + x] = Math.round(sampleMask(sil.alpha, ai.width, ai.height, ax, ay));
         }
-        out.alpha = mask || shapeMask(warped, w, h, { erode: 2, feather: 2 });
+        // Hard edges like Figma's Photoroom cut-outs: a slightly deeper erode
+        // (the photo's background sits in the AI edge band) and a 1 px
+        // feather (renderSubject also pulls edge colour from inside).
+        out.alpha = mask || shapeMask(warped, w, h, { erode: 3, feather: 1 });
         if (!mask) out.cutout = 'ai';
+        // Residue: where the AI drew kit colour but the photo has a grey,
+        // textured patch (someone in front of the person, a crowd), the AI
+        // invented that part of the person. It comes out of the cut-out.
+        const residue = residueMask(src, keep, out.alpha);
+        out.residueShare = residue.share;
+        if (residue.share > 0) {
+          // Closed and widened a little (bits of the patch the test missed
+          // would float as islands), then detached pieces are dropped.
+          if (mask) out.alpha = Uint8ClampedArray.from(out.alpha);
+          const grow = boxBlur(Float32Array.from(residue.mask), w, h, Math.max(3, Math.round(Math.max(w, h) * 0.02)));
+          for (let p = 0; p < grow.length; p++) if (grow[p] > 0.12) out.alpha[p] = 0;
+          dropSpecks(out.alpha, w, h, 0.03);
+        }
         let kept = 0; let inside = 0;
         for (let p = 0; p < keep.length; p++) {
           if (out.alpha[p] < 128) { keep[p] = 0; continue; }
@@ -673,6 +757,87 @@
     if (!out.alpha) out.alpha = mask || null;
     if (!out.alpha) out.cutout = 'none';
     return out;
+  }
+
+  // Zero every alpha piece (alpha >= 128, 4-connected) smaller than `share`
+  // of the largest piece. In place.
+  function dropSpecks(alpha, w, h, share) {
+    const n = w * h;
+    const piece = new Int32Array(n);
+    const queue = new Uint32Array(n);
+    const sizes = [0];
+    for (let p = 0; p < n; p++) {
+      if (alpha[p] < 128 || piece[p]) continue;
+      const pid = sizes.length;
+      let head = 0; let tail = 0;
+      piece[p] = pid; queue[tail++] = p;
+      while (head < tail) {
+        const q = queue[head++];
+        const x = q % w;
+        const visit = r => { if (alpha[r] >= 128 && !piece[r]) { piece[r] = pid; queue[tail++] = r; } };
+        if (x > 0) visit(q - 1);
+        if (x < w - 1) visit(q + 1);
+        if (q >= w) visit(q - w);
+        if (q < n - w) visit(q + w);
+      }
+      sizes.push(tail);
+    }
+    const largest = Math.max(0, ...sizes);
+    for (let p = 0; p < n; p++) if (piece[p] && sizes[piece[p]] < largest * share) alpha[p] = 0;
+    return alpha;
+  }
+
+  // Kit-coloured in the AI guide but grey and textured in the photo, in
+  // pieces of at least 0.4% of the person: { mask (photo coords, 1 =
+  // residue), share (of the person) }.
+  function residueMask(src, keep, alpha) {
+    const w = src.width; const h = src.height; const n = w * h;
+    const d = src.data;
+    const L = lumaArray(src);
+    const r = Math.max(2, Math.round(Math.max(w, h) * 0.006));
+    const mean = boxBlur(L, w, h, r);
+    const sq = new Float32Array(n);
+    for (let p = 0; p < n; p++) sq[p] = (L[p] - mean[p]) * (L[p] - mean[p]);
+    const detail = boxBlur(sq, w, h, r);
+    const odd = new Float32Array(n);
+    let inside = 0;
+    for (let p = 0; p < n; p++) {
+      if (alpha[p] < 128) continue;
+      inside++;
+      if (keep[p] < 160) continue;
+      const i = p * 4;
+      const max = Math.max(d[i], d[i + 1], d[i + 2]);
+      const sat = max ? (max - Math.min(d[i], d[i + 1], d[i + 2])) / max : 0;
+      if (sat < 0.22 && max > 30) odd[p] = 1;
+    }
+    // Pieces, not speckle: blur then threshold, then keep big components.
+    const soft = boxBlur(odd, w, h, r);
+    const mask = new Uint8Array(n);
+    const seen = new Uint8Array(n);
+    const queue = new Uint32Array(n);
+    let removed = 0;
+    const minSize = Math.max(50, inside * 0.004);
+    for (let p0 = 0; p0 < n; p0++) {
+      if (seen[p0] || soft[p0] < 0.5 || alpha[p0] < 128) continue;
+      let head = 0; let tail = 0; let det = 0;
+      seen[p0] = 1; queue[tail++] = p0;
+      while (head < tail) {
+        const q = queue[head++];
+        det += detail[q];
+        const x = q % w;
+        const visit = t => { if (!seen[t] && soft[t] >= 0.5 && alpha[t] >= 128) { seen[t] = 1; queue[tail++] = t; } };
+        if (x > 0) visit(q - 1);
+        if (x < w - 1) visit(q + 1);
+        if (q >= w) visit(q - w);
+        if (q < n - w) visit(q + w);
+      }
+      // Textured (crowd, hair, a jacket's folds), not a flat grey panel.
+      if (tail >= minSize && det / tail > 12) {
+        for (let k = 0; k < tail; k++) mask[queue[k]] = 1;
+        removed += tail;
+      }
+    }
+    return { mask, share: inside ? removed / inside : 0 };
   }
 
   // The person's main kit colour from the kept-colour mask (for the "Team
@@ -775,18 +940,24 @@
   //   M 1: head 8-9%, ~50% W. M 2: the lead big on the left, the partner
   //   behind on the right, cut by the edge. M 3: a V (flanks high, the lead
   //   centre-front at ~23%). M 4: 2x2 (back heads ~8.5%, front ~28.5%).
+  //   Second pass (2026-12-08, reviewer vs Figma): D singles are sized by
+  //   head width at ~18% W (Figma Kelce 17%, Jerry 23%), pairs and trios are
+  //   bigger and their edge people bleed off the sides (bleedEdges).
+  //   back: a back-row person (M 2x2) sits behind the front row, so it does
+  //   not have to reach the fade. face: the face stays inside 2-98% W (only
+  //   the shoulders bleed).
   const PLACES = {
     d: {
       centre: {
-        1: [{ x: 0.5, top: 0.09, head: 0.31 }],
-        2: [{ x: 0.33, top: 0.085, head: 0.31 }, { x: 0.73, top: 0.09, head: 0.30 }],
-        3: [{ x: 0.5, top: 0.07, head: 0.31 }, { x: 0.19, top: 0.15, head: 0.25 }, { x: 0.81, top: 0.15, head: 0.25 }],
+        1: [{ x: 0.5, top: 0.07, head: 0.38 }],
+        2: [{ x: 0.31, top: 0.08, head: 0.34 }, { x: 0.72, top: 0.09, head: 0.32 }],
+        3: [{ x: 0.5, top: 0.07, head: 0.33 }, { x: 0.18, top: 0.14, head: 0.28 }, { x: 0.82, top: 0.14, head: 0.28 }],
         4: [{ x: 0.62, top: 0.19, head: 0.27 }, { x: 0.37, top: 0.12, head: 0.24 }, { x: 0.11, top: 0.14, head: 0.24 }, { x: 0.89, top: 0.12, head: 0.24 }],
       },
       left: {
-        1: [{ x: 0.36, top: 0.09, head: 0.31 }],
-        2: [{ x: 0.3, top: 0.08, head: 0.33 }, { x: 0.72, top: 0.13, head: 0.27 }],
-        3: [{ x: 0.3, top: 0.08, head: 0.31 }, { x: 0.63, top: 0.12, head: 0.25 }, { x: 0.87, top: 0.14, head: 0.23 }],
+        1: [{ x: 0.36, top: 0.07, head: 0.38 }],
+        2: [{ x: 0.3, top: 0.08, head: 0.35 }, { x: 0.72, top: 0.13, head: 0.29 }],
+        3: [{ x: 0.3, top: 0.08, head: 0.33 }, { x: 0.63, top: 0.12, head: 0.27 }, { x: 0.87, top: 0.14, head: 0.25 }],
         4: [{ x: 0.27, top: 0.1, head: 0.28 }, { x: 0.52, top: 0.12, head: 0.23 }, { x: 0.73, top: 0.13, head: 0.22 }, { x: 0.91, top: 0.14, head: 0.21 }],
       },
     },
@@ -795,25 +966,31 @@
         1: [{ x: 0.5, top: 0.085, head: 0.5 }],
         2: [{ x: 0.37, top: 0.11, head: 0.44 }, { x: 0.83, top: 0.1, head: 0.34 }],
         3: [{ x: 0.5, top: 0.235, head: 0.42 }, { x: 0.2, top: 0.07, head: 0.33 }, { x: 0.8, top: 0.08, head: 0.33 }],
-        4: [{ x: 0.72, top: 0.285, head: 0.33 }, { x: 0.25, top: 0.285, head: 0.31 }, { x: 0.3, top: 0.085, head: 0.27 }, { x: 0.71, top: 0.09, head: 0.27 }],
+        4: [
+          { x: 0.7, top: 0.285, head: 0.33, face: true }, { x: 0.27, top: 0.285, head: 0.31, face: true },
+          { x: 0.3, top: 0.08, head: 0.27, back: true }, { x: 0.71, top: 0.08, head: 0.27, back: true },
+        ],
       },
     },
   };
   PLACES.m.left = PLACES.m.centre; // Figma M has one composition per count
   PLACES.n = PLACES.d; // the newsletter FI is the D shape (2.06:1)
-  // Per kind: how high a head may sit, how far a body must reach (past the
-  // fade, or the bottom edge for the newsletter), and what head sizes are
-  // measured against.
+  // Per kind: how high a head may sit, where the fade is fully opaque (a
+  // body must reach that line or it is extended under the fade), and what
+  // head sizes are measured against. D: full at 0.88 on the left edge, plus
+  // FADE_TILT x the share across (so a person on the right must run to the
+  // bottom edge); M: full at 0.745; N: no fade, the bottom edge.
   const LAYOUTS = {
-    d: { minTop: 0.06, needBottom: 0.95, ref: 'h' }, // the tilted fade is not black on the right until ~1.0
-    n: { minTop: 0.05, needBottom: 1.0, ref: 'h' },
-    m: { minTop: 0.05, needBottom: 0.75, ref: 'w' },
+    d: { minTop: 0.06, fullAt: 0.88, ref: 'h', bleed: true },
+    n: { minTop: 0.05, fullAt: 1.0, ref: 'h', bleed: true },
+    m: { minTop: 0.05, fullAt: 0.75, ref: 'w', bleed: false },
   };
-  // Past ~2.4x a photo is too soft to use; past 1.6x the page warns. M
-  // allows 2.8x: Figma's M people are 2-3x bigger than D's (a head is half
-  // the width), and the M file is seen on a phone.
+  // Past MAX_SCALE_KIND a photo is flagged "soft" (a bigger ES photo is
+  // needed) but the layout keeps its size; past 1.6x the page warns. Only
+  // HARD_SCALE is a real limit (a thumbnail never fills the frame).
   const MAX_SCALE = 2.4;
   const MAX_SCALE_KIND = { d: 2.4, n: 2.4, m: 2.8 };
+  const HARD_SCALE = 3.2;
   function placementsFor(n, kind, layoutId = 'centre') {
     const table = PLACES[kind] || PLACES.d;
     const set = (table[layoutId] || table.centre)[Math.max(1, Math.min(4, n))];
@@ -824,7 +1001,7 @@
     return placementsFor(n, kind, layoutId).map(place => place.x);
   }
 
-  // subjects: [{ img, head? , lead? }] -> boxes [{ index, x, y, w, h, scale, upscale, front }]
+  // subjects: [{ img, head? , lead? }] -> boxes [{ index, x, y, w, h, scale, upscale, soft, short, extend }]
   // in draw order (back to front). target: TARGETS entry. variant: VARIANTS entry.
   function layout(subjects, target, variant = VARIANTS[0]) {
     const kind = target.kind || 'd';
@@ -835,24 +1012,19 @@
     const ordered = [leadIndex, ...subjects.map((_, i) => i).filter(i => i !== leadIndex)].slice(0, n);
     const places = placementsFor(n, kind, variant.layout);
     const boxes = [];
-    // Each photo is capped at the kind's MAX_SCALE on its own. When the
-    // lead is capped, a side person keeps its planned size but never passes
-    // the lead's head (at most the planned ratio, or 92% of it), so a small
-    // lead photo does not shrink everyone.
-    const maxScale = MAX_SCALE_KIND[kind] || MAX_SCALE;
+    const softAt = MAX_SCALE_KIND[kind] || MAX_SCALE;
     const heads = ordered.map(index => subjects[index].head || headInfo(subjects[index].img));
-    const want = ordered.map((index, rank) => {
-      if (!heads[rank]) return 0;
-      const zoom = rank === 0 ? variant.zoom || 1 : 1;
-      return Math.min(maxScale, (places[rank].head * (spec.ref === 'w' ? W : H) * zoom) / Math.max(1, heads[rank].width));
-    });
+    // Planned head widths (px). Each person gets its planned size (up to
+    // HARD_SCALE; past softAt it is flagged, never shrunk). A side person
+    // never passes the lead: its head is capped at 98% of the larger of
+    // the lead's head and its own planned head, so a small lead photo does
+    // not shrink the others.
+    const planned = ordered.map((_, rank) => places[rank].head * (spec.ref === 'w' ? W : H) * (rank === 0 ? variant.zoom || 1 : 1));
+    const want = ordered.map((_, rank) => (heads[rank] ? Math.min(HARD_SCALE, planned[rank] / Math.max(1, heads[rank].width)) : 0));
     const leadW = heads[0] ? heads[0].width * want[0] : 0;
-    const capW = want.map(() => Infinity); // largest head width per rank
+    const capW = want.map((_, rank) => (rank && leadW ? Math.max(leadW, planned[rank]) * 0.98 : Infinity));
     for (let rank = 1; rank < want.length; rank++) {
-      if (!heads[rank] || !leadW) continue;
-      const ratio = Math.max(0.92 * Math.min(1, places[rank].head / places[0].head), places[rank].head / places[0].head);
-      capW[rank] = leadW * Math.min(0.98, ratio);
-      want[rank] = Math.min(want[rank], capW[rank] / heads[rank].width);
+      if (heads[rank]) want[rank] = Math.min(want[rank], capW[rank] / heads[rank].width);
     }
     let leadHead = null; // { top, width } of the lead once placed (rank 0 first)
     ordered.forEach((index, rank) => {
@@ -864,25 +1036,29 @@
       let scale = want[rank];
       const topShare = place.top + (zoom > 1 ? 0.02 : 0);
       const cx = place.x * W;
-      const needBottom = spec.needBottom * H;
+      // Where the fade is fully opaque under this person (the tilted D fade
+      // is later on the right, so take the person's right edge).
+      const rightShare = clamp((cx + (head.box.x + head.box.w - head.cx) * scale) / W, 0, 1);
+      const needBottom = Math.min(H, (spec.fullAt + (FADE_TILT[kind] || 0) * rightShare) * H);
       const below = head.box.y + head.box.h - head.top; // head top -> photo bottom, photo px
-      if (below > 0 && topShare * H + below * scale < needBottom) {
+      if (!place.back && below > 0 && topShare * H + below * scale < needBottom) {
         // A tight photo: first enlarge it (head line kept) so the body reaches
-        // the fade. Within MAX_SCALE, at most 1.35x the planned size, and a
-        // side person's head never grows past the lead's.
+        // the fade: at most 1.6x the planned size and HARD_SCALE, and a side
+        // person's head never grows past its cap.
         let grow = (needBottom - topShare * H) / (below * scale);
-        grow = Math.min(grow, 1.35, maxScale / scale);
-        if (rank > 0 && leadHead) grow = Math.min(grow, Math.max(1, Math.min(leadHead.width * 0.98, capW[rank]) / (head.width * scale)));
+        grow = Math.min(grow, 1.6, HARD_SCALE / scale);
+        if (rank > 0) grow = Math.min(grow, Math.max(1, Math.min(leadHead ? leadHead.width * 0.98 : Infinity, capW[rank]) / (head.width * scale)));
         if (grow > 1) scale *= grow;
       }
-      const x = cx - head.cx * scale;
+      let x = cx - head.cx * scale;
       let y = topShare * H - head.top * scale;
       const bottom = y + (head.box.y + head.box.h) * scale;
       let short = false;
-      if (bottom < needBottom) {
+      if (!place.back && bottom < needBottom) {
         // Still short: move it down a little, but a side head never drops
         // below the lead's head line, nor more than 4% below its own planned
-        // line (the M "V" keeps its flanks high), then flag it.
+        // line (the M "V" keeps its flanks high). What is left is extended
+        // under the fade (drawScaled), never faded out.
         let lift = Math.min(needBottom - bottom, (kind === 'n' ? 0.25 : 0.12) * H);
         if (rank > 0 && leadHead) lift = Math.max(0, Math.min(lift, Math.max(leadHead.top, topShare * H) - (y + head.top * scale), (topShare + 0.04) * H - (y + head.top * scale)));
         y += lift;
@@ -891,41 +1067,75 @@
       // Heads never above minTop (the desktop cover crop trims ~2.3% each side).
       const headTop = y + head.top * scale;
       if (headTop < spec.minTop * H) y += spec.minTop * H - headTop;
+      // Faces stay inside 2-98% of the width where the place asks for it.
+      if (place.face) {
+        const half = (head.width * scale) / 2;
+        const fc = x + head.cx * scale;
+        if (fc - half < 0.02 * W) x += 0.02 * W - (fc - half);
+        else if (fc + half > 0.98 * W) x -= fc + half - 0.98 * W;
+      }
       if (rank === 0) leadHead = { top: y + head.top * scale, width: head.width * scale };
       boxes.push({
         index, rank, lead: rank === 0, z: place.z, x, y, w: s.img.width * scale, h: s.img.height * scale, scale,
         headTop: y + head.top * scale, headCx: x + head.cx * scale, headW: head.width * scale,
-        upscale: scale > 1.6, short,
+        bodyL: x + head.box.x * scale, bodyR: x + (head.box.x + head.box.w) * scale,
+        upscale: scale > 1.6, soft: scale > softAt + 1e-6, short,
       });
     });
+    if (spec.bleed && boxes.length >= 2) bleedEdges(boxes, W);
+    for (const box of boxes) box.extend = box.y + box.h < H - 0.5;
     // Back to front.
     return boxes.sort((a, b) => a.z - b.z);
   }
+  // D / N with 2+ people run edge to edge (Figma D2 6-99.5%, D3/D4 past
+  // both edges): the outermost people slide out to the edge when their body
+  // stops short of it (pair: within 6% W; trio and four: past the edge).
+  // A head centre never goes closer than 8% W to the edge, and no one moves
+  // more than 14% W.
+  function bleedEdges(boxes, W) {
+    const byX = [...boxes].sort((a, b) => a.headCx - b.headCx);
+    const reach = boxes.length === 2 ? 0.06 * W : -0.01 * W;
+    const move = (box, dx) => { box.x += dx; box.headCx += dx; box.bodyL += dx; box.bodyR += dx; };
+    const left = byX[0];
+    if (left.bodyL > reach) move(left, -Math.min(left.bodyL - reach, 0.14 * W, Math.max(0, left.headCx - 0.08 * W)));
+    const right = byX[byX.length - 1];
+    if (right.bodyR < W - reach) move(right, Math.min(W - reach - right.bodyR, 0.14 * W, Math.max(0, 0.92 * W - right.headCx)));
+  }
 
   // ─── Compose ────────────────────────────────────────────────────────────
-  // Draws one RGBA image scaled into dst (bilinear, source-over).
-  function drawScaled(dst, img, box) {
-    // A photo that ends inside the canvas fades out over its last rows (8%,
-    // 4% when it reaches the fade), never a hard line in the tilted fade.
-    const ends = box.y + box.h < dst.height - 1;
-    const feather = box.short ? img.height * 0.08 : ends ? img.height * 0.04 : 0;
+  // Draws one RGBA image scaled into dst (bilinear, source-over). A photo
+  // that ends inside the canvas (box.extend) is never faded out (that left
+  // milky, ghosted bodies): its last row runs on down to the bottom edge,
+  // opaque, turning into the fade colour `fadeRgb` over ~6% of the height,
+  // so the body runs under the fade as in Figma.
+  function drawScaled(dst, img, box, fadeRgb = [0, 0, 0]) {
     const x0 = Math.max(0, Math.floor(box.x)); const y0 = Math.max(0, Math.floor(box.y));
-    const x1 = Math.min(dst.width, Math.ceil(box.x + box.w)); const y1 = Math.min(dst.height, Math.ceil(box.y + box.h));
+    const x1 = Math.min(dst.width, Math.ceil(box.x + box.w));
+    const y1 = box.extend ? dst.height : Math.min(dst.height, Math.ceil(box.y + box.h));
     const inv = 1 / box.scale;
     const px = new Float32Array(4);
     const d = dst.data;
+    const endY = box.y + box.h;
+    const run = Math.max(1, dst.height * 0.06);
     for (let y = y0; y < y1; y++) {
-      const fy = (y + 0.5 - box.y) * inv - 0.5;
-      if (fy < -0.5 || fy > img.height - 0.5) continue;
+      let fy = (y + 0.5 - box.y) * inv - 0.5;
+      if (fy < -0.5) continue;
+      let toFade = 0;
+      if (fy > img.height - 0.5) {
+        if (!box.extend) continue;
+        toFade = clamp((y + 0.5 - endY) / run, 0, 1);
+        fy = img.height - 1;
+      }
       for (let x = x0; x < x1; x++) {
         const fx = (x + 0.5 - box.x) * inv - 0.5;
         if (fx < -0.5 || fx > img.width - 0.5) continue;
         sampleInto(img, fx, fy, px, 0);
+        // Keep the edge hard when the photo is enlarged (a 1 px feather at
+        // 3x would read as a soft glow): ~1 canvas px of anti-aliasing.
         let a = px[3] / 255;
-        // A photo that ends above the bottom fades out over its last rows
-        // instead of a hard cut.
-        if (feather && fy > img.height - feather) a *= Math.max(0, (img.height - fy) / feather);
+        if (box.scale > 1 && a > 0 && a < 1) a = clamp((a - 0.5) * box.scale + 0.5, 0, 1);
         if (a <= 0) continue;
+        if (toFade && fadeRgb) for (let k = 0; k < 3; k++) px[k] += (fadeRgb[k] - px[k]) * toFade;
         const i = (y * dst.width + x) * 4;
         d[i] = d[i] + (px[0] - d[i]) * a;
         d[i + 1] = d[i + 1] + (px[1] - d[i + 1]) * a;
@@ -934,22 +1144,88 @@
     }
   }
 
-  // A team colour that can carry the white headline at the bottom of D
-  // (Figma: #DD1919 Chiefs, #07103D Cowboys, teal 80,160,159): kept as is up
-  // to luminance 125, darker otherwise.
-  function fadeColour(rgb) {
-    const l = lumOf(rgb[0], rgb[1], rgb[2]);
-    const k = l > 125 ? 125 / l : 1;
-    return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
+  // ─── Team colours ───────────────────────────────────────────────────────
+  const hexRgb = hex => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim()); return m ? [0, 2, 4].map(k => parseInt(m[1].slice(k, k + 2), 16)) : null; };
+  function rgbHsl([r, g, b]) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b); const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    if (max === min) return [0, 0, l];
+    const c = max - min;
+    const s = c / (1 - Math.abs(2 * l - 1));
+    const h = max === r ? ((g - b) / c + 6) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4;
+    return [h * 60, s, l];
+  }
+  function hslRgb([h, s, l]) {
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = l - c / 2;
+    const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return [(r + m) * 255, (g + m) * 255, (b + m) * 255].map(v => clamp(Math.round(v), 0, 255));
+  }
+  const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  function rgbLab([r, g, b]) {
+    const R = lin(r); const G = lin(g); const B = lin(b);
+    const f = t => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+    const X = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047);
+    const Y = f(0.2126 * R + 0.7152 * G + 0.0722 * B);
+    const Z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+    return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+  }
+  const deltaE = (a, b) => { const p = rgbLab(a); const q = rgbLab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  const hueGap = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+
+  // One person's team colour: from the team palette when the team is known
+  // (subject.palette: hex list, primary first; the palette colour nearest
+  // the kit's hue, else the primary; white / silver / black entries are
+  // skipped), else the kit colour with its saturation raised to at least
+  // 0.75 (the mean of kit pixels reads dull and greyish). null when neither.
+  // avoidKit (the edge washes): the first palette colour that does not merge
+  // with the kit, so the person stands out against it (Figma: Jaguars gold
+  // behind a teal-and-white Trevor).
+  function teamColour(subject, { avoidKit = false } = {}) {
+    const kit = subject?.kit || null;
+    const palette = (subject?.palette || []).map(hexRgb).filter(Boolean).filter(rgb => { const [, s, l] = rgbHsl(rgb); return s >= 0.3 && l > 0.08 && l < 0.92; });
+    if (palette.length) {
+      if (!kit) return palette[0];
+      if (avoidKit) { const apart = palette.find(rgb => !kitMerges(kit, rgb)); if (apart) return apart; }
+      const kh = rgbHsl(kit)[0];
+      const near = [...palette].sort((a, b) => hueGap(rgbHsl(a)[0], kh) - hueGap(rgbHsl(b)[0], kh))[0];
+      return hueGap(rgbHsl(near)[0], kh) <= 40 ? near : palette[0];
+    }
+    if (!kit) return null;
+    const [h, s, l] = rgbHsl(kit);
+    return hslRgb([h, Math.max(s, 0.75), l]);
+  }
+  // Kit and fade are too alike to keep a silhouette: within 25 deltaE, or
+  // the same hue family (within 35 degrees, both clearly coloured).
+  function kitMerges(kit, colour) {
+    if (!kit || !colour) return false;
+    if (deltaE(kit, colour) < 25) return true;
+    const a = rgbHsl(kit); const b = rgbHsl(colour);
+    return a[1] > 0.2 && b[1] > 0.2 && hueGap(a[0], b[0]) < 35;
+  }
+  // The D fade colour for a team colour: the colour as given (Figma ships
+  // white headlines on #DD1919), only darkened, in HSL lightness with the
+  // saturation kept, when it is lighter than lum 125. When the person's kit
+  // would merge into it (red kit on a red fade, a navy suit on navy) it goes
+  // much darker (Lab L* < 15, like Figma Jerry's #07103D).
+  function fadeColour(rgb, kit = null) {
+    let [h, s, l] = rgbHsl(rgb);
+    let out = rgb.map(Math.round);
+    while (lumOf(...out) > 125 && l > 0.02) { l -= 0.01; out = hslRgb([h, s, l]); }
+    if (kitMerges(kit, rgb)) while (rgbLab(out)[0] >= 15 && l > 0.02) { l -= 0.01; out = hslRgb([h, s, l]); }
+    return out;
   }
 
-  // The team look (Figma): one person -> the paper tinted with their kit
+  // The team look (Figma): one person -> the paper tinted with their team
   // colour ("overlay" at TEAM.tint) and the D fade ends in it; 2+ people ->
-  // a wash of each edge person's kit colour from that edge (TEAM.wash opacity
-  // at the edge, 0 at TEAM.washWidth of the width). M always fades to black.
+  // a wash of each edge person's team colour from that edge (TEAM.wash
+  // opacity at the edge, 0 at TEAM.washWidth of the width). M always fades
+  // to black.
   const TEAM = { tint: 0.65, wash: 0.5, washWidth: 0.47 };
   // The overlay tint needs a bright colour to show on light paper (Figma
-  // tints Jerry Jones with #2B3DAC, not the suit's navy): the kit colour is
+  // tints Jerry Jones with #2B3DAC, not the suit's navy): the colour is
   // scaled up until its strongest channel is at least 172.
   function tintColour(rgb) {
     const max = Math.max(rgb[0], rgb[1], rgb[2], 1);
@@ -957,26 +1233,54 @@
     return [Math.min(255, rgb[0] * k), Math.min(255, rgb[1] * k), Math.min(255, rgb[2] * k)];
   }
   function teamPlan(subjects, boxes, kind) {
-    const placed = boxes.map(box => ({ box, kit: subjects[box.index].kit || null })).sort((a, b) => a.box.headCx - b.box.headCx);
-    const lead = placed.find(item => item.box.lead);
+    const placed = boxes.map(box => ({ box, kit: subjects[box.index].kit || null, colour: teamColour(subjects[box.index], { avoidKit: boxes.length > 1 }) })).sort((a, b) => a.box.headCx - b.box.headCx);
     const plan = { paper: kind, tint: null, left: null, right: null, fade: null };
-    if (!placed.some(item => item.kit)) return plan;
+    if (!placed.some(item => item.colour)) return plan;
     if (placed.length === 1) {
+      // The one person placed (the lead, or whoever got a box).
+      const solo = placed.find(item => item.box.lead) || placed[0];
+      if (!solo.colour) return plan;
       plan.paper = kind === 'n' ? 'n' : 'neutral';
-      plan.tint = tintColour(lead.kit);
-      if (kind === 'd') plan.fade = fadeColour(lead.kit);
+      plan.tint = tintColour(solo.colour);
+      if (kind === 'd') plan.fade = fadeColour(solo.colour, solo.kit);
       return plan;
     }
-    plan.left = placed[0].kit;
-    plan.right = placed[placed.length - 1].kit;
+    plan.left = placed[0].colour;
+    plan.right = placed[placed.length - 1].colour;
     return plan;
+  }
+
+  // Optional ghost layer behind the people (Figma: a team logo or venue,
+  // soft-light at 50%, centred, ~67% W x 82% H). OWNER-GATED: only for
+  // licensed / cleared marks; the page does not offer it yet.
+  function softLight(b, c) {
+    const bb = b / 255; const cc = c / 255;
+    const o = cc <= 0.5 ? bb - (1 - 2 * cc) * bb * (1 - bb) : bb + (2 * cc - 1) * ((bb <= 0.25 ? ((16 * bb - 12) * bb + 4) * bb : Math.sqrt(bb)) - bb);
+    return o * 255;
+  }
+  function drawBackdrop(dst, img, { opacity = 0.5, boxW = 0.67, boxH = 0.82 } = {}) {
+    const W = dst.width; const H = dst.height;
+    const k = Math.min((boxW * W) / img.width, (boxH * H) / img.height);
+    const w = img.width * k; const h = img.height * k;
+    const x0 = (W - w) / 2; const y0 = (H - h) / 2;
+    const px = new Float32Array(4);
+    for (let y = Math.max(0, Math.floor(y0)); y < Math.min(H, Math.ceil(y0 + h)); y++) {
+      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(W, Math.ceil(x0 + w)); x++) {
+        sampleInto(img, (x + 0.5 - x0) / k - 0.5, (y + 0.5 - y0) / k - 0.5, px, 0);
+        const a = (px[3] / 255) * opacity;
+        if (a <= 0) continue;
+        const i = (y * W + x) * 4;
+        for (let c = 0; c < 3; c++) dst.data[i + c] += (softLight(dst.data[i + c], px[c]) - dst.data[i + c]) * a;
+      }
+    }
   }
 
   // The finished FI: paper (+ grain, tint, washes), the people (laid out,
   // clean: no grain, shadow or glow over them), then the fade. No text or
   // logo is ever baked in.
-  // subjects: [{ img (rendered cut-out), head?, lead?, kit? ([r,g,b]) }]
-  function composeFI(subjects, target, variant = VARIANTS[0], { seed = 0x2545F491 } = {}) {
+  // subjects: [{ img (rendered cut-out), head?, lead?, kit? ([r,g,b]), palette? (team hex list) }]
+  // options.backdrop: an optional cleared ghost logo / venue (RGBA), owner-gated.
+  function composeFI(subjects, target, variant = VARIANTS[0], { seed = 0x2545F491, backdrop = null } = {}) {
     const kind = target.kind || 'd';
     const W = target.width; const H = target.height;
     const boxes = layout(subjects, target, variant);
@@ -984,10 +1288,11 @@
     // Grain: Figma's paper is a 1024-1256 px texture stretched to 1536, so a
     // speck is ~1.3 px at 1536, ~2 px at 2560 (cell). Strength measured as
     // high-pass sd ~5.3 at 1536.
-    // M: Figma's M paper is stretched further (a 430 frame exported 3.4x),
-    // so its specks are coarser (cell 3 at 1478 wide).
-    const cell = kind === 'm' ? Math.max(1, Math.round(W / 500)) : Math.max(1, Math.round(Math.max(W, H) / 1280));
-    const noise = grain(W, H, { seed, tone: 128, amount: GRAIN_AMOUNT[kind] || 23, cell });
+    // M: each cell is its own speck (no neighbour mixing: that clumped into
+    // a dirty 3-5 px mottle), cell 2 at 1478 (cell 3 read as square blocks
+    // at full size), mono, high-pass sd ~5.3 at 430 like Figma.
+    const cell = kind === 'm' ? Math.max(1, Math.round(W / 740)) : Math.max(1, Math.round(Math.max(W, H) / 1280));
+    const noise = grain(W, H, { seed, tone: 128, amount: GRAIN_AMOUNT[kind] || 23, cell, corr: kind !== 'm' });
     const out = makeImage(W, H);
     const d = out.data;
     const washW = TEAM.washWidth * W;
@@ -1009,7 +1314,9 @@
         d[i] = r + gr; d[i + 1] = g + gr; d[i + 2] = b + gr; d[i + 3] = 255;
       }
     }
-    for (const box of boxes) drawScaled(out, subjects[box.index].img, box);
+    if (backdrop) drawBackdrop(out, backdrop);
+    const fadeRgb = FADES[kind] ? plan.fade || [0, 0, 0] : null;
+    for (const box of boxes) drawScaled(out, subjects[box.index].img, box, fadeRgb);
     // The fade, per pixel (tilted on D) via a lookup of 2048 steps.
     if (FADES[kind]) {
       const steps = 2048;
@@ -1030,6 +1337,7 @@
     }
     const warnings = [];
     if (boxes.some(b => b.upscale)) warnings.push('upscale');
+    if (boxes.some(b => b.soft)) warnings.push('soft');
     if (boxes.some(b => b.short)) warnings.push('short');
     return { image: out, boxes, warnings, plan };
   }
@@ -1049,9 +1357,9 @@
   return Object.freeze({
     TARGETS, PAPER, FADES, GRADES, VARIANTS, LAYOUTS, ALIGN_MIN,
     makeImage, rng, resize, lumaArray, boxBlur, grain, fadeAt, fade, curve, gradeLuma,
-    aiSilhouette, register, mapper, shapeMask, keepFromAi, hueKeepFallback, gradeWithKeep, applyMask,
+    aiSilhouette, register, mapper, shapeMask, keepFromAi, residueMask, defringe, hueKeepFallback, gradeWithKeep, applyMask,
     alignScore, prepareSubject, renderSubject, kitColour, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
-    fadeColour, teamPlan, TEAM, PAPERS, FADE_TILT, BLACK_POINT, paperAt, overlay, composeFI,
+    fadeColour, teamColour, kitMerges, deltaE, rgbLab, rgbHsl, hslRgb, hexRgb, drawBackdrop, HARD_SCALE, MAX_SCALE_KIND, bleedEdges, teamPlan, TEAM, PAPERS, FADE_TILT, BLACK_POINT, paperAt, overlay, composeFI,
     fileName, estimateUsd,
   });
 });

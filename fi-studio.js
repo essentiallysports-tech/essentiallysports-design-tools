@@ -40,6 +40,7 @@
     grade: 'es',
     keepHues: [],
     variant: 0,
+    variantId: 'centre', // the picked layout card, kept by id across re-renders
     renders: [], // [{ d: canvas, m: canvas }] previews per variant
     headline: '',
     busy: false,
@@ -163,6 +164,16 @@
   }
 
   // ─── People ────────────────────────────────────────────────────────────
+  // The team's colours (hex, primary first) from video-ads-teams.js, for the
+  // "Team colours" look: full or short name, then a loose "ends with" match
+  // ("KC Chiefs", "the Jaguars"). null when unknown.
+  function teamPalette(team) {
+    const T = window.VideoAdsTeams;
+    const key = String(team || '').trim().toLowerCase();
+    if (!T || !key) return null;
+    const hit = T.findTeam(key) || T.TEAMS.find(t => key.endsWith(t.short.toLowerCase()) || t.name.toLowerCase().endsWith(key));
+    return hit ? hit.colors.slice() : null;
+  }
   function addPerson({ name, expression = 'serious', team = '' }) {
     const hinted = moodFromName(name);
     if (hinted) ({ name, expression } = hinted);
@@ -170,7 +181,7 @@
     if (!clean) return;
     if (state.people.length >= MAX_PEOPLE) { notice('Up to 4 people fit in a hero image.'); return; }
     const person = {
-      id: state.nextId++, name: clean, expression: EXPRESSIONS.includes(expression) ? expression : 'serious', team,
+      id: state.nextId++, name: clean, expression: EXPRESSIONS.includes(expression) ? expression : 'serious', team, palette: teamPalette(team),
       lead: !state.people.length, photos: [], photo: null, searching: false, status: 'idle', error: '', notes: [],
     };
     state.people.push(person);
@@ -370,6 +381,8 @@
       person.status = prep.alpha ? 'ready' : 'nocut';
       if (ai && !prep.alpha) person.notes.push('The AI version did not line up with this photo, so there is no cut-out and this person is left out. Try another photo (Redo may not line up either).');
       if (!ai) person.notes.push('AI is paused (or off), so there is no cut-out and this person is left out. Hero FI needs the AI restyle; try again when AI is back.');
+      // QA: part of the cut-out did not match the person (someone in front).
+      if (prep.alpha && prep.residueShare > 0.002) person.notes.push('Part of this photo inside the cut-out did not match the person (someone in front, or the crowd), so it was cut away. Check the edges, or pick a cleaner photo.');
     } catch (error) {
       if (stale()) return;
       person.status = 'error';
@@ -399,7 +412,7 @@
     return state.people.filter(person => person.src && person.prep?.alpha).map(person => {
       const keepHues = state.keepHues;
       const rendered = F.renderSubject({ src: person.src, ai: person.ai, mode: state.face, preset: grade, keepHues, prepared: person.prep });
-      return { img: rendered.img, lead: person.lead, name: person.name, expression: person.expression, kit: person.kit || null };
+      return { img: rendered.img, lead: person.lead, name: person.name, expression: person.expression, kit: person.kit || null, palette: person.palette || null };
     });
   }
   function scaledTarget(target, width) {
@@ -420,9 +433,17 @@
     const gradeFor = variant => (variant.grade === 'punchy' ? 'punchy' : state.grade);
     state.renders = [];
     wrap.replaceChildren();
-    // "Team colours" only when someone's kit colour was found.
-    const anyKit = state.people.some(person => person.kit && person.src && person.prep?.alpha);
+    // "Team colours" only when someone pictured has a kit colour or a known team.
+    const anyKit = state.people.some(person => (person.kit || person.palette) && person.src && person.prep?.alpha);
     const shown = F.VARIANTS.filter(variant => variant.look !== 'team' || anyKit);
+    // The picked card is kept by id; if it is gone (Team colours after the
+    // only kit was removed) fall back to its own layout ("Lead centre").
+    let pickedIndex = shown.findIndex(variant => variant.id === state.variantId);
+    if (pickedIndex < 0) {
+      const gone = F.VARIANTS.find(variant => variant.id === state.variantId);
+      pickedIndex = Math.max(0, shown.findIndex(variant => variant.id === (gone?.layout || 'centre')));
+    }
+    state.variant = pickedIndex;
     for (const [index, variant] of shown.entries()) {
       const grade = gradeFor(variant);
       byGrade[grade] = byGrade[grade] || subjectsFor(grade);
@@ -450,11 +471,14 @@
       wrap.append(card);
       await nextFrame();
     }
-    pickVariant(Math.min(state.variant, shown.length - 1));
+    pickVariant(pickedIndex, { keepId: true });
   }
 
-  function pickVariant(index) {
+  function pickVariant(index, { keepId = false } = {}) {
     state.variant = index;
+    // A user pick is remembered by id; an automatic fallback keeps the
+    // original choice so it comes back when its card does.
+    if (!keepId && state.renders[index]) state.variantId = state.renders[index].variant.id;
     $('fi-variants').querySelectorAll('.fi-variant').forEach((card, i) => {
       card.setAttribute('aria-checked', i === index ? 'true' : 'false');
       card.tabIndex = i === index ? 0 : -1;
@@ -471,7 +495,8 @@
     const warn = $('fi-warn');
     const lines = [];
     if (render.warnings.includes('upscale')) lines.push('A photo is enlarged more than 1.6x here, so it may look soft. A bigger or tighter photo of that person will look sharper.');
-    if (render.warnings.includes('short')) lines.push('A photo ends above the fade, so its bottom edge is softened. A photo showing more of the body fits better.');
+    if (render.warnings.includes('soft')) lines.push('A photo is enlarged past what looks sharp (over 2.4x), so it is too soft to ship as is. Pick a bigger ES photo of that person.');
+    if (render.warnings.includes('short')) lines.push('A photo ends above the fade, so its body is continued down under the fade. A photo showing more of the body fits better.');
     warn.hidden = !lines.length;
     warn.textContent = lines.join(' ');
   }

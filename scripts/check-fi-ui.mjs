@@ -260,6 +260,15 @@ try {
   await click('.fi-variant:nth-child(3)');
   const dTeam = await dims('#fi-dl-d');
   expect(dTeam[0]?.w === 2560 && dTeam[0]?.h === 1240, `team colours: the desktop download is 2560x1240 (${JSON.stringify(dTeam[0])})`);
+  // The team card goes away (no kit, no known team): the pick falls back to
+  // its own layout, Lead centre (not the card at the same index, Lead left),
+  // and comes back to Team colours when the card does.
+  const saved = await evaluate(`JSON.stringify(window.FrameUpFIStudio.state.people.map(p => [p.kit, p.palette]))`);
+  await evaluate(`(async () => { const S = window.FrameUpFIStudio; S.state.people.forEach(p => { p.kit = null; p.palette = null; }); await S.renderVariants(); return true; })()`);
+  expect(await waitFor(`document.querySelectorAll('.fi-variant').length === 2 && /Lead centre/.test(document.querySelector('.fi-variant[aria-checked="true"]')?.textContent || '')`, 30000), 'team colours gone: the picked layout falls back to Lead centre');
+  await evaluate(`(async () => { const S = window.FrameUpFIStudio; const saved = ${saved}; S.state.people.forEach((p, i) => { [p.kit, p.palette] = saved[i] || [null, null]; }); await S.renderVariants(); return true; })()`);
+  expect(await waitFor(`document.querySelectorAll('.fi-variant').length === 3 && /Team colours/.test(document.querySelector('.fi-variant[aria-checked="true"]')?.textContent || '')`, 30000), 'team colours back: the pick returns to Team colours');
+  expect(await evaluate(`window.FrameUpFIStudio.state.people.some(p => Array.isArray(p.palette) && p.palette.length)`), 'team colours: a known team (Texas / Bengals) gives a palette');
   await click('.fi-variant:nth-child(1)');
   expect(posts.filter(p => p.op === 'restyle').every(p => !('expression' in p) && !('mood' in p)), 'mood: no restyle request carries the mood (it only picks the photo)');
 
