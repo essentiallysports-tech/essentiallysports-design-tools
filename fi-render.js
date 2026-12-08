@@ -30,10 +30,8 @@
   // slot (about 4.6% lost top + bottom); M at 0.577:1 in a 0.6309:1 slot.
   const TARGETS = Object.freeze({
     d: { id: 'd', kind: 'd', label: 'Hero desktop', width: 2560, height: 1240, slot: 2.2713 },
-    dExact: { id: 'dExact', kind: 'd', label: 'Hero desktop (exact 2.27:1)', width: 2400, height: 1057, slot: 2.2713 },
     m: { id: 'm', kind: 'm', label: 'Hero mobile', width: 1478, height: 2560, slot: 0.6309 },
     newsletter: { id: 'newsletter', kind: 'n', label: 'Newsletter FI', width: 1347, height: 654, slot: 0 },
-    newsletterTall: { id: 'newsletterTall', kind: 'n', label: 'Newsletter FI (tall)', width: 1451, height: 756, slot: 0 },
   });
   const PAPER = { d: 236, m: 236, n: 245 };
   // Black-fade stops [height share, black opacity]. D: lum 236 -> 190 at 50%,
@@ -49,11 +47,11 @@
     es: { contrast: 6, clarity: 0.32, sat: 1.08 },
     punchy: { contrast: 8, clarity: 0.45, sat: 1.15 },
   };
+  // Two layouts only: "punchy" duplicated the B&W grade control and "Tight
+  // crop" was a few percent off "Lead centre" at preview size.
   const VARIANTS = Object.freeze([
-    { id: 'centre', label: 'Lead centre', grade: 'es', layout: 'centre', zoom: 1 },
-    { id: 'punchy', label: 'Lead centre, punchy', grade: 'punchy', layout: 'centre', zoom: 1 },
-    { id: 'left', label: 'Lead left', grade: 'es', layout: 'left', zoom: 1 },
-    { id: 'tight', label: 'Tight crop', grade: 'es', layout: 'centre', zoom: 1.18 },
+    { id: 'centre', label: 'Lead centre', layout: 'centre', zoom: 1 },
+    { id: 'left', label: 'Lead left', layout: 'left', zoom: 1 },
   ]);
 
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -242,11 +240,18 @@
   }
 
   // ─── The AI guide ───────────────────────────────────────────────────────
-  // The AI image's background is a flat light grey. Background = what a flood
-  // fill from the top, left and right edges reaches within `tolerance` of
-  // that grey; holes the person encloses (arms on hips) that are the same grey
-  // AND differ from the photo there count as background too.
-  function aiSilhouette(ai, { tolerance = 26, holeCheck = null } = {}) {
+  // The AI image's background is a flat light grey (measured: within ~4 of
+  // its median on every restyle). Background = what a flood fill from the
+  // top, left and right edges reaches through pixels that are BOTH close to
+  // that grey (a tight tolerance from the measured noise) AND flat (no step
+  // to a neighbour above `edge`). White kit panels, helmets and headbands
+  // sit within a loose distance of the grey but are shaded and outlined, so
+  // the fill stops at them (a single loose tolerance used to eat Dak's white
+  // shoulders). One ring of loose-tolerance pixels is then taken off (the
+  // anti-aliased edge), detached specks are dropped, and holes the person
+  // encloses (arms on hips) that are the same grey AND differ from the photo
+  // there count as background too.
+  function aiSilhouette(ai, { tolerance = 0, loose = 26, edge = 7, holeCheck = null } = {}) {
     const w = ai.width;
     const h = ai.height;
     const d = ai.data;
@@ -256,12 +261,28 @@
     for (let y = 0; y < h * 0.7; y += step) samples.push(y * w, y * w + w - 1);
     const med = c => { const v = samples.map(p => d[p * 4 + c]).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
     const bg = [med(0), med(1), med(2)];
-    const near = p => {
+    const n = w * h;
+    const distOf = p => {
       const i = p * 4;
       const dr = d[i] - bg[0]; const dg = d[i + 1] - bg[1]; const db = d[i + 2] - bg[2];
-      return Math.sqrt(dr * dr + dg * dg + db * db) <= tolerance;
+      return Math.sqrt(dr * dr + dg * dg + db * db);
     };
-    const n = w * h;
+    // Tight tolerance from the background's own noise (the edge samples'
+    // 75th percentile; some samples are the person, so not a high quantile).
+    const spread = samples.map(distOf).sort((a, b) => a - b);
+    const tight = tolerance || clamp(spread[Math.floor(spread.length * 0.75)] * 2 + 3, 6, 12);
+    const flatAt = p => {
+      const i = p * 4;
+      const x = p % w;
+      let worst = 0;
+      const cmp = q => { const j = q * 4; worst = Math.max(worst, Math.abs(d[i] - d[j]), Math.abs(d[i + 1] - d[j + 1]), Math.abs(d[i + 2] - d[j + 2])); };
+      if (x > 0) cmp(p - 1);
+      if (x < w - 1) cmp(p + 1);
+      if (p >= w) cmp(p - w);
+      if (p < n - w) cmp(p + w);
+      return worst <= edge;
+    };
+    const near = p => distOf(p) <= tight && flatAt(p);
     const label = new Int32Array(n); // 0 unvisited, -1 subject, >0 component id
     const queue = new Uint32Array(n);
     const flood = (start, id) => {
@@ -304,7 +325,43 @@
       const l = label[p];
       alpha[p] = (l === 1 || holeBg.has(l)) ? 0 : 255;
     }
-    return { alpha, bg, removedShare: removed / n, holes: holes.length, holesRemoved: holeBg.size, label };
+    // The anti-aliased edge: one ring of loose-tolerance pixels next to the
+    // background goes too.
+    const ring = [];
+    for (let p = 0; p < n; p++) {
+      if (!alpha[p] || distOf(p) > loose) continue;
+      const x = p % w;
+      if ((x > 0 && !alpha[p - 1]) || (x < w - 1 && !alpha[p + 1]) || (p >= w && !alpha[p - w]) || (p < n - w && !alpha[p + w])) ring.push(p);
+    }
+    for (const p of ring) alpha[p] = 0;
+    // Detached specks (a sliver of kit piping left on the paper): keep only
+    // subject pieces of at least 3% of the largest piece.
+    const piece = new Int32Array(n);
+    const sizes = [0];
+    for (let p = 0; p < n; p++) {
+      if (!alpha[p] || piece[p]) continue;
+      const pid = sizes.length;
+      let head = 0; let tail = 0;
+      piece[p] = pid; queue[tail++] = p;
+      while (head < tail) {
+        const q = queue[head++];
+        const x = q % w;
+        const visit = r => { if (alpha[r] && !piece[r]) { piece[r] = pid; queue[tail++] = r; } };
+        if (x > 0) visit(q - 1);
+        if (x < w - 1) visit(q + 1);
+        if (q >= w) visit(q - w);
+        if (q < n - w) visit(q + w);
+      }
+      sizes.push(tail);
+    }
+    let largest = 0;
+    for (const size of sizes) if (size > largest) largest = size;
+    let specks = 0;
+    for (let pid = 1; pid < sizes.length; pid++) if (sizes[pid] < largest * 0.03) specks++;
+    if (specks) for (let p = 0; p < n; p++) if (piece[p] && sizes[piece[p]] < largest * 0.03) { alpha[p] = 0; }
+    removed = 0;
+    for (let p = 0; p < n; p++) if (!alpha[p]) removed++;
+    return { alpha, bg, tolerance: tight, removedShare: removed / n, holes: holes.length, holesRemoved: holeBg.size, specks, label };
   }
 
   // Lines the AI image up with the photo: ai = c_ai + s * (src - c_src) + d
@@ -661,30 +718,45 @@
       return (role.head * (spec.ref === 'w' ? W : H) * zoom) / Math.max(1, heads[rank].width);
     });
     const shrink = Math.min(1, ...want.filter(Boolean).map(v => MAX_SCALE / v));
+    let leadHead = null; // { top, width } of the lead once placed (rank 0 first)
     ordered.forEach((index, rank) => {
       const s = subjects[index];
       const head = heads[rank];
       if (!head) return;
       const role = n === 1 ? spec.one : rank === 0 ? spec.lead : spec.side;
       const zoom = rank === 0 ? variant.zoom || 1 : 1;
-      const scale = want[rank] * shrink;
+      let scale = want[rank] * shrink;
       const topShare = role.top + (zoom > 1 ? 0.02 : 0);
       const cx = xs[rank] * W;
-      const x = cx - head.cx * scale;
-      let y = topShare * H - head.top * scale;
       // Bodies must run past the fade (D/M) or the bottom edge (N).
       const needBottom = (kind === 'n' ? 1.0 : kind === 'm' ? 0.74 : 0.9) * H;
+      const below = head.box.y + head.box.h - head.top; // head top -> photo bottom, photo px
+      if (below > 0 && topShare * H + below * scale < needBottom) {
+        // A tight photo: first enlarge it (head line kept) so the body reaches
+        // the fade. Within MAX_SCALE, at most 1.35x the planned size, and a
+        // side person's head never grows past the lead's.
+        let grow = (needBottom - topShare * H) / (below * scale);
+        grow = Math.min(grow, 1.35, MAX_SCALE / scale);
+        if (rank > 0 && leadHead) grow = Math.min(grow, Math.max(1, (leadHead.width * 0.98) / (head.width * scale)));
+        if (grow > 1) scale *= grow;
+      }
+      const x = cx - head.cx * scale;
+      let y = topShare * H - head.top * scale;
       const bottom = y + (head.box.y + head.box.h) * scale;
       let short = false;
       if (bottom < needBottom) {
-        // A tight photo: move it down (up to 12% of the height), then flag it.
-        const lift = Math.min(needBottom - bottom, (kind === 'n' ? 0.25 : 0.12) * H);
+        // Still short: move it down a little, but a side head never drops
+        // below the lead's head line (the ES heroes keep side heads level or
+        // higher), then flag it.
+        let lift = Math.min(needBottom - bottom, (kind === 'n' ? 0.25 : 0.12) * H);
+        if (rank > 0 && leadHead) lift = Math.max(0, Math.min(lift, leadHead.top - (y + head.top * scale)));
         y += lift;
         short = bottom + lift < needBottom - 1;
       }
       // Heads never above minTop (the desktop cover crop trims ~2.3% each side).
       const headTop = y + head.top * scale;
       if (headTop < spec.minTop * H) y += spec.minTop * H - headTop;
+      if (rank === 0) leadHead = { top: y + head.top * scale, width: head.width * scale };
       boxes.push({
         index, rank, lead: rank === 0, x, y, w: s.img.width * scale, h: s.img.height * scale, scale,
         headTop: y + head.top * scale, headCx: x + head.cx * scale, headW: head.width * scale,

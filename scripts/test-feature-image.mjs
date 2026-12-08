@@ -29,7 +29,7 @@ function fixture(name) {
   const height = buf.readUInt32LE(4);
   return { width, height, data: new Uint8ClampedArray(buf.buffer.slice(buf.byteOffset + 8, buf.byteOffset + 8 + width * height * 4)) };
 }
-const fx = { manningSrc: fixture('manning-src'), manningAi: fixture('manning-ai'), burrowSrc: fixture('burrow-src'), burrowAi: fixture('burrow-ai') };
+const fx = { manningSrc: fixture('manning-src'), manningAi: fixture('manning-ai'), burrowSrc: fixture('burrow-src'), burrowAi: fixture('burrow-ai'), dakSrc: fixture('dak-src'), dakAi: fixture('dak-ai') };
 const solid = (w, h, rgb) => F.makeImage(w, h, [...rgb, 255]);
 
 await check('grain is seeded, mean ~236, sd 4-6', () => {
@@ -125,6 +125,56 @@ function person(w = 400, h = 500) {
   return img;
 }
 
+await check('Dak: white shoulder panels next to the grey background survive the cut-out; specks dropped', () => {
+  const at = (mask, img, x, y) => mask[Math.round(y * img.height) * img.width + Math.round(x * img.width)];
+  const sil = F.aiSilhouette(fx.dakAi);
+  for (const [x, y] of [[0.24, 0.5], [0.22, 0.52]]) assert.equal(at(sil.alpha, fx.dakAi, x, y), 255, `white shoulder kept at ${x},${y}`);
+  assert.equal(at(sil.alpha, fx.dakAi, 0.05, 0.1), 0, 'background removed');
+  // The old single loose tolerance (26, no flatness test) ate the panel.
+  const old = F.aiSilhouette(fx.dakAi, { tolerance: 26, edge: 255 });
+  assert.equal(at(old.alpha, fx.dakAi, 0.24, 0.5), 0, 'regression guard: the old rule removed it');
+  const prep = F.prepareSubject({ src: fx.dakSrc, ai: fx.dakAi });
+  assert.ok(prep.aligned, `aligned ${prep.score}`);
+  assert.ok(at(prep.alpha, fx.dakSrc, 0.24, 0.5) > 200, 'shoulder in the photo-space cut-out');
+  // A detached speck far from the person is dropped.
+  const speck = { width: 120, height: 80, data: new Uint8ClampedArray(120 * 80 * 4) };
+  for (let p = 0; p < 120 * 80; p++) { speck.data.set([232, 232, 230, 255], p * 4); }
+  const paint = (x0, y0, x1, y1, rgb) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) speck.data.set([...rgb, 255], (y * 120 + x) * 4); };
+  paint(40, 20, 80, 80, [40, 40, 90]); // the person, to the bottom edge
+  paint(10, 50, 12, 52, [250, 250, 250]); // a 2x2 sliver
+  const cut = F.aiSilhouette(speck);
+  assert.equal(cut.alpha[51 * 120 + 11], 0, 'speck dropped');
+  assert.equal(cut.alpha[50 * 120 + 60], 255, 'person kept');
+});
+
+await check('a tight photo is enlarged to reach the fade, never pushed below the lead head line', () => {
+  // A chest-up photo: the body ends just under the shoulders.
+  const tight = (k = 1) => {
+    const w = 300 * k; const h = 260 * k;
+    const img = F.makeImage(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const head = (x - w / 2) ** 2 + (y - 90 * k) ** 2 < (60 * k) ** 2;
+      const body = y > 150 * k && Math.abs(x - w / 2) < 100 * k;
+      if (head || body) img.data.set([120, 120, 120, 255], (y * w + x) * 4);
+    }
+    return img;
+  };
+  for (const target of [F.TARGETS.d, F.TARGETS.m]) {
+    const boxes = F.layout([{ img: person(), lead: true }, { img: tight() }, { img: tight() }], target, F.VARIANTS[0]);
+    const lead = boxes.find(b => b.lead);
+    for (const b of boxes.filter(item => !item.lead)) {
+      const line = Math.max(lead.headTop, F.LAYOUTS[target.kind].side.top * target.height);
+      assert.ok(b.headTop <= line + 1, `side head ${b.headTop} not pushed below its line ${line} (${target.id})`);
+      assert.ok(b.headW <= lead.headW + 1, 'side never larger than the lead');
+    }
+  }
+  const big = tight(2);
+  const one = F.layout([{ img: big, lead: true }], F.TARGETS.d, F.VARIANTS[0])[0];
+  const plain = F.LAYOUTS.d.one.head * F.TARGETS.d.height / F.headInfo(big).width;
+  assert.ok(one.scale > plain * 1.05, `enlarged (${one.scale} vs ${plain})`);
+  assert.ok(Math.abs(one.headTop - F.LAYOUTS.d.one.top * F.TARGETS.d.height) < 2, 'head line kept, not moved down');
+});
+
 await check('layout for 1-4 people: heads >= 8% from the top, lead centred, larger and in front, inside the canvas', () => {
   for (let n = 1; n <= 4; n++) {
     const subjects = Array.from({ length: n }, (_, i) => ({ img: person(), lead: i === 0 }));
@@ -148,7 +198,7 @@ await check('layout for 1-4 people: heads >= 8% from the top, lead centred, larg
       }
     }
   }
-  const left = F.layout([{ img: person(), lead: true }, { img: person() }], F.TARGETS.d, F.VARIANTS[2]);
+  const left = F.layout([{ img: person(), lead: true }, { img: person() }], F.TARGETS.d, F.VARIANTS.find(v => v.id === 'left'));
   assert.ok(left.find(b => b.lead).headCx < F.TARGETS.d.width * 0.4, 'lead-left variant');
 });
 
@@ -172,6 +222,8 @@ await check('file names follow the WordPress convention; cost estimate', () => {
   assert.equal(F.fileName([{ name: 'Shedeur Sanders', expression: 'celebrating' }, { name: 'Joe Burrow', expression: 'angry' }], 'D'), 'Shedeur Sanders celebrating Joe Burrow angry D.jpg');
   assert.equal(F.fileName([], 'M'), 'Hero FI M.jpg');
   assert.equal(F.estimateUsd(3, 0.042), 0.13);
+  assert.deepEqual(Object.keys(F.TARGETS), ['d', 'm', 'newsletter'], 'only the sizes the page ships');
+  assert.deepEqual(F.VARIANTS.map(v => v.id), ['centre', 'left']);
 });
 
 // ─── Part B: /api/fi-restyle ────────────────────────────────────────────
@@ -188,6 +240,8 @@ let gatewayCalls = [];
 let gatewayReply = () => ({ status: 200, body: { choices: [{ message: { images: [{ image_url: { url: PNG_DATA_URL } }] } }], usage: { cost: 0.0422 } } });
 let usageRows = [];
 let cdnCalls = 0;
+let gatewayHang = () => false;
+let articlePages = {};
 const jsonReply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 globalThis.fetch = async (url, options = {}) => {
   const href = String(url);
@@ -207,10 +261,18 @@ globalThis.fetch = async (url, options = {}) => {
   if (href.startsWith('https://ai-gateway.vercel.sh/')) {
     const body = JSON.parse(options.body);
     gatewayCalls.push({ href, body });
+    if (gatewayHang(body)) {
+      return new Promise((_, reject) => {
+        const signal = options.signal;
+        const fail = () => reject(signal.reason || Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        if (signal?.aborted) fail(); else signal?.addEventListener('abort', fail, { once: true });
+      });
+    }
     if (href.endsWith('/chat/completions') && !body.modalities) return jsonReply(200, { choices: [{ message: { content: '[{"name":"Joe Burrow","expression":"angry","team":"Bengals"},{"name":"Made Up Person","expression":"smiling"}]' } }], usage: { prompt_tokens: 50, completion_tokens: 30 } });
     const reply = gatewayReply(body);
     return jsonReply(reply.status, reply.body);
   }
+  if (articlePages[href]) { const page = articlePages[href]; return new Response(page.body || '', { status: page.status || 200, headers: page.headers || { 'content-type': 'text/html' } }); }
   throw new Error(`unexpected fetch ${href}`);
 };
 const logs = [];
@@ -226,7 +288,7 @@ async function call({ method = 'POST', token = 'admin-tok', body = null } = {}) 
   bodies.push(res.body || '');
   return { ...res, json: res.body ? JSON.parse(res.body) : null };
 }
-function fresh() { gatewayCalls = []; usageRows = []; cdnCalls = 0; weeklyUsd = 0; T.cache.clear(); T.recent.clear(); gatewayReply = () => ({ status: 200, body: { choices: [{ message: { images: [{ image_url: { url: PNG_DATA_URL } }] } }], usage: { cost: 0.0422 } } }); }
+function fresh() { gatewayCalls = []; usageRows = []; cdnCalls = 0; weeklyUsd = 0; T.cache.clear(); T.recent.clear(); gatewayHang = () => false; articlePages = {}; gatewayReply = () => ({ status: 200, body: { choices: [{ message: { images: [{ image_url: { url: PNG_DATA_URL } }] } }], usage: { cost: 0.0422 } } }); }
 const ES_PHOTO = 'https://image-cdn.essentiallysports.com/wp-content/uploads/test-photo.jpg';
 
 await check('401 without a session, 403 for non-ES and for non-admins while FI_ACCESS is admins', async () => {
@@ -359,6 +421,78 @@ await check('subjects: names only from the headline (an invented name is dropped
   const offsite = await call({ body: { op: 'subjects', text: 'https://example.com/story' } });
   assert.equal(offsite.statusCode, 400, 'only ES article links are read');
   assert.deepEqual(T.guessSubjects('Shedeur Sanders celebrates as Caitlin Clark smiles').map(s => s.name), ['Shedeur Sanders', 'Caitlin Clark']);
+});
+
+await check('a hanging primary: one shared deadline, no fallback started late, calm JSON 502, cost logged at list price', async () => {
+  fresh();
+  const saved = { ...T.TIMING };
+  Object.assign(T.TIMING, { budgetMs: 1500, primaryMs: 600, fallbackMinMs: 1200, minStartMs: 300, marginMs: 50 });
+  gatewayHang = body => body.model === 'google/gemini-nano-banana-2.1';
+  const started = Date.now();
+  const keepAlive = setInterval(() => {}, 50); // AbortSignal.timeout timers do not hold the event loop
+  const res = await call({ body: { op: 'restyle', imageUrl: ES_PHOTO } });
+  clearInterval(keepAlive);
+  Object.assign(T.TIMING, saved);
+  assert.ok(Date.now() - started < 1500, `answered inside the budget (${Date.now() - started} ms)`);
+  assert.equal(res.statusCode, 502);
+  assert.ok(res.json.error, 'JSON error body');
+  assert.deepEqual(gatewayCalls.map(c => c.body.model), ['google/gemini-nano-banana-2.1'], 'no fallback after a timeout');
+  const row = usageRows.find(r => r.feature === 'fi-restyle' && r.ok === false);
+  assert.ok(row, 'the timed-out call is logged');
+  assert.equal(row.cost_usd, 0.0336, 'timeout counts the list price for the caps');
+  assert.match(row.error, /estimated/);
+});
+
+await check('fallback only on fast failures: not on 429; the backup model price is reported', async () => {
+  fresh();
+  gatewayReply = () => ({ status: 429, body: { error: { message: 'rate limited' } } });
+  const res = await call({ body: { op: 'restyle', imageUrl: ES_PHOTO } });
+  assert.equal(res.statusCode, 502);
+  assert.equal(gatewayCalls.length, 1, 'a 429 does not try the dearer backup');
+  assert.ok(usageRows.every(r => r.cost_usd === 0 || r.ok), 'an HTTP error costs 0');
+  const config = await call({ method: 'GET' });
+  assert.equal(config.json.fallbackUsd, 0.067);
+  assert.equal(config.json.promptVersion, T.PROMPT_VERSION);
+});
+
+await check('the per-person limit counts paid calls only (bad input and cache hits are free)', async () => {
+  fresh();
+  await call({ body: { op: 'restyle', imageUrl: 'https://example.com/a.jpg' } });
+  assert.equal((T.recent.get('admin@essentiallysports.com') || []).length, 0, 'bad input not counted');
+  await call({ body: { op: 'restyle', imageUrl: ES_PHOTO } });
+  await call({ body: { op: 'restyle', imageUrl: ES_PHOTO } });
+  assert.equal(T.recent.get('admin@essentiallysports.com').length, 1, 'cache hit not counted');
+});
+
+await check('article links: apostrophes kept in og:title, ES-only redirects followed', async () => {
+  fresh();
+  assert.equal(T.headlineFromHtml(`<meta property="og:title" content="Mahomes' wife reacts to the win - EssentiallySports">`), "Mahomes' wife reacts to the win");
+  assert.equal(T.headlineFromHtml(`<meta content='He said "no" again' property='og:title'>`), 'He said "no" again');
+  assert.equal(T.headlineFromHtml('<title>Joe Burrow&#8217;s night | EssentiallySports</title>'), 'Joe Burrow’s night');
+  articlePages = {
+    'https://essentiallysports.com/nfl-story': { status: 301, headers: { location: 'https://www.essentiallysports.com/nfl-story/' } },
+    'https://www.essentiallysports.com/nfl-story/': { body: `<meta property="og:title" content="Mahomes' wife reacts to Joe Burrow">` },
+    'https://www.essentiallysports.com/away': { status: 302, headers: { location: 'https://evil.example.com/x' } },
+  };
+  const res = await call({ body: { op: 'subjects', text: 'https://essentiallysports.com/nfl-story' } });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json.headline, "Mahomes' wife reacts to Joe Burrow");
+  const away = await call({ body: { op: 'subjects', text: 'https://www.essentiallysports.com/away' } });
+  assert.equal(away.statusCode, 502, 'a redirect off ES is not followed');
+});
+
+await check('page: no stale results, honest statuses, credits match the picture, cache key from the server', async () => {
+  const page = readFileSync(path.join(root, 'fi-studio.js'), 'utf8');
+  assert.ok(page.includes(`promptVersion: '${T.PROMPT_VERSION}'`), 'the page default prompt version equals PROMPT_VERSION');
+  assert.match(page, /status\.data\?\.promptVersion/, 'the page takes the version from GET');
+  assert.match(page, /crypto\.subtle\.digest\('SHA-256'/, 'uploads keyed on a hash of the whole photo');
+  assert.match(page, /CACHE_KEEP = 30/, 'browser cache is pruned');
+  assert.match(page, /person\.photo\?\.upload/, 'an upload survives a new search');
+  assert.match(page, /const stale = \(\) =>/, 'late replies are dropped');
+  assert.doesNotMatch(page, /Ready \(no AI/, 'a person left out is never shown as Ready');
+  assert.match(page, /person\.src && person\.prep\?\.alpha\)\.sort/, 'credits / file names use the rendered people');
+  assert.match(page, /AI-retouched/, 'AI retouch travels with the copied credits');
+  assert.doesNotMatch(page + readFileSync(path.join(root, 'netlify/functions/fi-restyle.js'), 'utf8'), /Plain B&W still works|colours are picked by rule\./, 'no promise of a non-AI fallback');
 });
 
 await check('adapter, vercel.json, routing and price table', async () => {

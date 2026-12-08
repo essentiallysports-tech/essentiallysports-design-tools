@@ -1421,7 +1421,17 @@ async function aiImageEdit({ prompt, images = [], model = 'google/gemini-nano-ba
     await logUsage(track, { model, ok: true, input_tokens: 0, output_tokens: 0, images: 1, cost_usd: cost, duration_ms: ms });
     return { dataUrl, model, cost, ms };
   } catch (error) {
-    await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, images: 0, cost_usd: 0, duration_ms: Date.now() - started, error: String(error.message || error).slice(0, 200) });
+    // A client-side timeout / abort: the provider has usually started the
+    // image and may still bill it, so the weekly caps count the list price
+    // (marked estimated). HTTP errors returned before any generation cost 0.
+    const aborted = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    const message = String(error.message || error).slice(0, 160);
+    await logUsage(track, {
+      model, ok: false, input_tokens: 0, output_tokens: 0, images: 0,
+      cost_usd: aborted ? (IMAGE_PRICES[model] ?? 0.07) : 0,
+      duration_ms: Date.now() - started,
+      error: aborted ? `timeout (cost estimated at list price): ${message}` : message,
+    });
     throw error;
   }
 }

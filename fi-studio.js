@@ -18,11 +18,13 @@
   const MAX_SIDE = 1600;
   const PREVIEW = { d: 1280, m: 640 };
   const EXPRESSIONS = ['serious', 'smiling', 'celebrating', 'angry', 'focused', 'sad', 'neutral'];
-  const STATUS_TEXT = { idle: '', photo: 'Loading the photo…', restyle: 'Restyling (about 20 s)…', align: 'Lining up…', ready: 'Ready', free: 'Ready (no AI: check colours)', error: 'Failed' };
+  const STATUS_TEXT = { idle: '', photo: 'Loading the photo…', restyle: 'Restyling (about 20 s)…', align: 'Lining up…', ready: 'Ready', nocut: 'Left out: no cut-out', error: 'Failed' };
 
   const state = {
     people: [],
     perSubjectUsd: 0.042,
+    fallbackUsd: 0.067,
+    promptVersion: 'fi-bw-2', // replaced by the server's PROMPT_VERSION (GET)
     face: 'original',
     grade: 'es',
     keepHues: [],
@@ -121,8 +123,33 @@
       } catch { resolve(null); }
     });
   }
-  const cacheGet = key => idb('readonly', store => store.get(key));
-  const cachePut = (key, value) => idb('readwrite', store => store.put(value, key));
+  // Entries are { url, at }; the store keeps the newest CACHE_KEEP (each is
+  // a 1-2 MB data URL).
+  const CACHE_KEEP = 30;
+  const cacheGet = async key => { const hit = await idb('readonly', store => store.get(key)); return typeof hit === 'string' ? hit : hit?.url || null; };
+  async function cachePut(key, url) {
+    await idb('readwrite', store => store.put({ url, at: Date.now() }, key));
+    await idb('readwrite', store => {
+      const req = store.openCursor();
+      const all = [];
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) { all.push({ key: cursor.key, at: Number(cursor.value?.at) || 0 }); cursor.continue(); return; }
+        all.sort((a, b) => b.at - a.at).slice(CACHE_KEEP).forEach(item => store.delete(item.key));
+      };
+      return req;
+    });
+  }
+  // Uploads are keyed on a SHA-256 of the whole data URL (not its tail).
+  async function photoKey(photo) {
+    if (!photo.upload) return photo.sourceUrl;
+    if (photo.hash) return photo.hash;
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(photo.dataUrl));
+      photo.hash = `sha256:${[...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
+    } catch { photo.hash = `len:${photo.dataUrl.length}:${photo.dataUrl.slice(-512)}`; }
+    return photo.hash;
+  }
 
   // ─── People ────────────────────────────────────────────────────────────
   function addPerson({ name, expression = 'serious', team = '' }) {
@@ -139,6 +166,7 @@
   }
 
   async function searchPhotos(person) {
+    const before = person.photo;
     person.searching = true;
     renderPeople();
     const query = `${person.name} ${person.expression === 'neutral' ? '' : person.expression}`.trim();
@@ -150,23 +178,34 @@
         const again = await fetch(`/api/es-image-search?query=${encodeURIComponent(person.name)}&per_page=12`, { headers: { Authorization: `Bearer ${await token()}` } });
         results = ((await again.json().catch(() => ({}))).results || []).filter(item => item.sourceUrl && item.proxyUrl);
       }
-      // Prefer upper-body shots: landscape or near-square photos first.
       person.photos = results.slice(0, 6);
-      if (!person.photo || person.photo.upload) person.photo = person.photos[0] || person.photo;
     } catch {
       person.photos = [];
     }
+    if (person.removed) return;
+    // Keep an upload (licensed, credited) as is. Keep an ES pick only if it
+    // is still in the new results (same object, so its result stays), else
+    // take the new top result.
+    if (!person.photo?.upload) {
+      const at = person.photo ? person.photos.findIndex(item => item.sourceUrl === person.photo.sourceUrl) : -1;
+      if (at >= 0) person.photos[at] = person.photo;
+      else person.photo = person.photos[0] || null;
+    }
     person.searching = false;
-    resetResult(person);
+    if (person.photo !== before) resetResult(person);
     renderPeople();
   }
 
   function resetResult(person) {
+    person.run = (person.run || 0) + 1; // a restyle still running for the old photo is dropped
+    person.running = false;
     person.status = 'idle';
     person.src = null; person.ai = null; person.prep = null; person.aiMeta = null; person.error = ''; person.notes = [];
   }
 
   function removePerson(person) {
+    person.run = (person.run || 0) + 1;
+    person.removed = true;
     state.people = state.people.filter(item => item !== person);
     if (state.people.length && !state.people.some(item => item.lead)) state.people[0].lead = true;
     renderPeople();
@@ -238,7 +277,7 @@
         }, [el('img', { src: photo.upload ? photo.dataUrl : (photo.thumbUrl || photo.sourceUrl), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })]));
       });
       const chip = person.status !== 'idle' ? el('span', { class: `fi-status fi-status--${person.status}`, text: person.status === 'error' ? `Failed: ${person.error}` : STATUS_TEXT[person.status] }) : null;
-      const redo = ['ready', 'free', 'error'].includes(person.status) && !state.busy
+      const redo = ['ready', 'nocut', 'error'].includes(person.status) && !state.busy && !person.running
         ? el('button', { class: 'es-btn es-btn--sm es-btn--tertiary', type: 'button', text: 'Redo', 'aria-label': `Redo ${person.name} (about $${state.perSubjectUsd.toFixed(2)})`, onclick: () => makeOne(person, { fresh: true }).then(renderVariants) })
         : null;
       list.append(el('li', { class: 'fi-person' }, [
@@ -260,7 +299,7 @@
       void index;
     });
     const ready = state.people.filter(person => person.photo).length;
-    $('fi-make').disabled = !ready || state.busy;
+    $('fi-make').disabled = !ready || state.busy || state.people.some(person => person.running);
     const est = F.estimateUsd(ready, state.perSubjectUsd);
     $('fi-make').textContent = ready ? `Make Hero FI  ·  ≈ $${est.toFixed(2)}` : 'Make Hero FI';
     renderDisclosure();
@@ -268,41 +307,61 @@
 
   // ─── Make ──────────────────────────────────────────────────────────────
   async function makeOne(person, { fresh = false } = {}) {
-    if (!person.photo) return;
+    if (!person.photo || person.running) return;
+    // Every await below re-checks that this person still has the same photo
+    // (picking another photo, a new search or Remove bumps person.run), so a
+    // late reply never lands on the wrong photo or credit.
+    const run = (person.run || 0) + 1;
+    person.run = run;
+    const photo = person.photo;
+    const stale = () => person.run !== run || person.photo !== photo || person.removed;
+    person.running = true;
     person.error = ''; person.notes = [];
+    person.src = null; person.ai = null; person.prep = null; person.aiMeta = null;
     try {
       person.status = 'photo'; renderPeople();
-      const srcImg = await loadImage(person.photo.upload ? person.photo.dataUrl : person.photo.proxyUrl);
-      person.src = pixels(srcImg);
-      const key = `fi-bw-2|${person.photo.upload ? person.photo.dataUrl.slice(-120) : person.photo.sourceUrl}|${person.team || ''}`;
+      const srcImg = await loadImage(photo.upload ? photo.dataUrl : photo.proxyUrl);
+      if (stale()) return;
+      const src = pixels(srcImg);
+      const key = `${state.promptVersion}|${await photoKey(photo)}|${person.team || ''}`;
       let aiUrl = fresh ? null : await cacheGet(key);
-      person.aiMeta = aiUrl ? { cached: true, costUsd: 0 } : null;
+      if (stale()) return;
+      let aiMeta = aiUrl ? { cached: true, costUsd: 0 } : null;
       if (!aiUrl) {
         person.status = 'restyle'; renderPeople();
-        const body = person.photo.upload
-          ? { op: 'restyle', imageDataUrl: person.photo.dataUrl, credit: person.photo.credit, rightsConfirmed: true, team: person.team }
-          : { op: 'restyle', imageUrl: person.photo.sourceUrl, team: person.team };
+        const body = photo.upload
+          ? { op: 'restyle', imageDataUrl: photo.dataUrl, credit: photo.credit, rightsConfirmed: true, team: person.team }
+          : { op: 'restyle', imageUrl: photo.sourceUrl, team: person.team };
         const reply = await api(body);
+        // Paid even if the photo changed meanwhile: keep the guide for later.
+        if (reply.ok && reply.data?.image) cachePut(key, reply.data.image);
+        if (stale()) return;
         if (reply.data?.skipped || reply.data?.mode === 'free' && !reply.data?.image) {
-          person.ai = null;
+          aiUrl = null;
         } else if (!reply.ok || !reply.data?.image) {
           throw new Error(reply.data?.error || 'The photo could not be restyled.');
         } else {
           aiUrl = reply.data.image;
-          person.aiMeta = { cached: Boolean(reply.data.cached), costUsd: Number(reply.data.costUsd) || 0, model: reply.data.model };
-          cachePut(key, aiUrl);
+          aiMeta = { cached: Boolean(reply.data.cached), costUsd: Number(reply.data.costUsd) || 0, model: reply.data.model };
         }
       }
-      person.ai = aiUrl ? pixels(await loadImage(aiUrl)) : null;
+      const ai = aiUrl ? pixels(await loadImage(aiUrl)) : null;
+      if (stale()) return;
       person.status = 'align'; renderPeople();
       await nextFrame();
-      person.prep = F.prepareSubject({ src: person.src, ai: person.ai });
-      person.status = person.prep.aligned ? 'ready' : 'free';
-      if (person.ai && !person.prep.aligned) person.notes.push('The AI version did not line up with this photo, so colours were picked by rule. Check colours, or try another photo.');
-      if (!person.ai) person.notes.push('AI is paused (or off), so colours were picked by rule and the background was not removed. Check the result.');
+      if (stale()) return;
+      const prep = F.prepareSubject({ src, ai });
+      Object.assign(person, { src, ai, prep, aiMeta });
+      // No cut-out = the person is left out of every layout: say so, never "Ready".
+      person.status = prep.alpha ? 'ready' : 'nocut';
+      if (ai && !prep.alpha) person.notes.push('The AI version did not line up with this photo, so there is no cut-out and this person is left out. Try another photo (Redo may not line up either).');
+      if (!ai) person.notes.push('AI is paused (or off), so there is no cut-out and this person is left out. Hero FI needs the AI restyle; try again when AI is back.');
     } catch (error) {
+      if (stale()) return;
       person.status = 'error';
       person.error = error.message || 'Something went wrong.';
+    } finally {
+      if (person.run === run) person.running = false;
     }
     renderPeople();
   }
@@ -318,7 +377,7 @@
     renderPeople();
     await renderVariants();
     const spent = state.people.reduce((sum, person) => sum + (person.aiMeta?.costUsd || 0), 0);
-    announce(`Done. Four layouts are ready. AI cost about $${spent.toFixed(2)}.`);
+    announce(`Done. The layouts are ready. AI cost about $${spent.toFixed(2)}.`);
   }
 
   // ─── Variants ──────────────────────────────────────────────────────────
@@ -337,8 +396,9 @@
   async function renderVariants() {
     const wrap = $('fi-variants');
     const ready = state.people.filter(person => person.src && person.prep?.alpha);
-    const missing = state.people.filter(person => person.src && !person.prep?.alpha);
-    if (missing.length) notice(`${missing.map(p => p.name).join(', ')}: no cut-out yet (AI paused or failed), so ${missing.length === 1 ? 'this person is' : 'they are'} left out. Redo when AI is back.`, 'warn');
+    const missing = state.people.filter(person => ['nocut', 'error'].includes(person.status));
+    if (missing.length) notice(`${missing.map(p => p.name).join(', ')}: no cut-out (AI paused, failed or did not line up), so ${missing.length === 1 ? 'this person is' : 'they are'} left out. See the note under ${missing.length === 1 ? 'the name' : 'each name'}.`, 'warn');
+    else notice('');
     if (!ready.length) { wrap.replaceChildren(); $('fi-variants-empty').hidden = false; $('fi-preview').hidden = true; state.renders = []; return; }
     $('fi-variants-empty').hidden = true;
     await nextFrame();
@@ -415,9 +475,13 @@
     const canvas = toCanvas(out.image);
     return new Promise(resolve => canvas.toBlob(blob => resolve(blob), 'image/jpeg', 0.86));
   }
+  // Exactly the people in the image (same filter as subjectsFor), so credits,
+  // file names and tracking never name someone who is not pictured.
   function names() {
-    return state.people.filter(person => person.src).sort((a, b) => Number(b.lead) - Number(a.lead));
+    return state.people.filter(person => person.src && person.prep?.alpha).sort((a, b) => Number(b.lead) - Number(a.lead));
   }
+  // The AI-retouch disclosure travels with the file name too.
+  const fileName = (people, suffix) => F.fileName(people, state.face === 'ai' ? `AI retouch ${suffix}` : suffix);
   function save(blob, name, info = {}) {
     const url = URL.createObjectURL(blob);
     const a = el('a', { href: url });
@@ -438,13 +502,13 @@
       if (kind === 'both') {
         const d = new Uint8Array(await (await fullSize('d')).arrayBuffer());
         const m = new Uint8Array(await (await fullSize('m')).arrayBuffer());
-        const zip = window.FrameUpZip.zip([{ name: F.fileName(people, 'D'), data: d, date: new Date() }, { name: F.fileName(people, 'M'), data: m, date: new Date() }]);
-        save(new Blob([zip], { type: 'application/zip' }), F.fileName(people, 'D + M').replace(/\.jpg$/, '.zip'), { format: 'zip', label: 'D + M', count: 2 });
+        const zip = window.FrameUpZip.zip([{ name: fileName(people, 'D'), data: d, date: new Date() }, { name: fileName(people, 'M'), data: m, date: new Date() }]);
+        save(new Blob([zip], { type: 'application/zip' }), fileName(people, 'D + M').replace(/\.jpg$/, '.zip'), { format: 'zip', label: 'D + M', count: 2 });
       } else {
         const id = { d: 'd', m: 'm', n: 'newsletter' }[kind];
         const size = F.TARGETS[id] || {};
         const blob = await fullSize(id);
-        save(blob, F.fileName(people, { d: 'D', m: 'M', n: 'Newsletter FI' }[kind]), { format: 'jpg', label: { d: 'D', m: 'M', n: 'Newsletter' }[kind], width: size.width, height: size.height, thumb: blob });
+        save(blob, fileName(people, { d: 'D', m: 'M', n: 'Newsletter FI' }[kind]), { format: 'jpg', label: { d: 'D', m: 'M', n: 'Newsletter' }[kind], width: size.width, height: size.height, thumb: blob });
       }
       announce('Downloaded.');
     } catch {
@@ -454,7 +518,8 @@
   }
 
   function creditsText() {
-    return names().map(person => `${person.name}: ${person.photo?.credit || 'ES Image Pool'}`).join(' · ');
+    const credits = names().map(person => `${person.name}: ${person.photo?.credit || 'ES Image Pool'}`).join(' · ');
+    return credits && state.face === 'ai' ? `${credits} · AI-retouched (faces redrawn by AI from the licensed photos)` : credits;
   }
   function renderDisclosure() {
     const ai = state.face === 'ai';
@@ -463,7 +528,7 @@
       ? 'AI retouched these licensed photos and may alter details (faces included). Cut-out and kept colours by AI.'
       : anyAi || !state.people.length
         ? 'Cut-out and kept colours chosen by AI from the licensed photo. Faces and every pixel are the original photo.'
-        : 'Colours picked by rule from the licensed photo (no AI).';
+        : 'Hero FI needs the AI restyle for the cut-out.';
     const credits = creditsText();
     $('fi-credits').textContent = credits ? `Photo credits: ${credits}` : 'Photo credits appear here.';
   }
@@ -525,9 +590,11 @@
     if (status.status === 403) { view.dataset.state = 'blocked'; notice('Hero FI is open to admins only for now.'); $('fi-grid').hidden = true; return; }
     if (status.status === 404) { view.dataset.state = 'blocked'; notice('Hero FI is switched off.'); $('fi-grid').hidden = true; return; }
     if (status.data?.perSubjectUsd) state.perSubjectUsd = Math.max(0.042, Number(status.data.perSubjectUsd));
-    if (status.ok && status.data?.configured === false) notice('AI is not set up here, so colours are picked by rule.', 'warn');
+    if (status.data?.fallbackUsd) state.fallbackUsd = Number(status.data.fallbackUsd);
+    if (status.data?.promptVersion) state.promptVersion = String(status.data.promptVersion).slice(0, 40);
+    if (status.ok && status.data?.configured === false) notice('AI is not set up here. Hero FI needs the AI restyle for the cut-out, so it is paused until AI is configured.', 'warn');
     view.dataset.state = 'ready';
-    $('fi-cost').textContent = `One AI restyle per person, about $${state.perSubjectUsd.toFixed(2)} each (a 3-person FI is about $${F.estimateUsd(3, state.perSubjectUsd).toFixed(2)}). Layouts, grades and downloads are free.`;
+    $('fi-cost').textContent = `One AI restyle per person, about $${state.perSubjectUsd.toFixed(2)} each (up to $${state.fallbackUsd.toFixed(2)} if the backup model is needed; a 3-person FI is about $${F.estimateUsd(3, state.perSubjectUsd).toFixed(2)}). Layouts, grades and downloads are free.`;
     renderPeople();
   }
 

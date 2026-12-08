@@ -64,7 +64,8 @@
 .fi-slot__frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .fi-slot__shade { position: absolute; inset: 0; background: linear-gradient(to top, color-mix(in srgb, var(--es-black) 35%, transparent), transparent 45%); pointer-events: none; }
 .fi-slot__headline { position: absolute; left: 6%; right: 6%; bottom: 8%; margin: 0; color: var(--es-white); font-family: var(--es-font-display); font-size: clamp(14px, 2.2vw, 30px); font-weight: 800; line-height: 1.05; text-wrap: balance; }
-.fi-slot--m .fi-slot__headline { font-size: clamp(11px, 1.1vw, 16px); }
+.fi-slot--m .fi-slot__headline { bottom: 6%; font-size: clamp(11px, 1.1vw, 16px); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-shadow: 0 1px 6px color-mix(in srgb, var(--es-black) 70%, transparent); }
+/* The M hero's headline sits in the black (bottom ~25% of the slot): two lines at most, so it never rides up over the light fade. */
 .fi-downloads { display: flex; flex-wrap: wrap; gap: var(--es-space-2); align-items: center; }
 .fi-disclosure { display: grid; gap: var(--es-space-1); padding: var(--es-space-3) var(--es-space-4); border-radius: var(--es-radius-control); background: var(--es-sunk); color: var(--es-ink-2); font-size: var(--es-type-helper-size); }
 .fi-disclosure p { margin: 0; }

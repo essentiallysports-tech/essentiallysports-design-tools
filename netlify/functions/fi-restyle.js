@@ -46,6 +46,11 @@ const MAX_FETCH_BYTES = 8 * 1024 * 1024;
 // Vercel caps a function response at about 4.5 MB.
 const MAX_RESULT_BASE64 = 4.2 * 1024 * 1024;
 const HOURLY_LIMIT = Number(process.env.FI_RESTYLE_HOURLY_LIMIT || 40);
+// One time budget for the whole request (vercel.json maxDuration is 60 s):
+// the primary edit gets at most primaryMs of what is left, and the fallback
+// only starts when at least fallbackMinMs remain, so the function is never
+// killed mid-call (a killed call can still be billed but is never logged).
+const TIMING = { budgetMs: 55000, primaryMs: 40000, fallbackMinMs: 25000, minStartMs: 5000, marginMs: 2000 };
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const DISCLOSURE = 'AI-restyled from a licensed ES photo. The AI may alter details.';
 const recent = new Map();
@@ -79,6 +84,10 @@ function cleanName(value) {
   return String(value || '').replace(/[^\p{L}\p{N} .,'&-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
 }
 
+// Best effort, per server instance only (a Map in memory: each Vercel
+// instance has its own and loses it on a cold start). Counted only for paid
+// calls (after input checks and the cache). The shared limit across
+// instances is userOverHourlyLimit (frameup_ai_usage).
 function underLimit(email, limit = HOURLY_LIMIT, now = Date.now()) {
   const times = (recent.get(email) || []).filter(at => now - at < 3600e3);
   if (times.length >= limit) { recent.set(email, times); return false; }
@@ -240,19 +249,35 @@ function decodeEntities(text) {
     .replace(/&nbsp;/g, ' ');
 }
 
+// Follows up to 2 redirects, each re-checked against the ES hosts
+// (essentiallysports.com -> www, trailing slash, canonical).
 async function articleHeadline(parsed) {
   try {
-    const response = await fetch(parsed.toString(), {
-      redirect: 'error',
-      headers: { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallysports.com/)', Accept: 'text/html' },
-      signal: AbortSignal.timeout(8000),
-    });
+    let url = parsed;
+    let response;
+    for (let hop = 0; hop < 3; hop++) {
+      response = await fetch(url.toString(), {
+        redirect: 'manual',
+        headers: { 'User-Agent': 'ES-Designer/1.0 (+https://www.essentiallysports.com/)', Accept: 'text/html' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.status < 300 || response.status >= 400) break;
+      const next = esArticleUrl(new URL(response.headers.get('location') || '', url).toString());
+      if (!next || hop === 2) return '';
+      url = next;
+    }
     if (!response.ok) return '';
     const html = (await response.text()).slice(0, 600000);
-    const og = /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(html) || /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i.exec(html);
-    const title = og ? og[1] : (/<title>([^<]+)<\/title>/i.exec(html) || [])[1] || '';
-    return decodeEntities(title).replace(/\s+[-|–]\s+EssentiallySports.*$/i, '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    return headlineFromHtml(html);
   } catch { return ''; }
+}
+
+// og:title (either attribute order), else <title>. The closing quote must
+// match the opening one, so "Mahomes' wife ..." keeps its apostrophe.
+function headlineFromHtml(html) {
+  const og = /<meta[^>]+property=["']og:title["'][^>]+content=(["'])([\s\S]*?)\1/i.exec(html) || /<meta[^>]+content=(["'])([\s\S]*?)\1[^>]+property=["']og:title["']/i.exec(html);
+  const title = og ? og[2] : (/<title[^>]*>([^<]+)<\/title>/i.exec(html) || [])[1] || '';
+  return decodeEntities(title).replace(/\s+[-|–]\s+EssentiallySports.*$/i, '').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
 const SUBJECTS_SYSTEM = 'You read sports headlines. Reply with JSON only.';
@@ -285,7 +310,16 @@ async function handleSubjects(body, track) {
 }
 
 // ─── Restyle ─────────────────────────────────────────────────────────────
-async function handleRestyle(body, track) {
+function skipFallback(error) {
+  // Budget / off / free mode stop everything. A Gateway rate limit (429) is
+  // not helped by a twice-as-dear backup model, and a timeout means the
+  // primary may still be generating (and billing).
+  return isBudgetError(error) || error?.code === 'feature-off' || error?.code === 'free-mode'
+    || error?.status === 429 || error?.name === 'TimeoutError' || error?.name === 'AbortError'
+    || FI_MODELS.fallback === FI_MODELS.primary;
+}
+
+async function handleRestyle(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
   let photo;
   if (body.imageUrl) {
     photo = await fetchEsPhoto(body.imageUrl);
@@ -303,15 +337,19 @@ async function handleRestyle(body, track) {
   const hit = cacheGet(key);
   if (hit) return json(200, { ok: true, image: hit.image, model: hit.model, costUsd: 0, cached: true, promptVersion: PROMPT_VERSION, disclosure: DISCLOSURE });
 
+  // Only paid calls count against the per-person limit.
+  if (!underLimit(email)) return json(429, { error: 'That is a lot of Hero FI photos this hour. Try again later.', reason: 'limit' });
   const prompt = restylePrompt(body.team);
   const images = [`data:${photo.mime};base64,${photo.bytes.toString('base64')}`];
+  const left = () => deadline - Date.now() - TIMING.marginMs;
+  if (left() < TIMING.minStartMs) throw new Error('No time left for the restyle.');
   let result;
   try {
-    result = await aiImageEdit({ prompt, images, model: FI_MODELS.primary, timeoutMs: 45000, track });
+    result = await aiImageEdit({ prompt, images, model: FI_MODELS.primary, timeoutMs: Math.min(TIMING.primaryMs, left()), track });
   } catch (error) {
-    if (isBudgetError(error) || error?.code === 'feature-off' || error?.code === 'free-mode' || FI_MODELS.fallback === FI_MODELS.primary) throw error;
+    if (skipFallback(error) || left() < TIMING.fallbackMinMs) throw error;
     console.warn(`fi-restyle: ${FI_MODELS.primary} failed (${String(error?.message || error).slice(0, 80)}); using ${FI_MODELS.fallback}`);
-    result = await aiImageEdit({ prompt, images, model: FI_MODELS.fallback, timeoutMs: 45000, track });
+    result = await aiImageEdit({ prompt, images, model: FI_MODELS.fallback, timeoutMs: left(), track });
   }
   if (result.dataUrl.length > MAX_RESULT_BASE64) throw new Error('The restyled photo came back too large.');
   cachePut(key, { image: result.dataUrl, model: result.model });
@@ -320,6 +358,7 @@ async function handleRestyle(body, track) {
 
 // withAiMode (ai-free-mode): over a weekly budget the reply is { ok: true, mode: 'free', skipped: true }.
 exports.handler = withAiMode(async function handler(event) {
+  const deadline = Date.now() + TIMING.budgetMs;
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' }, body: '' };
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed.' });
   const auth = await verifyEsUser(event);
@@ -334,6 +373,8 @@ exports.handler = withAiMode(async function handler(event) {
       configured: gatewayConfigured(), access: mode, model: FI_MODELS.primary, promptVersion: PROMPT_VERSION,
       // The restyle's list price; the measured Gateway cost is about $0.042.
       perSubjectUsd: IMAGE_PRICES[FI_MODELS.primary] ?? 0.07,
+      // The backup model's list price (used only when the primary fails fast).
+      fallbackUsd: IMAGE_PRICES[FI_MODELS.fallback] ?? 0.07,
     });
   }
   if (!gatewayConfigured()) return json(503, { error: 'AI is not set up on this server.', reason: 'off' });
@@ -353,14 +394,13 @@ exports.handler = withAiMode(async function handler(event) {
   }
   freeModeGate(gate);
   if (gate) return json(gate.status, { error: gate.error, reason: gate.reason });
-  if (op === 'restyle' && !underLimit(email)) return json(429, { error: 'That is a lot of Hero FI photos this hour. Try again later.', reason: 'limit' });
   if (await userOverHourlyLimit(token)) return json(429, { error: 'That is a lot of AI calls this hour. Try again later.', reason: 'limit' });
 
   const track = { feature, email, token };
   try {
-    return op === 'subjects' ? await handleSubjects(body, track) : await handleRestyle(body, track);
+    return op === 'subjects' ? await handleSubjects(body, track) : await handleRestyle(body, track, { deadline, email });
   } catch (error) {
-    if (isBudgetError(error)) return json(503, { error: "This week's AI budget is used up, so Hero FI restyles are paused until it resets. Plain B&W still works.", reason: 'budget' });
+    if (isBudgetError(error)) return json(503, { error: "This week's AI budget is used up, so Hero FI is paused until it resets (the cut-out needs the AI restyle).", reason: 'budget' });
     if (error?.code === 'feature-off') return json(503, { error: 'Hero FI restyles are switched off for now.', reason: 'off' });
     if (error?.code === 'free-mode') throw error;
     console.error('fi-restyle failed:', String(error?.message || error).slice(0, 160));
@@ -369,6 +409,6 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 exports._test = {
-  FI_ACCESS, FI_MODELS, PROMPT_VERSION, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
+  FI_ACCESS, FI_MODELS, PROMPT_VERSION, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
   fetchEsPhoto, cacheKey, cacheGet, cachePut, cache, isAdmin, guessSubjects, cleanSubjects, parseJsonList, esArticleUrl, articleHeadline, subjectsPrompt,
 };

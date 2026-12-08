@@ -4,7 +4,7 @@
 // fixtures). No real network, no Gateway.
 //   - the flag + nav entry (admins only, hidden for others)
 //   - three steps, Find people from a headline, the cost on the button
-//   - Make: four layouts, each desktop + mobile; full-size downloads at the
+//   - Make: two layouts, each desktop + mobile; full-size downloads at the
 //     exact sizes (D 2560x1240, M 1478x2560, newsletter 1347x654, zip)
 //   - disclosure + credits, the AI-retouch wording, headline overlay verbatim
 //   - the admins-only state; a UI scan at 1440/1024/768/375, light and dark
@@ -55,7 +55,9 @@ const api = (req, url, body) => {
   if (req.method === 'GET') return { status: 200, body: { configured: true, access: 'admins', model: 'google/gemini-nano-banana-2.1', promptVersion: 'fi-bw-2', perSubjectUsd: 0.0336 } };
   posts.push(body);
   if (body?.op === 'subjects') return { status: 200, body: { ok: true, headline: body.text, subjects: [{ name: 'Arch Manning', expression: 'focused', team: 'Texas' }, { name: 'Joe Burrow', expression: 'angry', team: 'Bengals' }], source: 'ai' } };
-  if (body?.op === 'restyle') return { status: 200, delay: 200, body: { ok: true, image: `data:image/png;base64,${PNGS[`${who(body.imageUrl || '')}-ai`].toString('base64')}`, model: 'google/gemini-nano-banana-2.1', costUsd: 0.042, cached: false, promptVersion: 'fi-bw-2' } };
+  // mode 'misalign': the AI image of the OTHER person (never lines up).
+  const aiOf = url => (mode === 'misalign' ? (who(url) === 'burrow' ? 'manning' : 'burrow') : who(url));
+  if (body?.op === 'restyle') return { status: 200, delay: mode === 'slow' ? 1500 : 200, body: { ok: true, image: `data:image/png;base64,${PNGS[`${aiOf(body.imageUrl || '')}-ai`].toString('base64')}`, model: 'google/gemini-nano-banana-2.1', costUsd: 0.042, cached: false, promptVersion: 'fi-bw-2' } };
   return { status: 400, body: { error: 'Bad request.' } };
 };
 // Image bytes go through `extra` (the api stub JSON-encodes bodies).
@@ -207,8 +209,8 @@ try {
 
   // ── Make.
   await click('#fi-make');
-  const made = await waitFor(`document.querySelectorAll('.fi-variant').length === 4 && !document.getElementById('fi-preview').hidden`, 60000);
-  expect(made, `make: four layouts appear (status: ${await evaluate(`[...document.querySelectorAll('.fi-status, .fi-note')].map(s => s.textContent).join(' | ') + ' / ' + document.getElementById('fi-notice').textContent`)})`);
+  const made = await waitFor(`document.querySelectorAll('.fi-variant').length === 2 && !document.getElementById('fi-preview').hidden`, 60000);
+  expect(made, `make: two layouts appear (status: ${await evaluate(`[...document.querySelectorAll('.fi-status, .fi-note')].map(s => s.textContent).join(' | ') + ' / ' + document.getElementById('fi-notice').textContent`)})`);
   if (!made) throw new Error('no layouts');
   expect(posts.filter(p => p.op === 'restyle').length === 2, 'make: one restyle per person');
   expect(posts.filter(p => p.op === 'restyle').every(p => /^https:\/\/image-cdn\.essentiallysports\.com\//.test(p.imageUrl)), 'make: restyles send the ES photo link (server fetches it)');
@@ -253,12 +255,56 @@ try {
   // ── AI retouch: opt-in, disclosed.
   await click('#fi-face [data-face="ai"]');
   expect(await waitFor(`/AI retouched/.test(document.getElementById('fi-disclosure-text').textContent)`, 5000), 'disclosure: AI retouch says the AI retouched the photos');
-  expect(await waitFor(`document.querySelectorAll('.fi-variant').length === 4`, 30000), 'AI retouch: the layouts re-render');
+  expect(await waitFor(`document.querySelectorAll('.fi-variant').length === 2`, 30000), 'AI retouch: the layouts re-render');
+  await evaluate('window.__copied = [], true');
+  await click('#fi-copy-credit');
+  expect(await evaluate(`window.__copied.some(t => /AI-retouched/.test(t))`), 'AI retouch: the copied credits say AI-retouched');
+  const dAi = await dims('#fi-dl-d');
+  expect(/AI retouch D\.jpg$/.test(dAi[0]?.name || ''), `AI retouch: the file name carries it (${dAi[0]?.name})`);
   await click('#fi-face [data-face="original"]');
+
+  // ── The M headline stays in the black at 375 px (two lines at most, bottom quarter).
+  await setSize(375);
+  await evaluate(`(() => { const i = document.getElementById('fi-overlay'); i.value = 'Typed by me, kept AS-IS, and long enough to wrap onto three or four lines here'; i.dispatchEvent(new Event('input')); return true; })()`);
+  await sleep(300);
+  expect(await evaluate(`(() => { const t = document.getElementById('fi-slot-m-text'); const f = t.parentElement.getBoundingClientRect(); const r = t.getBoundingClientRect(); const lines = Math.round(r.height / parseFloat(getComputedStyle(t).lineHeight)); return lines <= 2 && r.top >= f.top + f.height * 0.7; })()`), 'overlay: the M headline is at most 2 lines and inside the black (375 px)');
+  await setSize(1440);
+
+  // ── A new search (expression change) keeps the ES pick and its result.
+  await evaluate(`(() => { const s = document.querySelector('[aria-label="Expression for Joe Burrow"]'); s.value = 'smiling'; s.dispatchEvent(new Event('change')); return true; })()`);
+  await waitFor(`!window.FrameUpFIStudio.state.people.some(p => p.searching)`, 5000);
+  expect(await evaluate(`(() => { const p = window.FrameUpFIStudio.state.people.find(x => x.name === 'Joe Burrow'); return p.status === 'ready' && /burrow-1\.jpg$/.test(p.photo.sourceUrl); })()`), 'search: an ES pick still in the results is kept with its result');
+
+  // ── An upload survives a new search.
+  await evaluate(`(() => { const p = window.FrameUpFIStudio.state.people.find(x => x.name === 'Joe Burrow'); p.photo = { upload: true, dataUrl: document.querySelector('.fi-variant__d').toDataURL('image/jpeg', 0.5), credit: 'Getty / Test', title: 'mine.jpg' }; return true; })()`);
+  await evaluate(`(() => { const s = document.querySelector('[aria-label="Expression for Joe Burrow"]'); s.value = 'serious'; s.dispatchEvent(new Event('change')); return true; })()`);
+  await waitFor(`!window.FrameUpFIStudio.state.people.some(p => p.searching)`, 5000);
+  const upl = await evaluate(`(() => { const p = window.FrameUpFIStudio.state.people.find(x => x.name === 'Joe Burrow'); return JSON.stringify({ upload: p.photo?.upload, credit: p.photo?.credit, picked: [...document.querySelectorAll('.fi-photo[aria-checked="true"] img')].map(i => i.src.slice(0, 30)) }); })()`);
+  expect(/"upload":true/.test(upl) && /Getty \/ Test/.test(upl) && /data:image\/jpeg/.test(upl), `search: an uploaded licensed photo is kept and still shown as picked (${upl})`);
 
   // ── Remove a person: the lead moves.
   await click('.fi-person [aria-label="Remove Arch Manning"]');
   expect(await waitFor(`document.querySelectorAll('.fi-person').length === 1 && document.querySelector('.fi-star[aria-pressed="true"]')?.getAttribute('aria-label').includes('Joe Burrow')`, 5000), 'remove: the other person becomes the lead');
+
+  // ── A late restyle never lands on another photo.
+  await open('slow');
+  await evaluate(`window.FrameUpFIStudio.addPerson({ name: 'Joe Burrow', expression: 'angry' }), true`);
+  await waitFor(`document.querySelectorAll('.fi-photo').length === 3`, 10000);
+  await click('#fi-make');
+  await waitFor(`window.FrameUpFIStudio.state.people[0].status === 'restyle'`, 10000);
+  await click('.fi-photo:nth-child(2)');
+  await sleep(2200);
+  expect(await evaluate(`(() => { const p = window.FrameUpFIStudio.state.people[0]; return /burrow-2\.jpg$/.test(p.photo.sourceUrl) && p.status === 'idle' && !p.src && !p.prep; })()`), 'race: picking another photo mid-restyle drops the late result');
+  expect(await evaluate(`!document.getElementById('fi-make').disabled`), 'race: Make is available again');
+
+  // ── A restyle that does not line up: left out, never "Ready", not credited.
+  await open('misalign');
+  await evaluate(`window.FrameUpFIStudio.addPerson({ name: 'Joe Burrow', expression: 'angry' }), true`);
+  await waitFor(`document.querySelectorAll('.fi-photo[aria-checked="true"]').length === 1`, 10000);
+  await click('#fi-make');
+  await waitFor(`!window.FrameUpFIStudio.state.busy && window.FrameUpFIStudio.state.people[0].status !== 'restyle' && window.FrameUpFIStudio.state.people[0].status !== 'photo' && window.FrameUpFIStudio.state.people[0].status !== 'align'`, 30000);
+  expect(await evaluate(`(() => { const p = window.FrameUpFIStudio.state.people[0]; const chip = document.querySelector('.fi-status')?.textContent || ''; return p.status === 'nocut' && !/Ready/.test(chip) && /left out/.test(document.querySelector('.fi-note')?.textContent || ''); })()`), 'misaligned: status says left out, not Ready');
+  expect(await evaluate(`!/Joe Burrow/.test(document.getElementById('fi-credits').textContent)`), 'misaligned: credits do not name someone who is not pictured');
 
   expect(!errors.length, `no page errors (${errors.slice(0, 3).join(' | ')})`);
   console.log(`fi ui: ${Math.round((Date.now() - started) / 1000)} s`);
