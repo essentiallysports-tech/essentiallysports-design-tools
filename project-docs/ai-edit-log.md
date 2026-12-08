@@ -4,6 +4,19 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-08 — Suhail (Claude, Design from a brief: verbatim guard on every option) (worktree ds-branches/brief-verbatim, branch brief-verbatim off origin/main cd11432, committed locally, NOT pushed)
+- **Bug:** in a live eval re-run of cfb-ten-slides, slide 1's option 2 (Timeline) had the row "College football freshmen", which is not in the brief. The plan check (PLAN.inventedStrings) let a piece of 4 words or fewer through when each word was somewhere in the brief, so a reshuffled phrase passed.
+- **Fix, last check (brief-design verbatimGuard, runs after typedPass):** every design shown (slide 1's options, each later slide's design, its extra parts and alternatives, a list's carousel pages) may print only runs of the person's words, in order (new PLAN.untracedStrings). Case, punctuation, *stars*, a thousands comma, ranks, and pieces cut at ": | / – — • , " or " - " are allowed. For a new layout, only layers of 3+ words are checked here (short labels are already checked by dropInventedLayers). When a design fails:
+  - first, the list items that are not the person's words are removed, if the template still passes checkOption without them;
+  - else an alternative is dropped (the trace says why; there is no user note for a design the person never saw);
+  - else a slide's design is replaced by a clean alternative or by FrameUp's own design (fallbackDesigns);
+  - else the design stays and one plain note names the words.
+  This runs only when the brief gives its own copy (plan used, or skeleton.supplied). Sources: the brief, the plan's copy, side and photo names, and X posts. The trace is in debug.verbatim.
+- **" - " split:** a title and its first bullet (bullets-photo / asap rows) cut from one typed line at a standalone separator ("Marcus Dell - 21.4 PPG, …" became "Marcus Dell" / "21.4 PPG, …") lost the dash. The bullet now takes the whole typed line back, separator included (PLAN.lostSeparator in restoreTyped). The title stays the name. A "Name: text" colon split is unchanged (the noColon rule).
+- Tests: 4 new tests in test-brief-round2 (18/18) with two kept live replies as fixtures (scripts/fixtures/brief-verbatim/). All listed brief/layout/template suites pass. Offline brief-eval 32/54 cases, 508/539 checks, the same as cd11432.
+- Live (local shim, 3 runs × 2 cases): "no invented copy", the alternatives check and every "line:" check pass in all 6 runs. The guard did not have to act in these runs. Left over (not caused by this change): "no 3 alike in a row" (cfb slides 2-4 are bullet cards; nba slides 1-3 are all Covers in 2 of 3 runs, the model's choice, with no layout made). Slide 1 got only one option in all 6 runs.
+- No front-end file changed, so there is no ?v= bump.
+
 ## 2026-12-08 — Suhail (Claude, Design from a brief: merge two-photo-cover into brief-harden) (worktree ds-branches/brief-harden, merge of ac96662 into a9064a3, committed on branch brief-harden, NOT pushed)
 - Both behaviours kept: round-2 hardening (typedPass, coverageNote, style wishes, variety, rejoinPieces) and the two-photo Cover (PLAN.twoPhotoCover runs after typedPass/coverageNote, on the final options; its note is added only when there is room under MAX_NOTES).
 - Conflicts: _brief-plan.js module.exports (union: twoPhotoCover, esPhoto plus nearTyped, VERBATIM_SKIP_KEY, rejoinPieces, withoutInstructions); index.html frameup-brief.js key; the pinned keys in test-qotd-brief / test-reload-banner / test-social-template-audit; this log (both entries kept). _brief-structure.js, brief-design.js, frameup-brief.js, frameup-brief-apply.js, frameup-rules.js, generate.html merged cleanly.

@@ -1,0 +1,424 @@
+{
+ "case": "cfb-ten-slides",
+ "captured": "live eval 2026-12-08 (kept reply, trimmed)",
+ "failed": [
+  {
+   "name": "alternatives: no invented copy",
+   "pass": false,
+   "detail": "copy not in the brief: slide 1 option 2: \"College football freshmen\""
+  },
+  {
+   "name": "no 3 alike in a row",
+   "pass": false,
+   "detail": "slides 2-4 are all \"bullets\""
+  }
+ ],
+ "planCopy": [
+  {
+   "id": "c1",
+   "role": "headline",
+   "slide": 1,
+   "text": "9 Freshmen Who Changed College Football This Fall"
+  },
+  {
+   "id": "c2",
+   "role": "title",
+   "slide": 2,
+   "text": "QUARTERBACK"
+  },
+  {
+   "id": "c3",
+   "role": "bullet",
+   "slide": 2,
+   "text": "The true freshman quarterback started 8 games for his program."
+  },
+  {
+   "id": "c4",
+   "role": "title",
+   "slide": 3,
+   "text": "RUNNING BACK"
+  },
+  {
+   "id": "c5",
+   "role": "bullet",
+   "slide": 3,
+   "text": "The true freshman running back started 9 games for his program."
+  },
+  {
+   "id": "c6",
+   "role": "title",
+   "slide": 4,
+   "text": "EDGE RUSHER"
+  },
+  {
+   "id": "c7",
+   "role": "bullet",
+   "slide": 4,
+   "text": "The true freshman edge rusher started 10 games for his program."
+  },
+  {
+   "id": "c8",
+   "role": "title",
+   "slide": 5,
+   "text": "CORNERBACK"
+  },
+  {
+   "id": "c9",
+   "role": "bullet",
+   "slide": 5,
+   "text": "The true freshman cornerback started 11 games for his program."
+  },
+  {
+   "id": "c10",
+   "role": "title",
+   "slide": 6,
+   "text": "WIDE RECEIVER"
+  },
+  {
+   "id": "c11",
+   "role": "bullet",
+   "slide": 6,
+   "text": "The true freshman wide receiver started 12 games for his program."
+  },
+  {
+   "id": "c12",
+   "role": "title",
+   "slide": 7,
+   "text": "LINEBACKER"
+  },
+  {
+   "id": "c13",
+   "role": "bullet",
+   "slide": 7,
+   "text": "The true freshman linebacker started 13 games for his program."
+  },
+  {
+   "id": "c14",
+   "role": "title",
+   "slide": 8,
+   "text": "SAFETY"
+  },
+  {
+   "id": "c15",
+   "role": "bullet",
+   "slide": 8,
+   "text": "The true freshman safety started 14 games for his program."
+  },
+  {
+   "id": "c16",
+   "role": "title",
+   "slide": 9,
+   "text": "LEFT TACKLE"
+  },
+  {
+   "id": "c17",
+   "role": "bullet",
+   "slide": 9,
+   "text": "The true freshman left tackle started 15 games for his program."
+  },
+  {
+   "id": "c18",
+   "role": "title",
+   "slide": 10,
+   "text": "KICKER"
+  },
+  {
+   "id": "c19",
+   "role": "bullet",
+   "slide": 10,
+   "text": "The true freshman kicker started 16 games for his program."
+  }
+ ],
+ "options": [
+  {
+   "template": "cover",
+   "label": "Cover Image",
+   "layout": "stagger",
+   "fields": {
+    "pills": [
+     "9 Freshmen Who",
+     "Changed College",
+     "Football",
+     "This Fall"
+    ]
+   },
+   "lines": [
+    "9 Freshmen Who",
+    "Changed College",
+    "Football",
+    "This Fall"
+   ],
+   "source": "ai",
+   "planned": true,
+   "uses": [
+    "c1"
+   ],
+   "id": "brief-mxef46fw-0",
+   "rank": 0
+  },
+  {
+   "template": "asap-template-1",
+   "label": "Timeline",
+   "layout": "default",
+   "fields": {
+    "title": "9 Freshmen Who Changed College Football This Fall",
+    "rows": [
+     "College football freshmen"
+    ]
+   },
+   "lines": [
+    "9 Freshmen Who Changed College Football This Fall",
+    "College football freshmen"
+   ],
+   "source": "ai",
+   "planned": true,
+   "uses": [
+    "c1"
+   ],
+   "id": "brief-mxef46fw-1",
+   "rank": 1
+  }
+ ],
+ "slides": [
+  {
+   "n": 2,
+   "slot": 1,
+   "title": "QUARTERBACK",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "QUARTERBACK",
+     "bullets": [
+      "The true freshman quarterback *started 8 games* for his program."
+     ]
+    },
+    "lines": [
+     "QUARTERBACK",
+     "The true freshman quarterback started 8 games for his program."
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c2",
+     "c3"
+    ],
+    "id": "brief-mxef46fq-s2",
+    "rank": 0
+   }
+  },
+  {
+   "n": 3,
+   "slot": 2,
+   "title": "RUNNING BACK",
+   "option": {
+    "template": "asap-template-1",
+    "label": "Timeline",
+    "layout": "default",
+    "fields": {
+     "title": "RUNNING BACK",
+     "rows": [
+      "The true freshman running back started 9 games",
+      "for his program."
+     ]
+    },
+    "lines": [
+     "RUNNING BACK",
+     "The true freshman running back started 9 games",
+     "for his program."
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c4",
+     "c5"
+    ],
+    "id": "brief-mxef46fq-s3",
+    "rank": 0
+   }
+  },
+  {
+   "n": 4,
+   "slot": 3,
+   "title": "EDGE RUSHER",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "EDGE RUSHER",
+     "bullets": [
+      "The true freshman edge rusher started 10 games for his program."
+     ]
+    },
+    "lines": [
+     "EDGE RUSHER",
+     "The true freshman edge rusher started 10 games for his program."
+    ],
+    "source": "ai",
+    "id": "brief-mxef46fq-s4",
+    "rank": 0,
+    "built": "structure"
+   }
+  },
+  {
+   "n": 5,
+   "slot": 4,
+   "title": "CORNERBACK",
+   "option": {
+    "template": "asap-template-1",
+    "label": "Timeline",
+    "layout": "default",
+    "fields": {
+     "title": "CORNERBACK",
+     "rows": [
+      "The true freshman cornerback started 11 games for his program."
+     ]
+    },
+    "lines": [
+     "CORNERBACK",
+     "The true freshman cornerback started 11 games for his program."
+    ],
+    "source": "ai",
+    "id": "brief-mxef46fq-s5",
+    "rank": 0,
+    "built": "structure"
+   }
+  },
+  {
+   "n": 6,
+   "slot": 5,
+   "title": "WIDE RECEIVER",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "WIDE RECEIVER",
+     "bullets": [
+      "The true freshman wide receiver started 12 games for his program."
+     ]
+    },
+    "lines": [
+     "WIDE RECEIVER",
+     "The true freshman wide receiver started 12 games for his program."
+    ],
+    "source": "ai",
+    "id": "brief-mxef46fq-s6",
+    "rank": 0,
+    "built": "structure"
+   }
+  },
+  {
+   "n": 7,
+   "slot": 6,
+   "title": "LINEBACKER",
+   "option": {
+    "template": "asap-template-1",
+    "label": "Timeline",
+    "layout": "default",
+    "fields": {
+     "title": "LINEBACKER",
+     "rows": [
+      "The true freshman linebacker started 13 games for his program."
+     ]
+    },
+    "lines": [
+     "LINEBACKER",
+     "The true freshman linebacker started 13 games for his program."
+    ],
+    "source": "ai",
+    "id": "brief-mxef46fq-s7",
+    "rank": 0,
+    "built": "structure"
+   }
+  },
+  {
+   "n": 8,
+   "slot": 7,
+   "title": "SAFETY",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "SAFETY",
+     "bullets": [
+      "The true freshman safety *started 14 games* for his program."
+     ]
+    },
+    "lines": [
+     "SAFETY",
+     "The true freshman safety started 14 games for his program."
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c14",
+     "c15"
+    ],
+    "id": "brief-mxef46fr-s8",
+    "rank": 0
+   }
+  },
+  {
+   "n": 9,
+   "slot": 8,
+   "title": "LEFT TACKLE",
+   "option": {
+    "template": "asap-template-1",
+    "label": "Timeline",
+    "layout": "default",
+    "fields": {
+     "title": "LEFT TACKLE",
+     "rows": [
+      "The true freshman left tackle started 15 games",
+      "for his program."
+     ]
+    },
+    "lines": [
+     "LEFT TACKLE",
+     "The true freshman left tackle started 15 games",
+     "for his program."
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c16",
+     "c17"
+    ],
+    "id": "brief-mxef46fr-s9",
+    "rank": 0
+   }
+  },
+  {
+   "n": 10,
+   "slot": 9,
+   "title": "KICKER",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "KICKER",
+     "bullets": [
+      "The true freshman kicker *started 16 games* for his program."
+     ]
+    },
+    "lines": [
+     "KICKER",
+     "The true freshman kicker started 16 games for his program."
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c18",
+     "c19"
+    ],
+    "id": "brief-mxef46fr-s10",
+    "rank": 0
+   }
+  }
+ ]
+}

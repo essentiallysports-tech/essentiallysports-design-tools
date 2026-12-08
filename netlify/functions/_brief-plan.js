@@ -797,6 +797,31 @@ function rejoinPieces(pieces, sources) {
   }
   return pieces;
 }
+// Two pieces (a title, then a bullet) whose words in order are one typed
+// line with only a standalone separator token between them ("-", "–", "—",
+// "|", "/", "·", "•"): -> { lead: the typed words before it, sep } or null.
+const SEP_TOKEN = /^[-–—|/·•]+$/;
+function lostSeparator(head, first, sources) {
+  const keysOf = text => String(text || '').trim().split(/\s+/).filter(Boolean).map(tokenKey).filter(Boolean);
+  const hk = keysOf(head);
+  const fk = keysOf(first);
+  if (!hk.length || !fk.length) return null;
+  const flat = [...hk, ...fk];
+  for (const src of sources) {
+    const stoks = String(src || '').trim().split(/\s+/).filter(Boolean);
+    const at = [];
+    stoks.forEach((t, i) => { if (tokenKey(t)) at.push(i); });
+    const words = at.map(i => tokenKey(stoks[i]));
+    for (let s = 0; s + flat.length <= words.length; s += 1) {
+      if (!flat.every((k, j) => words[s + j] === k)) continue;
+      const headEnd = at[s + hk.length - 1];
+      const between = stoks.slice(headEnd + 1, at[s + hk.length]);
+      if (!between.length || !between.every(t => SEP_TOKEN.test(t))) return null;
+      return { lead: stoks.slice(at[s], headEnd + 1).join(' '), sep: between.join(' ') };
+    }
+  }
+  return null;
+}
 // A heading the model cut a word or two out of ("Top 5 scorers this week"
 // came back "Top scorers this week"): when the field's words, in order, sit
 // inside one run of a typed line with at most two typed words missing between
@@ -848,6 +873,13 @@ function restoreTyped(fields, sources, opts = {}) {
     if (typeof out.title !== 'string' || !Array.isArray(out[k]) || typeof out[k][0] !== 'string') continue;
     const [title] = rejoinPieces([out.title, out[k][0]], sources);
     if (title !== out.title) out.title = title;
+    // A title + first bullet cut from one typed line at its separator ("Kai
+    // Brenner - 41% from three" -> "Kai Brenner" / "41% from three"): the
+    // card draws no separator, so the line was no longer as typed (live eval
+    // 2026-12-08). The bullet takes the whole line back, separator and all,
+    // under the name as its heading.
+    const lost = lostSeparator(out.title, out[k][0], sources);
+    if (lost) out[k] = [`${lost.lead} ${lost.sep} ${String(out[k][0]).replace(/^\s*[-–—|/·•]+\s*/, '')}`, ...out[k].slice(1)];
   }
   // Cover pills cut from one line: restored punctuation may push a pill past
   // its 20 characters; then the line itself is cut again at word boundaries.
@@ -1176,6 +1208,40 @@ function inventedStrings(fields, source) {
   };
   walk(fields, '');
   return out.slice(0, 6);
+}
+
+// The strict form of inventedStrings, for the last check on every design
+// shown: each printed string (or each piece of it, cut at a label mark, a
+// dash, a pipe, a slash, a bullet or ", ") is a run of the source's words IN
+// ORDER. A few brief words reshuffled into a new phrase are not the person's
+// copy (live eval 2026-12-08: slide 1's second option printed "College
+// football freshmen" from "9 Freshmen Who Changed College Football This
+// Fall", which the word-bag check let through). Case, punctuation, *stars*
+// and a number's thousands comma ("1,708" / "1708") do not count.
+// -> the printed strings that are not traceable.
+const traceKey = text => squash(String(text ?? '').replace(/(\d),(?=\d{3}\b)/g, '$1'));
+function untracedStrings(fields, source) {
+  const src = traceKey(source);
+  const out = [];
+  const walk = (value, key) => {
+    const k = String(key || '');
+    if (NOT_PRINTED.has(k.toLowerCase()) || (k && VERBATIM_SKIP_KEY.test(k))) return;
+    if (typeof value === 'string' || typeof value === 'number') {
+      const text = String(value);
+      const sq = traceKey(text);
+      // (Ranks, bare numbers and marks: "1.", "#3", "-".)
+      if (!sq.trim() || /^[\d\s.,:%+\-#()/]+$/.test(text.replace(/\*/g, '').trim())) return;
+      if (src.includes(sq)) return;
+      const pieces = text.split(/\s*[:|\n•–—/]\s*|\s+-\s+|,\s+/).map(traceKey).filter(p => p.trim());
+      if (pieces.length && pieces.every(p => src.includes(p))) return;
+      out.push(text);
+      return;
+    }
+    if (Array.isArray(value)) value.forEach(item => walk(item, key));
+    else if (value && typeof value === 'object') Object.entries(value).forEach(([kk, v]) => walk(v, kk));
+  };
+  walk(fields, '');
+  return out;
 }
 
 // The strings at a slot path ("a.quote", "lines", "stats": every item).
@@ -1650,4 +1716,4 @@ function twoPhotoCover(options, { people = [], main = null, mainWho = '', side =
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { twoPhotoCover, esPhoto, nearTyped, VERBATIM_SKIP_KEY, rejoinPieces, withoutInstructions, restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { untracedStrings, lostSeparator, twoPhotoCover, esPhoto, nearTyped, VERBATIM_SKIP_KEY, rejoinPieces, withoutInstructions, restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

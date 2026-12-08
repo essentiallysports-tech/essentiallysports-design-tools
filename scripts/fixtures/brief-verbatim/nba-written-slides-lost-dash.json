@@ -1,0 +1,267 @@
+{
+ "case": "nba-written-slides-no-research",
+ "captured": "live eval 2026-12-08 (kept reply, trimmed)",
+ "failed": [
+  {
+   "name": "line: Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it",
+   "pass": false,
+   "detail": "\"Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it\" is not printed word for word"
+  },
+  {
+   "name": "line: Kai Brenner - 41% from three",
+   "pass": false,
+   "detail": "\"Kai Brenner - 41% from three\" is not printed word for word"
+  }
+ ],
+ "planCopy": [
+  {
+   "id": "c1",
+   "role": "headline",
+   "slide": 1,
+   "text": "5 rookies who already look like stars"
+  },
+  {
+   "id": "c2",
+   "role": "headline",
+   "slide": 2,
+   "text": "Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it"
+  },
+  {
+   "id": "c3",
+   "role": "headline",
+   "slide": 3,
+   "text": "Owen Pratt - 17.8 PPG off the bench"
+  },
+  {
+   "id": "c4",
+   "role": "headline",
+   "slide": 4,
+   "text": "Theo Lang - 19.0 PPG and highlight dunks nightly"
+  },
+  {
+   "id": "c5",
+   "role": "headline",
+   "slide": 5,
+   "text": "Kai Brenner - 41% from three"
+  },
+  {
+   "id": "c6",
+   "role": "headline",
+   "slide": 6,
+   "text": "Jace Moreau - 15.2 PPG in his first year"
+  },
+  {
+   "id": "c7",
+   "role": "headline",
+   "slide": 7,
+   "text": "Which rookie wins ROY? Comment below"
+  }
+ ],
+ "options": [
+  {
+   "template": "cover",
+   "label": "Cover Image",
+   "layout": "stagger",
+   "fields": {
+    "pills": [
+     "5 rookies who",
+     "already look",
+     "like stars"
+    ]
+   },
+   "lines": [
+    "5 rookies who",
+    "already look",
+    "like stars"
+   ],
+   "source": "ai",
+   "planned": true,
+   "uses": [
+    "c1"
+   ],
+   "id": "brief-mxef3cqg-0",
+   "rank": 0
+  },
+  {
+   "template": "question",
+   "label": "Question",
+   "layout": "default",
+   "fields": {
+    "title": "",
+    "body": "",
+    "question": "5 rookies who already look like stars"
+   },
+   "lines": [
+    "5 rookies who already look like stars"
+   ],
+   "source": "ai",
+   "planned": true,
+   "uses": [
+    "c1"
+   ],
+   "id": "brief-mxef3cqg-1",
+   "rank": 1
+  }
+ ],
+ "slides": [
+  {
+   "n": 2,
+   "slot": 1,
+   "title": "Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "Marcus Dell",
+     "bullets": [
+      "*21.4 PPG*, the No. 1 pick is living up to it"
+     ]
+    },
+    "lines": [
+     "Marcus Dell",
+     "21.4 PPG, the No. 1 pick is living up to it"
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c2"
+    ],
+    "id": "brief-mxef3cqd-s2",
+    "rank": 0
+   }
+  },
+  {
+   "n": 3,
+   "slot": 2,
+   "title": "Owen Pratt - 17.8 PPG off the bench",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "Owen Pratt",
+     "bullets": [
+      "*17.8 PPG* off the bench"
+     ]
+    },
+    "lines": [
+     "Owen Pratt",
+     "17.8 PPG off the bench"
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c3"
+    ],
+    "id": "brief-mxef3cqd-s3",
+    "rank": 0
+   }
+  },
+  {
+   "n": 4,
+   "slot": 3,
+   "title": "Theo Lang - 19.0 PPG and highlight dunks nightly",
+   "option": {
+    "template": "cover",
+    "label": "Cover Image",
+    "layout": "stagger",
+    "fields": {
+     "pills": [
+      "Theo Lang - 19.0 PPG",
+      "and highlight dunks",
+      "nightly"
+     ]
+    },
+    "lines": [
+     "Theo Lang - 19.0 PPG",
+     "and highlight dunks",
+     "nightly"
+    ],
+    "source": "ai",
+    "id": "brief-mxef3cqd-s4",
+    "rank": 0,
+    "built": "structure"
+   }
+  },
+  {
+   "n": 5,
+   "slot": 4,
+   "title": "Kai Brenner - 41% from three",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "Kai Brenner",
+     "bullets": [
+      "*41*% from three"
+     ]
+    },
+    "lines": [
+     "Kai Brenner",
+     "41% from three"
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c5"
+    ],
+    "id": "brief-mxef3cqd-s5",
+    "rank": 0
+   }
+  },
+  {
+   "n": 6,
+   "slot": 5,
+   "title": "Jace Moreau - 15.2 PPG in his first year",
+   "option": {
+    "template": "bullets-photo",
+    "label": "Bullets + Photo",
+    "layout": "default",
+    "fields": {
+     "title": "Jace Moreau",
+     "bullets": [
+      "*15.2 PPG* in his first year"
+     ]
+    },
+    "lines": [
+     "Jace Moreau",
+     "15.2 PPG in his first year"
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c6"
+    ],
+    "id": "brief-mxef3cqd-s6",
+    "rank": 0
+   }
+  },
+  {
+   "n": 7,
+   "slot": 6,
+   "title": "Which rookie wins ROY? Comment below",
+   "option": {
+    "template": "question",
+    "label": "Question",
+    "layout": "default",
+    "fields": {
+     "title": "",
+     "body": "",
+     "question": "Which rookie wins ROY? Comment below"
+    },
+    "lines": [
+     "Which rookie wins ROY? Comment below"
+    ],
+    "source": "ai",
+    "planned": true,
+    "uses": [
+     "c7"
+    ],
+    "id": "brief-mxef3cqd-s7",
+    "rank": 0
+   }
+  }
+ ]
+}

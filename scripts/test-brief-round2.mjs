@@ -195,6 +195,86 @@ test('every page loads frameup-rules.js at one cache key', () => {
   assert.equal(keys.size, 1, [...keys].join(', '));
 });
 
+// ─── Verbatim: no option prints words the person did not write ───────────
+// Fixtures: two kept live-eval replies (2026-12-08), trimmed to their designs.
+const { CASES } = await import('./brief-eval/cases.mjs');
+const fixture = name => JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/brief-verbatim', name), 'utf8'));
+const caseBrief = id => CASES.find(c => c.id === id).brief;
+const guardCtx = brief => ({ brief, tweets: [], leads: new Map(), sport: 'NFL', team: '' });
+
+test('untracedStrings: a phrase reshuffled from the brief\'s words is not the person\'s copy', () => {
+  const src = '9 Freshmen Who Changed College Football This Fall';
+  assert.deepEqual(PLAN.untracedStrings({ title: src, rows: ['College football freshmen'] }, src), ['College football freshmen']);
+  // The word-bag check let it through (the gap this closes).
+  assert.deepEqual(PLAN.inventedStrings({ rows: ['College football freshmen'] }, src), []);
+  // Permitted: a run in another case, pieces cut at a separator, stars, a thousands comma, ranks.
+  const typed = 'Ja\'Marr Chase - 1708 yards, 17 TDs\nKai Brenner - 41% from three';
+  assert.deepEqual(PLAN.untracedStrings({ pills: ['KAI BRENNER', '- 41% from three'], title: 'Ja\'Marr Chase: *1,708 yards*', rows: [{ rank: 1, entity: 'Ja\'Marr Chase', subtitle: '17 TDs' }] }, typed), []);
+  assert.deepEqual(PLAN.untracedStrings({ title: 'Chase leads the league' }, typed), ['Chase leads the league']);
+});
+
+test('verbatim guard: the captured cfb reply loses its invented alternative (fixture)', () => {
+  const fx = fixture('cfb-ten-slides-invented-alt.json');
+  const brief = caseBrief(fx.case);
+  assert.ok(fx.options.some(o => JSON.stringify(o.fields).includes('College football freshmen')));
+  const sources = [brief, ...fx.planCopy.map(c => c.text)];
+  const out = T.verbatimGuard({ workspace: 'instagram', options: fx.options, slides: fx.slides, sources, ctx: guardCtx(brief) });
+  const shown = JSON.stringify([...out.options, ...out.slides.map(s => s.option)].map(o => o.fields));
+  assert.ok(!/College football freshmen/i.test(shown), shown);
+  assert.equal(out.options[0].template, 'cover');
+  out.options.forEach((o, i) => assert.equal(o.rank, i));
+  // Every later slide was the person's words already: untouched.
+  assert.deepEqual(out.slides.map(s => s.option.fields), fx.slides.map(s => s.option.fields));
+  assert.ok(out.trace.some(t => t.where === 'slide 1 option 2' && t.text.includes('College football freshmen')), JSON.stringify(out.trace));
+  // (An alternative the person never saw is left out without a note.)
+  assert.deepEqual(out.notes, []);
+});
+
+test('verbatim guard: an invented row is cut when the design holds without it; a lone design gives way to FrameUp\'s own', () => {
+  const brief = 'Slide 1 - The Bills Are Rolling\nBuffalo has won six straight games.\nJosh Allen has 14 touchdowns in that run.';
+  const ctx = guardCtx(brief);
+  const card = { template: 'asap-template-1', fields: { title: 'The Bills Are Rolling', rows: ['Buffalo has won six straight games.', 'Josh Allen has 14 touchdowns in that run.', 'Buffalo rolling straight'] }, source: 'ai', rank: 0 };
+  const out = T.verbatimGuard({ workspace: 'instagram', options: [card], slides: [], sources: [brief], ctx });
+  assert.deepEqual(out.options[0].fields.rows, ['Buffalo has won six straight games.', 'Josh Allen has 14 touchdowns in that run.']);
+  assert.equal(out.trace[0].action, 'removed');
+  // A later slide whose only design is invented: FrameUp's own design of its words.
+  const later = { n: 2, slot: 1, title: 'x', option: { template: 'cover', fields: { pills: ['Allen Touchdown', 'Run Rolling'] }, source: 'ai', id: 's2', rank: 0 } };
+  const own = { template: 'cover', fields: { pills: ['Josh Allen has 14', 'touchdowns in', 'that run.'] }, built: 'structure', uses: [] };
+  const res = T.verbatimGuard({ workspace: 'instagram', options: [card], slides: [later], sources: [brief], ctx, fallbackFor: n => (n === 2 ? [own] : []) });
+  assert.deepEqual(res.slides[0].option.fields.pills, own.fields.pills);
+  assert.equal(res.slides[0].option.id, 's2');
+  // Nothing clean to put there: the design stays and the person is told, once.
+  const kept = T.verbatimGuard({ workspace: 'instagram', options: [card], slides: [later], sources: [brief], ctx });
+  assert.deepEqual(kept.slides[0].option.fields, later.option.fields);
+  assert.equal(kept.notes.length, 1);
+  assert.match(kept.notes[0], /^Slide 2's design shows "Allen Touchdown"/);
+});
+
+test('title + bullet cut from one typed line at " - " keep the line word for word (fixture)', () => {
+  const fx = fixture('nba-written-slides-lost-dash.json');
+  const brief = caseBrief(fx.case);
+  const lines = brief.split('\n');
+  const s2 = fx.slides.find(s => s.n === 2).option;
+  assert.equal(s2.fields.title, 'Marcus Dell');
+  const fixed = PLAN.restoreTyped(s2.fields, lines, { template: s2.template });
+  assert.equal(fixed.title, 'Marcus Dell');
+  assert.equal(fixed.bullets[0], 'Marcus Dell - *21.4 PPG*, the No. 1 pick is living up to it');
+  const s5 = fx.slides.find(s => s.n === 5).option;
+  assert.equal(PLAN.restoreTyped(s5.fields, lines, { template: s5.template }).bullets[0], 'Kai Brenner - *41*% from three');
+  // Through the whole typed pass (the card still passes its checks).
+  const ctx = guardCtx(brief);
+  const slides = fx.slides.map(s => ({ ...s }));
+  const out = T.typedPass({ workspace: 'instagram', options: fx.options, slides, brief, ctx });
+  const text = slides.map(s => [s.option.fields.title, ...(s.option.fields.bullets || []), ...(s.option.fields.pills || [])].join('\n').replace(/\*/g, '')).join('\n').replace(/\s+/g, ' ');
+  ['Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it', 'Kai Brenner - 41% from three', 'Owen Pratt - 17.8 PPG off the bench'].forEach(line => assert.ok(text.includes(line), `${line} in ${text}`));
+  // No separator between the two pieces: nothing changes (a title over its own line, a label colon).
+  assert.equal(PLAN.lostSeparator('QUARTERBACK', 'The true freshman quarterback started 8 games.', ['QUARTERBACK', 'The true freshman quarterback started 8 games.']), null);
+  assert.equal(PLAN.lostSeparator('Kai Brenner', '41% from three', ['Kai Brenner: 41% from three']), null);
+  // The guard passes the fixed designs (every word is the person's).
+  const g = T.verbatimGuard({ workspace: 'instagram', options: out.options, slides, sources: [brief], ctx });
+  assert.deepEqual(g.trace, []);
+});
+
 for (const [name, run] of results) {
   try {
     await run();

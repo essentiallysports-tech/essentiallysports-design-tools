@@ -1069,6 +1069,117 @@ function typedPass({ workspace, options, slides, brief, ctx }) {
   return { options: fixed, notes };
 }
 
+// ─── The last word check: nothing printed that the person did not write ───
+// After the typed pass, every design shown (slide 1's options, each later
+// slide's design, its extra parts and alternatives, a list's carousel pages)
+// prints only runs of the person's words, in their order (PLAN.untracedStrings;
+// live eval 2026-12-08: slide 1's second option printed "College football
+// freshmen", a phrase built from the headline's words). A design that does not:
+//  1. loses the list items (rows, bullets, pills) that are not the person's,
+//     when it still passes its template's checks without them;
+//  2. else, an alternative is left out (the person never sees it; the trace
+//     says why), and a slide's shown design gives way to a clean alternative
+//     or FrameUp's own design of the slide's words (fallbackFor(n));
+//  3. else it stays, and the person is told which words are not theirs.
+// Only for a brief that gives its own copy (the plan's designs, or written
+// slides / a pasted table): a researched design prints checked facts.
+// -> { options, slides, notes, trace }
+function verbatimGuard({ workspace, options, slides, sources, ctx, fallbackFor = () => [] }) {
+  const notes = [];
+  const trace = [];
+  const source = sources.filter(Boolean).join('\n');
+  if (!source.trim()) return { options, slides, notes, trace };
+  const printedOf = option => {
+    if (!option || /^twitter-/.test(option.template || '')) return {};
+    if (option.template === 'ai-layout') return { layers: (option.scene?.layers || []).map(l => (l && typeof l.text === 'string' ? l.text : '')).filter(Boolean) };
+    return option.fields || {};
+  };
+  // (A new layout's short labels, one or two words such as "PPG" or "VS", are
+  // checked word by word when the layout is made: PLAN.dropInventedLayers.)
+  const badOf = option => PLAN.untracedStrings(printedOf(option), source).filter(t => option?.template !== 'ai-layout' || squash(t).trim().split(' ').length >= 3);
+  const recheck = (option, fields) => {
+    const res = checkOption(workspace, { ...option, fields }, { ...ctx, leads: new Map() }, 0);
+    return res.option ? { ...option, fields: { ...fields, ...res.option.fields }, lines: res.option.lines, ...(res.option.listicle !== undefined ? { listicle: res.option.listicle } : {}) } : null;
+  };
+  // -> the option made clean (itself when it already is), or null.
+  const clean = (option, where) => {
+    const bad = badOf(option);
+    if (!bad.length) return option;
+    if (option.template !== 'ai-layout' && option.fields && typeof option.fields === 'object') {
+      const badSet = new Set(bad);
+      const fields = Object.fromEntries(Object.entries(option.fields).map(([k, v]) => [k, Array.isArray(v) ? v.filter(item => !(typeof item === 'string' && badSet.has(item))) : v]));
+      const fixed = JSON.stringify(fields) !== JSON.stringify(option.fields) ? recheck(option, fields) : null;
+      if (fixed && !badOf(fixed).length) {
+        trace.push({ where, template: option.template, text: bad.slice(0, 3), action: 'removed' });
+        return fixed;
+      }
+    }
+    trace.push({ where, template: option.template, text: bad.slice(0, 3), action: 'refused' });
+    return null;
+  };
+  const told = new Set();
+  const tell = (n, option) => {
+    const bad = badOf(option);
+    if (!bad.length || told.has(n)) return;
+    told.add(n);
+    notes.push(`Slide ${n}'s design shows "${cut(bad[0], 60)}", which is not in your brief word for word. Edit it in the editor.`);
+  };
+  const withPages = (option, n) => {
+    if (!option || !Array.isArray(option.carousel)) return option;
+    return { ...option, carousel: option.carousel.map(c => {
+      if (!c || !c.option) return c;
+      const ok = clean(c.option, `slide ${n} page`);
+      if (ok) return { ...c, option: ok };
+      tell(n, c.option);
+      return c;
+    }) };
+  };
+  const ownDesign = (n, avoid = []) => {
+    for (const raw of fallbackFor(n) || []) {
+      if (!raw || avoid.includes(raw.template)) continue;
+      const res = checkOption(workspace, raw, { ...ctx, leads: new Map() }, 0);
+      if (res.option && !badOf(res.option).length) return { ...res.option, source: 'rules', planned: true, built: raw.built || 'structure', uses: raw.uses || [] };
+    }
+    return null;
+  };
+  // Slide 1: its options.
+  const kept = options.map((o, i) => ({ o, ok: clean(o, i ? `slide 1 option ${i + 1}` : 'slide 1') }));
+  let out = kept.filter(k => k.ok).map(k => withPages(k.ok, 1));
+  if (!out.length && options.length) {
+    const own = ownDesign(1);
+    if (own) {
+      trace.push({ where: 'slide 1', template: own.template, action: 'own-design' });
+      out = [{ ...own, id: options[0].id, rank: 0 }];
+    } else {
+      out = [withPages(options[0], 1)];
+      tell(1, options[0]);
+    }
+  }
+  out = out.map((o, i) => (o.rank === undefined ? o : { ...o, rank: i }));
+  // Later slides.
+  const nextSlides = slides.map(x => {
+    if (!x || !x.option) return x;
+    const n = Math.round(x.n);
+    let option = clean(x.option, `slide ${n}`);
+    const alts = Array.isArray(x.alts) ? x.alts.map((a, i) => clean(a, `slide ${n} alternative ${i + 1}`)).filter(Boolean) : null;
+    if (!option && alts && alts.length) {
+      option = { ...alts.shift(), id: x.option.id, rank: 0 };
+      trace.push({ where: `slide ${n}`, template: option.template, action: 'alternative' });
+    }
+    if (!option) {
+      const own = ownDesign(n);
+      if (own) {
+        option = { ...own, id: x.option.id, rank: 0 };
+        trace.push({ where: `slide ${n}`, template: own.template, action: 'own-design' });
+      }
+    }
+    if (!option) { option = x.option; tell(n, x.option); }
+    const more = Array.isArray(x.more) ? x.more.map(m => { const ok = clean(m, `slide ${n} part`); if (!ok) tell(n, m); return ok || m; }) : x.more;
+    return { ...x, option: withPages(option, n), ...(more ? { more } : {}), ...(alts ? { alts } : {}) };
+  });
+  return { options: out, slides: nextSlides, notes, trace };
+}
+
 // Every copy line of the brief is on a design, or the person is told
 // (live 2026-12-08: "projected #1 pick", a standings title, an unranked
 // table row and a headline filed as a note went missing without a word).
@@ -1915,6 +2026,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // new layout of its words (the layout lane gives a number-led line its own
   // stat design; at most two a brief). X post cards and run-on parts break a run.
   const varietyTrace = [];
+  const verbatimTrace = [];
   if (workspace === 'instagram' && skeleton) {
     // (Each new layout is its own design.)
     let layoutNo = 0;
@@ -2067,6 +2179,22 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     const typed = typedPass({ workspace, options, slides, brief, ctx });
     options = typed.options;
     notes.push(...typed.notes);
+    // Nothing printed that the person did not write (a brief that gives its own copy).
+    if (planUsed || skeleton?.supplied) {
+      const sources = [words0, skeleton?.docTitle || '', ...(planUsed ? plan.copy.map(c => c.text) : []),
+        ...(plan?.sides || []).map(x => x.name || ''), ...(plan?.photos || []).map(p => p.who || ''),
+        ...tweets.map(t => `${t.text || ''}\n${t.authorName || ''}\n${t.handle || ''}`)];
+      const fallbackFor = n => {
+        const sk = skeleton?.slides?.find(x => x.n === n);
+        if (!sk || sk.tweetsOnly) return [];
+        return PLAN.fallbackDesigns(PLAN.withoutInstructions(plan, sk)).filter(way => way.length === 1 && !way[0].varietyOnly).map(way => way[0]);
+      };
+      const guard = verbatimGuard({ workspace, options, slides, sources, ctx, fallbackFor });
+      options = guard.options;
+      slides.splice(0, slides.length, ...guard.slides);
+      notes.push(...guard.notes);
+      verbatimTrace.push(...guard.trace);
+    }
     // Two options that print the same template, layout and words are one
     // option (live round 2: two identical Quote Cards, the plan's and FrameUp's;
     // after the typed pass, which can make two near-twins the same).
@@ -2232,7 +2360,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
         ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, sides: plan.sides || [], research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
       },
       // Which path designed this (plan-reason, plan-fast, fallback-versus, legacy) and every plan attempt.
-      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}), ...(varietyTrace.length ? { variety: varietyTrace } : {}), ...(plan && !planUsed ? { planSkip: planSkip || 'no-options' } : {}), ...(photoTrace.length ? { sidePhotoTrace: photoTrace.map(t => ({ ...t, reply: t.role === 'right' ? Boolean(sideOut?.photos?.length && squash(sideOut.who) === squash(t.who)) : Boolean(photos.length && squash(subject) === squash(t.who)) })) } : {}) },
+      debug: { path: planUsed ? planPath : 'legacy', planAttempts: planned?.attempts || [], ...(planFix ? { planFix } : {}), ...(varietyTrace.length ? { variety: varietyTrace } : {}), ...(verbatimTrace.length ? { verbatim: verbatimTrace } : {}), ...(plan && !planUsed ? { planSkip: planSkip || 'no-options' } : {}), ...(photoTrace.length ? { sidePhotoTrace: photoTrace.map(t => ({ ...t, reply: t.role === 'right' ? Boolean(sideOut?.photos?.length && squash(sideOut.who) === squash(t.who)) : Boolean(photos.length && squash(subject) === squash(t.who)) })) } : {}) },
       ms: clock.now() - started,
       costUsd: Number(cost.toFixed(5)),
     },
@@ -2408,4 +2536,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { typedPass, coverageNote, evenRowImages, numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { typedPass, verbatimGuard, coverageNote, evenRowImages, numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
