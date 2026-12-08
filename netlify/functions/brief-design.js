@@ -286,6 +286,16 @@ async function verifiedPhotos(subject, { ms = LIMITS.photoMs, ...opts } = {}) {
 // The same search, untimed (a per-brief person search keeps it running past
 // one step's wait, so a later step still gets its answer). trace (optional)
 // gets { ms, found, verified, subject, dropped | error }.
+// Where the face is (the pool's head point and face box, 0-1): the two-photo
+// Cover crops each photo so the face stays clear of the headline.
+const unit = n => Number.isFinite(Number(n)) && Number(n) >= 0 && Number(n) <= 1;
+function faceOf(p) {
+  const out = {};
+  if (p?.focal && unit(p.focal.x) && unit(p.focal.y)) out.focal = { x: Number(p.focal.x), y: Number(p.focal.y) };
+  const b = p?.faceBox;
+  if (b && ['x', 'y', 'w', 'h'].every(k => unit(b[k])) && b.w > 0 && b.h > 0) out.faceBox = { x: Number(b.x), y: Number(b.y), w: Number(b.w), h: Number(b.h) };
+  return out;
+}
 async function photosFor(subject, { sport = '', team = '', others = [], track, captionOnly = false, trace = null } = {}) {
   if (!subject) return null;
   const t0 = clock.now();
@@ -305,7 +315,7 @@ async function photosFor(subject, { sport = '', team = '', others = [], track, c
     photos: raw
       .filter(p => (!checked || p.verified) && p.graphic !== true && !['object', 'graphic', 'text'].includes(String(p.kind || '')))
       .slice(0, 6)
-      .map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || subject, 120), kind: String(p.kind || ''), focus: p.focus || null, source: String(p.source || ''), verified: p.verified === true, person: subject })),
+      .map(p => ({ url: String(p.url || p.src), sourceUrl: String(p.sourceUrl), title: cut(p.title || subject, 120), kind: String(p.kind || ''), focus: p.focus || null, ...faceOf(p), source: String(p.source || ''), verified: p.verified === true, person: subject })),
     // Stored cut-outs of the person (YouTube player layouts); none are made here.
     cutouts: (res.cutouts || []).filter(c => c && /^https:\/\//.test(String(c.url || ''))).slice(0, 1).map(c => ({ url: String(c.url), person: cut(c.person || subject, 60) })),
   };
@@ -2128,6 +2138,19 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     .map((note, i) => ({ note, i })).sort((a, b) => notePriority(a.note) - notePriority(b.note) || a.i - b.i)
     .slice(0, MAX_NOTES).map(x => x.note);
   const slideOneDirections = directionsFor(1);
+  // Slide 1's photo note names two people ("IMAGE OF BOTH", "photo of A and
+  // B"): the Cover shows both, a verified ES photo each (the main search and
+  // the second person's). Without the second photo the Cover keeps one photo.
+  let twoPhoto = null;
+  if (workspace === 'instagram' && !ownPhoto && slideOneDirections?.photo?.people?.length >= 2) {
+    twoPhoto = PLAN.twoPhotoCover(options, { people: slideOneDirections.photo.people, main: photos[0] || null, mainWho: subject, side: sideOut, sideWho: sideOut?.who || '', mood: slideOneDirections.photo.mood || '', headline: (planUsed ? PLAN.headlineOf(plan) : intent.headline) || '' });
+    options = twoPhoto.options;
+    iq.twoPhoto = twoPhoto.applied ? { split: twoPhoto.split } : { skipped: twoPhoto.reason };
+    if (twoPhoto.reason === 'no-second-photo' || twoPhoto.reason === 'same-photo') {
+      const note = `No ES photo of ${twoPhoto.missing} was found, so the Cover shows one photo. Add theirs with Swap photo or your own.`;
+      if (finalNotes.length < MAX_NOTES && !finalNotes.includes(note)) finalNotes.push(note);
+    }
+  }
   // How sure each option is: the brief's own facts or a confident web check
   // are high; ES coverage alone is medium; a list nobody could check is low.
   const webConf = web?.useful ? web.confidence : '';
@@ -2167,6 +2190,8 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
           // LAYOUT-AI lane: the researched rows and facts, so a new layout uses the same checked numbers.
           items: (web.items || []).slice(0, 10).map(it => ({ rank: it.rank, name: it.name, team: it.team || '', value: it.value || '', metric1: it.metric1 || '', metric2: it.metric2 || '' })), facts: (web.facts || []).slice(0, 12), quote: web.quote || null } : null,
         rebuilt: iq.rebuilt, dropped: iq.dropped, critic: iq.critic,
+        // Two-photo Cover: used ({ split }) or why not ({ skipped }); only when slide 1's photo note names two people.
+        ...(iq.twoPhoto ? { twoPhoto: iq.twoPhoto } : {}),
         // AI-first: how the brief was read (copy vs instructions, structure).
         ...(plan ? { plan: { used: planUsed, path: planUsed ? planPath : 'legacy', structure: plan.structure, posts: plan.posts, post: plan.post, copy: plan.copy, instructions: plan.instructions, photos: plan.photos, sides: plan.sides || [], research: plan.research, repaired: planRepaired(options), attempts: planned?.attempts || [] } } : {}),
       },

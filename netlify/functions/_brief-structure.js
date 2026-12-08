@@ -223,7 +223,13 @@ const isColour = text => {
   return words.length <= 3 && (COLOR_WORDS.has(last) || /colou?rs?$/.test(last));
 };
 const titleCaseAllCaps = text => (/[a-z]/.test(text) ? text : String(text).toLowerCase().replace(/(^|[\s'’\-.(])([a-z])/g, (m, a, b) => a + b.toUpperCase()));
-const GROUP_WORDS = /^(?:both|them|the\s+two|(?:the\s+)?two\s+of\s+them|the\s+two\s+(?:men|women|players|coaches|stars)|the\s+pair|all|all\s+of\s+them|everyone|each|the\s+duo|the\s+players|him|her|them\s+both|both\s+of\s+them)$/i;
+// "both players", "both QBs": the two people the slide is about.
+const BOTH_NOUN = '(?:players|stars|coaches|men|women|athletes|guys|qbs|quarterbacks|drivers|fighters|golfers|legends|teammates|rivals)';
+const GROUP_WORDS = new RegExp(`^(?:both|them|the\\s+two|(?:the\\s+)?two\\s+of\\s+them|the\\s+two\\s+(?:men|women|players|coaches|stars)|the\\s+pair|all|all\\s+of\\s+them|everyone|each|the\\s+duo|the\\s+players|him|her|them\\s+both|both\\s+of\\s+them|both\\s+${BOTH_NOUN})$`, 'i');
+// A whole line that only says who a photo shows as a group ("both players",
+// "(both players, facing off)", "the two of them (smiling)"): a photo
+// direction, never printed. A bare one-word "Both" stays copy (an answer).
+const GROUP_LINE_RE = new RegExp(`^\\s*([([])?\\s*((?:both\\s+(?:of\\s+them|${BOTH_NOUN})|them\\s+both|(?:the\\s+)?two\\s+of\\s+them)(?:\\s*[,;:\\u2013\\u2014-]\\s*[a-z][a-z ,'-]{1,40}|\\s*[([][^)\\]"\u201c\u201d\\d]{1,40}[)\\]])?)\\s*[)\\]]?\\s*$`, 'i');
 const MOOD_WORDS = /\b(?:not\s+happy|unhappy|happy|sad|upset|angry|mad|smiling|smile|laughing|celebrat\w*|frustrated|dejected|emotional|crying|serious|intense|hug\w*|together|on\s+court|on\s+the\s+field|action|portrait|close[- ]up|draft\s+night|press\s+conference|presser|walking|shaking\s+hands)\b/i;
 
 // "BOTH (CELEBRATING)", "Ray Okafor and Tom Diaz", "X celebrating" ->
@@ -237,7 +243,8 @@ function readPhoto(rest) {
   text = clean(text.replace(/[([][^)\]]*[)\]]/g, ' '));
   if (brackets.length) mood = brackets.join(', ');
   // "the two of them arguing", "both, fuming": the group, then its mood.
-  const group = text.match(/^((?:the\s+)?two\s+of\s+them|both(?:\s+of\s+them)?|them\s+both|the\s+(?:two|pair|duo))\b[\s,;–—-]*(.+)$/i);
+  // (A whole group phrase, "both players" / "the two of them", has no mood to split off.)
+  const group = GROUP_WORDS.test(text) ? null : text.match(new RegExp(`^((?:the\\s+)?two\\s+of\\s+them|both(?:\\s+of\\s+them|\\s+${BOTH_NOUN})?|them\\s+both|the\\s+(?:two|pair|duo))\\b[\\s,;\u2013\u2014-]*(.+)$`, 'i'));
   if (group && group[2]) { mood = clean([group[2], mood].filter(Boolean).join(', ')); text = clean(group[1]); }
   // A trailing mood after the names: "Jokic celebrating", "both on draft night".
   const split = text.match(/^(.*?)(?:\s*[,;–—-]\s*|\s+)((?:looking|who\s+(?:is|are)|while|on|at|during|after|before|in|mid[- ]\w+|celebrat\w*|smil\w*|laugh\w*|not\s|hug\w*|walk\w*|shak\w*|crying|upset|angry|happy|sad|dejected|frustrated)\b.*)$/i);
@@ -355,6 +362,8 @@ function readLine(line) {
   }
   m = bare.match(PHOTO_OF_RE);
   if (m && looksLikeWho(m[1])) { addPhoto(dir, readPhoto(m[1])); return { text: '', dir, tweets, others }; }
+  m = bare.match(GROUP_LINE_RE);
+  if (m) { addPhoto(dir, readPhoto(m[2])); return { text: '', dir, tweets, others }; }
   const h = readHighlight(bare);
   if (h) { dir.highlight.push(h); return { text: '', dir, tweets, others }; }
   // "Note: Stats as of Dec. 4" (a footnote with a date or number, often the
@@ -384,7 +393,10 @@ const REF_NAMES_DESIGN = /\b(?:design|post|layout|template|style|image|photo|pic
 // "BOTH (SMILING)", "Ray Okafor", "the two of them": who a photo shows
 // (never a sentence of copy: "Images of the fans went viral").
 function looksLikeWho(rest) {
-  const text = clean(String(rest || '').replace(/[([][^)\]]*[)\]]/g, ' '));
+  // A bracket cut off by the line's own reader: "both players (smiling" -> "(smiling)".
+  let raw = String(rest || '');
+  if ((raw.match(/[([]/g) || []).length > (raw.match(/[)\]]/g) || []).length) raw += ')';
+  const text = clean(raw.replace(/[([][^)\]]*[)\]]/g, ' '));
   if (!text) return /[([]/.test(rest);
   if (text.length > 70 || /[.!?]$/.test(text)) return false;
   if (GROUP_WORDS.test(text)) return true;

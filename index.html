@@ -15374,7 +15374,9 @@ function drawCoverPost(ctx, W, H, scale) {
   for (const layer of coverLayers) {
     if (layer.visible === false) continue;
     if (layer.id === 'photo') {
-      if (state.photo) {
+      if (coverTwoActive()) {
+        drawCoverTwoPhotos(ctx, W, H, scale);
+      } else if (state.photo) {
         drawCoverImage(ctx, state.photo, W, H, scale);
       }
 
@@ -15407,6 +15409,85 @@ function drawCoverPost(ctx, W, H, scale) {
       drawLogo(ctx, W, H, scale);
     }
   }
+}
+
+// Two-photo Cover (Design from a brief, frameup-brief-apply.js setCoverTwo):
+// a photo note naming two people puts a verified ES photo of each on the
+// Social Cover, side by side or split on a diagonal. state.coverTwo holds the
+// second photo; it is drawn only while state.photo is still the photo it was
+// made with (a swapped or removed photo is the single-photo Cover again).
+// Each face is cropped to sit at TWO_PHOTO.faceY, above faceMax (the headline
+// pills below never cover it) and below faceMin (clear of the ES mark).
+// Pills, mist, ES mark and colours are the Cover's own (the other layers).
+function coverTwoActive() {
+  const two = state.coverTwo;
+  return !!(two && two.photo && two.photo.width && state.photo && activeWorkspace === 'instagram'
+    && (state.postType || 'cover') === 'cover' && String(state.photo.src || '') === two.baseSrc);
+}
+
+function drawCoverTwoPhotos(ctx, W, H, scale) {
+  const two = state.coverTwo;
+  const R = (window.FrameUpRules && window.FrameUpRules.TWO_PHOTO) || { faceY: 0.3, faceMin: 0.2, faceMax: 0.52, maxZoom: 1.6, slant: 0.16, seam: 6 };
+  const diagonal = two.split === 'diagonal';
+  const slant = diagonal ? R.slant * W : 0;
+  // The dividing line's x at height y (top a little right of centre on a diagonal).
+  const edgeX = y => W / 2 + slant / 2 - slant * (y / H);
+  const mainLeft = two.mainSide !== 'right';
+  const halves = [
+    { img: mainLeft ? state.photo : two.photo, face: mainLeft ? two.mainFace : two.face, left: true },
+    { img: mainLeft ? two.photo : state.photo, face: mainLeft ? two.face : two.mainFace, left: false },
+  ];
+  halves.forEach(half => drawCoverTwoHalf(ctx, half, W, H, edgeX, R));
+  // A thin seam in the Cover's own background colour.
+  ctx.save();
+  ctx.strokeStyle = '#0A0A0A';
+  ctx.lineWidth = Math.max(2, Math.round(R.seam * scale));
+  ctx.beginPath();
+  ctx.moveTo(edgeX(0), 0);
+  ctx.lineTo(edgeX(H), H);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCoverTwoHalf(ctx, half, W, H, edgeX, R) {
+  const img = half.img;
+  if (!img || !img.width || !img.height) return;
+  const x0 = half.left ? 0 : Math.min(edgeX(0), edgeX(H));
+  const x1 = half.left ? Math.max(edgeX(0), edgeX(H)) : W;
+  const boxW = x1 - x0;
+  const face = half.face || { x: 0.5, y: 0.3, h: 0 };
+  const faceH = face.h > 0 ? face.h : 0.12;
+  const ty = R.faceY * H;
+  // The face centred in its half at the face line.
+  const tx = half.left ? edgeX(ty) / 2 : (edgeX(ty) + W) / 2;
+  const base = Math.max(boxW / img.width, H / img.height);
+  // The least zoom that keeps the face above faceMax (clear of the headline)
+  // and below faceMin (clear of the ES mark and the top edge); else, above
+  // faceMax, the zoom that brings it nearest faceMin; else the most allowed.
+  const faceMin = Number.isFinite(R.faceMin) ? R.faceMin : 0;
+  let clear = null;
+  let aboveBest = null;
+  let rect = null;
+  for (let zoom = 1; zoom <= R.maxZoom + 1e-6; zoom += 0.1) {
+    const dw = img.width * base * zoom;
+    const dh = img.height * base * zoom;
+    const dx = Math.min(x0, Math.max(x1 - dw, tx - face.x * dw));
+    const dy = Math.min(0, Math.max(H - dh, ty - face.y * dh));
+    rect = { dx, dy, dw, dh };
+    const aboveHeadline = dy + (face.y + faceH / 2) * dh <= R.faceMax * H;
+    const centre = dy + face.y * dh;
+    if (aboveHeadline && centre >= faceMin * H) { clear = rect; break; }
+    if (aboveHeadline && (!aboveBest || centre > aboveBest.centre + 0.5)) aboveBest = { ...rect, centre };
+  }
+  rect = clear || aboveBest || rect;
+  ctx.save();
+  ctx.beginPath();
+  if (half.left) { ctx.moveTo(0, 0); ctx.lineTo(edgeX(0), 0); ctx.lineTo(edgeX(H), H); ctx.lineTo(0, H); }
+  else { ctx.moveTo(edgeX(0), 0); ctx.lineTo(W, 0); ctx.lineTo(W, H); ctx.lineTo(edgeX(H), H); }
+  ctx.closePath();
+  ctx.clip();
+  ctx.drawImage(img, rect.dx, rect.dy, rect.dw, rect.dh);
+  ctx.restore();
 }
 
 function drawNewsletterFeatureImage(ctx, W, H, scale) {
@@ -25898,7 +25979,7 @@ loadFont().then(() => render());
 <script src="frameup-size-pack.js?v=20261129-swipe"></script>
 <script src="frameup-cutout.js?v=20261118-rel1"></script>
 <script src="frameup-extras.js?v=20261120-rel4"></script>
-<script src="frameup-rules.js?v=20261205-iq1"></script>
+<script src="frameup-rules.js?v=20261208-bh3"></script>
 <script src="es-guidelines.js?v=20261204-split1"></script>
 <script src="frameup-editor-assist.js?v=20261130-tpl4"></script>
 <!-- Editor UI styles load here, after first paint: they only style what frameup-editor-ui.js adds. -->
@@ -25911,7 +25992,7 @@ loadFont().then(() => render());
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261208-bh1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261205-iq1">
-<script src="frameup-brief.js?v=20261208-bh2"></script>
+<script src="frameup-brief.js?v=20261208-bh3"></script>
 <script src="newsroom-handoff.js?v=20261207-nr1"></script>
 </body>
 </html>

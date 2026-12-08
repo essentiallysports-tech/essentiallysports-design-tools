@@ -744,10 +744,12 @@ test('busy wiring: Generate, Reels, Reels Studio, Video Ads, Merch and the edito
   // Keys from a later day (frameup-brief.js 20261203-grid1: Power Rankings Grid edits; 20261204-split1/split2/audit1/nlyt1/tmpl1: lists split 5 a slide, template audits).
   // (20261205-iq1: the brief-IQ integration, frameup-brief.js and frameup-layout-ai.js, whose -core gained the new templates' direction filter.)
   // (20261207-nr1: Newsroom hand-off, frameup-brief.js start() and ctx.colors in -apply.)
+  // (20261208-two1: two-photo Cover, ctx.sidePhoto face in frameup-brief.js, setCoverTwo in -apply.)
   // (20261205-lay1: layout director review fixes, frameup-layout-ai.js and its -core.)
   // (20261208-bh1: brief hardening, frameup-brief.js (and its -core / -edit / -edit-core) and frameup-layout-ai.js (and its -core).)
   // (20261208-bh2: brief hardening round 2, frameup-brief.js and its -core / -edit / -edit-core.)
-  const laterDays = { 'frameup-brief.js': '|20261203-grid1|20261204-split1|20261204-split2|20261204-audit1|20261204-nlyt1|20261204-tmpl1|20261205-merge1|20261205-iq1|20261207-nr1|20261208-bh1|20261208-bh2', 'frameup-layout-ai.js': '|20261205-iq1|20261205-lay1|20261208-bh1' };
+  // (20261208-bh3: merge of brief hardening round 2 and the two-photo Cover; frameup-brief.js and frameup-rules.js.)
+  const laterDays = { 'frameup-brief.js': '|20261203-grid1|20261204-split1|20261204-split2|20261204-audit1|20261204-nlyt1|20261204-tmpl1|20261205-merge1|20261205-iq1|20261207-nr1|20261208-bh1|20261208-two1|20261208-bh2|20261208-bh3', 'frameup-layout-ai.js': '|20261205-iq1|20261205-lay1|20261208-bh1' };
   for (const [page, files] of Object.entries(keys)) for (const file of files) assert.match(read(page), new RegExp(`src="${file.replace(/\./g, '\\.')}\\?v=(?:20261201-(?:busy1${later[file] || ''})${laterDays[file] || ''})"`), `${page} ${file}`);
 });
 
