@@ -639,7 +639,9 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
   // A slide of one line: its title alone, or one untitled line under a bare
   // "SLIDE 2" label (live: 4 of 8 one-sentence slides were left out, "could
   // not be made from their words"). The line itself is the slide.
-  const statement = title && !lines.length ? title : (!title && lines.length === 1 && !sk.quote ? CORE.clean(lines[0]) : '');
+  // (ES designs carry no emojis: a "👇" after the words is left off, the words stay.)
+  const noEmoji = text => CORE.clean(String(text || '').replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu, ''));
+  const statement = noEmoji(title && !lines.length ? title : (!title && lines.length === 1 && !sk.quote ? CORE.clean(lines[0]) : ''));
   if (statement && !sk.tweets.length) {
     if (sk.question) out.push([{ template: 'question', why: 'Your closing question', uses: [], built: 'structure', fields: { question: statement, text: statement } }]);
     const pills = CORE.chunkWords(statement, 20, 4);
@@ -650,6 +652,13 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
     // printed the cover's headline again on every third slide (live
     // 2026-12-08), so a line a Cover holds stays a Cover like its siblings.
     if (!coverHolds && !title && !sk.question && sk.carouselTitle && statement.length >= 8 && statement.length <= 170 && squash(statement) !== squash(sk.carouselTitle)) out.push([{ template: 'bullets-photo', why: 'Your line under the carousel headline', uses: [], built: 'structure', fields: { title: CORE.clean(sk.carouselTitle), bullets: [statement] } }]);
+    // A design of another kind for the same line, so a run of one-line
+    // slides is never three Covers in a row (the variety swap picks it): the
+    // line alone, big in a text block, nothing added and no other line
+    // reprinted. (Not for a question: its own Question card comes first.
+    // varietyOnly: never offered as slide 1's second option, where a cover
+    // headline in a question block reads as a question.)
+    if (coverHolds && !sk.question && statement.length >= 4 && statement.length <= 200) out.push([{ template: 'question', why: 'Your line, big in a text block', uses: [], built: 'structure', fields: { title: '', body: '', question: statement, text: statement }, varietyOnly: true }]);
   }
   return withTweetPart(out, sk, tweets);
 }
@@ -748,6 +757,72 @@ function asTyped(leaf, sources, { briefStars = false, split = false, keepQuotes 
 // The fields a quote design draws its own quote marks around (template ->
 // field keys): the person's marks stay off them, never doubled.
 const QUOTE_FIELDS = { 'quote-card': ['quote'], 'long-quote': ['text'], quote: ['lines'], 'double-entity-quote': ['quote'] };
+// One typed line the model cut into pieces (a Cover's pills, a title and its
+// first bullet): each piece is matched word by word, so a lone dash or a
+// comma between two pieces was lost ("Kai Brenner - 41% from three" came
+// back as "Kai Brenner" / "41% from three", not word for word). When the
+// pieces' words, in order, are a run of one typed line, every piece takes
+// the typed tokens back (punctuation between pieces opens the next one, as
+// typed). A piece with the model's *emphasis* keeps its own text.
+// -> the pieces (a new array when one changed).
+function rejoinPieces(pieces, sources) {
+  const list = (pieces || []).map(p => String(p ?? ''));
+  if (list.length < 2) return pieces;
+  const keysOf = text => text.trim().split(/\s+/).filter(Boolean).map(tokenKey).filter(Boolean);
+  const pkeys = list.map(keysOf);
+  if (pkeys.some(k => !k.length)) return pieces;
+  const flat = pkeys.flat();
+  for (const src of sources) {
+    const stoks = String(src || '').trim().split(/\s+/).filter(Boolean);
+    const at = [];
+    stoks.forEach((t, i) => { if (tokenKey(t)) at.push(i); });
+    const words = at.map(i => tokenKey(stoks[i]));
+    for (let s = 0; s + flat.length <= words.length; s += 1) {
+      if (!flat.every((k, j) => words[s + j] === k)) continue;
+      let w = s;
+      let from = at[s];
+      const out = pkeys.map((k, p) => {
+        const end = at[w + k.length - 1];
+        const typed = stoks.slice(from, end + 1).join(' ');
+        w += k.length;
+        from = end + 1;
+        return list[p].includes('*') ? list[p] : typed;
+      });
+      return out.some((t, i) => t !== list[i]) ? out : pieces;
+    }
+  }
+  return pieces;
+}
+// A heading the model cut a word or two out of ("Top 5 scorers this week"
+// came back "Top scorers this week"): when the field's words, in order, sit
+// inside one run of a typed line with at most two typed words missing between
+// them, the typed run comes back whole (the person's words, never fewer).
+// -> { text, dropped: [words] } (text unchanged and dropped [] when no run).
+function nearTyped(leaf, sources) {
+  const raw = String(leaf ?? '');
+  const toks = raw.trim().split(/\s+/).filter(Boolean);
+  const keys = toks.map(tokenKey).filter(Boolean);
+  if (keys.length < 2) return { text: raw, dropped: [] };
+  for (const src of sources) {
+    const stoks = String(src || '').trim().split(/\s+/).filter(Boolean);
+    const skeys = stoks.map(tokenKey);
+    for (let i = 0; i < skeys.length; i += 1) {
+      if (skeys[i] !== keys[0]) continue;
+      let j = i;
+      let k = 1;
+      const skipped = [];
+      for (let q = i + 1; q < skeys.length && k < keys.length && skipped.length <= 2; q += 1) {
+        if (!skeys[q]) continue;
+        if (skeys[q] === keys[k]) { k += 1; j = q; } else skipped.push(stoks[q]);
+      }
+      if (k < keys.length || !skipped.length || skipped.length > 2) continue;
+      // (Only words missing inside the run: the run ends on the field's last word.)
+      const typed = stoks.slice(i, j + 1).join(' ').replace(/:$/, toks[toks.length - 1].endsWith(':') ? ':' : '');
+      return { text: typed, dropped: skipped.map(w => w.replace(/[^\p{L}\p{N}#%'-]+/gu, '')).filter(Boolean) };
+    }
+  }
+  return { text: raw, dropped: [] };
+}
 function restoreTyped(fields, sources, opts = {}) {
   const briefStars = /\*[^*\n]+\*/.test(sources.join('\n'));
   const { template = '', ...rest } = opts;
@@ -760,6 +835,14 @@ function restoreTyped(fields, sources, opts = {}) {
     return value;
   };
   const out = walk(fields || {});
+  // One typed line cut over pieces: the punctuation between them comes back.
+  if (Array.isArray(out.pills)) out.pills = rejoinPieces(out.pills, sources);
+  if (Array.isArray(out.lines) && !quoteKeys.includes('lines')) out.lines = rejoinPieces(out.lines, sources);
+  for (const k of ['bullets', 'rows']) {
+    if (typeof out.title !== 'string' || !Array.isArray(out[k]) || typeof out[k][0] !== 'string') continue;
+    const [title] = rejoinPieces([out.title, out[k][0]], sources);
+    if (title !== out.title) out.title = title;
+  }
   // Cover pills cut from one line: restored punctuation may push a pill past
   // its 20 characters; then the line itself is cut again at word boundaries.
   if (Array.isArray(out.pills) && out.pills.some(p => String(p).length > 20)) {
@@ -1504,4 +1587,4 @@ function withSlides(plan, slides) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { withoutInstructions, restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { nearTyped, VERBATIM_SKIP_KEY, rejoinPieces, withoutInstructions, restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

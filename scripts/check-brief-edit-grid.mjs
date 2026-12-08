@@ -100,6 +100,10 @@ try {
   await evaluate(`window.FrameUpBriefEdit.run('merge the slides'), true`);
   expect(await waitFor(`${rows}.length === 32`, 8000), '"merge the slides": this slide has all 32 again (not split again)');
   expect(!calls.some(c => c?.mode === 'edit'), '"merge the slides": no server call');
+  // The merge puts slide 1's 32 rows back first, then empties slides 2-3
+  // ("Undoing…"); the panel's buttons are off until it is done (a click in
+  // that window did nothing and the check read the Template step: flaky).
+  expect(await waitFor(`!document.querySelector('[data-brief="fields"]')?.disabled && !/…$/.test((${status}).trim())`, 8000), '"merge the slides": the edit finishes (buttons back on)');
 
   // Edit by hand: the template's own fields.
   await evaluate(`document.querySelector('[data-brief="fields"]').click(), true`);

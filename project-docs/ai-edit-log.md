@@ -4,6 +4,19 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-08 — Suhail (Claude, Design from a brief: hardening round 2) (worktree ds-branches/brief-harden, on top of 414d9b6, committed on branch brief-harden, NOT pushed)
+- Workflow step: fix the round-1 readiness report's regressions and remaining majors, with a regression test for each.
+- **Directions-only check:** a style wish is now read word by word (CORE.isStyleWish / stripStyleWish). "Make it pop: Chiefs win the AFC West" and "Go big on Ohtani 50/50" are designed (the wish is cut off the line before any step reads it); "Make it bold, use red" alone still returns 422.
+- **Edit by hand after a merge:** the check clicked while the merge was still emptying slides 2-3 ("Undoing…", buttons off). check-brief-edit-grid now waits for the edit to finish; openFields reads the steps afresh (ux.refresh); the carousel-chip slide count runs only when that chip could show. 3/3 and 5/5 runs pass.
+- **Variety:** a one-line slide gets a non-cover design of the same line (the Question block, varietyOnly: never slide 1's second option), so no three Covers in a row. Closing questions with "Comment below 👇" are read as questions (the emoji is left off). keepLines/foldText use the linear tag strip, so "3 < 5 at half and 7 > 2" passes the verbatim check.
+- **Kai Brenner - 41% from three:** the model cut the line into pills and the per-pill restore could not bring back the lone "-". PLAN.rejoinPieces puts back punctuation between pieces of one typed line (pills, a title and its first bullet).
+- **Readings:** stat units one a line ("1 TD / 2 INT / 3 sacks") are not a ranking (CORE.isStatUnit in readTable and parseListBrief). The stat-line name check accepts a lower-case brief and keeps its casing.
+- **Every path, as typed (brief-design typedPass):** restoreTyped on every shown design (legacy writer, new layouts, FrameUp's own), a heading missing one or two typed words gets them back (PLAN.nearTyped, "Top 5 scorers"), a title never ends in the label colon, a Long Quote whose speaker the brief names becomes a Quote Card naming them. A design that no longer fits keeps what it had and the cut is said.
+- **Coverage (coverageNote):** a copy line on no design gets one note "Not on the design: …" (directions, labels, table header rows and lines of slides already reported lost are skipped; a table row counts when its name is shown; a line the plan filed as a note that reads as copy still counts).
+- **Notes:** the 2-note limit keeps missing-copy notes first, then unchecked names / unreadable X posts, then photo notes.
+- Cache key: frameup-brief.js ?v=20261208-bh2 (it loads -core / -edit / -edit-core with the same key); frameup-layout-ai.js unchanged (bh1). Pinned tests updated.
+- Not done: "no 3 alike" runs of bullet cards (multi-line slides, pre-existing); the model rewording table cells ("OKC" -> "Thunder"); Social Templates 4 titles are stored upper-case by the template (cleanTitle); footnote and bracket "Winner:" lines (pre-existing).
+
 ## 2026-12-08 — Suhail (Claude, Design from a brief: rollout hardening) (worktree ds-branches/brief-harden, off origin/main e619e8c, committed on branch brief-harden, NOT pushed)
 - Workflow step: fix the CONFIRMED findings from the pre-rollout brief probe, adding a regression test for each. The two-photo cover is out of scope (branch two-photo-cover).
 - **Words kept as typed:**

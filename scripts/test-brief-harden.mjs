@@ -233,6 +233,153 @@ test('a layout edit with a crafted scene is refused before any AI call', async (
   assert.equal(called, false);
 });
 
+// ─── Round 2 (2026-12-08): the readiness report's regressions ────────────
+test('a style wish before the copy is a direction; the copy after it is the post', async () => {
+  assert.equal(CORE.isStyleWish('Make it bold, use red'), true);
+  assert.equal(CORE.isStyleWish('keep it clean and minimal, team colours'), true);
+  assert.equal(CORE.isStyleWish('Make it pop: Chiefs win the AFC West'), false);
+  assert.equal(CORE.stripStyleWish('Make it pop: Chiefs win the AFC West'), 'Chiefs win the AFC West');
+  assert.equal(CORE.stripStyleWish('Go big on Ohtani 50/50'), 'Ohtani 50/50');
+  assert.equal(CORE.stripStyleWish('Chiefs win the AFC West - make it pop'), 'Chiefs win the AFC West');
+  // Copy that starts like a wish stays copy.
+  ['Make no mistake: the Chiefs are back', 'Go big or go home', 'Keep it up, Lakers', 'Do it for Kobe'].forEach(line => assert.equal(CORE.stripInstructions(line).trim(), line, line));
+  for (const brief of ['Make it pop: Chiefs win the AFC West', 'Go big on Ohtani 50/50']) {
+    const res = await design(brief);
+    assert.equal(res.status, 200, `${brief}: ${JSON.stringify(res.body).slice(0, 200)}`);
+    assert.ok(!/Make it pop|Go big/i.test(printed(res.body)), printed(res.body));
+  }
+  assert.ok(/Chiefs win the AFC/.test(printed((await design('Make it pop: Chiefs win the AFC West')).body)));
+  assert.ok(/Ohtani 50\/50/.test(printed((await design('Go big on Ohtani 50/50')).body)));
+  // Only wishes, no copy: still asks for the words.
+  assert.equal((await design('Make it bold, use red')).status, 422);
+  assert.equal((await design('Chiefs win the AFC West\nMake it bold, use red')).status, 200);
+  assert.ok(!/Make it bold/.test(printed((await design('Chiefs win the AFC West\nMake it bold, use red')).body)));
+});
+
+test('the carousel chip counts the slides only when it could show (never on a grid)', () => {
+  let counted = 0;
+  const slides = () => { counted += 1; return 3; };
+  const grid = { template: 'power-rankings', workspace: 'instagram', fields: { rows: Array.from({ length: 32 }, (_, i) => ({ rank: i + 1, team: `T${i}` })) } };
+  assert.ok(EDIT_CORE.suggestions(grid, { options: 1, hasBrief: true, slides }).includes('Split into a carousel of 3'));
+  assert.equal(counted, 0);
+  const cover = { template: 'cover', workspace: 'instagram', fields: { pills: ['A B'] } };
+  assert.ok(!EDIT_CORE.suggestions(cover, { options: 1, hasBrief: true, slides }).includes('Make it a carousel of 3'));
+  assert.equal(counted, 1);
+  // "Edit by hand" reads the steps afresh before it opens the Text step.
+  const js = fs.readFileSync(path.join(ROOT, 'frameup-brief.js'), 'utf8');
+  assert.match(js.match(/function openFields\(\) \{[\s\S]*?\n  \}\n/)[0], /ux\.refresh\(\)/);
+  // The browser check waits for the merge to finish before it clicks.
+  assert.match(fs.readFileSync(path.join(ROOT, 'scripts/check-brief-edit-grid.mjs'), 'utf8'), /the edit finishes \(buttons back on\)/);
+});
+
+test('a one-line slide has a design of another kind, so no three Covers in a row', async () => {
+  const sk = { n: 3, title: '', items: ['The pass rush has 24 sacks in that stretch.'], tweets: [], dir: { highlight: [] }, table: null, groups: null, quote: null, carouselTitle: 'THE DEFENSE IS CARRYING THEM' };
+  const ways = PLAN.fallbackDesigns(sk).map(way => way[0]);
+  assert.equal(ways[0].template, 'cover');
+  const other = ways.find(d => d.template !== 'cover');
+  assert.ok(other, JSON.stringify(ways));
+  assert.equal(other.fields.question, 'The pass rush has 24 sacks in that stretch.');
+  assert.ok(!JSON.stringify(other).includes('CARRYING'), 'never the cover headline again');
+  const brief = 'SLIDE 1\nTHE DEFENSE IS CARRYING THEM\nSLIDE 2\nThey have allowed 17 points or fewer in seven straight games.\nSLIDE 3\nThe pass rush has 24 sacks in that stretch.\nSLIDE 4\nOpponents are converting just 29% of third downs.\nSLIDE 5\nThe secondary has not allowed a 100-yard receiver since Week 4.\nSLIDE 6\nThe coordinator turned down two interviews.\nSLIDE 7\nIs this the best defense of the era?';
+  const res = await design(brief);
+  assert.equal(res.status, 200);
+  const kinds = [res.body.options[0].template, ...(res.body.slides || []).map(s => s.option.template)];
+  for (let i = 2; i < kinds.length; i += 1) assert.ok(!(kinds[i] === kinds[i - 1] && kinds[i] === kinds[i - 2]), `three alike: ${kinds.join(', ')}`);
+  const flat = text => ` ${String(text).replace(/[^\w%?]+/g, ' ').trim()} `;
+  ['They have allowed 17 points', 'The pass rush has 24 sacks', 'Is this the best defense of the era?'].forEach(line => assert.ok(flat(printed(res.body)).includes(flat(line)), line));
+  // A closing question with a call to comment and an emoji is still the closing question.
+  const ask = { n: 10, title: '', items: ['Which team is in the most trouble? Comment below 👇'], tweets: [], dir: { highlight: [] }, table: null, groups: null, quote: null, question: STRUCT.readSkeleton('COVER\nA\nSlide 2\nWhich team is in the most trouble? Comment below 👇').slides[1].question };
+  assert.equal(ask.question, true);
+  const q = PLAN.fallbackDesigns(ask)[0][0];
+  assert.equal(q.template, 'question');
+  assert.equal(q.fields.question, 'Which team is in the most trouble? Comment below');
+});
+
+test('one typed line cut into pieces keeps its punctuation ("Kai Brenner - 41% from three")', () => {
+  const src = ['Slide 5: Kai Brenner - 41% from three', 'Slide 2: Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it'];
+  assert.deepEqual(PLAN.restoreTyped({ pills: ['Kai Brenner', '41% from three'] }, src).pills, ['Kai Brenner', '- 41% from three']);
+  const card = PLAN.restoreTyped({ title: 'Marcus Dell - 21.4 PPG', bullets: ['the No. 1 pick is *living up to it*'] }, src);
+  assert.equal(card.title, 'Marcus Dell - 21.4 PPG,');
+  assert.equal(card.bullets[0], 'the No. 1 pick is *living up to it*');
+  // Re-cased pills come back as typed.
+  assert.deepEqual(PLAN.restoreTyped({ pills: ['Caps Are', 'Running', 'The Metro'] }, ['headline: CAPS ARE RUNNING THE METRO']).pills, ['CAPS ARE', 'RUNNING', 'THE METRO']);
+});
+
+test('stat units one a line are a stat line, never a ranking', () => {
+  ['Rough night for the QB\n1 TD\n2 INT\n3 sacks', 'Rough night for the QB\n1. TD\n2. INT\n3. sacks'].forEach(brief => {
+    assert.equal(CORE.readTable(brief), null, brief);
+    assert.equal(INTENT.parseListBrief(brief), null, brief);
+    assert.ok(!INTENT.readIntent(brief).pasted, brief);
+  });
+  // Teams, even in capitals, are still a ranking.
+  assert.equal(CORE.readTable('Top\n1 LSU\n2 USC\n3 TCU')?.rows.length, 3);
+  assert.equal(CORE.readTable('POLL\n1 Northfield State\n2 Lakeside Tech\n3 River Valley')?.rows.length, 3);
+});
+
+test('a lower-case brief\'s player name passes the stat-line check, kept in its case', () => {
+  const stats = [{ value: '38', label: 'PTS' }, { value: '14', label: 'REB' }, { value: '4', label: 'BLK' }];
+  const ctx = { brief: 'aja wilson tonight vs liberty: 38 PTS 14 REB 4 BLK', corpus: '', tweets: [], urls: new Set(), leads: new Map(), sport: 'WNBA', team: '' };
+  const res = T.checkOption('instagram', { template: 'player-stat-line', fields: { firstName: 'Aja', lastName: 'Wilson', opponent: 'V/S THE LIBERTY', stats } }, ctx, 0);
+  assert.ok(res.option, JSON.stringify(res.errors));
+  assert.equal(res.option.fields.firstName, 'aja');
+  assert.equal(res.option.fields.lastName, 'wilson');
+  const verb = T.checkOption('instagram', { template: 'player-stat-line', fields: { firstName: 'he', lastName: 'hit', opponent: 'V/S THE LIBERTY', stats } }, { ...ctx, brief: 'he hit 38 PTS 14 REB 4 BLK' }, 0);
+  assert.ok(!verb.option, 'a pronoun and a verb are no name');
+});
+
+test('every design goes out with the copy as typed (all paths)', () => {
+  const ctxOf = brief => ({ brief, corpus: '', tweets: [], urls: new Set(), leads: new Map(), sport: 'NHL', team: '' });
+  let brief = 'Metro standings\nheadline: CAPS ARE RUNNING THE METRO';
+  let out = T.typedPass({ workspace: 'instagram', options: [{ template: 'cover', fields: { pills: ['Caps Are', 'Running', 'The Metro'] }, id: 'x', rank: 0 }], slides: [], brief, ctx: ctxOf(brief) });
+  assert.deepEqual(out.options[0].fields.pills, ['CAPS ARE', 'RUNNING', 'THE METRO']);
+  assert.equal(out.options[0].id, 'x');
+  brief = 'Top 5 scorers this week\n1. Sam Hale - 38.2\n2. Rob Kerr - 33.1\n3. Jo Lind - 31.0';
+  out = T.typedPass({ workspace: 'instagram', options: [{ template: 'listicle-type-2', fields: { title: 'Top scorers\nthis week', rows: [{ rank: '1', entity: 'Sam Hale', subtitle: '38.2', team: '' }, { rank: '2', entity: 'Rob Kerr', subtitle: '33.1', team: '' }, { rank: '3', entity: 'Jo Lind', subtitle: '31.0', team: '' }] } }], slides: [], brief, ctx: ctxOf(brief) });
+  assert.equal(out.options[0].fields.title, 'Top 5 scorers this week');
+  brief = 'cooper vance declares for the draft\nprojected #1 pick';
+  out = T.typedPass({ workspace: 'instagram', options: [{ template: 'cover', fields: { pills: ['Cooper Vance', 'Declares For', 'The Draft'] } }], slides: [], brief, ctx: ctxOf(brief) });
+  assert.deepEqual(out.options[0].fields.pills, ['cooper vance', 'declares for', 'the draft']);
+  // The label colon never ends a title.
+  brief = 'Sam Hale on his first title:\n"I am not done yet, not even close to it"';
+  out = T.typedPass({ workspace: 'instagram', options: [{ template: 'bullets-photo', fields: { title: 'Sam Hale on his first title:', bullets: ['"I am not done yet, not even close to it"'] } }], slides: [], brief, ctx: ctxOf(brief) });
+  assert.equal(out.options[0].fields.title, 'Sam Hale on his first title');
+  // A Long Quote whose speaker the brief names becomes the Quote Card that names them.
+  brief = 'Cover: Coach Dunn on his guard\nSlide 2: Vic Lane: "When they said I was too small, I listened"';
+  const slides = [{ n: 2, option: { template: 'long-quote', fields: { text: 'When they said I was too small, I listened' }, id: 's2' } }];
+  T.typedPass({ workspace: 'instagram', options: [], slides, brief, ctx: ctxOf(brief) });
+  assert.equal(slides[0].option.template, 'quote-card');
+  assert.equal(slides[0].option.fields.speaker, 'Vic Lane');
+  assert.equal(slides[0].option.id, 's2');
+  brief = 'Sam Hale on his first title:\n"I am not done yet, not even close to it"';
+  out = T.typedPass({ workspace: 'instagram', options: [{ template: 'long-quote', fields: { text: 'I am not done yet, not even close to it' } }], slides: [], brief, ctx: ctxOf(brief) });
+  assert.equal(out.options[0].template, 'quote-card');
+  assert.equal(out.options[0].fields.speaker, 'Sam Hale');
+  assert.equal(out.options[0].fields.context, 'on his first title');
+});
+
+test('a copy line that is on no design is said (and directions, labels, headers are not)', () => {
+  const brief = 'Top 5 scorers this week\nRank | Player | Team | PTS\n1 | Sam Hale | OKC | 38.2\n2 | Rob Kerr | LAL | 33.1\n| Jo Lind | BOS | 29.4\nprojected #1 pick\ndont use any photo of him in a red jersey\nSlide 3:';
+  const shown = [{ template: 'listicle-type-2', fields: { title: 'Top 5 scorers this week', rows: [{ rank: '1', entity: 'Sam Hale', subtitle: 'OKC, 38.2' }, { rank: '2', entity: 'Rob Kerr', subtitle: 'LAL, 33.1' }] } }];
+  const note = T.coverageNote({ brief, shown });
+  assert.match(note, /^Not on the design: /);
+  assert.ok(note.includes('"| Jo Lind | BOS | 29.4"') || note.includes('Jo Lind'), note);
+  assert.ok(note.includes('projected #1 pick'), note);
+  assert.ok(!/Rank \| Player|red jersey|Slide 3|Sam Hale/.test(note), note);
+  assert.equal(T.coverageNote({ brief: 'Top 5 scorers this week', shown }), '');
+  // A line the plan filed as a note that reads as copy is still copy; a real direction is not.
+  const plan = { instructions: [{ text: 'BIG NIGHT IN THE BRONX', kind: 'note' }, { text: 'use the pinstripe photo', kind: 'photo' }] };
+  const n2 = T.coverageNote({ brief: 'BIG NIGHT IN THE BRONX\nJudge hits his 50th\nuse the pinstripe photo', shown: [{ template: 'cover', fields: { pills: ['Judge hits his 50th'] } }], plan });
+  assert.ok(n2.includes('BIG NIGHT IN THE BRONX') && !n2.includes('pinstripe'), n2);
+});
+
+test('the note that a line is missing is never pushed out by a photo note', async () => {
+  const res = await design('cooper vance declares for the draft\n\nprojected #1 pick\n\nstats at duke: 19.2 ppg, 7.5 rpg, 4.2 apg');
+  assert.equal(res.status, 200);
+  assert.ok(res.body.notes.length <= 2);
+  assert.ok(res.body.notes.some(n => /projected #1 pick/.test(n)), JSON.stringify(res.body.notes));
+  assert.ok(/Not on the design/.test(res.body.notes[0]), JSON.stringify(res.body.notes));
+});
+
 for (const [name, run] of results) {
   try {
     await run();

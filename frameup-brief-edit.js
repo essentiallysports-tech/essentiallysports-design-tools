@@ -314,8 +314,9 @@
     const number = Brief()?.slideScope?.()?.number || 0;
     els.tip.textContent = number ? `Changes slide ${number} only` : 'Your words stay as written';
     // Slides already in the carousel: no "Make it a carousel" offer under one.
-    let slides = 0;
-    try { slides = typeof getFilledSlideIndexes === 'function' ? getFilledSlideIndexes().length : 0; } catch (error) { slides = 0; }
+    // Counted only when that chip could show (suggestions calls it), never
+    // on a grid or list, whose own chips split and merge slides.
+    const slides = () => { try { return typeof getFilledSlideIndexes === 'function' ? getFilledSlideIndexes().length : 0; } catch (error) { return 0; } };
     const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas || number ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3), slides });
     els.chips.innerHTML = chips.map(text => `<button type="button" class="fu-brief__chip-btn" data-chip="${esc(text)}">${esc(text)}</button>`).join('');
     // Said once: a done edit's reply is in the list already, so the status line steps aside.

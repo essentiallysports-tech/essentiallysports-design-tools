@@ -1379,6 +1379,37 @@ Note: use the blue ES style, keep it punchy`,
       maxNotes: 2, research: false,
     },
   },
+  // A style wish in front of the copy ("Make it pop: …") is a direction; the
+  // words after it are the post (round 2: it was refused as directions only).
+  {
+    id: 'nfl-style-wish-before-copy',
+    sport: 'nfl',
+    classes: ['direction-words-as-copy', 'single-slide'],
+    brief: `Make it pop: Ravens clinch the AFC North
+Baltimore has won six straight games.`,
+    expect: {
+      slides: 1,
+      must: ['Ravens clinch the AFC North'],
+      mustNot: ['Make it pop'],
+      maxNotes: 2, research: false,
+    },
+  },
+  // One stat a line under a headline is a stat line, not a ranked list.
+  {
+    id: 'nfl-stat-units-not-a-ranking',
+    sport: 'nfl',
+    classes: ['single-slide', 'messy-casing'],
+    brief: `Rough night for the Jets QB
+1 TD
+2 INT
+3 sacks`,
+    expect: {
+      slides: 1,
+      must: ['Rough night for the Jets QB'],
+      perSlide: [{ n: 1, templates: ['cover', 'stats', 'text'] }],
+      maxNotes: 2, research: false,
+    },
+  },
 ];
 
 export default CASES;

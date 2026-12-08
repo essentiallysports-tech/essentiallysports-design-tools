@@ -450,10 +450,25 @@ function checkOption(workspace, raw, ctx, index) {
     const words = `${first} ${last}`.trim().split(/\s+/).filter(Boolean);
     // (Written as a name there: "He hit .310" is no player "He Hit".)
     const hay = CORE.clean(`${ctx.brief} ${ctx.corpus || ''}`);
-    const at = hay.toLowerCase().indexOf(`${first} ${last}`.trim().toLowerCase());
-    const inBrief = at >= 0 && hay.slice(at, at + `${first} ${last}`.trim().length).split(/\s+/).every(w => /^[^a-z]/.test(w) || /^(?:de|da|del|della|van|von|der|la|le|di|du)$/.test(w));
-    if (first && (/\s/.test(first) && last) || !words.every(nameWord) || /[:;,!?\d]/.test(`${first} ${last}`) || !inBrief) {
+    const full = `${first} ${last}`.trim();
+    const at = hay.toLowerCase().indexOf(full.toLowerCase());
+    const typedName = at >= 0 ? hay.slice(at, at + full.length) : '';
+    // A brief typed in lower case ("aja wilson tonight: 38 pts") names its
+    // player in lower case too: the name is found case-insensitively and
+    // printed as typed. (Its words still can't be a pronoun or a verb.)
+    const lowerBrief = (() => { const ws = CORE.clean(ctx.brief).split(/\s+/).filter(w => /^\p{L}/u.test(w) && !/^[\p{Lu}\d]{2,}$/u.test(w)); return ws.length >= 2 && ws.filter(w => /^\p{Ll}/u.test(w)).length >= ws.length * 0.8; })();
+    const NOT_NAME = /^(?:he|she|they|it|we|i|you|his|her|their|the|a|an|this|that|hit|had|has|was|is|are|put|went|scored|drops?|tonight|today|last|night|with|and|vs|v)$/i;
+    const lowerName = lowerBrief && typedName && typedName.split(/\s+/).every(w => /^\p{Ll}/u.test(w) && !NOT_NAME.test(w));
+    const inBrief = at >= 0 && (typedName.split(/\s+/).every(w => /^[^a-z]/.test(w) || /^(?:de|da|del|della|van|von|der|la|le|di|du)$/.test(w)) || lowerName);
+    if (first && (/\s/.test(first) && last) || !(words.every(nameWord) || lowerName) || /[:;,!?\d]/.test(full) || !inBrief) {
       return { errors: [`option ${index + 1} (${template}): firstName "${cut(first, 30)}" / lastName "${cut(last, 30)}" is not the player's name as the brief writes it; put the first name in firstName and only the surname in lastName`] };
+    }
+    // The name as typed (a lower-case brief keeps its lower case).
+    if (typedName && typedName !== full && checked.fields && first) {
+      const typedFirst = typedName.slice(0, first.length);
+      const typedLast = typedName.slice(first.length).trim();
+      checked.lines = (checked.lines || []).map(line => (line === first ? typedFirst : line === last ? typedLast : line));
+      checked.fields = { ...checked.fields, firstName: typedFirst, lastName: typedLast };
     }
   }
   // Links only to ES articles research actually returned.
@@ -578,7 +593,7 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     const sk1 = plan.read?.skeleton?.slides?.[0];
     if (list.length >= 2 || !sk1 || sk1.tweetsOnly) return list;
     for (const way of PLAN.fallbackDesigns(PLAN.withoutInstructions(plan, sk1))) {
-      if (way.length !== 1 || list.some(o => o.template === way[0].template)) continue;
+      if (way.length !== 1 || way[0].varietyOnly || list.some(o => o.template === way[0].template)) continue;
       const res = check(way[0], 1, list.length);
       if (res.option) return [...list, { ...res.option, source: 'rules', planned: true, built: 'structure', uses: [] }];
     }
@@ -916,14 +931,175 @@ function numberSlides(list, { workspace = 'instagram', directionsFor = () => nul
 }
 
 // ─── Design ────────────────────────────────────────────────────────────────
-// A line that only asks for a look ("Make it bold, use red", "keep it
-// minimal"): a direction, not copy.
-const STYLE_ONLY_RE = /^(?:pls\s+|please\s+)?(?:make|use|keep|go|try|do|give)\b[^.!?]{0,70}\b(?:bold|red|blue|green|yellow|gold|black|white|dark|light|minimal|bright|clean|big|bigger|font|colou?rs?|background|style|vibe|look|pop)\b[^.!?]{0,40}[.!]?$/i;
 // -> true when the brief holds at least one line of copy (not only labels,
-// photo notes, references, highlight or style wishes).
+// photo notes, references, highlight or style wishes). A style wish is read
+// word by word (CORE.isStyleWish): "Make it pop: Chiefs win the AFC West"
+// and "Go big on Ohtani 50/50" hold copy; "Make it bold, use red" does not.
 function hasCopyLine(text) {
   const lines = CORE.stripInstructions(String(text || '')).split('\n').map(line => CORE.clean(line)).filter(Boolean);
-  return lines.some(line => !STYLE_ONLY_RE.test(line) && /[\p{L}\p{N}]/u.test(line));
+  return lines.some(line => !CORE.isStyleWish(line) && /[\p{L}\p{N}]/u.test(line));
+}
+// ─── The person's words, on every design shown ────────────────────────────
+// Every path ends here (the plan, a new layout, the legacy writer, FrameUp's
+// own designs): the copy goes out as typed. (Live 2026-12-08: "CAPS ARE
+// RUNNING THE METRO" came back title-cased from the legacy writer, a lower-
+// case brief came back title-cased, "Top 5 scorers" lost its "5", "Curry:
+// "…"" lost its speaker on a Long Quote, titles kept the brief's label
+// colon.) A changed design is checked again; one that no longer fits keeps
+// what it had, and a word left out is said.
+const HEAD_KEYS = /^(?:title|headline)$/;
+function typedPass({ workspace, options, slides, brief, ctx }) {
+  const notes = [];
+  if (workspace !== 'instagram') return { options, notes };
+  const sources = String(brief || '').replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').split('\n').map(line => line.trim()).filter(Boolean);
+  if (!sources.length) return { options, notes };
+  const shortened = [];
+  // A heading or the Cover's words that lost a word or two get them back.
+  const withWords = (fields, dropped) => {
+    const out = { ...fields };
+    Object.keys(out).forEach(k => {
+      if (!HEAD_KEYS.test(k) || typeof out[k] !== 'string') return;
+      const near = PLAN.nearTyped(out[k], sources);
+      if (near.dropped.length) { out[k] = near.text; dropped.push({ was: fields[k], typed: near.text, words: near.dropped }); }
+    });
+    if (Array.isArray(out.pills) && out.pills.length) {
+      const near = PLAN.nearTyped(out.pills.join(' '), sources);
+      const again = near.dropped.length ? CORE.chunkWords(near.text, 20, 4) : [];
+      if (again.length) { out.pills = again; dropped.push({ was: fields.pills.join(' '), typed: near.text, words: near.dropped }); }
+    }
+    return out;
+  };
+  // A title is never left with the brief's label colon ("Scottie Scheffler on his Masters win:").
+  const noColon = fields => {
+    const out = { ...fields };
+    Object.keys(out).forEach(k => { if (HEAD_KEYS.test(k) && typeof out[k] === 'string' && /\S\s*:\s*$/.test(out[k])) out[k] = out[k].replace(/\s*:\s*$/, ''); });
+    if (Array.isArray(out.pills) && out.pills.length && /:\s*$/.test(out.pills[out.pills.length - 1])) out.pills = [...out.pills.slice(0, -1), out.pills[out.pills.length - 1].replace(/\s*:\s*$/, '')].filter(Boolean);
+    return out;
+  };
+  const recheck = (option, fields) => {
+    const res = checkOption(workspace, { ...option, fields }, { ...ctx, leads: new Map() }, 0);
+    return res.option ? { ...option, fields: { ...fields, ...res.option.fields }, lines: res.option.lines, ...(res.option.listicle !== undefined ? { listicle: res.option.listicle } : {}) } : null;
+  };
+  const printedOf = option => squash(JSON.stringify(option?.fields || {}) + JSON.stringify((option?.scene?.layers || []).map(l => l.text || '')));
+  // A Long Quote has no line for who said it: a quote the brief gives a
+  // speaker ("Curry: "…"") goes on the Quote Card, which names them.
+  // Who said it: "Curry: "…"", ""…" - Rafa Moll", or a line before the
+  // quote that names them ("Scottie Scheffler on his Masters win:").
+  const NAME_RUN = "((?:[A-Z][\\p{L}'’.-]+)(?:\\s+(?:[A-Z][\\p{L}'’.-]+|de|da|van|von|del|di|du|le|la)){0,3})";
+  const speakerOf = text => {
+    const head = squash(text).trim().split(' ').slice(0, 5).join(' ');
+    if (!head) return null;
+    const at = sources.findIndex(line => squash(line).includes(` ${head} `) || squash(line).trim().startsWith(head));
+    if (at < 0) return null;
+    const line = sources[at].replace(LEAD_LABEL_SKIP, '');
+    const own = (() => { try { return CORE.readQuotes(line) || []; } catch (error) { return []; } })().find(q => q.name);
+    if (own) return { name: CORE.clean(own.name), context: '' };
+    const lead = line.match(new RegExp(`^${NAME_RUN}(?:\\s+(on\\s[^:"“]{2,50}))?\\s*:\\s*["“]`, 'u'));
+    if (lead) return { name: lead[1], context: lead[2] ? CORE.clean(lead[2]) : '' };
+    const tail = line.match(new RegExp(`["”]\\s*[-–—]\\s*${NAME_RUN}\\s*$`, 'u'));
+    if (tail) return { name: tail[1], context: '' };
+    const before = sources[at - 1] ? sources[at - 1].replace(LEAD_LABEL_SKIP, '') : '';
+    const prev = before.match(new RegExp(`^${NAME_RUN}(?:\\s+(on\\s[^:]{2,50}|said|says|told [^:]{2,30}))?\\s*:\\s*$`, 'u'));
+    return prev ? { name: prev[1], context: prev[2] && /^on\s/.test(prev[2]) ? CORE.clean(prev[2]) : '' } : null;
+  };
+  const withSpeaker = option => {
+    if (option.template !== 'long-quote') return option;
+    const text = String(option.fields?.text || '');
+    const said = speakerOf(text);
+    if (!said || !said.name || printedOf(option).includes(squash(said.name))) return option;
+    const res = checkOption(workspace, { template: 'quote-card', fields: { title: '', quote: text, speaker: said.name, context: said.context && said.context.length <= 60 ? said.context : '', people: [said.name] } }, { ...ctx, leads: new Map() }, 0);
+    if (res.option) return { ...option, ...res.option, why: 'Their words, with who said them', id: option.id, rank: option.rank, source: option.source, built: option.built || 'structure' };
+    notes.push(`The Long Quote has no line for who said it, so "${cut(said.name, 30)}" is not on the slide. Add the name in the editor.`);
+    return option;
+  };
+  const fix = option => {
+    if (!option || !option.fields || typeof option.fields !== 'object' || /^twitter-/.test(option.template)) return option;
+    if (option.template === 'ai-layout') {
+      if (!option.scene || !Array.isArray(option.scene.layers)) return option;
+      let changed = false;
+      const layers = option.scene.layers.map(layer => {
+        if (!layer || typeof layer.text !== 'string' || !layer.text.trim() || /\n/.test(layer.text)) return layer;
+        const text = PLAN.restoreTyped({ text: layer.text }, sources).text;
+        if (text === layer.text) return layer;
+        changed = true;
+        return { ...layer, text };
+      });
+      return changed ? { ...option, scene: { ...option.scene, layers } } : option;
+    }
+    let out = withSpeaker(option);
+    const typed = noColon(PLAN.restoreTyped(out.fields, sources, { template: out.template }));
+    const dropped = [];
+    const whole = noColon(withWords(typed, dropped));
+    const same = f => JSON.stringify(f) === JSON.stringify(out.fields);
+    if (!same(whole)) {
+      const full = recheck(out, whole);
+      if (full) out = full;
+      else {
+        // (Every word no longer fits: the case and punctuation still come back, and the cut is said.)
+        const partial = dropped.length && !same(typed) ? recheck(out, typed) : null;
+        if (partial) out = partial;
+        shortened.push(...dropped);
+      }
+    }
+    if (Array.isArray(out.carousel)) out = { ...out, carousel: out.carousel.map(c => (c && c.option ? { ...c, option: fix(c.option) } : c)) };
+    return out;
+  };
+  const fixed = options.map(fix);
+  slides.forEach(x => {
+    if (x.option) x.option = fix(x.option);
+    if (Array.isArray(x.more)) x.more = x.more.map(fix);
+  });
+  if (shortened.length) {
+    const d = shortened[0];
+    notes.push(`"${cut(d.typed, 60)}" did not fit as typed, so it shows without "${cut(d.words.join(' '), 30)}". Edit the text if you want every word.`);
+  }
+  return { options: fixed, notes };
+}
+
+// Every copy line of the brief is on a design, or the person is told
+// (live 2026-12-08: "projected #1 pick", a standings title, an unranked
+// table row and a headline filed as a note went missing without a word).
+// Directions, labels and links are not copy; a table row counts as used when
+// its name is shown; lines of a slide already reported lost are skipped.
+// -> the note, or ''.
+const LEAD_LABEL_SKIP = /^\s*(?:cover|slide\s*#?\s*\d{1,2}|post\s*\d{1,2})\s*[-–—:.)]?\s*/i;
+const DIRECTIONISH = /\b(?:use|make|don'?t|dont|do not|avoid|pls|please|photo|photos|pic|pics|picture|image|images|img|headshot|colou?r|background|font|style|highlight|design|layout|reference|caption|bold)\b/i;
+function coverageNote({ brief, shown, skeleton = null, plan = null, skip = [], skipText = '', notes = [] }) {
+  const printed = squash(shown.filter(Boolean).map(o => JSON.stringify(o.fields || {}) + ' ' + JSON.stringify((o.scene?.layers || []).map(l => l.text || '')) + ' ' + JSON.stringify(o.lines || [])).join(' '));
+  const has = text => { const k = squash(text).trim(); return Boolean(k) && printed.includes(` ${k} `); };
+  const words = text => squash(text).trim().split(' ').filter(Boolean);
+  const skipLines = new Set();
+  String(skipText || '').split('\n').forEach(line => skipLines.add(squash(CORE.clean(line.replace(LEAD_LABEL_SKIP, '')))));
+  (skeleton?.slides || []).filter(sk => skip.includes(sk.n)).forEach(sk => String(sk.text || [sk.title, ...(sk.items || [])].join('\n')).split('\n').forEach(line => skipLines.add(squash(CORE.clean(line.replace(LEAD_LABEL_SKIP, ''))))));
+  // A plan's direction stays a direction; a line it filed as a note that reads as copy is still copy.
+  const told = new Set((plan?.instructions || []).filter(i => DIRECTIONISH.test(String(i.text || '')) || i.kind === 'photo' || i.kind === 'style' || i.kind === 'reference').map(i => squash(String(i.text || '').replace(/[:\s]+$/, ''))));
+  const said = squash(notes.join(' '));
+  const lost = [];
+  CORE.copyLines(brief).split('\n').map(line => CORE.clean(line.replace(/https?:\/\/[^\s"'<>)\]]+/g, ' '))).filter(Boolean).forEach(line => {
+    const key = squash(line);
+    const w = words(line);
+    if (!w.length || !/\p{L}/u.test(line) || skipLines.has(key) || told.has(squash(line.replace(/[:\s]+$/, '')))) return;
+    // (Photo or style notes the read did not catch: "dont use any photo of him in a mavs jersey".)
+    if (/^\*{0,2}\s*(?:pls|please|dont|don't|do not|no|use|make|keep|avoid|need|want)\b/i.test(line) && DIRECTIONISH.test(line.replace(/^\S+/, ''))) return;
+    if (said.includes(key)) return;
+    const cells = line.split(/\s*\|\s*|\t+|\s{3,}/).map(c => c.trim()).filter(Boolean);
+    if (cells.length >= 2) {
+      // A header row (no cell is a value: "Team | GP | W", "Round 1 / Pick")
+      // is the table's own labels; a row is used when its name is shown.
+      if (!cells.some(c => /^[-+(]?[\d.,]+(?:%|[-–][\d.,]+)?\)?$/.test(c))) return;
+      const name = cells.find(c => /\p{L}{2}/u.test(c) && !/^\d+[.)]?$/.test(c));
+      if (!name || has(name)) return;
+    } else {
+      const seen = w.filter(t => printed.includes(` ${t} `)).length;
+      if (has(line) || seen >= Math.ceil(w.length * 0.6)) return;
+    }
+    lost.push(line.replace(/^[*\s]+|[*\s]+$/g, ''));
+  });
+  lost.splice(0, lost.length, ...new Set(lost));
+  if (!lost.length) return '';
+  const list = lost.slice(0, 2).map(line => `"${cut(line, 50)}"`).join(' and ');
+  const more = lost.length > 2 ? ` and ${lost.length - 2} more line${lost.length - 2 > 1 ? 's' : ''}` : '';
+  return `Not on the design: ${list}${more}. Add ${lost.length > 1 ? 'them' : 'it'} in the editor if you want ${lost.length > 1 ? 'them' : 'it'} on the post.`;
 }
 async function design({ workspace, brief: fullBrief, ownPhoto = false, event, token, email, layouts = true, post = 0 }) {
   const started = clock.now();
@@ -933,7 +1109,10 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // reply lists every post so the page can offer the others.
   const posts = workspace === 'instagram' ? STRUCT.splitPosts(fullBrief) : [];
   const chosen = posts.length > 1 ? STRUCT.pickPost(posts, post) : null;
-  const brief = chosen ? chosen.text : fullBrief;
+  // A style wish in front of (or after) the copy on one line ("Make it pop:
+  // Chiefs win the AFC West") is a direction: every step reads the copy
+  // without it, so no design prints it (CORE.stripStyleWish).
+  const brief = workspace === 'instagram' ? String(chosen ? chosen.text : fullBrief).split('\n').map(line => CORE.stripStyleWish(line)).join('\n') : (chosen ? chosen.text : fullBrief);
   const links = CORE.linksIn(brief);
   const notes = [];
   // The brief's structure (sections in order, directions, X links per slide,
@@ -1853,6 +2032,18 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       if (rows > CORE.listRules().perSlide && spans.every(Boolean)) notes.push(`A slide shows at most ${CORE.listRules().perSlide} entries, so your ${rows} are a carousel of ${parts.length}: ${spans.map((span, i) => `${span} on slide ${i + 1}`).join(', ')}.`);
     }
   }
+  // The person's words as typed on every design shown, then every copy line
+  // of the brief used or said (typedPass, coverageNote).
+  if (workspace === 'instagram') {
+    const typed = typedPass({ workspace, options, slides, brief, ctx });
+    options = typed.options;
+    notes.push(...typed.notes);
+    const shown = [...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])];
+    const skip = [...lostSlides, ...carousel.cut.map(c => Math.round(c.n)), ...carousel.short.map(c => Math.round(c.n))];
+    // (A model note that names a line does not count: it may be dropped below.)
+    const cover = coverageNote({ brief: words0, shown, skeleton, plan, skip, skipText: skeleton?.over ? (skeleton.extra || []).join('\n') : '', notes: notes.filter(note => !(plan?.notes || []).includes(note)) });
+    if (cover) notes.push(cover);
+  }
   // A table's footnote ("*Includes one team event", under a starred value
   // like "11*"): the Ranked List and Rankings Table have no line for it, so
   // the person is told where it went instead of losing it without a word.
@@ -1927,7 +2118,12 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   const shownNotes = notes.filter(note => !(modelNotes.has(note) && (!planUsed || repeatsCut(note) || (footLost && /\bfootnote\b|\*\s*\w/i.test(note)) || [...String(note).matchAll(/\bslides? (\d+)/gi)].some(m => lostNums.has(Number(m[1]))) || aboutUnshown(note) || !noteHolds(note))));
   notes.length = 0;
   notes.push(...shownNotes);
-  const notePriority = note => (/left out|could not be made|not in the carousel|not on the slide/i.test(note) ? 0 : /photo/i.test(note) ? 1 : /X post/.test(note) ? 2 : 3);
+  // (The person's own words missing come first: a line not on the design, a
+  // slide left out, a word that did not fit. Then what makes the post wrong
+  // if missed: names nobody checked, an X post that could not be read. A
+  // photo or style remark last.)
+  const notePriority = note => (/left out|left off|could not be made|not in the carousel|not on the slide|not on the design|did not fit as typed|no line for/i.test(note) ? 0
+    : /confirm them|without a live check|could not be read/i.test(note) ? 1 : /photo/i.test(note) ? 2 : 3);
   const finalNotes = [...new Set(notes.filter(note => note && !INTENT.isPunt(note)))]
     .map((note, i) => ({ note, i })).sort((a, b) => notePriority(a.note) - notePriority(b.note) || a.i - b.i)
     .slice(0, MAX_NOTES).map(x => x.note);
@@ -2151,4 +2347,4 @@ exports.handler = withAiMode(async function handler(event) {
   }
 });
 
-exports._test = { evenRowImages, numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };
+exports._test = { typedPass, coverageNote, evenRowImages, numberSlides, slideTweetsOf, MAX_SLIDES, deps, clock, LIMITS, STATS, rowsFromDaily, usageCutoffDay, sidePhotoSlots, clearTableHeaders, callAi, callResearch, callEdit, editDesign, EDITS, RESEARCH_ROUTE_TIER, slugOf, fetchArticle, gatherFacts, teamStats, verifiedPhotos, systemPrompt, userPrompt, checkOption, rulesOptions, lockShortlist, design, rewrite, cleanBrief, INTENT };

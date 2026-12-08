@@ -116,7 +116,7 @@ function parseListBrief(brief) {
     const value = clean(split ? split[2] : '');
     if (entity) rows.push({ rank: String(Number(match[1])), entity, value });
   });
-  if (rows.length >= 3) return { title, rows: rows.slice(0, 10) };
+  if (rows.length >= 3 && rows.filter(r => CORE.isStatUnit(r.entity)).length * 2 < rows.length) return { title, rows: rows.slice(0, 10) };
   return bareListBrief(lines);
 }
 
@@ -129,6 +129,8 @@ function bareListBrief(lines) {
   let title = '';
   let lastText = '';
   const close = () => {
+    // (Stat units one a line, "1 TD / 2 INT / 3 sacks", are a stat line, not a ranking.)
+    if (run.length >= 3 && run.filter(r => CORE.isStatUnit(r.entity)).length * 2 >= run.length) run = [];
     if (run.length >= 3 && (!best || run.length > best.rows.length)) best = { title, rows: run };
     run = [];
   };

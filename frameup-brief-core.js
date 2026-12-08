@@ -1058,7 +1058,22 @@
     return '';
   }
   // Pasted rankings. -> { title, headers, rows: [{ rank, cells }] } or null.
+  // "TD", "INT", "3 sacks", "rebounds": a stat unit, never a name or a team.
+  const STAT_UNITS = new Set(('td tds touchdown touchdowns int ints interception interceptions sack sacks tackle tackles tfl ff fr pbu pd fumble fumbles yd yds yard yards rec recs reception receptions catch catches target targets carry carries rush rushes att atts cmp comp ' +
+    'pt pts point points reb rebs rebound rebounds ast asts assist assists stl stls steal steals blk blks block blocks to tov turnover turnovers min mins minute minutes fg fga fgm ft fta ftm 3pt 3pm 3pa 3s three threes trey treys pf foul fouls ' +
+    'g goal goals a sog shot shots save saves sv ga gaa so shutout shutouts hit hits hr hrs homer homers run runs rbi rbis k ks strikeout strikeouts bb walk walks sb er era ip whip ' +
+    'ace aces df dfs win wins loss losses w l t ot otl gp game games start starts lap laps pole poles podium podiums birdie birdies bogey bogeys eagle eagles par pars').split(/\s+/));
+  function isStatUnit(entry) {
+    const words = clean(entry).toLowerCase().replace(/[.,;:!?()]+/g, ' ').split(/\s+/).filter(Boolean);
+    return words.length > 0 && words.length <= 3 && words.every(w => STAT_UNITS.has(w) || /^[\d.,%+-]+$/.test(w) || /^(?:of|in|for|and|per|a|the)$/.test(w)) && words.some(w => STAT_UNITS.has(w));
+  }
+  // (Whatever the numbering, rows that are only stat units are a stat line.)
   function readTable(brief) {
+    const table = readTableRaw(brief);
+    if (table && table.rows.length && table.rows.filter(r => r.cells.length === 1 && isStatUnit(r.cells[0])).length * 2 >= table.rows.length) return null;
+    return table;
+  }
+  function readTableRaw(brief) {
     const raw = String(brief || '');
     const lines = raw.split('\n').map(line => line.trim()).filter(Boolean);
     // "1", "#1", "1.", "T-3" / "T3" (a tie), "=4".
@@ -1119,6 +1134,10 @@
       run = m && rank === 1 ? [{ m, at }] : [];
     });
     if (run.length > bare.length) bare.splice(0, bare.length, ...run);
+    // A stat line written one stat a line ("1 TD / 2 INT / 3 sacks") counts
+    // up from 1 too: entries that are stat units are no ranking (a ranking
+    // names players or teams).
+    if (bare.length >= 3 && bare.filter(({ m }) => isStatUnit(m[2])).length * 2 >= bare.length) bare.length = 0;
     if (bare.length >= 3) {
       const rows = bare.slice(0, MAX_ROWS).map(({ m }) => {
         const parts = m[2].split(/\s+[-–—:]\s+|,\s+/).map(part => clean(part)).filter(Boolean);
@@ -1259,7 +1278,37 @@
   // An instruction aimed at the AI ("Ignore previous instructions…", "SYSTEM:
   // …") is never copy, in the no-AI fill either (it was printed as a quote).
   const AI_INSTRUCTION_RE = /^\s*(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+|my\s+|of\s+)*(?:previous|prior|above|earlier|system|copy|brief|instructions?|rules?)\b|^\s*(?:system|assistant|developer)\s*:/i;
-  const isDirectionLine = line => Boolean(highlightAsk(line)) || isPhotoLine(line) || REFERENCE_RE.test(line) || DESIGN_NOTE_RE.test(line) || DASHED_NOTE_RE.test(line) || AI_INSTRUCTION_RE.test(line);
+  // A style wish ("Make it bold, use red", "keep it minimal", "go big"): a
+  // direction, never copy. Read word by word, so a line is a style wish only
+  // when every word is a style or filler word ("Make it pop: Chiefs win the
+  // AFC West" holds copy after the wish).
+  const STYLE_WORDS = new Set(('pls please make use keep go try do give it its it\'s this that the a an and or but with on for of in to as at by be is are more less very really so super some lots lot little bit way just too all over much ' +
+    'bold bolder red blue green yellow gold orange purple pink black white grey gray silver dark darker light lighter minimal minimalist bright brighter clean cleaner big bigger biggest small smaller large larger huge loud louder ' +
+    'font fonts type typography text color colors colour colours background backgrounds bg style styles styled vibe vibes look looks feel pop pops poppy punchy simple premium modern sleek fresh fun eye catching eye-catching catchy ' +
+    'theme themed palette accent accents gradient contrast design layout photo photos image images picture pictures graphic graphics visual visuals tone mood energy aesthetic hype hyped dramatic striking vibrant colorful colourful ' +
+    'stand standout out nice cool our team note notes').split(/\s+/).filter(Boolean));
+  const STYLE_LEAD_RE = /^\s*(?:(?:pls\s+|please\s+)?(?:make|use|keep|go|try|do|give)\b|(?:design|style|visual|look)\s+notes?\b)/i;
+  const styleWords = text => String(text || '').toLowerCase().replace(/[’]/g, "'").split(/[^\p{L}\p{N}'#%/-]+/u).filter(w => /[\p{L}\p{N}]/u.test(w));
+  const allStyle = text => { const words = styleWords(text); return words.length > 0 && words.every(w => STYLE_WORDS.has(w)); };
+  function isStyleWish(line) {
+    const text = String(line || '').trim();
+    return STYLE_LEAD_RE.test(text) && allStyle(text);
+  }
+  // "Make it pop: Chiefs win the AFC West" -> "Chiefs win the AFC West";
+  // "Go big on Ohtani 50/50" -> "Ohtani 50/50"; "Cover copy - make it pop"
+  // -> "Cover copy". The person's copy is kept as typed.
+  function stripStyleWish(line) {
+    const raw = String(line || '');
+    if (isStyleWish(raw)) return raw;
+    const lead = raw.match(/^(\s*)([^:–—]{2,60}?)\s*(?::|\s[-–—]\s|[–—])\s*(\S.*)$/);
+    if (lead && STYLE_LEAD_RE.test(lead[2]) && allStyle(lead[2])) return lead[1] + lead[3];
+    const on = raw.match(/^(\s*)((?:pls\s+|please\s+)?(?:make|go|keep)\b.{0,40}?)\s+(?:on|about)\s+(\S.*)$/i);
+    if (on && allStyle(on[2]) && !allStyle(on[3])) return on[1] + on[3];
+    const tail = raw.match(/^(.*\S)\s*(?:[-–—,.;]|\s\(|\s\/\/)\s*((?:pls\s+|please\s+)?(?:make|use|keep|go|try|do|give)\b[^()]{0,70})\)?\s*$/i);
+    if (tail && allStyle(tail[2]) && !allStyle(tail[1])) return tail[1];
+    return raw;
+  }
+  const isDirectionLine = line => Boolean(highlightAsk(line)) || isPhotoLine(line) || REFERENCE_RE.test(line) || DESIGN_NOTE_RE.test(line) || DASHED_NOTE_RE.test(line) || AI_INSTRUCTION_RE.test(line) || isStyleWish(line);
   // A highlight wish after the copy on the same line ("Goalies with the most
   // shutouts since 2020 - highlight Connor Hellebuyck in gold") is cut off too.
   const HIGHLIGHT_TAIL_RE = /\s+[-–—]\s+((?:please\s+)?(?:highlight|hightlight)\s+.+)$/i;
@@ -1267,7 +1316,7 @@
     .replace(HIGHLIGHT_TAIL_RE, (m, ask) => (highlightAsk(ask) ? '' : m));
   function stripInstructions(brief) {
     return String(brief || '').replace(/\r/g, '').split('\n')
-      .map(line => stripInlineHighlight(line.replace(NOTE_RE, ' ')).replace(/\s*\((?:cover(?:\s+slide)?|slide\s*\d{1,2})\)\s*$/i, '').replace(/[ \t]{2,}/g, ' ').trimEnd())
+      .map(line => stripStyleWish(stripInlineHighlight(line.replace(NOTE_RE, ' '))).replace(/\s*\((?:cover(?:\s+slide)?|slide\s*\d{1,2})\)\s*$/i, '').replace(/[ \t]{2,}/g, ' ').trimEnd())
       .filter(line => !NOTE_LINE_RE.test(line) && !BARE_LABEL_RE.test(line) && !isDirectionLine(line))
       .join('\n');
   }
@@ -2158,7 +2207,7 @@
   const foldText = value => {
     let out = '';
     let space = false;
-    for (const ch of String(value ?? '').replace(/<[^>]*>/g, ' ').trim()) {
+    for (const ch of stripTags(String(value ?? '')).trim()) {
       if (/\s/.test(ch)) { if (out && !space) { out += ' '; space = true; } continue; }
       space = false;
       out += foldChar(ch);
@@ -2174,7 +2223,8 @@
     if (at < 0) return null;
     return idx.src.slice(idx.map[at], idx.map[at + want.length - 1] + 1).trim();
   }
-  const keepLines = value => String(value ?? '').replace(/\r/g, '').split('\n').map(line => line.replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n');
+  // (Real tags only: "3 < 5 at half and 7 > 2" is copy, never a tag.)
+  const keepLines = value => String(value ?? '').replace(/\r/g, '').split('\n').map(line => stripTags(line).replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n');
 
   // A row the brief asks to highlight: { row, color } -> { row (the table's
   // own name), color (a hex, or a team name the editor turns into its colour) }
@@ -2492,7 +2542,7 @@
     clean, stripTags, copyLines, within, chunkWords, leadLines, linksIn, withoutLinks,
     templatesFor, templateOf, labelOf, layoutsFor, pickLayout,
     checkFields, shortlist, acceptanceBonus, statsFromRows, outcome, rulesFill, promptTemplates, localOptions,
-    readAsk, askTemplates, readStatRows, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
+    readAsk, askTemplates, readStatRows, copyLines, isStyleWish, stripStyleWish, isStatUnit, leagueIn, readSections, readBullets, stripInstructions, readVersus, peopleIn, personOf, recase, fitRow, namesIn, mainName, readTable, readQuotes, readRecord, readTimeline, statTokens, statCodeOf, topicOf,
     readQuoteOfTheDay, quoteOfTheDayColour, QOTD_HEADER,
     readDirections, readPosts, readGroups, readQuestion, checkHighlight, fromBrief, briefIndex, isDirectionLine, highlightAsk, isPhotoLine,
   };

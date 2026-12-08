@@ -612,7 +612,9 @@ function readQuote(raw) {
 
 // Seeded matchups ("(2) Jaguars vs (7) Texans", "1 Bills v 4 Chiefs").
 const MATCHUP_RE = /^\s*\(?#?\d{1,2}\)?\s*[A-Za-z].{0,40}?\s+(?:vs\.?|v\.?|versus|@)\s+\(?#?\d{1,2}\)?\s*[A-Za-z]/i;
-const isQuestion = line => /\?\s*$/.test(clean(line));
+// (A call to comment after the question counts: "Which team is in the most
+// trouble? Comment below 👇", "Who wins ROY? Let us know".)
+const isQuestion = line => /\?\s*$/.test(clean(line)) || /\?\s+(?:comment|drop|tell|let us know|sound off|reply|vote)\b[^?]{0,40}$/i.test(clean(line));
 
 // ─── The skeleton ──────────────────────────────────────────────────────────
 // Slide sections of one post's text. -> { slides: [...], over, total, supplied, docTitle }

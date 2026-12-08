@@ -727,7 +727,10 @@
     const ux = window.FrameUpPanelUX;
     try {
       if (ux?.mode?.() === 'steps') {
-        const views = ux.views?.() || [];
+        // The steps are read afresh: an edit that just changed the design
+        // (a merge, a split) can leave the list one frame stale, and a stale
+        // list without "text" opened the Template step instead.
+        const views = (typeof ux.refresh === 'function' ? ux.refresh() : null) || ux.views?.() || [];
         ux.show?.(views.includes('text') ? 'text' : views[0]);
       }
     } catch (error) { /* classic panel: the fields are already in view */ }
