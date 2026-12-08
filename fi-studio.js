@@ -17,7 +17,18 @@
   const MAX_PEOPLE = 4;
   const MAX_SIDE = 1600;
   const PREVIEW = { d: 1280, m: 640 };
-  const EXPRESSIONS = ['serious', 'smiling', 'celebrating', 'angry', 'focused', 'sad', 'neutral'];
+  // Mood picks the PHOTO (it goes into the ES Image Pool search); it never
+  // goes to the AI, which keeps the face as photographed. The Figma frames
+  // name moods the same way: "Alyssa Thomas (smirk)", "... laugh".
+  const EXPRESSIONS = ['serious', 'smiling', 'laughing', 'smirking', 'celebrating', 'angry', 'focused', 'sad', 'neutral'];
+  const MOOD_WORDS = { smirk: 'smirking', smirking: 'smirking', laugh: 'laughing', laughing: 'laughing', smile: 'smiling', smiling: 'smiling', happy: 'smiling', sad: 'sad', angry: 'angry', mad: 'angry', serious: 'serious', focused: 'focused', celebrating: 'celebrating', celebrate: 'celebrating', neutral: 'neutral' };
+  // "Alyssa Thomas (smirk)" -> { name: 'Alyssa Thomas', expression: 'smirking' }.
+  function moodFromName(text) {
+    const match = /^(.*?)\s*\(([^()]{1,20})\)\s*$/.exec(String(text || ''));
+    if (!match) return null;
+    const mood = MOOD_WORDS[match[2].trim().toLowerCase()];
+    return mood ? { name: match[1], expression: mood } : null;
+  }
   const STATUS_TEXT = { idle: '', photo: 'Loading the photo…', restyle: 'Restyling (about 20 s)…', align: 'Lining up…', ready: 'Ready', nocut: 'Left out: no cut-out', error: 'Failed' };
 
   const state = {
@@ -153,6 +164,8 @@
 
   // ─── People ────────────────────────────────────────────────────────────
   function addPerson({ name, expression = 'serious', team = '' }) {
+    const hinted = moodFromName(name);
+    if (hinted) ({ name, expression } = hinted);
     const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (!clean) return;
     if (state.people.length >= MAX_PEOPLE) { notice('Up to 4 people fit in a hero image.'); return; }
@@ -200,7 +213,7 @@
     person.run = (person.run || 0) + 1; // a restyle still running for the old photo is dropped
     person.running = false;
     person.status = 'idle';
-    person.src = null; person.ai = null; person.prep = null; person.aiMeta = null; person.error = ''; person.notes = [];
+    person.src = null; person.ai = null; person.prep = null; person.aiMeta = null; person.kit = null; person.error = ''; person.notes = [];
   }
 
   function removePerson(person) {
@@ -317,7 +330,7 @@
     const stale = () => person.run !== run || person.photo !== photo || person.removed;
     person.running = true;
     person.error = ''; person.notes = [];
-    person.src = null; person.ai = null; person.prep = null; person.aiMeta = null;
+    person.src = null; person.ai = null; person.prep = null; person.aiMeta = null; person.kit = null;
     try {
       person.status = 'photo'; renderPeople();
       const srcImg = await loadImage(photo.upload ? photo.dataUrl : photo.proxyUrl);
@@ -351,7 +364,8 @@
       await nextFrame();
       if (stale()) return;
       const prep = F.prepareSubject({ src, ai });
-      Object.assign(person, { src, ai, prep, aiMeta });
+      // The kit colour for the "Team colours" layout (null for white/black kits).
+      Object.assign(person, { src, ai, prep, aiMeta, kit: prep.alpha ? F.kitColour(src, prep) : null });
       // No cut-out = the person is left out of every layout: say so, never "Ready".
       person.status = prep.alpha ? 'ready' : 'nocut';
       if (ai && !prep.alpha) person.notes.push('The AI version did not line up with this photo, so there is no cut-out and this person is left out. Try another photo (Redo may not line up either).');
@@ -385,7 +399,7 @@
     return state.people.filter(person => person.src && person.prep?.alpha).map(person => {
       const keepHues = state.keepHues;
       const rendered = F.renderSubject({ src: person.src, ai: person.ai, mode: state.face, preset: grade, keepHues, prepared: person.prep });
-      return { img: rendered.img, lead: person.lead, name: person.name, expression: person.expression };
+      return { img: rendered.img, lead: person.lead, name: person.name, expression: person.expression, kit: person.kit || null };
     });
   }
   function scaledTarget(target, width) {
@@ -406,7 +420,10 @@
     const gradeFor = variant => (variant.grade === 'punchy' ? 'punchy' : state.grade);
     state.renders = [];
     wrap.replaceChildren();
-    for (const [index, variant] of F.VARIANTS.entries()) {
+    // "Team colours" only when someone's kit colour was found.
+    const anyKit = state.people.some(person => person.kit && person.src && person.prep?.alpha);
+    const shown = F.VARIANTS.filter(variant => variant.look !== 'team' || anyKit);
+    for (const [index, variant] of shown.entries()) {
       const grade = gradeFor(variant);
       byGrade[grade] = byGrade[grade] || subjectsFor(grade);
       const d = F.composeFI(byGrade[grade], scaledTarget(F.TARGETS.d, PREVIEW.d), variant);
@@ -421,7 +438,7 @@
           const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
           if (!step) return;
           event.preventDefault();
-          pickVariant((state.variant + step + F.VARIANTS.length) % F.VARIANTS.length);
+          pickVariant((state.variant + step + shown.length) % shown.length);
           wrap.querySelectorAll('.fi-variant')[state.variant]?.focus();
         },
       }, [
@@ -433,7 +450,7 @@
       wrap.append(card);
       await nextFrame();
     }
-    pickVariant(Math.min(state.variant, F.VARIANTS.length - 1));
+    pickVariant(Math.min(state.variant, shown.length - 1));
   }
 
   function pickVariant(index) {
@@ -468,7 +485,7 @@
 
   // ─── Downloads (full size) ─────────────────────────────────────────────
   async function fullSize(targetId) {
-    const variant = F.VARIANTS[state.variant];
+    const variant = state.renders[state.variant]?.variant || F.VARIANTS[0];
     const grade = variant.grade === 'punchy' ? 'punchy' : state.grade;
     const subjects = subjectsFor(grade);
     const out = F.composeFI(subjects, F.TARGETS[targetId], variant);

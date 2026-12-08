@@ -4,7 +4,7 @@
 // fixtures). No real network, no Gateway.
 //   - the flag + nav entry (admins only, hidden for others)
 //   - three steps, Find people from a headline, the cost on the button
-//   - Make: two layouts, each desktop + mobile; full-size downloads at the
+//   - Make: three layouts (Lead centre, Lead left, Team colours), each desktop + mobile; full-size downloads at the
 //     exact sizes (D 2560x1240, M 1478x2560, newsletter 1347x654, zip)
 //   - disclosure + credits, the AI-retouch wording, headline overlay verbatim
 //   - the admins-only state; a UI scan at 1440/1024/768/375, light and dark
@@ -41,9 +41,11 @@ const who = text => (/burrow/i.test(text) ? 'burrow' : 'manning');
 
 let mode = 'ok';
 const posts = [];
+const searches = [];
 const api = (req, url, body) => {
   if (url.pathname === '/api/es-image-search') {
     const q = url.searchParams.get('query') || '';
+    if (q) searches.push(q);
     const n = who(q);
     return { status: 200, body: { query: q, source: 'mcp-agency', results: [1, 2, 3].map(i => {
       const sourceUrl = `${CDN}${n}-${i}.jpg`;
@@ -209,8 +211,8 @@ try {
 
   // ── Make.
   await click('#fi-make');
-  const made = await waitFor(`document.querySelectorAll('.fi-variant').length === 2 && !document.getElementById('fi-preview').hidden`, 60000);
-  expect(made, `make: two layouts appear (status: ${await evaluate(`[...document.querySelectorAll('.fi-status, .fi-note')].map(s => s.textContent).join(' | ') + ' / ' + document.getElementById('fi-notice').textContent`)})`);
+  const made = await waitFor(`document.querySelectorAll('.fi-variant').length === 3 && !document.getElementById('fi-preview').hidden`, 60000);
+  expect(made, `make: three layouts appear (status: ${await evaluate(`[...document.querySelectorAll('.fi-status, .fi-note')].map(s => s.textContent).join(' | ') + ' / ' + document.getElementById('fi-notice').textContent`)})`);
   if (!made) throw new Error('no layouts');
   expect(posts.filter(p => p.op === 'restyle').length === 2, 'make: one restyle per person');
   expect(posts.filter(p => p.op === 'restyle').every(p => /^https:\/\/image-cdn\.essentiallysports\.com\//.test(p.imageUrl)), 'make: restyles send the ES photo link (server fetches it)');
@@ -218,7 +220,9 @@ try {
   expect(await evaluate(`(() => { const d = document.querySelector('.fi-variant__d'); const m = document.querySelector('.fi-variant__m'); return Math.abs(d.width / d.height - 2560 / 1240) < 0.01 && Math.abs(m.width / m.height - 1478 / 2560) < 0.01; })()`), 'make: preview shapes match D and M');
   expect(await evaluate(`[...document.querySelectorAll('.fi-status')].every(s => /Ready/.test(s.textContent))`), 'make: every person reads Ready');
   // The paper is grey at the top and the bottom is black in the desktop preview.
-  expect(await evaluate(`(() => { const c = document.querySelector('.fi-variant__d'); const x = c.getContext('2d'); const top = x.getImageData(5, 5, 1, 1).data; const bottom = x.getImageData(5, c.height - 3, 1, 1).data; return top[0] > 215 && Math.abs(top[0] - top[2]) < 4 && bottom[0] < 8; })()`), 'make: grey paper on top, black at the bottom');
+  expect(await evaluate(`(() => { const c = document.querySelector('.fi-variant__d'); const x = c.getContext('2d'); const top = x.getImageData(5, 5, 1, 1).data; const bottom = x.getImageData(5, c.height - 3, 1, 1).data; return top[0] > 215 && top[2] >= top[0] && top[2] - top[0] < 30 && bottom[0] < 8; })()`), 'make: light (Figma lavender-grey) paper on top, black at the bottom');
+  expect(await evaluate(`/Team colours/.test(document.querySelectorAll('.fi-variant')[2]?.textContent || '')`), 'make: the third layout is Team colours (a kit colour was found)');
+  expect(await evaluate(`(() => { const c = document.querySelectorAll('.fi-variant__d')[2]; const p = c.getContext('2d').getImageData(2, 5, 1, 1).data; const chroma = Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]); const plain = document.querySelectorAll('.fi-variant__d')[0].getContext('2d').getImageData(2, 5, 1, 1).data; return chroma > 25 && Math.abs(p[0] - plain[0]) + Math.abs(p[1] - plain[1]) > 20; })()`), 'make: Team colours washes the paper from the edge in the kit colour');
   expect(await evaluate(`/Original face|original photo/i.test(document.getElementById('fi-disclosure').textContent) && /Arch Manning: Imago/.test(document.getElementById('fi-credits').textContent)`), 'disclosure: shown with credits for every person');
 
   // Headline overlay: typed text, verbatim, in both slots.
@@ -252,10 +256,17 @@ try {
   await click('#fi-copy-credit');
   expect(await evaluate(`window.__copied.some(t => /Joe Burrow: Imago/.test(t))`), 'credits: Copy credits copies every credit');
 
+  // ── Team colours: pick the card, the full-size desktop keeps the exact size.
+  await click('.fi-variant:nth-child(3)');
+  const dTeam = await dims('#fi-dl-d');
+  expect(dTeam[0]?.w === 2560 && dTeam[0]?.h === 1240, `team colours: the desktop download is 2560x1240 (${JSON.stringify(dTeam[0])})`);
+  await click('.fi-variant:nth-child(1)');
+  expect(posts.filter(p => p.op === 'restyle').every(p => !('expression' in p) && !('mood' in p)), 'mood: no restyle request carries the mood (it only picks the photo)');
+
   // ── AI retouch: opt-in, disclosed.
   await click('#fi-face [data-face="ai"]');
   expect(await waitFor(`/AI retouched/.test(document.getElementById('fi-disclosure-text').textContent)`, 5000), 'disclosure: AI retouch says the AI retouched the photos');
-  expect(await waitFor(`document.querySelectorAll('.fi-variant').length === 2`, 30000), 'AI retouch: the layouts re-render');
+  expect(await waitFor(`document.querySelectorAll('.fi-variant').length === 3`, 30000), 'AI retouch: the layouts re-render');
   await evaluate('window.__copied = [], true');
   await click('#fi-copy-credit');
   expect(await evaluate(`window.__copied.some(t => /AI-retouched/.test(t))`), 'AI retouch: the copied credits say AI-retouched');
@@ -281,6 +292,14 @@ try {
   await waitFor(`!window.FrameUpFIStudio.state.people.some(p => p.searching)`, 5000);
   const upl = await evaluate(`(() => { const p = window.FrameUpFIStudio.state.people.find(x => x.name === 'Joe Burrow'); return JSON.stringify({ upload: p.photo?.upload, credit: p.photo?.credit, picked: [...document.querySelectorAll('.fi-photo[aria-checked="true"] img')].map(i => i.src.slice(0, 30)) }); })()`);
   expect(/"upload":true/.test(upl) && /Getty \/ Test/.test(upl) && /data:image\/jpeg/.test(upl), `search: an uploaded licensed photo is kept and still shown as picked (${upl})`);
+
+  // ── A Figma-style mood after the name: "(smirk)" picks the mood, searches with it.
+  searches.length = 0;
+  await evaluate(`window.FrameUpFIStudio.addPerson({ name: 'Joe Burrow (smirk)' }), true`);
+  await waitFor(`!window.FrameUpFIStudio.state.people.some(p => p.searching)`, 5000);
+  expect(await evaluate(`(() => { const list = window.FrameUpFIStudio.state.people; const p = list[list.length - 1]; return p.name === 'Joe Burrow' && p.expression === 'smirking' && document.querySelector('[aria-label="Expression for Joe Burrow"] option[value="smirking"]') !== null; })()`), 'mood: "Joe Burrow (smirk)" adds Joe Burrow with the smirking mood');
+  expect(searches.includes('Joe Burrow smirking'), `mood: the photo search uses the mood (${searches.join(' / ')})`);
+  await evaluate(`(() => { const s = window.FrameUpFIStudio.state; const p = s.people[s.people.length - 1]; p.removed = true; s.people = s.people.filter(x => x !== p); return true; })()`);
 
   // ── Remove a person: the lead moves.
   await click('.fi-person [aria-label="Remove Arch Manning"]');

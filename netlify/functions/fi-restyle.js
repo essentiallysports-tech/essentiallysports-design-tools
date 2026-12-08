@@ -176,11 +176,15 @@ async function isAdmin(token) {
 }
 
 // ─── Subjects: who is in the headline ────────────────────────────────────
-const EXPRESSIONS = ['smiling', 'serious', 'angry', 'celebrating', 'focused', 'sad', 'neutral'];
+// The mood only picks the ES photo (the page's search); it is never sent to
+// the image model. smirking / laughing: the Figma frames' mood names.
+const EXPRESSIONS = ['smiling', 'laughing', 'smirking', 'serious', 'angry', 'celebrating', 'focused', 'sad', 'neutral'];
 const EXPRESSION_WORDS = [
   [/\b(celebrat\w*|wins?|won|champion\w*|clinch\w*|triumph\w*)\b/i, 'celebrating'],
   [/\b(angry|fumes?|fuming|furious|rage|blasts?|slams?|loses it|snaps?)\b/i, 'angry'],
-  [/\b(smil\w*|laugh\w*|jok\w*|happy|delight\w*)\b/i, 'smiling'],
+  [/\b(laugh\w*|jok\w*)\b/i, 'laughing'],
+  [/\b(smirk\w*)\b/i, 'smirking'],
+  [/\b(smil\w*|happy|delight\w*)\b/i, 'smiling'],
   [/\b(sad|heartbreak\w*|tears?|emotional|devastat\w*|mourn\w*)\b/i, 'sad'],
 ];
 
@@ -282,7 +286,7 @@ function headlineFromHtml(html) {
 
 const SUBJECTS_SYSTEM = 'You read sports headlines. Reply with JSON only.';
 function subjectsPrompt(text) {
-  return `From this sports headline, list the 1-4 real people pictured, in order of importance, as JSON [{"name": "...", "expression": one of "smiling"|"serious"|"angry"|"celebrating"|"focused"|"sad"|"neutral", "team": "team or country, or empty"}]. Use only names present in the text, spelled exactly as in the text. Do not invent people.\n\nHeadline: ${text}`;
+  return `From this sports headline, list the 1-4 real people pictured, in order of importance, as JSON [{"name": "...", "expression": one of "smiling"|"laughing"|"smirking"|"serious"|"angry"|"celebrating"|"focused"|"sad"|"neutral", "team": "team or country, or empty"}]. Use only names present in the text, spelled exactly as in the text. Do not invent people.\n\nHeadline: ${text}`;
 }
 
 async function handleSubjects(body, track) {

@@ -45,17 +45,67 @@ await check('grain is seeded, mean ~236, sd 4-6', () => {
   assert.ok(sd >= 4 && sd <= 6.5, `sd ${sd}`);
 });
 
-await check('fade matches the measured hero (D 45/50/70/82/87%, M black by 72%)', () => {
-  const lum = (share, kind) => 236 * (1 - F.fadeAt(share, kind));
-  assert.ok(Math.abs(lum(0.44, 'd') - 236) <= 6);
-  assert.ok(Math.abs(lum(0.5, 'd') - 190) <= 6);
-  assert.ok(Math.abs(lum(0.7, 'd') - 125) <= 6);
-  assert.ok(Math.abs(lum(0.82, 'd') - 27) <= 6);
-  assert.equal(lum(0.87, 'd'), 0);
-  assert.equal(lum(0.99, 'd'), 0);
-  assert.ok(lum(0.27, 'm') > 230 && lum(0.5, 'm') > 230, 'M light where the people are');
-  assert.equal(lum(0.72, 'm'), 0);
+await check('fade matches the Figma frames (D linear 45-88% on the left, tilted 15% to the right; M black by ~74%)', () => {
+  // Measured on Figma Section 3 (Belichick D, left / right edge; NASCAR M), paper 236.
+  const lum = (share, kind, x = 0) => 236 * (1 - F.fadeAt(share, kind, x));
+  const left = [[0.45, 236], [0.5, 229], [0.55, 204], [0.6, 180], [0.65, 143], [0.7, 108], [0.75, 77], [0.8, 41], [0.85, 9]];
+  for (const [share, want] of left) assert.ok(Math.abs(lum(share, 'd') - want) <= 4, `D left ${share}: ${lum(share, 'd')} vs ${want}`);
+  const right = [[0.6, 235], [0.65, 224], [0.7, 204], [0.75, 172], [0.8, 140], [0.85, 105], [0.9, 71], [0.95, 39], [0.99, 12]];
+  for (const [share, want] of right) assert.ok(Math.abs(lum(share, 'd', 1) - want) <= 9, `D right ${share}: ${lum(share, 'd', 1)} vs ${want}`);
+  assert.equal(lum(0.88, 'd'), 0, 'D left black from 88%');
+  assert.ok(lum(0.999, 'd', 1) > 5, 'D bottom-right corner never fully black (tilt)');
+  // Linear in luminance: no shelf (each 5% step drops 20-40).
+  for (let i = 2; i < left.length; i++) { const drop = lum(left[i - 1][0], 'd') - lum(left[i][0], 'd'); assert.ok(drop >= 20 && drop <= 40, `no shelf at ${left[i][0]} (${drop})`); }
+  assert.ok(lum(0.27, 'm') > 230 && lum(0.55, 'm') > 230, 'M light where the people are');
+  assert.ok(Math.abs(lum(0.64, 'm') - 153) <= 8 && Math.abs(lum(0.7, 'm') - 40) <= 8, 'M ramp (NASCAR M)');
+  assert.equal(lum(0.745, 'm'), 0);
+  assert.equal(F.fadeAt(0.9, 'm', 1), 1, 'M has no tilt');
   assert.equal(F.fadeAt(0.95, 'n'), 0, 'newsletter has no fade');
+});
+
+await check('paper and team colours (Figma): cool D paper, lavender M, overlay tint, coloured D fade, edge washes', () => {
+  const near = (a, b, tol) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  assert.ok(near(F.paperAt('d', 0, 0), [234, 235, 253], 1) && near(F.paperAt('d', 1, 0), [237, 236, 230], 1), 'D lavender left, warm grey right');
+  assert.ok(near(F.paperAt('m', 0.5, 0), [231, 236, 253], 1), 'M lavender top');
+  // Figma Kelce: #E9302A overlay at 50% on paper 236 gives (244, 230, 230).
+  assert.ok(near([236, 236, 236].map((v, i) => F.overlay(v, [0xE9, 0x30, 0x2A][i], 0.5)), [244, 230, 230], 2), 'overlay blend');
+  const dark = F.fadeColour([255, 220, 40]);
+  assert.ok(0.299 * dark[0] + 0.587 * dark[1] + 0.114 * dark[2] <= 126, 'a light team colour is darkened under the headline');
+  assert.deepEqual(F.fadeColour([221, 25, 25]).map(Math.round), [221, 25, 25], 'Chiefs red kept as is');
+  const person = { img: F.makeImage(10, 10) };
+  const box = (index, headCx, lead = false) => ({ index, headCx, lead });
+  const one = F.teamPlan([{ ...person, kit: [200, 30, 40] }], [box(0, 500, true)], 'd');
+  assert.ok(one.tint && one.fade && one.paper === 'neutral' && !one.left, 'one person: tint + coloured D fade');
+  assert.equal(F.teamPlan([{ ...person, kit: [200, 30, 40] }], [box(0, 500, true)], 'm').fade, null, 'M always fades to black');
+  const two = F.teamPlan([{ ...person, kit: [10, 80, 90] }, { ...person, kit: [230, 200, 130] }], [box(0, 800, true), box(1, 200)], 'd');
+  assert.deepEqual([two.left, two.right, two.fade], [[230, 200, 130], [10, 80, 90], null], 'two: each edge in its own person\'s colour, black fade');
+  const none = F.teamPlan([person, person], [box(0, 300, true), box(1, 700)], 'd');
+  assert.ok(!none.tint && !none.left && !none.right, 'no kit colour: plain');
+  // Composed: Kelce-like team D ends in red at the bottom-left, pink paper on top; M stays black.
+  const block = F.makeImage(40, 40);
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) if (Math.hypot(x - 20, y - 10) < 7 || (y > 16 && Math.abs(x - 20) < 16)) block.data.set([120, 120, 120, 255], (y * 40 + x) * 4);
+  const subjects = [{ img: block, lead: true, kit: [221, 25, 25] }];
+  const team = F.VARIANTS.find(v => v.id === 'team');
+  const small = t => ({ ...t, width: Math.round(t.width / 10), height: Math.round(t.height / 10) });
+  const d = F.composeFI(subjects, small(F.TARGETS.d), team).image;
+  const at = (img, x, y) => [...img.data.slice((y * img.width + x) * 4, (y * img.width + x) * 4 + 3)];
+  const bottom = at(d, 1, d.height - 1);
+  assert.ok(bottom[0] > 180 && bottom[1] < 60, `red fade at the bottom ${bottom}`);
+  const top = at(d, 10, 2);
+  assert.ok(top[0] > top[1] + 6, `pink tinted paper ${top}`);
+  const m = F.composeFI(subjects, small(F.TARGETS.m), team).image;
+  assert.ok(at(m, 1, m.height - 1).every(v => v < 3), 'M bottom black');
+});
+
+await check('grain is baked into the paper only (people stay clean) and matches Figma strength', () => {
+  const W = 512; const H = 248;
+  const flat = F.makeImage(W, H);
+  for (let p = 0; p < W * H; p++) flat.data.set([128, 128, 128, 255], p * 4);
+  const { image } = F.composeFI([{ img: flat, lead: true, head: { box: { x: 0, y: 0, w: W, h: H }, top: 0, width: W * 0.3, cx: W / 2 } }], { ...F.TARGETS.d, width: W, height: H }, F.VARIANTS[0]);
+  // Sample a row inside the person above the fade: all one value.
+  const row = [];
+  for (let x = W * 0.4; x < W * 0.6; x++) row.push(image.data[(Math.round(H * 0.3) * W + Math.round(x)) * 4]);
+  assert.ok(Math.max(...row) - Math.min(...row) <= 1, `no grain over the person (${Math.min(...row)}-${Math.max(...row)})`);
 });
 
 await check('grade gives neutral grey (zero chroma) on skin', () => {
@@ -149,8 +199,8 @@ await check('Dak: white shoulder panels next to the grey background survive the 
 
 await check('a tight photo is enlarged to reach the fade, never pushed below the lead head line', () => {
   // A chest-up photo: the body ends just under the shoulders.
-  const tight = (k = 1) => {
-    const w = 300 * k; const h = 260 * k;
+  const tight = (k = 1, tall = 260) => {
+    const w = 300 * k; const h = tall * k;
     const img = F.makeImage(w, h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const head = (x - w / 2) ** 2 + (y - 90 * k) ** 2 < (60 * k) ** 2;
@@ -163,41 +213,52 @@ await check('a tight photo is enlarged to reach the fade, never pushed below the
     const boxes = F.layout([{ img: person(), lead: true }, { img: tight() }, { img: tight() }], target, F.VARIANTS[0]);
     const lead = boxes.find(b => b.lead);
     for (const b of boxes.filter(item => !item.lead)) {
-      const line = Math.max(lead.headTop, F.LAYOUTS[target.kind].side.top * target.height);
+      const planned = F.placementsFor(3, target.kind)[b.rank].top * target.height;
+      const line = Math.max(lead.headTop, planned);
       assert.ok(b.headTop <= line + 1, `side head ${b.headTop} not pushed below its line ${line} (${target.id})`);
+      assert.ok(b.headTop <= planned + 0.04 * target.height + 1, `side head stays within 4% of its planned line (${target.id})`);
       assert.ok(b.headW <= lead.headW + 1, 'side never larger than the lead');
     }
   }
-  const big = tight(2);
+  const big = tight(2, 300);
   const one = F.layout([{ img: big, lead: true }], F.TARGETS.d, F.VARIANTS[0])[0];
-  const plain = F.LAYOUTS.d.one.head * F.TARGETS.d.height / F.headInfo(big).width;
+  const plain = F.placementsFor(1, 'd')[0].head * F.TARGETS.d.height / F.headInfo(big).width;
   assert.ok(one.scale > plain * 1.05, `enlarged (${one.scale} vs ${plain})`);
-  assert.ok(Math.abs(one.headTop - F.LAYOUTS.d.one.top * F.TARGETS.d.height) < 2, 'head line kept, not moved down');
+  assert.ok(Math.abs(one.headTop - F.placementsFor(1, 'd')[0].top * F.TARGETS.d.height) < 2, 'head line kept, not moved down');
 });
 
-await check('layout for 1-4 people: heads >= 8% from the top, lead centred, larger and in front, inside the canvas', () => {
+await check('layout for 1-4 people follows the Figma placements (D and M), lead in front and the largest', () => {
   for (let n = 1; n <= 4; n++) {
     const subjects = Array.from({ length: n }, (_, i) => ({ img: person(), lead: i === 0 }));
     for (const target of [F.TARGETS.d, F.TARGETS.m]) {
       const boxes = F.layout(subjects, target, F.VARIANTS[0]);
+      const places = F.placementsFor(n, target.kind);
       assert.equal(boxes.length, n);
       const lead = boxes.find(b => b.lead);
       assert.equal(boxes[boxes.length - 1], lead, 'lead drawn last (in front)');
-      // Odd counts (and every M) put the lead dead centre; even D counts use the most central slot.
-      const centred = n % 2 === 1 || target.kind === 'm';
-      assert.ok(Math.abs(lead.headCx - target.width / 2) < target.width * (centred ? 0.02 : 0.15), `lead centred (${target.id}, n=${n})`);
-      for (const b of boxes) assert.ok(Math.abs(lead.headCx - target.width / 2) <= Math.abs(b.headCx - target.width / 2) + 1, 'lead is the most central');
       for (const b of boxes) {
+        const place = places[b.rank];
+        assert.ok(Math.abs(b.headCx / target.width - place.x) < 0.02, `head centre ${b.headCx / target.width} vs ${place.x} (${target.id}, n=${n})`);
         assert.ok(b.headTop >= target.height * F.LAYOUTS[target.kind].minTop - 1, `head top ${b.headTop} (${target.id}, n=${n})`);
-        assert.ok(b.headCx > 0 && b.headCx < target.width, 'head inside the canvas');
+        assert.ok(b.headTop <= (place.top + (b.lead ? 0.12 : 0.04)) * target.height + 1, `head near its planned top (${target.id}, n=${n})`);
         if (!b.lead) assert.ok(b.headW <= lead.headW + 1, 'lead is the largest');
-      }
-      if (target.kind === 'm' && n >= 3) {
-        const sides = boxes.filter(b => !b.lead);
-        assert.ok(sides.some(b => b.x < 0) && sides.some(b => b.x + b.w > target.width), 'M sides partly off the edges');
       }
     }
   }
+  const at = (n, kind) => F.placementsFor(n, kind);
+  // D: centred one; a pair at 33/73 with the left lead in front; a trio with the lead centre and highest; a four with the lead lower.
+  assert.equal(at(1, 'd')[0].x, 0.5);
+  assert.deepEqual(at(2, 'd').map(p => p.x), [0.33, 0.73]);
+  assert.ok(at(3, 'd')[0].x === 0.5 && at(3, 'd')[0].top < at(3, 'd')[1].top, 'D trio: lead centre, highest');
+  assert.ok(at(4, 'd').slice(1).every(p => p.top < at(4, 'd')[0].top), 'D four: lead lower than the rest');
+  // M: one head half the width; a V for three; 2x2 for four.
+  assert.ok(at(1, 'm')[0].head >= 0.45 && at(1, 'm')[0].top < 0.1, 'M one: head ~50% W at ~8.5%');
+  assert.ok(at(3, 'm').slice(1).every(p => p.top < 0.1) && at(3, 'm')[0].top > 0.2, 'M trio is a V');
+  const rows = at(4, 'm').map(p => p.top).sort((a, b) => a - b);
+  assert.ok(rows[1] < 0.1 && rows[2] > 0.25, 'M four: two rows');
+  // M bodies bleed off both edges with 3+ people.
+  const m3 = F.layout(Array.from({ length: 3 }, (_, i) => ({ img: person(), lead: i === 0 })), F.TARGETS.m, F.VARIANTS[0]);
+  assert.ok(m3.some(b => b.x < 0) && m3.some(b => b.x + b.w > F.TARGETS.m.width), 'M sides partly off the edges');
   const left = F.layout([{ img: person(), lead: true }, { img: person() }], F.TARGETS.d, F.VARIANTS.find(v => v.id === 'left'));
   assert.ok(left.find(b => b.lead).headCx < F.TARGETS.d.width * 0.4, 'lead-left variant');
 });
@@ -218,12 +279,21 @@ await check('composeFI: exact export sizes, grey paper top, solid black bottom (
   assert.deepEqual([F.TARGETS.d.width, F.TARGETS.d.height, F.TARGETS.m.width, F.TARGETS.m.height, F.TARGETS.newsletter.width, F.TARGETS.newsletter.height], [2560, 1240, 1478, 2560, 1347, 654]);
 });
 
+await check('kit colour for Team colours: Manning keeps burnt orange, a grey-only person has none', () => {
+  const prep = F.prepareSubject({ src: fx.manningSrc, ai: fx.manningAi });
+  const kit = F.kitColour(fx.manningSrc, prep);
+  assert.ok(kit, 'a kit colour was found');
+  assert.ok(kit[0] > kit[1] + 40 && kit[1] >= kit[2], `orange-ish ${kit}`);
+  const grey = { ...prep, keep: new Uint8ClampedArray(prep.keep.length) };
+  assert.equal(F.kitColour(fx.manningSrc, grey), null, 'no kept colour, no kit colour');
+});
+
 await check('file names follow the WordPress convention; cost estimate', () => {
   assert.equal(F.fileName([{ name: 'Shedeur Sanders', expression: 'celebrating' }, { name: 'Joe Burrow', expression: 'angry' }], 'D'), 'Shedeur Sanders celebrating Joe Burrow angry D.jpg');
   assert.equal(F.fileName([], 'M'), 'Hero FI M.jpg');
   assert.equal(F.estimateUsd(3, 0.042), 0.13);
   assert.deepEqual(Object.keys(F.TARGETS), ['d', 'm', 'newsletter'], 'only the sizes the page ships');
-  assert.deepEqual(F.VARIANTS.map(v => v.id), ['centre', 'left']);
+  assert.deepEqual(F.VARIANTS.map(v => v.id), ['centre', 'left', 'team']);
 });
 
 // ─── Part B: /api/fi-restyle ────────────────────────────────────────────
@@ -282,6 +352,19 @@ for (const level of ['log', 'warn', 'error']) {
 }
 const FI = require(path.join(root, 'netlify/functions/fi-restyle.js'));
 const T = FI._test;
+
+await check('moods (Figma names: smirk, laugh, sad) pick the photo only, never the AI prompt', () => {
+  assert.equal(T.guessSubjects('Alyssa Thomas laughs off the rumours')[0]?.expression, 'laughing');
+  assert.equal(T.guessSubjects('Caitlin Clark smirks at Angel Reese')[0]?.expression, 'smirking');
+  assert.equal(T.cleanSubjects([{ name: 'Caitlin Clark', expression: 'smirking' }], 'Caitlin Clark smirks')[0].expression, 'smirking');
+  assert.ok(!/smil|laugh|smirk|express|mood/i.test(T.restylePrompt('Dallas Cowboys').replace(/the face, hair and features unchanged/, '')), 'no mood in the restyle prompt');
+  const page = readFileSync(path.join(root, 'fi-studio.js'), 'utf8');
+  const bodies = page.match(/\{ op: 'restyle'[^}]*\}/g) || [];
+  assert.equal(bodies.length, 2, 'two restyle bodies (ES pick, upload)');
+  for (const body of bodies) assert.ok(!/expression|mood/.test(body), `the restyle body carries no mood: ${body}`);
+  assert.ok(/es-image-search\?query=\$\{encodeURIComponent\(query\)\}/.test(page) && /person\.expression === 'neutral' \? '' : person\.expression/.test(page), 'the mood goes into the photo search');
+  assert.ok(/smirk: 'smirking'/.test(page) && /laugh: 'laughing'/.test(page), 'the page reads "(smirk)" / "(laugh)" after a name');
+});
 const bodies = [];
 async function call({ method = 'POST', token = 'admin-tok', body = null } = {}) {
   const res = await FI.handler({ httpMethod: method, headers: token ? { authorization: `Bearer ${token}` } : {}, queryStringParameters: {}, body: body == null ? null : JSON.stringify(body) });

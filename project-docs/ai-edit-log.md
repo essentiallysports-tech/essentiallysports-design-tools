@@ -4,6 +4,38 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-08 — Suhail (Claude, Hero FI: aligned to the Figma spec) (worktree ds-branches/fi-bw, branch feature-image-bw, rebased on origin/main cd11432, committed, NOT pushed)
+- Source: Figma "ES Design Team Files" (ZtArAy8Oa52pOF92FPl7Zo), Section 3 (2770:7811), 83 D frames (1536x745) and 83 M frames (430x745). Read only; nothing in Figma was edited. Rebase: origin/main had moved 5 commits (brief hardening); the only conflict was this log (both entries kept). No cache-key clashes.
+- **Fade (fi-render.js FADES / FADE_TILT):** D now ramps linearly in luminance from 45% to black at 88% on the left edge (it used to drop early, then hold a shelf, which made a visible band). It is tilted 15% of the height toward the right: the right edge reads 224 at 65% and about 12 in the bottom-right corner, as measured on Belichick and NASCAR. M is black from about 74% (NASCAR M stops), with no tilt. Fades are applied per pixel through a lookup table.
+- **Paper:** D uses the Figma cool paper, lavender on the left (234,235,253) to warm grey on the right (237,236,230). M is lavender at the top (231,236,253). The grain sits in the paper only; the faint grain over the people is gone, because Figma keeps people clean. Grain strength was tuned to the Figma frames: high-pass sd 5.5 at 1536 for D (cell 2 at 2560) and 5.2 at 430 for M (cell 3). The designers' texture files were not shipped (procedural grain matches their stats), so no asset rights question.
+- **New "Team colours" layout card (VARIANTS id team; shown only when a kit colour is found, F.kitColour from the kept-colour mask):**
+  - One person: the paper gets a Figma "overlay" tint in a brightened kit colour at 65%, and the D fade ends in the kit colour, darkened when lighter than lum 125 so the white headline still reads. This matches Figma Kelce (#DD1919) and Jerry Jones (#07103D).
+  - Two or more people: a 50% wash of each edge person's kit colour from that edge to 47% of the width, with a black fade.
+  - M always fades to black.
+  - Not done: the ghost team logo or venue behind the people (soft-light 50%). It needs licensed logo assets.
+- **Layout (PLACES table, rank 0 = lead):**
+  - D pair: people at 33% and 73%, the left lead in front. D trio: the lead centred and highest (7%), the flanks at 15%. D four: the lead third from the left, lower (19%) and in front.
+  - M has its own compositions: one person with the head at half the width; a pair with the partner behind, cut by the right edge; a V for three; 2x2 for four.
+  - People are about 1.3-1.5x bigger than before and bleed off the sides.
+  - Each photo is capped on its own (MAX_SCALE 2.4, or 2.8 for M), so one small lead photo no longer shrinks everyone. A side person never passes the lead's size, and never drops more than 4% below its planned line.
+  - A photo that ends inside the canvas fades out over its last rows, so it never leaves a hard line in the tilted fade. D bodies must now reach 95% of the height.
+- **Grade:** black point lifted 10 (Figma blacks sit at about 14, ours were 3). Kit saturation is up (es 1.2), and the AI keep threshold dropped from 28 to 22 (Figma keeps more kit). There is still no shadow, glow or outline.
+- **Moods:** smirking and laughing were added; the Figma frame names use "(smirk)" and "laugh". "Name (smirk)" typed in Add sets the mood. The mood only goes into the ES photo search and never into the restyle request; the server prompt has no mood, and tests guard both. Server subjects: laugh is read as laughing, smirk as smirking.
+- **Sizes:** unchanged. D 2560x1240 is within 0.14% of Figma's 2.0617 ratio, M 1478x2560 matches exactly, and the newsletter stays 1347x654 (no Figma counterpart).
+- **Cache keys:** fi-render.js and fi-studio.js are now ?v=20261208-fi4. The CSS was not changed (fi3), and no pinned tests reference these keys.
+- **Tests:**
+  - test-feature-image: 33 checks. New or rewritten: the Figma fade values on the left and right edges with no shelf, the M ramp, paper and overlay maths, team plans (1 person, 2 people, no kit), red Kelce fade composed, no grain over people, Figma placements for D/M 1-4, kit colour, moods and no mood in the AI.
+  - check-fi-ui: 0 failures, 0 UI issues. New checks: three layout cards with Team colours washing the edge, the Team colours download at 2560x1240, "(smirk)" setting the mood and the search, and no mood in restyle posts.
+  - Also green: test-ai-shared-cache, test-ai-counter-cache, test-ai-guardrails, test-ai-weekly-limit, test-ai-free-mode, test-usage-tracking, test-vercel-api-adapters, test-reload-banner, test-qotd-brief, test-social-template-audit.
+- **Visual check:**
+  - Comparison sheets (Figma | ours): scratchpad fi-bw/out/figma-compare/compare-D.jpg, compare-M.jpg and compare-D-plain-vs-team.jpg.
+  - Cost: 4 new real restyles, $0.173 in total (Gateway usage.cost). They used licensed ES Imago photos mirroring the Figma frames: Trevor Lawrence and Breece Hall (pair), Travis Kelce, and Jerry Jones. The trio and four were re-rendered offline from cached restyles ($0).
+- **Open:**
+  - (1) Small ES photos still hit the scale cap, so the M people are a little smaller than Figma's and are warned as soft.
+  - (2) Breece's photo is a press-conference T-shirt, so his side has no wash. Figma used his green kit.
+  - (3) The ghost logo layer.
+  - (4) Owner to confirm the Team colours card is wanted as a third card rather than an option.
+
 ## 2026-12-08 — Suhail (Claude, Hero FI: reviewer fixes round 1) (worktree ds-branches/fi-bw, branch feature-image-bw, committed, NOT pushed)
 - Workflow step: verify 19 reviewer findings, fix the real ones, rebut the rest. origin/main still e619e8c (git fetch). No Gateway calls in this round ($0): renders re-made offline from the cached restyles.
 - **Cut-out (high):** aiSilhouette now floods only pixels that are BOTH within a tight tolerance of the AI grey (from its measured noise, 6-12) AND flat (no step > 7 to a neighbour), then removes one loose ring (anti-aliased edge) and drops detached specks (< 3% of the largest piece). Dak's white shoulders, Hurts' headband, Burrow's white sleeves and the WBB arms now survive; the floating piping sliver is gone. New licensed fixture pair scripts/fixtures/fi/dak-{src,ai} with a regression guard (the old 26-tolerance rule removes the panel).

@@ -3,21 +3,22 @@
 // ({ width, height, data: Uint8ClampedArray }), so the same code runs in the
 // browser and in Node tests (scripts/test-fi-render.mjs). No network, no DOM.
 //
-// The look (measured on the live Braden D/M hero pair, 2026-12-08):
-//   - each person cut out, faces/skin/hair/headwear in punchy B&W, team
-//     colours on the kit kept at full colour;
-//   - flat light-grey paper (#ECECEC) with fine mono grain (lum sd ~5);
-//   - a fade to solid black at the bottom (desktop: light to 45%, black from
-//     87%; mobile: black by ~72%), where the HTML headline sits;
-//   - 1-4 people, the lead centred, larger and in front.
+// The look (Figma "ES Design Team Files", Section 3, 2770:7811: 83 D frames
+// at 1536x745 and 83 M at 430x745, measured 2026-12-08):
+//   - each person cut out with hard edges (no shadow, glow or outline),
+//     faces/skin/hair in punchy B&W, team colours on the kit kept;
+//   - paper with mono grain baked into the paper only (people stay clean):
+//     D cool lavender on the left to warm grey on the right, M lavender;
+//   - a fade at the bottom: D linear in luminance from ~45% to black at 88%
+//     on the left, tilted so the right edge runs 15% of the height later
+//     (the bottom-right corner never quite reaches black); M black by ~74%;
+//   - optional "Team colours": one person tints the paper (overlay) and the
+//     D fade ends in the team colour; 2+ people get a colour wash from each
+//     edge in that side's team colour (M always fades to black);
+//   - 1-4 people, big, bleeding off the sides: D pairs overlap, a trio has
+//     the lead centre and highest, a four has the lead lower and in front;
+//     M has its own recomposition (pair, V, 2x2).
 //
-// Per subject: the AI restyle (fi-restyle.js) is only a GUIDE. The default
-// "Original face" render takes every pixel from the licensed photo: the AI
-// image is lined up with it (register), its plain-grey background gives the
-// cut-out (aiSilhouette) and its kept colours say where colour stays
-// (keepFromAi). Faces are never redrawn. "AI retouch" (opt-in, disclosed)
-// shows the AI pixels instead. With no AI image (free mode) or a failed
-// line-up, hueKeepFallback keeps strong non-skin hues and asks for a check.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -33,25 +34,48 @@
     m: { id: 'm', kind: 'm', label: 'Hero mobile', width: 1478, height: 2560, slot: 0.6309 },
     newsletter: { id: 'newsletter', kind: 'n', label: 'Newsletter FI', width: 1347, height: 654, slot: 0 },
   });
+  // Paper luminance per canvas kind (the grain's mean).
   const PAPER = { d: 236, m: 236, n: 245 };
-  // Black-fade stops [height share, black opacity]. D: lum 236 -> 190 at 50%,
-  // 125 at 70%, 27 at 82%, #000 from 87% (measured). M: black by 72%.
+  // Paper colours (Figma): D "xxa" cool paper, lavender on the left to warm
+  // grey on the right (3 of 4 plain D frames); M "BG 2" lavender at the top;
+  // the newsletter keeps its own light grey. Team tints sit on NEUTRAL (the
+  // neutral 236 "xxa 2" paper is what Figma tints).
+  const PAPERS = {
+    d: [[0, [234, 235, 253]], [0.5, [237, 236, 239]], [1, [237, 236, 230]]],
+    m: [[0, [231, 236, 253]], [0.55, [233, 236, 247]], [1, [237, 236, 232]]],
+    n: [[0, [245, 245, 245]], [1, [245, 245, 245]]],
+    neutral: [[0, [236, 236, 236]], [1, [236, 236, 236]]],
+  };
+  // Fade stops [height share, opacity], measured on the Figma frames' paper
+  // (Belichick / NASCAR D left edge; NASCAR M). D is linear in luminance
+  // from 45% to black at 88% on the LEFT edge; FADE_TILT moves the ramp down
+  // by 15% of the height at the right edge (right: 224 at 65%, 105 at 85%,
+  // ~12 at the bottom corner). M: no tilt, black from ~74%.
   const FADES = {
-    d: [[0, 0], [0.43, 0], [0.47, 0.06], [0.5, 0.195], [0.7, 0.47], [0.82, 0.886], [0.87, 1], [1, 1]],
-    m: [[0, 0], [0.54, 0], [0.62, 0.36], [0.68, 0.8], [0.72, 1], [1, 1]],
+    d: [[0, 0], [0.45, 0], [0.5, 0.03], [0.55, 0.136], [0.6, 0.237], [0.65, 0.394], [0.7, 0.542], [0.75, 0.674], [0.8, 0.826], [0.85, 0.962], [0.88, 1], [1, 1]],
+    m: [[0, 0], [0.58, 0], [0.6, 0.08], [0.62, 0.19], [0.64, 0.35], [0.66, 0.56], [0.68, 0.7], [0.7, 0.83], [0.72, 0.925], [0.745, 1], [1, 1]],
     n: null,
   };
-  // Grade presets: sigmoid contrast and clarity (local contrast).
+  const FADE_TILT = { d: 0.15, m: 0, n: 0 };
+  // Grade presets: sigmoid contrast and clarity (local contrast). Figma's
+  // kit colour is a little stronger than ours was (torso mean S 0.80 vs
+  // 0.71-0.76), and its blacks sit at ~14, not 3 (BLACK_POINT).
   const GRADES = {
-    soft: { contrast: 4.5, clarity: 0.18, sat: 1.0 },
-    es: { contrast: 6, clarity: 0.32, sat: 1.08 },
-    punchy: { contrast: 8, clarity: 0.45, sat: 1.15 },
+    soft: { contrast: 4.5, clarity: 0.18, sat: 1.1 },
+    es: { contrast: 6, clarity: 0.32, sat: 1.2 },
+    punchy: { contrast: 8, clarity: 0.45, sat: 1.28 },
   };
-  // Two layouts only: "punchy" duplicated the B&W grade control and "Tight
-  // crop" was a few percent off "Lead centre" at preview size.
+  const BLACK_POINT = 10;
+  // Paper grain strength per kind (grain() amount), tuned so the high-pass
+  // sd at the Figma frame size matches (D ~5.5 at 1536, M ~5.5 at 430).
+  const GRAIN_AMOUNT = { d: 23, m: 27, n: 20 };
+  // Layout cards. "Team colours" is the lead-centre layout with the team
+  // look (tint / washes / coloured D fade); the page shows it only when a
+  // kit colour was found.
   const VARIANTS = Object.freeze([
-    { id: 'centre', label: 'Lead centre', layout: 'centre', zoom: 1 },
-    { id: 'left', label: 'Lead left', layout: 'left', zoom: 1 },
+    { id: 'centre', label: 'Lead centre', layout: 'centre', zoom: 1, look: 'plain' },
+    { id: 'left', label: 'Lead left', layout: 'left', zoom: 1, look: 'plain' },
+    { id: 'team', label: 'Team colours', layout: 'centre', zoom: 1, look: 'team' },
   ]);
 
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -196,9 +220,12 @@
     return out;
   }
 
-  function fadeAt(share, kind) {
+  // xShare (0 left .. 1 right) applies the D tilt: the ramp runs later on
+  // the right.
+  function fadeAt(share, kind, xShare = 0) {
     const stops = FADES[kind];
     if (!stops) return 0;
+    share -= (FADE_TILT[kind] || 0) * xShare;
     for (let i = 1; i < stops.length; i++) {
       if (share <= stops[i][0]) {
         const [s0, a0] = stops[i - 1];
@@ -208,12 +235,37 @@
     }
     return stops[stops.length - 1][1];
   }
-  // One black opacity per row.
+  // One fade opacity per row at the left edge (x = 0).
   function fade(target) {
     const kind = target.kind || 'd';
     const out = new Float32Array(target.height);
     for (let y = 0; y < target.height; y++) out[y] = fadeAt((y + 0.5) / target.height, kind);
     return out;
+  }
+
+  // Colour along a stop list [[share, [r,g,b]], ...].
+  function rampColour(stops, share) {
+    if (share <= stops[0][0]) return stops[0][1];
+    for (let i = 1; i < stops.length; i++) {
+      if (share <= stops[i][0]) {
+        const [s0, c0] = stops[i - 1];
+        const [s1, c1] = stops[i];
+        const t = (share - s0) / Math.max(1e-6, s1 - s0);
+        return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+  // Paper colour at (xShare, yShare): D runs left to right, M top to bottom.
+  function paperAt(kind, xShare, yShare, paper = kind) {
+    const stops = PAPERS[paper] || PAPERS[kind] || PAPERS.neutral;
+    return rampColour(stops, kind === 'm' ? yShare : xShare);
+  }
+  // Figma "overlay" blend of colour c over base b (0-255), at opacity a.
+  function overlay(b, c, a) {
+    const bb = b / 255; const cc = c / 255;
+    const o = bb < 0.5 ? 2 * bb * cc : 1 - 2 * (1 - bb) * (1 - cc);
+    return b + (o * 255 - b) * a;
   }
 
   // ─── Grade ──────────────────────────────────────────────────────────────
@@ -223,7 +275,7 @@
     const lo = sig(0);
     const hi = sig(1);
     const table = new Uint8ClampedArray(256);
-    for (let i = 0; i < 256; i++) table[i] = Math.round(255 * (sig(i / 255) - lo) / (hi - lo));
+    for (let i = 0; i < 256; i++) table[i] = Math.round(BLACK_POINT + (255 - BLACK_POINT) * (sig(i / 255) - lo) / (hi - lo));
     return table;
   }
   // Graded B&W luminance for a whole image (clarity, then the contrast curve).
@@ -456,7 +508,8 @@
   }
 
   // Where the AI kept colour (chroma above thr), in photo coordinates, 0-255.
-  function keepFromAi(src, ai, reg, { threshold = 28 } = {}) {
+  // Threshold 22 (was 28): Figma keeps more of the kit (sleeves, trim).
+  function keepFromAi(src, ai, reg, { threshold = 22 } = {}) {
     const map = mapper(src, ai, reg);
     const w = src.width; const h = src.height;
     const keep = new Uint8ClampedArray(w * h);
@@ -467,7 +520,7 @@
         if (ax < 0 || ay < 0 || ax > ai.width - 1 || ay > ai.height - 1) continue;
         sampleInto(ai, ax, ay, px, 0);
         const c = chromaOf(px[0], px[1], px[2]);
-        keep[y * w + x] = clamp(Math.round((c - threshold) * 255 / 24), 0, 255);
+        keep[y * w + x] = clamp(Math.round((c - threshold) * 255 / 20), 0, 255);
       }
     }
     return shapeMask(keep, w, h, { erode: 0, feather: 2 });
@@ -622,6 +675,46 @@
     return out;
   }
 
+  // The person's main kit colour from the kept-colour mask (for the "Team
+  // colours" look): the strongest hue among kept, saturated pixels inside
+  // the cut-out, averaged over its most saturated half. null when less than
+  // 3% of the person keeps colour (a white or black kit).
+  function kitColour(src, prep) {
+    if (!src || !prep?.keep || !prep?.alpha) return null;
+    const d = src.data;
+    const bins = Array.from({ length: 24 }, () => []);
+    let inside = 0;
+    const step = Math.max(1, Math.floor(Math.sqrt((src.width * src.height) / 90000)));
+    for (let y = 0; y < src.height; y += step) {
+      for (let x = 0; x < src.width; x += step) {
+        const p = y * src.width + x;
+        if (prep.alpha[p] < 200) continue;
+        inside++;
+        if (prep.keep[p] < 160) continue;
+        const r = d[p * 4]; const g = d[p * 4 + 1]; const b = d[p * 4 + 2];
+        const max = Math.max(r, g, b); const min = Math.min(r, g, b);
+        const sat = max ? (max - min) / max : 0;
+        if (sat < 0.35 || max < 40) continue;
+        const c = max - min;
+        let hue = max === r ? ((g - b) / c) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4;
+        hue = (hue * 60 + 360) % 360;
+        bins[Math.floor(hue / 15) % 24].push([r, g, b, sat]);
+      }
+    }
+    // Neighbouring bins count together (a hue on a bin edge).
+    let best = -1; let bestCount = 0;
+    for (let k = 0; k < 24; k++) {
+      const count = bins[k].length + 0.5 * (bins[(k + 23) % 24].length + bins[(k + 1) % 24].length);
+      if (count > bestCount) { bestCount = count; best = k; }
+    }
+    const kept = best < 0 ? [] : [...bins[(best + 23) % 24], ...bins[best], ...bins[(best + 1) % 24]];
+    if (!inside || kept.length < inside * 0.03) return null;
+    kept.sort((a, b) => b[3] - a[3]);
+    const top = kept.slice(0, Math.max(1, Math.ceil(kept.length / 2)));
+    const mean = k => Math.round(top.reduce((sum, px) => sum + px[k], 0) / top.length);
+    return [mean(0), mean(1), mean(2)];
+  }
+
   // ─── Layout ─────────────────────────────────────────────────────────────
   function maskBox(img, threshold = 128) {
     const { width: w, height: h, data: d } = img;
@@ -670,31 +763,65 @@
     return { box, top, width: hw, height: hh, cx: n ? sx / n : box.x + box.w / 2 };
   }
 
-  // Head targets per canvas kind: width as a share of canvas height (D, N) or
-  // width (M); top as a share of height. Measured on the Braden pair.
-  const LAYOUTS = {
-    d: { one: { head: 0.32, top: 0.11 }, lead: { head: 0.25, top: 0.12 }, side: { head: 0.225, top: 0.145 }, minTop: 0.08, ref: 'h' },
-    n: { one: { head: 0.30, top: 0.12 }, lead: { head: 0.25, top: 0.12 }, side: { head: 0.225, top: 0.14 }, minTop: 0.05, ref: 'h' },
-    m: { one: { head: 0.34, top: 0.17 }, lead: { head: 0.27, top: 0.17 }, side: { head: 0.25, top: 0.075 }, minTop: 0.05, ref: 'w' },
+  // Placements per canvas kind, layout and head count, rank 0 = the lead:
+  // x = head centre (share of width), top = head top (share of height),
+  // head = head width (share of height for D / N, of width for M), z = draw
+  // order (higher in front; default: lead in front, then by rank).
+  // Measured on the Figma frames (alpha boxes + head-top scans):
+  //   D 1: centred, head top 7-12%, head ~14% W. D 2: centres 33% / 73%,
+  //   overlapping, heads at 8-9%, the left (lead) in front. D 3: lead centre
+  //   and highest (7%), flanks at 15%, ~1.3x smaller. D 4: lead 3rd from the
+  //   left, lower (19%) and larger, in front; bodies edge to edge.
+  //   M 1: head 8-9%, ~50% W. M 2: the lead big on the left, the partner
+  //   behind on the right, cut by the edge. M 3: a V (flanks high, the lead
+  //   centre-front at ~23%). M 4: 2x2 (back heads ~8.5%, front ~28.5%).
+  const PLACES = {
+    d: {
+      centre: {
+        1: [{ x: 0.5, top: 0.09, head: 0.31 }],
+        2: [{ x: 0.33, top: 0.085, head: 0.31 }, { x: 0.73, top: 0.09, head: 0.30 }],
+        3: [{ x: 0.5, top: 0.07, head: 0.31 }, { x: 0.19, top: 0.15, head: 0.25 }, { x: 0.81, top: 0.15, head: 0.25 }],
+        4: [{ x: 0.62, top: 0.19, head: 0.27 }, { x: 0.37, top: 0.12, head: 0.24 }, { x: 0.11, top: 0.14, head: 0.24 }, { x: 0.89, top: 0.12, head: 0.24 }],
+      },
+      left: {
+        1: [{ x: 0.36, top: 0.09, head: 0.31 }],
+        2: [{ x: 0.3, top: 0.08, head: 0.33 }, { x: 0.72, top: 0.13, head: 0.27 }],
+        3: [{ x: 0.3, top: 0.08, head: 0.31 }, { x: 0.63, top: 0.12, head: 0.25 }, { x: 0.87, top: 0.14, head: 0.23 }],
+        4: [{ x: 0.27, top: 0.1, head: 0.28 }, { x: 0.52, top: 0.12, head: 0.23 }, { x: 0.73, top: 0.13, head: 0.22 }, { x: 0.91, top: 0.14, head: 0.21 }],
+      },
+    },
+    m: {
+      centre: {
+        1: [{ x: 0.5, top: 0.085, head: 0.5 }],
+        2: [{ x: 0.37, top: 0.11, head: 0.44 }, { x: 0.83, top: 0.1, head: 0.34 }],
+        3: [{ x: 0.5, top: 0.235, head: 0.42 }, { x: 0.2, top: 0.07, head: 0.33 }, { x: 0.8, top: 0.08, head: 0.33 }],
+        4: [{ x: 0.72, top: 0.285, head: 0.33 }, { x: 0.25, top: 0.285, head: 0.31 }, { x: 0.3, top: 0.085, head: 0.27 }, { x: 0.71, top: 0.09, head: 0.27 }],
+      },
+    },
   };
-  // Past ~2.4x a photo is too soft to use; past 1.6x the page warns.
+  PLACES.m.left = PLACES.m.centre; // Figma M has one composition per count
+  PLACES.n = PLACES.d; // the newsletter FI is the D shape (2.06:1)
+  // Per kind: how high a head may sit, how far a body must reach (past the
+  // fade, or the bottom edge for the newsletter), and what head sizes are
+  // measured against.
+  const LAYOUTS = {
+    d: { minTop: 0.06, needBottom: 0.95, ref: 'h' }, // the tilted fade is not black on the right until ~1.0
+    n: { minTop: 0.05, needBottom: 1.0, ref: 'h' },
+    m: { minTop: 0.05, needBottom: 0.75, ref: 'w' },
+  };
+  // Past ~2.4x a photo is too soft to use; past 1.6x the page warns. M
+  // allows 2.8x: Figma's M people are 2-3x bigger than D's (a head is half
+  // the width), and the M file is seen on a phone.
   const MAX_SCALE = 2.4;
-  function slotsFor(n, kind, layout) {
-    if (kind === 'm') {
-      const sides = [0.17, 0.83, 0.03, 0.97];
-      return Array.from({ length: n }, (_, i) => (i === 0 ? (layout === 'left' ? 0.42 : 0.5) : sides[i - 1]));
-    }
-    if (layout === 'left') {
-      if (n === 1) return [0.36];
-      const rest = Array.from({ length: n - 1 }, (_, i) => 0.6 + (0.3 * (i + 0.5)) / (n - 1));
-      return [0.3, ...rest];
-    }
-    const even = {
-      1: [0.5], 2: [0.37, 0.63], 3: [0.22, 0.5, 0.78], 4: [0.14, 0.38, 0.62, 0.86],
-    }[n];
-    // Lead goes to the most central slot; the rest fill outward, left first.
-    const order = even.map((x, i) => ({ x, i })).sort((a, b) => Math.abs(a.x - 0.5) - Math.abs(b.x - 0.5) || a.x - b.x);
-    return order.map(item => item.x);
+  const MAX_SCALE_KIND = { d: 2.4, n: 2.4, m: 2.8 };
+  function placementsFor(n, kind, layoutId = 'centre') {
+    const table = PLACES[kind] || PLACES.d;
+    const set = (table[layoutId] || table.centre)[Math.max(1, Math.min(4, n))];
+    return set.map((place, rank) => ({ z: place.z ?? (rank === 0 ? 10 : 10 - rank), ...place }));
+  }
+  // Head-centre x shares per rank (kept for callers and tests).
+  function slotsFor(n, kind, layoutId) {
+    return placementsFor(n, kind, layoutId).map(place => place.x);
   }
 
   // subjects: [{ img, head? , lead? }] -> boxes [{ index, x, y, w, h, scale, upscale, front }]
@@ -706,38 +833,46 @@
     const n = Math.min(4, subjects.length);
     const leadIndex = Math.max(0, subjects.findIndex(s => s.lead));
     const ordered = [leadIndex, ...subjects.map((_, i) => i).filter(i => i !== leadIndex)].slice(0, n);
-    const xs = slotsFor(n, kind, variant.layout);
+    const places = placementsFor(n, kind, variant.layout);
     const boxes = [];
-    // One shrink for everyone when any photo would pass MAX_SCALE, so the
-    // lead stays the largest and the sizes stay in proportion.
+    // Each photo is capped at the kind's MAX_SCALE on its own. When the
+    // lead is capped, a side person keeps its planned size but never passes
+    // the lead's head (at most the planned ratio, or 92% of it), so a small
+    // lead photo does not shrink everyone.
+    const maxScale = MAX_SCALE_KIND[kind] || MAX_SCALE;
     const heads = ordered.map(index => subjects[index].head || headInfo(subjects[index].img));
     const want = ordered.map((index, rank) => {
       if (!heads[rank]) return 0;
-      const role = n === 1 ? spec.one : rank === 0 ? spec.lead : spec.side;
       const zoom = rank === 0 ? variant.zoom || 1 : 1;
-      return (role.head * (spec.ref === 'w' ? W : H) * zoom) / Math.max(1, heads[rank].width);
+      return Math.min(maxScale, (places[rank].head * (spec.ref === 'w' ? W : H) * zoom) / Math.max(1, heads[rank].width));
     });
-    const shrink = Math.min(1, ...want.filter(Boolean).map(v => MAX_SCALE / v));
+    const leadW = heads[0] ? heads[0].width * want[0] : 0;
+    const capW = want.map(() => Infinity); // largest head width per rank
+    for (let rank = 1; rank < want.length; rank++) {
+      if (!heads[rank] || !leadW) continue;
+      const ratio = Math.max(0.92 * Math.min(1, places[rank].head / places[0].head), places[rank].head / places[0].head);
+      capW[rank] = leadW * Math.min(0.98, ratio);
+      want[rank] = Math.min(want[rank], capW[rank] / heads[rank].width);
+    }
     let leadHead = null; // { top, width } of the lead once placed (rank 0 first)
     ordered.forEach((index, rank) => {
       const s = subjects[index];
       const head = heads[rank];
       if (!head) return;
-      const role = n === 1 ? spec.one : rank === 0 ? spec.lead : spec.side;
+      const place = places[rank];
       const zoom = rank === 0 ? variant.zoom || 1 : 1;
-      let scale = want[rank] * shrink;
-      const topShare = role.top + (zoom > 1 ? 0.02 : 0);
-      const cx = xs[rank] * W;
-      // Bodies must run past the fade (D/M) or the bottom edge (N).
-      const needBottom = (kind === 'n' ? 1.0 : kind === 'm' ? 0.74 : 0.9) * H;
+      let scale = want[rank];
+      const topShare = place.top + (zoom > 1 ? 0.02 : 0);
+      const cx = place.x * W;
+      const needBottom = spec.needBottom * H;
       const below = head.box.y + head.box.h - head.top; // head top -> photo bottom, photo px
       if (below > 0 && topShare * H + below * scale < needBottom) {
         // A tight photo: first enlarge it (head line kept) so the body reaches
         // the fade. Within MAX_SCALE, at most 1.35x the planned size, and a
         // side person's head never grows past the lead's.
         let grow = (needBottom - topShare * H) / (below * scale);
-        grow = Math.min(grow, 1.35, MAX_SCALE / scale);
-        if (rank > 0 && leadHead) grow = Math.min(grow, Math.max(1, (leadHead.width * 0.98) / (head.width * scale)));
+        grow = Math.min(grow, 1.35, maxScale / scale);
+        if (rank > 0 && leadHead) grow = Math.min(grow, Math.max(1, Math.min(leadHead.width * 0.98, capW[rank]) / (head.width * scale)));
         if (grow > 1) scale *= grow;
       }
       const x = cx - head.cx * scale;
@@ -746,10 +881,10 @@
       let short = false;
       if (bottom < needBottom) {
         // Still short: move it down a little, but a side head never drops
-        // below the lead's head line (the ES heroes keep side heads level or
-        // higher), then flag it.
+        // below the lead's head line, nor more than 4% below its own planned
+        // line (the M "V" keeps its flanks high), then flag it.
         let lift = Math.min(needBottom - bottom, (kind === 'n' ? 0.25 : 0.12) * H);
-        if (rank > 0 && leadHead) lift = Math.max(0, Math.min(lift, leadHead.top - (y + head.top * scale)));
+        if (rank > 0 && leadHead) lift = Math.max(0, Math.min(lift, Math.max(leadHead.top, topShare * H) - (y + head.top * scale), (topShare + 0.04) * H - (y + head.top * scale)));
         y += lift;
         short = bottom + lift < needBottom - 1;
       }
@@ -758,19 +893,22 @@
       if (headTop < spec.minTop * H) y += spec.minTop * H - headTop;
       if (rank === 0) leadHead = { top: y + head.top * scale, width: head.width * scale };
       boxes.push({
-        index, rank, lead: rank === 0, x, y, w: s.img.width * scale, h: s.img.height * scale, scale,
+        index, rank, lead: rank === 0, z: place.z, x, y, w: s.img.width * scale, h: s.img.height * scale, scale,
         headTop: y + head.top * scale, headCx: x + head.cx * scale, headW: head.width * scale,
         upscale: scale > 1.6, short,
       });
     });
-    // Back to front: the farthest from the lead first, the lead last.
-    return boxes.sort((a, b) => b.rank - a.rank);
+    // Back to front.
+    return boxes.sort((a, b) => a.z - b.z);
   }
 
   // ─── Compose ────────────────────────────────────────────────────────────
   // Draws one RGBA image scaled into dst (bilinear, source-over).
   function drawScaled(dst, img, box) {
-    const feather = box.short ? img.height * 0.08 : 0;
+    // A photo that ends inside the canvas fades out over its last rows (8%,
+    // 4% when it reaches the fade), never a hard line in the tilted fade.
+    const ends = box.y + box.h < dst.height - 1;
+    const feather = box.short ? img.height * 0.08 : ends ? img.height * 0.04 : 0;
     const x0 = Math.max(0, Math.floor(box.x)); const y0 = Math.max(0, Math.floor(box.y));
     const x1 = Math.min(dst.width, Math.ceil(box.x + box.w)); const y1 = Math.min(dst.height, Math.ceil(box.y + box.h));
     const inv = 1 / box.scale;
@@ -796,34 +934,104 @@
     }
   }
 
-  // The finished FI: paper + grain, people (laid out), a faint grain over
-  // everything, then the black fade. No text or logo is ever baked in.
-  // subjects: [{ img (rendered cut-out), head?, lead? }]
+  // A team colour that can carry the white headline at the bottom of D
+  // (Figma: #DD1919 Chiefs, #07103D Cowboys, teal 80,160,159): kept as is up
+  // to luminance 125, darker otherwise.
+  function fadeColour(rgb) {
+    const l = lumOf(rgb[0], rgb[1], rgb[2]);
+    const k = l > 125 ? 125 / l : 1;
+    return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
+  }
+
+  // The team look (Figma): one person -> the paper tinted with their kit
+  // colour ("overlay" at TEAM.tint) and the D fade ends in it; 2+ people ->
+  // a wash of each edge person's kit colour from that edge (TEAM.wash opacity
+  // at the edge, 0 at TEAM.washWidth of the width). M always fades to black.
+  const TEAM = { tint: 0.65, wash: 0.5, washWidth: 0.47 };
+  // The overlay tint needs a bright colour to show on light paper (Figma
+  // tints Jerry Jones with #2B3DAC, not the suit's navy): the kit colour is
+  // scaled up until its strongest channel is at least 172.
+  function tintColour(rgb) {
+    const max = Math.max(rgb[0], rgb[1], rgb[2], 1);
+    const k = max < 172 ? 172 / max : 1;
+    return [Math.min(255, rgb[0] * k), Math.min(255, rgb[1] * k), Math.min(255, rgb[2] * k)];
+  }
+  function teamPlan(subjects, boxes, kind) {
+    const placed = boxes.map(box => ({ box, kit: subjects[box.index].kit || null })).sort((a, b) => a.box.headCx - b.box.headCx);
+    const lead = placed.find(item => item.box.lead);
+    const plan = { paper: kind, tint: null, left: null, right: null, fade: null };
+    if (!placed.some(item => item.kit)) return plan;
+    if (placed.length === 1) {
+      plan.paper = kind === 'n' ? 'n' : 'neutral';
+      plan.tint = tintColour(lead.kit);
+      if (kind === 'd') plan.fade = fadeColour(lead.kit);
+      return plan;
+    }
+    plan.left = placed[0].kit;
+    plan.right = placed[placed.length - 1].kit;
+    return plan;
+  }
+
+  // The finished FI: paper (+ grain, tint, washes), the people (laid out,
+  // clean: no grain, shadow or glow over them), then the fade. No text or
+  // logo is ever baked in.
+  // subjects: [{ img (rendered cut-out), head?, lead?, kit? ([r,g,b]) }]
   function composeFI(subjects, target, variant = VARIANTS[0], { seed = 0x2545F491 } = {}) {
     const kind = target.kind || 'd';
     const W = target.width; const H = target.height;
-    const cell = Math.max(1, Math.round(Math.max(W, H) / 1400));
-    const paper = grain(W, H, { seed, tone: PAPER[kind], amount: 17, cell });
-    const out = makeImage(W, H);
-    for (let p = 0; p < paper.length; p++) { const i = p * 4; out.data[i] = out.data[i + 1] = out.data[i + 2] = paper[p]; out.data[i + 3] = 255; }
     const boxes = layout(subjects, target, variant);
-    for (const box of boxes) drawScaled(out, subjects[box.index].img, box);
-    // Faint grain over the people so they sit in the paper.
-    const random = rng(seed ^ 0x51ED270B);
-    const rows = fade(target);
+    const plan = variant.look === 'team' ? teamPlan(subjects, boxes, kind) : { paper: kind, tint: null, left: null, right: null, fade: null };
+    // Grain: Figma's paper is a 1024-1256 px texture stretched to 1536, so a
+    // speck is ~1.3 px at 1536, ~2 px at 2560 (cell). Strength measured as
+    // high-pass sd ~5.3 at 1536.
+    // M: Figma's M paper is stretched further (a 430 frame exported 3.4x),
+    // so its specks are coarser (cell 3 at 1478 wide).
+    const cell = kind === 'm' ? Math.max(1, Math.round(W / 500)) : Math.max(1, Math.round(Math.max(W, H) / 1280));
+    const noise = grain(W, H, { seed, tone: 128, amount: GRAIN_AMOUNT[kind] || 23, cell });
+    const out = makeImage(W, H);
     const d = out.data;
+    const washW = TEAM.washWidth * W;
     for (let y = 0; y < H; y++) {
-      const keep = 1 - rows[y];
+      const ys = (y + 0.5) / H;
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
-        const g = (random() - 0.5) * 6;
-        d[i] = (d[i] + g) * keep; d[i + 1] = (d[i + 1] + g) * keep; d[i + 2] = (d[i + 2] + g) * keep;
+        let [r, g, b] = paperAt(kind, (x + 0.5) / W, ys, plan.paper);
+        if (plan.tint) { r = overlay(r, plan.tint[0], TEAM.tint); g = overlay(g, plan.tint[1], TEAM.tint); b = overlay(b, plan.tint[2], TEAM.tint); }
+        if (plan.left && x < washW) {
+          const a = TEAM.wash * (1 - x / washW);
+          r += (plan.left[0] - r) * a; g += (plan.left[1] - g) * a; b += (plan.left[2] - b) * a;
+        }
+        if (plan.right && x > W - washW) {
+          const a = TEAM.wash * (1 - (W - x) / washW);
+          r += (plan.right[0] - r) * a; g += (plan.right[1] - g) * a; b += (plan.right[2] - b) * a;
+        }
+        const gr = noise[y * W + x] - 128;
+        d[i] = r + gr; d[i + 1] = g + gr; d[i + 2] = b + gr; d[i + 3] = 255;
+      }
+    }
+    for (const box of boxes) drawScaled(out, subjects[box.index].img, box);
+    // The fade, per pixel (tilted on D) via a lookup of 2048 steps.
+    if (FADES[kind]) {
+      const steps = 2048;
+      const lut = new Float32Array(steps + 1);
+      for (let k = 0; k <= steps; k++) lut[k] = fadeAt(-0.2 + 1.2 * (k / steps), kind);
+      const tilt = FADE_TILT[kind] || 0;
+      const fc = plan.fade || [0, 0, 0];
+      for (let y = 0; y < H; y++) {
+        const ys = (y + 0.5) / H;
+        for (let x = 0; x < W; x++) {
+          const s = ys - tilt * ((x + 0.5) / W);
+          const a = lut[Math.round(clamp((s + 0.2) / 1.2, 0, 1) * steps)];
+          if (a <= 0) continue;
+          const i = (y * W + x) * 4;
+          d[i] += (fc[0] - d[i]) * a; d[i + 1] += (fc[1] - d[i + 1]) * a; d[i + 2] += (fc[2] - d[i + 2]) * a;
+        }
       }
     }
     const warnings = [];
     if (boxes.some(b => b.upscale)) warnings.push('upscale');
     if (boxes.some(b => b.short)) warnings.push('short');
-    return { image: out, boxes, warnings };
+    return { image: out, boxes, warnings, plan };
   }
 
   // "<Names> <expression> D.jpg", the WordPress naming the team uses.
@@ -842,7 +1050,8 @@
     TARGETS, PAPER, FADES, GRADES, VARIANTS, LAYOUTS, ALIGN_MIN,
     makeImage, rng, resize, lumaArray, boxBlur, grain, fadeAt, fade, curve, gradeLuma,
     aiSilhouette, register, mapper, shapeMask, keepFromAi, hueKeepFallback, gradeWithKeep, applyMask,
-    alignScore, prepareSubject, renderSubject, maskBox, headInfo, slotsFor, layout, drawScaled, composeFI,
+    alignScore, prepareSubject, renderSubject, kitColour, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
+    fadeColour, teamPlan, TEAM, PAPERS, FADE_TILT, BLACK_POINT, paperAt, overlay, composeFI,
     fileName, estimateUsd,
   });
 });
