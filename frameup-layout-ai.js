@@ -706,6 +706,9 @@
         if (side) body.photos = [body.photos?.[0] || { missing: true }, { url: side.url, title: side.title || reply.sidePhotos[0].who || '', verified: side.verified !== false, focus: side.focus || null, person: reply.sidePhotos[0].who || '', side: 1 }];
         if (reply.subject) body.subject = reply.subject;
       }
+      // The brief run was stopped (the page's timeout fell back to the local
+      // fill): no "designing two" status left behind for a run that never starts.
+      if (signal?.aborted) return { layouts: [], aborted: true };
       setStep('design');
       // The whole design -> critic -> improve run holds one 'run' token (taken
       // only once the brief's reply is in, so a brief that fails never leaks it).
@@ -721,7 +724,7 @@
       } finally { releaseBusy?.(); }
     })();
     run.then(r => { result = r || { layouts: [] }; if (hooks) deliver(); else paintStatus(); })
-      .catch(error => { if (error?.name === 'AbortError') return; failed = 'New layouts are unavailable right now; the template matches are ready.'; paintStatus(); });
+      .catch(error => { if (error?.name === 'AbortError') { result = { layouts: [], aborted: true }; paintStatus(); return; } failed = 'New layouts are unavailable right now; the template matches are ready.'; paintStatus(); });
     function deliver() {
       paintStatus();
       const session = hooks.getSession?.();

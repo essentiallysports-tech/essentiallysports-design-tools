@@ -137,6 +137,8 @@
       if (metrics.length >= 2) return { a: { name: clean(a.name) }, b: { name: clean(b.name) }, metrics };
     }
     const text = String(brief || '');
+    const columns = readColumns(text);
+    if (columns) return columns;
     const vs = text.match(/\b([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)?)\s+(?:vs\.?|v\.?|versus)\s+([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)?)/);
     if (!vs) return null;
     const names = [clean(vs[1]), clean(vs[2])];
@@ -154,6 +156,33 @@
     const rb = runFor(names[1]);
     const metrics = ra.map(s => ({ label: s.label, a: s.value, b: (rb.find(x => x.label === s.label) || {}).value || '' })).filter(m => m.a && m.b);
     return metrics.length >= 2 ? { a: { name: names[0] }, b: { name: names[1] }, metrics } : null;
+  }
+  // A two-column table under the two names ("Sinner Alcaraz" then "Titles 6 8",
+  // "Win % 89% 87%"): each row's first value is the left name's, the second the
+  // right name's. -> { a: { name }, b: { name }, metrics: [{ label, a, b }] } | null.
+  const COL_VALUE = '(\\d[\\d,]*(?:\\.\\d+)?%?|-)';
+  const COL_ROW = new RegExp(`^([A-Za-z][A-Za-z0-9 %.'#&/+-]*?)\\s+${COL_VALUE}\\s+${COL_VALUE}$`);
+  function readColumns(brief, names = null) {
+    const lines = String(brief || '').split('\n').map(l => clean(l.replace(/\t/g, ' '))).filter(Boolean);
+    let pair = Array.isArray(names) && names.length === 2 && names.every(Boolean) ? names.map(clean) : null;
+    if (!pair) {
+      const vs = String(brief || '').match(/\b([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)?)\s+(?:vs\.?|v\.?|versus)\s+([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)?)/);
+      if (!vs) return null;
+      pair = [clean(vs[1]), clean(vs[2])];
+    }
+    const lastOf = n => norm(n).split(' ').pop();
+    const head = lines.findIndex(line => {
+      const w = norm(line).split(' ');
+      return w.length >= 2 && w.length <= 6 && w.includes(lastOf(pair[0])) && w.includes(lastOf(pair[1])) && w.indexOf(lastOf(pair[0])) < w.indexOf(lastOf(pair[1])) && !/\b(?:vs|v|versus)\b/i.test(line);
+    });
+    if (head < 0) return null;
+    const metrics = [];
+    for (let i = head + 1; i < lines.length; i++) {
+      const m = lines[i].match(COL_ROW);
+      if (!m) break;
+      metrics.push({ label: clean(m[1]), a: m[2], b: m[3] });
+    }
+    return metrics.length >= 2 ? { a: { name: pair[0] }, b: { name: pair[1] }, metrics } : null;
   }
   function readVersus(v) {
     if (!v || typeof v !== 'object') return null;
@@ -306,6 +335,23 @@
     // Schedule lines handed in as bullets too (the brief's AI plan): one list, the schedule.
     if (data.schedule.length && data.bullets.length) data.bullets = data.bullets.filter(b => !data.schedule.some(s => norm(s.what) === norm(b.text) || norm(`${s.when} - ${s.what}`) === norm(b.text)));
     data.versus = readVersus(versus);
+    // A two-column table splits by column, never by the AI's read: one side
+    // holding every row and the other a single fact lost the right column
+    // (live 2026-12-08, Sinner 5 facts / Alcaraz 1).
+    const cols = readColumns(text, versus && versus.a && versus.b ? [versus.a.name, versus.b.name] : null);
+    if (cols && versus && typeof versus === 'object') {
+      const keyed = v => new Set(((v && v.facts) || []).map(f => norm(f.text)));
+      const ka = keyed(data.versus && data.versus.a);
+      const kb = keyed(data.versus && data.versus.b);
+      const want = side => cols.metrics.map(m => `${m.label} ${m[side]}`);
+      const whole = want('a').every(t => ka.has(norm(t))) && want('b').every(t => kb.has(norm(t)));
+      if (!whole) {
+        data.versus = {
+          a: { name: clean(versus.a.name || cols.a.name), facts: want('a').slice(0, 5).map(t => ({ text: t })) },
+          b: { name: clean(versus.b.name || cols.b.name), facts: want('b').slice(0, 5).map(t => ({ text: t })) },
+        };
+      }
+    }
     if (data.versus) data.bullets = [];
     // A slot hole only means something between two sides; trailing / lone holes go.
     if (!data.versus || !data.photos.some(p => p.url)) data.photos = data.photos.filter(p => p.url);
@@ -2450,7 +2496,7 @@
   return {
     VERSION, W, H, SAFE, ZONES, CONTENT_TOP, MIN_BODY, MIN_LOWER_FILL, MIN_PHOTO_SHARE, MAX_FACE_OVERLAY, MIN_CLEAR_PHOTO, fillOf, inkBox, photoShare, esLook, faceZone, overlayAt, facesAndOverlays, FONTS, TYPES, MACROS, SHAPES, ROLES, TONES, TOKENS, MAX_LAYERS, MIN_TYPE, STRUCTURES, STRUCTURE_BY_ID, PREFERRED, OPS, PLACEHOLDER_RE,
     clean, norm, digitsIn, num,
-    dataFrom, shapeOf, structuresFor, readCompare, readSchedule, readSides, readTimelineItems,
+    dataFrom, shapeOf, structuresFor, readCompare, readColumns, readSchedule, readSides, readTimelineItems,
     paletteFor, tokenMap, resolveColor, lookup, compile, validate, requiredSlots,
     polish, estimateFit, readingOrder,
     fallbackSpec, applyOps, retone, applyEditPatch, editable, labelFor, slotify, fillTemplate, rankOptions, setSlot, withSamples, SAMPLE_PHOTOS,

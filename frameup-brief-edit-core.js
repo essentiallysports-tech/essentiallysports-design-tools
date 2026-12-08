@@ -631,7 +631,7 @@
   // ─── Suggestion chips for the design on screen ───────────────────────────
   // hasBrief: a carousel needs content for slides 2..N (a canvas design with
   // no brief has none, so the AI could only refuse it).
-  function suggestions(design, { photos = 0, options = 0, hasBrief = true } = {}) {
+  function suggestions(design, { photos = 0, options = 0, hasBrief = true, slides = 0 } = {}) {
     if (!design) return [];
     const ws = design.workspace || 'instagram';
     const key = keyOf(design);
@@ -663,7 +663,7 @@
       const n = core()?.listRowsOf?.(design)?.length || 0;
       if (n > listMax && ws === 'instagram') out.unshift(`Split into ${Math.ceil(n / listMax)} slides`);
       if (n > listMax) out.unshift(`Keep the top ${listMax}`);
-    } else if (ws === 'instagram' && options < 2 && hasBrief && !['listicle-type-1', 'listicle-type-2'].includes(design.template)) out.push('Make it a carousel of 3');
+    } else if (ws === 'instagram' && options < 2 && hasBrief && !(Number(slides) > 1) && !['listicle-type-1', 'listicle-type-2'].includes(design.template)) out.push('Make it a carousel of 3');
     if (!NO_HEADLINE.has(design.template)) out.push('Shorten the headline');
     return [...new Set(out)].slice(0, 5);
   }

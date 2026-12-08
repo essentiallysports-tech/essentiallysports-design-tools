@@ -1315,6 +1315,70 @@ His head-first slide beat the tag by inches.`,
       maxNotes: 2, research: false,
     },
   },
+  // ── 50-52. Brief hardening (2026-12-08): shapes the live probe broke ──
+  // A ranking pasted as "1 Team" lines (no "." or "#"): it is the person's
+  // list, never replaced by a web check of another ranking.
+  {
+    id: 'cfb-bare-numbered-ranking',
+    sport: 'college',
+    classes: ['messy-casing'],
+    brief: `POLL TOP 10 - WEEK 12
+
+1 Northfield State
+2 Lakeside Tech
+3 River Valley
+4 Cedar Point
+5 Mount Harmon
+6 Pine Ridge
+7 Westbrook
+8 Eastgate
+9 Summit Bay
+10 Harbor City`,
+    expect: {
+      slides: 2,
+      table: { rows: 10, cols: 2 },
+      must: ['POLL TOP 10 - WEEK 12', 'Northfield State', 'Mount Harmon', 'Pine Ridge', 'Harbor City'],
+      perSlide: [{ n: 1, templates: ['list'], lines: ['Northfield State'] }],
+      maxNotes: 2, research: false,
+    },
+  },
+  // The person's own "<" and ">" are copy ("<3", "<20 minutes", "3 < 5"),
+  // never an HTML tag that takes the words between them (and a slide) away.
+  {
+    id: 'nba-angle-brackets-as-copy',
+    sport: 'nba',
+    classes: ['cover-slides', 'messy-casing'],
+    brief: `Cover: Riley Vance <3 home fans
+Slide 2: Bench minutes <20 for the starters, >35 for Vance
+Slide 3: Score was 3 < 5 at half and 7 > 2 in OT`,
+    expect: {
+      slides: 3, sections: 3,
+      must: ['Riley Vance <3 home fans', 'Bench minutes <20 for the starters, >35 for Vance', 'Score was 3 < 5 at half and 7 > 2 in OT'],
+      mustNot: ['Cover:', 'Slide 2:', 'Slide 3:'],
+      maxNotes: 2, research: false,
+    },
+  },
+  // A carousel that writes each entry's number on its own slide supplies its
+  // data: no paid web check (it found nothing and ran on every design).
+  {
+    id: 'nba-written-slides-no-research',
+    sport: 'nba',
+    classes: ['cover-slides', 'closing-question'],
+    brief: `COVER: 5 rookies who already look like stars
+Slide 2: Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it
+Slide 3: Owen Pratt - 17.8 PPG off the bench
+Slide 4: Theo Lang - 19.0 PPG and highlight dunks nightly
+Slide 5: Kai Brenner - 41% from three
+Slide 6: Jace Moreau - 15.2 PPG in his first year
+Slide 7: Which rookie wins ROY? Comment below
+Note: use the blue ES style, keep it punchy`,
+    expect: {
+      slides: 7, sections: 7,
+      must: ['5 rookies who already look like stars', 'Marcus Dell - 21.4 PPG, the No. 1 pick is living up to it', 'Kai Brenner - 41% from three'],
+      mustNot: ['Note: use the blue ES style, keep it punchy'],
+      maxNotes: 2, research: false,
+    },
+  },
 ];
 
 export default CASES;

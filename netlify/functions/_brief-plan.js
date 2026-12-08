@@ -632,7 +632,9 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
       if (rows.length <= 4 && rows.every(r => r.length >= 8 && r.length <= 170)) out.push([{ template: 'bullets-photo', why: 'The headline with its points', uses: [], built: 'structure', fields: { title: head, bullets: rows } }]);
       out.push(splitEven(rows, 6).map(part => ({ template: 'asap-template-1', why: 'The headline with its facts, as bullets', uses: [], built: 'structure', fields: { title: head, rows: part } })));
     }
-    if (sk.quote && !title && lines.length <= 2) out.push([{ template: 'long-quote', why: 'Their words, as said', uses: [], built: 'structure', fields: { text: sk.quote.text } }]);
+    // (Not when the brief names who said it: the Long Quote has no line for
+    // the speaker, so the attribution was lost; the Quote Card above keeps it.)
+    if (sk.quote && !sk.quote.speaker && !title && lines.length <= 2) out.push([{ template: 'long-quote', why: 'Their words, as said', uses: [], built: 'structure', fields: { text: sk.quote.text } }]);
   }
   // A slide of one line: its title alone, or one untitled line under a bare
   // "SLIDE 2" label (live: 4 of 8 one-sentence slides were left out, "could
@@ -641,10 +643,13 @@ function fallbackDesigns(sk, { tweets = [] } = {}) {
   if (statement && !sk.tweets.length) {
     if (sk.question) out.push([{ template: 'question', why: 'Your closing question', uses: [], built: 'structure', fields: { question: statement, text: statement } }]);
     const pills = CORE.chunkWords(statement, 20, 4);
-    if (pills.length && squash(pills.join(' ')) === squash(statement)) out.push([{ template: 'cover', why: 'The slide title over a photo', uses: [], built: 'structure', fields: { pills } }]);
-    // An untitled later line (too long for a Cover's pills, or the 3rd Cover
-    // in a row): the line as the point under the carousel's own headline.
-    if (!title && !sk.question && sk.carouselTitle && statement.length >= 8 && statement.length <= 170 && squash(statement) !== squash(sk.carouselTitle)) out.push([{ template: 'bullets-photo', why: 'Your line under the carousel headline', uses: [], built: 'structure', fields: { title: CORE.clean(sk.carouselTitle), bullets: [statement] } }]);
+    const coverHolds = pills.length && squash(pills.join(' ')) === squash(statement);
+    if (coverHolds) out.push([{ template: 'cover', why: 'The slide title over a photo', uses: [], built: 'structure', fields: { pills } }]);
+    // An untitled later line too long for a Cover's pills: the line as the
+    // point under the carousel's own headline. Only then: as a variety swap it
+    // printed the cover's headline again on every third slide (live
+    // 2026-12-08), so a line a Cover holds stays a Cover like its siblings.
+    if (!coverHolds && !title && !sk.question && sk.carouselTitle && statement.length >= 8 && statement.length <= 170 && squash(statement) !== squash(sk.carouselTitle)) out.push([{ template: 'bullets-photo', why: 'Your line under the carousel headline', uses: [], built: 'structure', fields: { title: CORE.clean(sk.carouselTitle), bullets: [statement] } }]);
   }
   return withTweetPart(out, sk, tweets);
 }
@@ -1021,6 +1026,25 @@ function blockingInstructions(plan) {
     });
   });
   return plan.instructions.filter(i => !(lines.has(key(i.text)) && (i.kind === 'label' || sks.some(sk => sk.table || sk.groups))));
+}
+// A skeleton slide without the lines the plan filed as directions ("image of
+// ohtani bat flip", "use headshots for each player, ES blue bg"), so
+// FrameUp's own designs of it (fallbackDesigns) never print a note as a
+// bullet or a row. A table's headers and a group's title stay (they are copy
+// the model may file as a label). -> the slide (a copy when lines went).
+function withoutInstructions(plan, sk) {
+  if (!sk || !plan || !Array.isArray(plan.instructions) || !plan.instructions.length) return sk;
+  const told = blockingInstructions(plan).map(i => norm(String(i.text || '').replace(/[:\s]+$/, ''))).filter(t => t.length >= 4);
+  if (!told.length) return sk;
+  const isNote = line => {
+    const l = norm(String(line || '').replace(/[:\s]+$/, ''));
+    if (!l) return false;
+    return told.some(t => t === l || (t.split(' ').length >= 3 && l.includes(t) && t.length >= l.length * 0.6) || (l.split(' ').length >= 3 && t.includes(l)));
+  };
+  const items = (sk.items || []).filter(line => !isNote(line));
+  const title = isNote(sk.title) ? '' : sk.title;
+  if (items.length === (sk.items || []).length && title === sk.title) return sk;
+  return { ...sk, title, items };
 }
 // Field keys that are never printed copy (logo lookups, layout ids, colours,
 // generated ranks, a highlight target that names a printed row).
@@ -1480,4 +1504,4 @@ function withSlides(plan, slides) {
 const slideCopy = (plan, n) => plan.copy.filter(c => c.slide === n);
 const headlineOf = plan => (plan.copy.find(c => c.slide === 1 && c.role === 'headline') || {}).text || '';
 
-module.exports = { restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };
+module.exports = { withoutInstructions, restoreDropped, slideOwnLines, dropInventedLayers, restoreTyped, asTyped, slideText, blockingInstructions, slideLines, layoutMisses, oneValueList, tableProblems, STRUCT, MAX_NOTES, cleanNotes, normaliseLike, withSlides, applyStructure, tweetDesign, applyHighlight, matchRow, fallbackDesigns, splitEven, inventedStrings, sourceOf, slideMap, planProblems, planRepairPrompt, stripLabels, isComparison, sidedOption, labelLead, LABEL_LEAD, systemPrompt, userPrompt, normalisePlan, extractJson, designProblems, roleProblems, validate, repairPrompt, slideCopy, headlineOf, holds, norm, squash, layoutInput, needsLayout, keepsStructure, planFromVersus, runPlan, writerBlock, generateProblems, LABEL_PRINTED, CARD_FIT_CHARS, MAX_SLIDES, SLOT_ROLES };

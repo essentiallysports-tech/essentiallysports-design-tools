@@ -313,7 +313,10 @@
     // Another slide is open: the edit changes that slide only, and says so.
     const number = Brief()?.slideScope?.()?.number || 0;
     els.tip.textContent = number ? `Changes slide ${number} only` : 'Your words stay as written';
-    const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas || number ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3) });
+    // Slides already in the carousel: no "Make it a carousel" offer under one.
+    let slides = 0;
+    try { slides = typeof getFilledSlideIndexes === 'function' ? getFilledSlideIndexes().length : 0; } catch (error) { slides = 0; }
+    const chips = Core().suggestions(design, { photos: s.photos.length, options: s.fromCanvas || number ? 1 : s.options.length, hasBrief: Boolean(s.brief && s.brief.length >= 3), slides });
     els.chips.innerHTML = chips.map(text => `<button type="button" class="fu-brief__chip-btn" data-chip="${esc(text)}">${esc(text)}</button>`).join('');
     // Said once: a done edit's reply is in the list already, so the status line steps aside.
     const newest = list[list.length - 1];

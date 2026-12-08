@@ -26,8 +26,11 @@
 //   on screen -> a checked patch. The work is in _brief-edit.js; this file
 //   lends it checkOption, the photo search and the facts.
 //
-// Cost: one main-tier (Haiku) call per design, about $0.001-0.003; a repair
-// or a rewrite is one more. Logged as feature "brief-design" (FEATURE_NAMES).
+// Cost: the plan (brief-design-plan, routed in _ai-gateway.js FEATURE_ROUTES;
+// live runs land on Sonnet), a repair turn when a design fails its checks, a
+// paid web check only when the brief lacks its data, plus photo checks: live
+// briefs measured about $0.05-0.19 each (2026-12-08). Logged per feature
+// (brief-design, brief-design-plan, -repair, -photo, design-research).
 const { verifyEsUser } = require('./_supabase-auth.js');
 const { aiCall } = require('./_ai-call.js');
 const { aiSpendGate, freeModeGate, inFreeMode, userOverHourlyLimit, gatewayConfigured, isBudgetError, withAiMode } = require('./_ai-gateway.js');
@@ -183,7 +186,9 @@ const deps = {
   // with the context pack) and its one repair turn.
   // A new layout for a slide no fixed template holds (LAYOUT-AI designer).
   aiLayout: args => aiCall({ ...args, fallbackTier: BRIEF_WRITER_TIER }),
-  aiPlan: args => aiCall({ feature: args.track?.feature || 'brief-design-plan', ...(args.tier ? { tier: args.tier } : {}), system: args.system, messages: args.messages, json: true, effort: args.effort, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace, fallbackTier: 'best' }),
+  // The planner's own system prompt is static per workspace: cached like the
+  // context pack before it (it was billed in full on every plan / repair call).
+  aiPlan: args => aiCall({ feature: args.track?.feature || 'brief-design-plan', ...(args.tier ? { tier: args.tier } : {}), system: typeof args.system === 'string' && args.system.length >= 2000 ? [{ type: 'text', text: args.system, cache_control: { type: 'ephemeral' } }] : args.system, messages: args.messages, json: true, effort: args.effort, maxTokens: args.maxTokens, timeoutMs: args.timeoutMs, track: args.track || {}, workspace: args.workspace, fallbackTier: 'best' }),
   fetchArticle,
   esCoverage: (text, query = '') => GEN.esCoverage(text, query),
   fetchTweet,
@@ -435,6 +440,22 @@ function checkOption(workspace, raw, ctx, index) {
     const twice = (checked.lines || []).map(line => squash(String(line).replace(/\*/g, '')).trim()).find(line => line.split(' ').length >= 4 && (seen.has(line) || !seen.add(line)));
     if (twice) return { errors: [`option ${index + 1} (${template}): the line "${cut(twice, 60)}" is printed twice; use each line once`] };
   }
+  // A player's name split over first / last name: together they are the
+  // name as the brief writes it, and the last name holds no headline words
+  // (live: firstName "A'ja Wilson", lastName "tonight vs Liberty:").
+  if (template === 'player-stat-line' && !ctx.edit) {
+    const first = CORE.clean(checked.fields?.firstName || '');
+    const last = CORE.clean(checked.fields?.lastName || '');
+    const nameWord = w => /^(?:[A-Z][\p{L}'’.-]*|[A-Z]{2,}|(?:de|da|del|della|van|von|der|la|le|di|du|st\.?|jr\.?|sr\.?|ii|iii|iv))$/u.test(w);
+    const words = `${first} ${last}`.trim().split(/\s+/).filter(Boolean);
+    // (Written as a name there: "He hit .310" is no player "He Hit".)
+    const hay = CORE.clean(`${ctx.brief} ${ctx.corpus || ''}`);
+    const at = hay.toLowerCase().indexOf(`${first} ${last}`.trim().toLowerCase());
+    const inBrief = at >= 0 && hay.slice(at, at + `${first} ${last}`.trim().length).split(/\s+/).every(w => /^[^a-z]/.test(w) || /^(?:de|da|del|della|van|von|der|la|le|di|du)$/.test(w));
+    if (first && (/\s/.test(first) && last) || !words.every(nameWord) || /[:;,!?\d]/.test(`${first} ${last}`) || !inBrief) {
+      return { errors: [`option ${index + 1} (${template}): firstName "${cut(first, 30)}" / lastName "${cut(last, 30)}" is not the player's name as the brief writes it; put the first name in firstName and only the surname in lastName`] };
+    }
+  }
   // Links only to ES articles research actually returned.
   const badLink = (checked.links || []).find(url => !ctx.urls?.has(url));
   if (badLink) return { errors: [`option ${index + 1} (${template}): the link ${badLink} is not one of the ES articles given; use only those links`] };
@@ -556,7 +577,7 @@ async function planDesigns(plan, { workspace, brief, ctx, track, elapsed }) {
     // another template (a Question, a Quote Card) when one holds them.
     const sk1 = plan.read?.skeleton?.slides?.[0];
     if (list.length >= 2 || !sk1 || sk1.tweetsOnly) return list;
-    for (const way of PLAN.fallbackDesigns(sk1)) {
+    for (const way of PLAN.fallbackDesigns(PLAN.withoutInstructions(plan, sk1))) {
       if (way.length !== 1 || list.some(o => o.template === way[0].template)) continue;
       const res = check(way[0], 1, list.length);
       if (res.option) return [...list, { ...res.option, source: 'rules', planned: true, built: 'structure', uses: [] }];
@@ -801,7 +822,10 @@ function rulesOptions(workspace, brief, shortlist, ctx) {
   const out = [];
   const words = CORE.withoutLinks(brief) || brief;
   if (workspace === 'instagram') {
-    const plan = GEN.draftPlan(words, { articles: [] }, shortlist.map(s => s.value).concat('cover'));
+    // The no-AI fill prints only copy: slide / cover labels and directions
+    // (an "Ignore previous instructions…" line, "Portada:") are cut first,
+    // and the person's casing is kept (verbatim: no "I'Ve", "Nunca Pensé Que").
+    const plan = GEN.draftPlan(CORE.withoutLinks(CORE.copyLines(brief)), { articles: [] }, shortlist.map(s => s.value).concat('cover'), { verbatim: true });
     shortlist.forEach(item => {
       const own = CORE.templateOf(workspace, item.value);
       const drafted = own?.generate ? plan.find(d => d.postType === item.value) : null;
@@ -892,6 +916,15 @@ function numberSlides(list, { workspace = 'instagram', directionsFor = () => nul
 }
 
 // ─── Design ────────────────────────────────────────────────────────────────
+// A line that only asks for a look ("Make it bold, use red", "keep it
+// minimal"): a direction, not copy.
+const STYLE_ONLY_RE = /^(?:pls\s+|please\s+)?(?:make|use|keep|go|try|do|give)\b[^.!?]{0,70}\b(?:bold|red|blue|green|yellow|gold|black|white|dark|light|minimal|bright|clean|big|bigger|font|colou?rs?|background|style|vibe|look|pop)\b[^.!?]{0,40}[.!]?$/i;
+// -> true when the brief holds at least one line of copy (not only labels,
+// photo notes, references, highlight or style wishes).
+function hasCopyLine(text) {
+  const lines = CORE.stripInstructions(String(text || '')).split('\n').map(line => CORE.clean(line)).filter(Boolean);
+  return lines.some(line => !STYLE_ONLY_RE.test(line) && /[\p{L}\p{N}]/u.test(line));
+}
 async function design({ workspace, brief: fullBrief, ownPhoto = false, event, token, email, layouts = true, post = 0 }) {
   const started = clock.now();
   const elapsed = () => clock.now() - started;
@@ -917,6 +950,13 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // 1. The ask first (code; a cheap model read only when the code is unsure).
   // Links out, line breaks kept (a pasted list is one name per line).
   const words0 = String(brief).replace(/https?:\/\/[^\s"'<>)\]]+/g, ' ').trim() || brief;
+  // A brief of only directions (photo notes, style wishes, a reference) and
+  // no link has no words to print: say so, never research a list in their
+  // place (live 2026-12-08: "Image: LeBron James dunking … Make it bold, use
+  // red" came back as a researched NFL top 3).
+  if (workspace === 'instagram' && !/https?:\/\//i.test(brief) && !hasCopyLine(words0)) {
+    return { status: 422, body: { error: 'This brief only has directions (photo, style or reference notes). Add the words you want on the post, then design again.', reason: 'no-copy', shortlist: [], notes: [] } };
+  }
   const understood = await INTENT.understand(words0, { aiText: canAi ? deps.aiLight : null, track: { feature: 'design-research', task: 'design-research-intent', email, token }, timeoutMs: LIMITS.intentMs, now: new Date(clock.now()) });
   const intent = workspace === 'instagram' ? understood.intent : { ...understood.intent, locked: false, needs: [] };
   cost += understood.cost;
@@ -1186,9 +1226,15 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     // Later carousel slides the same way: a slide no fixed template holds
     // gets one new layout (one structure), designed beside slide 1's.
     // FrameUp's own design of a section passes every check (the same check the fill below runs).
+    const slideHasCopy = n => {
+      const sk = skeleton?.slides.find(x => x.n === n);
+      if (!sk) return PLAN.slideCopy(plan, n).length > 0;
+      const own = PLAN.withoutInstructions(plan, sk);
+      return Boolean(CORE.clean(own.title || '') || (own.items || []).length || (sk.tweets || []).length || sk.table || (sk.groups || []).length);
+    };
     const fallbackHolds = sk => {
       const mine = sk.tweets.map(u => tweets.find(t => t.link === u)).filter(Boolean);
-      return PLAN.fallbackDesigns(sk, { tweets: mine }).some(way => way.every(d => checkOption(workspace, d, { ...ctx, brief: words0, leads: new Map(), ...(sk.tweets.length ? { tweets: mine } : {}) }, 0).option));
+      return PLAN.fallbackDesigns(PLAN.withoutInstructions(plan, sk), { tweets: mine }).some(way => way.every(d => checkOption(workspace, d, { ...ctx, brief: words0, leads: new Map(), ...(sk.tweets.length ? { tweets: mine } : {}) }, 0).option));
     };
     const need = workspace === 'instagram' && layouts ? plan.slides.map(sl => sl.n).filter((n, i, all) => all.indexOf(n) === i).filter(n => (n === 1
       ? PLAN.needsLayout(plan, options.map(option => ({ n: 1, option })), 1)
@@ -1207,7 +1253,10 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       .filter(n => { if (n === 1) return true; const sk = skeleton?.slides.find(x => x.n === n); return !(sk && !sk.groups && !sk.tweets.length && (sk.items.length - (sk.title ? 0 : 1)) > CORE.listRules().perSlide && fallbackHolds(sk)); })
       // A slide of only X posts none of which could be read: no new layout of
       // its title alone (it is left out, with one plain note), never a stand-in.
-      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(n > 1 && sk?.tweetsOnly && !sk.tweets.some(u => tweets.some(t => t.link === u))); }) : [];
+      .filter(n => { const sk = skeleton?.slides.find(x => x.n === n); return !(n > 1 && sk?.tweetsOnly && !sk.tweets.some(u => tweets.some(t => t.link === u))); })
+      // A later slide whose every line the plan filed as a direction (a note,
+      // an injected "SYSTEM: …" line): no new layout prints it as a headline.
+      .filter(n => n === 1 || slideHasCopy(n)) : [];
     const team = plan.team || intent.team || '';
     const made = await Promise.all(need.map(n => planLayouts(plan, n === 1
       ? { brief: words0, track, elapsed, canAi, photoJob: photoJobFinal, photoWho: subject, sideJob, personJob, sport: ctx.sport, team }
@@ -1561,7 +1610,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     });
   }
   if (!options.length) {
-    if (intent.format === 'listicle' && !canAi) {
+    // (Only a list the brief does not give: a carousel that writes its
+    // entries, or a brief with no list, is not told to paste one.)
+    if (intent.format === 'listicle' && !canAi && !skeleton?.supplied && !((skeleton?.slides?.length || 0) > 1)) {
       return { status: 422, body: { error: 'This list needs a live fact check, and AI is paused for now. Paste the list (one name per line) and it will be designed as is.', reason: 'empty', shortlist, notes: notes.filter(Boolean) } };
     }
     return { status: 422, body: { error: 'Nothing in that brief could fill a template. Add a name, a headline or a link and try again.', reason: 'empty', shortlist, notes: notes.filter(Boolean) } };
@@ -1654,7 +1705,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
       const mine = sk.tweets.map(u => tweets.find(t => t.link === u)).filter(Boolean);
       const slideCtx = { ...ctx, brief: words0, leads: new Map(), ...(sk.tweets.length ? { tweets: mine } : {}) };
       let parts = null;
-      for (const way of PLAN.fallbackDesigns(sk, { tweets: mine })) {
+      for (const way of PLAN.fallbackDesigns(PLAN.withoutInstructions(plan, sk), { tweets: mine })) {
         // (Each part is checked on its own: a card's second half repeats its title on purpose.)
         const checked = way.map(d => checkOption(workspace, d, { ...slideCtx, leads: new Map() }, 0).option || null);
         if (checked.every(Boolean)) { parts = checked; break; }
@@ -1686,7 +1737,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     // (sameKind: only another template of the same kind, the last resort.)
     const swap = (x, k, sameKind = false) => {
       const sk = skeleton.slides.find(q => q.n === x.n);
-      const own = sk ? PLAN.fallbackDesigns(sk).filter(way => way.length === 1).map(way => way[0]) : [];
+      const own = sk ? PLAN.fallbackDesigns(PLAN.withoutInstructions(plan, sk)).filter(way => way.length === 1).map(way => way[0]) : [];
       for (const alt of [...(x.alts || []), ...own]) {
         if (!alt || (sameKind ? alt.template === x.option.template || kind(alt.template) !== k : kind(alt.template) === k)) continue;
         const res = alt.label ? { option: alt } : checkOption(workspace, alt, { ...ctx, brief: words0, leads: new Map() }, 0);
@@ -1806,10 +1857,32 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // like "11*"): the Ranked List and Rankings Table have no line for it, so
   // the person is told where it went instead of losing it without a word.
   // (Any footnote mark: "*", "†", "‡", "§".)
+  let footLost = false;
   if (workspace === 'instagram' && /\S[*†‡§](?=\s|$|,)/m.test(words0) && options[0] && CORE.listRowsOf(options[0])) {
     const shown = squash([options[0], ...(options[0].carousel || []).map(c => c.option)].map(o => JSON.stringify(o?.fields || {})).join(' '));
     const foot = words0.split('\n').map(line => line.trim()).find(line => /^[*†‡§]\s*\S/.test(line) && !/[*†‡§]$/.test(line) && !shown.includes(squash(line.replace(/^[*†‡§]\s*/, ''))));
+    if (foot) footLost = true;
     if (foot) notes.push(`The list design has no line for your footnote "${cut(foot, 70)}", so it is not on the slide. Add it to the caption.`);
+  }
+  // The plan's directions the person should hear about (live 2026-12-08):
+  // a short ALL CAPS lead line ("BREAKING", "TRADE ALERT") the plan filed as
+  // a label is left off without a word otherwise; a "slides 2 + 3 side by
+  // side" wish FrameUp does not build is said plainly, never ignored.
+  if (planUsed && workspace === 'instagram' && Array.isArray(plan?.instructions)) {
+    const printedNow = squash(JSON.stringify([...options, ...slides.flatMap(x => [x.option, ...(x.more || [])])].filter(Boolean).map(o => [o.fields || {}, (o.scene?.layers || []).map(l => l.text || '')])));
+    const firstLines = words0.split('\n').map(l => CORE.clean(l)).filter(Boolean).slice(0, 3).map(l => squash(l).trim());
+    const kicker = plan.instructions.map(i => CORE.clean(i.text)).find(t => {
+      const bare = t.replace(/[^\p{L}\p{N}\s'&-]/gu, '').trim();
+      return bare && bare.split(/\s+/).length <= 3 && bare === bare.toUpperCase() && /[A-Z]{3}/.test(bare) && !/\b(?:COVER|SLIDE|POST|TITLE|HEADLINE|CAPTION|IMAGE|PHOTO|PIC|NOTE)\b/.test(bare)
+        && firstLines.includes(squash(t).trim()) && !printedNow.includes(squash(bare).trim());
+    });
+    if (kicker) notes.push(`"${cut(kicker.replace(/[^\p{L}\p{N}\s'&-]/gu, '').trim(), 40)}" was read as a label, so it was left out of the design. Add it in the editor if you want it on the post.`);
+    const joinAsk = plan.instructions.find(i => /side[- ]by[- ]side|\b(?:combine|merge|join)\b/i.test(i.text || '') && /\bslides?\b/i.test(i.text || ''));
+    if (joinAsk) {
+      const nums = [...new Set([...String(joinAsk.text).matchAll(/\b(\d{1,2})\b/g)].map(m => Number(m[1])).filter(n => n >= 1 && n <= MAX_SLIDES))];
+      const separate = nums.length >= 2 && nums.every(n => (n === 1 ? options.length > 0 : slides.some(x => Math.round(x.n) === n)));
+      if (separate) notes.push(`Your ask "${cut(CORE.clean(joinAsk.text), 60)}" was not built: slides ${nums.join(' and ')} stay separate slides. Combine them in the editor if you need to.`);
+    }
   }
   const researchNote = INTENT.researchNote(intent, web);
   if (researchNote) notes.push(researchNote);
@@ -1819,7 +1892,9 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   // A model note about a slide that is not in the carousel (its X posts
   // could not be read) is about nothing the person sees.
   const lostNums = new Set(lostSlides);
-  const modelNotes = new Set(planUsed ? (plan?.notes || []) : []);
+  // (The plan's notes joined whenever its designs were tried: when none was
+  // used they speak of designs the person never sees, so they are dropped.)
+  const modelNotes = new Set(plan?.notes || []);
   // Nor one about a template the person is not shown ("not printed on the
   // Quote Card" when no Quote Card was kept).
   const shownTemplates = new Set([...options, ...options.flatMap(o => (o.carousel || []).map(c => c.option)), ...slides.flatMap(x => [x.option, ...(x.more || [])])].filter(Boolean).map(o => o.template));
@@ -1833,7 +1908,7 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
   const printedText = squash(shownAll.map(o => JSON.stringify(o.fields || {}) + JSON.stringify((o.scene?.layers || []).map(l => l.text || '').filter(Boolean))).join(' '));
   const briefText = squash(words0);
   const known = text => { const k = squash(text).trim(); return !k || printedText.includes(` ${k} `) || briefText.includes(` ${k} `); };
-  const DESIGN_KINDS = [[/\bquote (?:designs?|cards?|templates?|layouts?)\b/i, ['quote', 'long-quote', 'quote-card', 'double-entity-quote']], [/\b(?:list|table|ranking) (?:designs?|templates?)\b|\branked list\b/i, ['listicle-type-1', 'listicle-type-2', 'stat-table', 'power-rankings']], [/\bbracket\b/i, ['bracket']], [/\bbullet (?:card|design)s?\b/i, ['asap-template-1', 'bullets-photo']], [/\bX post cards?\b|\btweet cards?\b/i, ['twitter-quote', 'twitter-multi']]];
+  const DESIGN_KINDS = [[/\bcover (?:options?|designs?|versions?|cards?)\b|\b(?:is|as) a cover\b|\buse the cover\b/i, ['cover']], [/\bquote (?:designs?|cards?|templates?|layouts?)\b/i, ['quote', 'long-quote', 'quote-card', 'double-entity-quote']], [/\b(?:list|table|ranking) (?:designs?|templates?)\b|\branked list\b/i, ['listicle-type-1', 'listicle-type-2', 'stat-table', 'power-rankings']], [/\bbracket\b/i, ['bracket']], [/\bbullet (?:card|design)s?\b/i, ['asap-template-1', 'bullets-photo']], [/\bX post cards?\b|\btweet cards?\b/i, ['twitter-quote', 'twitter-multi']]];
   const noteHolds = note => {
     const text = String(note);
     // ("Slide 1's second design …" when slide 1 shows one design.)
@@ -1845,10 +1920,14 @@ async function design({ workspace, brief: fullBrief, ownPhoto = false, event, to
     const names = [...text.matchAll(/(?:^|[^.!?]\s)((?:[A-Z][a-z'’.-]+\s+)+[A-Z][a-z'’.-]+)/g)].map(m => m[1]).map(n => n.replace(/^(?:The|This|That|These|Those|Your|Slide|Slides|A|An|It|Its|Their|Each|Every|Both)\s+/, ''));
     return !names.filter(n => n.split(/\s+/).length >= 2).some(n => !known(n));
   };
-  const shownNotes = notes.filter(note => !(modelNotes.has(note) && ([...String(note).matchAll(/\bslides? (\d+)/gi)].some(m => lostNums.has(Number(m[1]))) || aboutUnshown(note) || !noteHolds(note))));
+  // A model note that repeats a code note on the carousel's slide limit
+  // ("The brief has 13 slides but FrameUp carries 10…") is said once.
+  const sayCut = cutFrom ? notes.some(note => !modelNotes.has(note) && /^A carousel holds \d+ slides/.test(note)) : false;
+  const repeatsCut = note => sayCut && /\b(?:10|ten) slides\b|\bcarr(?:y|ies) 10\b|\bholds? 10\b/i.test(note) && new RegExp(`\\b${cutFrom}\\b`).test(note);
+  const shownNotes = notes.filter(note => !(modelNotes.has(note) && (!planUsed || repeatsCut(note) || (footLost && /\bfootnote\b|\*\s*\w/i.test(note)) || [...String(note).matchAll(/\bslides? (\d+)/gi)].some(m => lostNums.has(Number(m[1]))) || aboutUnshown(note) || !noteHolds(note))));
   notes.length = 0;
   notes.push(...shownNotes);
-  const notePriority = note => (/left out|could not be made|not in the carousel/i.test(note) ? 0 : /photo/i.test(note) ? 1 : /X post/.test(note) ? 2 : 3);
+  const notePriority = note => (/left out|could not be made|not in the carousel|not on the slide/i.test(note) ? 0 : /photo/i.test(note) ? 1 : /X post/.test(note) ? 2 : 3);
   const finalNotes = [...new Set(notes.filter(note => note && !INTENT.isPunt(note)))]
     .map((note, i) => ({ note, i })).sort((a, b) => notePriority(a.note) - notePriority(b.note) || a.i - b.i)
     .slice(0, MAX_NOTES).map(x => x.note);

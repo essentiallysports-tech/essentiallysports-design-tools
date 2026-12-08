@@ -1026,7 +1026,12 @@
         fail(error.name === 'AbortError' ? new Error('That took too long. Try again, or shorten the brief.') : error);
         return;
       }
-      data = { options: local.map((option, rank) => ({ ...option, id: `brief-local-${rank}`, rank })), photos: [], tweets: [], cutouts: [], subject: '', engine: 'local', notes: ['Filled without AI: the AI didn’t answer, so this uses your words as written.'] };
+      // A carousel brief filled without AI gets slide 1 only: the later slides
+      // are emptied (Put them back restores them), never left holding the last
+      // brief's carousel, and the note says the rest needs a retry.
+      let multi = 0;
+      try { multi = ws === 'instagram' ? (Core().readSections?.(brief) || []).length : 0; } catch (err) { multi = 0; }
+      data = { options: local.map((option, rank) => ({ ...option, id: `brief-local-${rank}`, rank })), photos: [], tweets: [], cutouts: [], subject: '', engine: 'local', localSlides: multi, notes: [multi >= 2 ? `Filled without AI: the AI didn’t answer, so only slide 1 uses your words as written. Try again for all ${multi} slides.` : 'Filled without AI: the AI didn’t answer, so this uses your words as written.'] };
     }
     clearTimeout(timeout);
     if (running !== controller) return;
@@ -1090,8 +1095,8 @@
       // last slide is the highest slot filled, so a gap (a slide that could
       // not be designed) never clears a slide just filled after it.
       const lastSlot = slides.reduce((most, s, i) => Math.max(most, Number.isInteger(s?.slot) && s.slot >= 1 ? s.slot : i + 1), 0);
-      const count = Math.min(Apply().carouselSize?.() || 10, Math.max(Number(data.slideCount) || 0, slides.length ? lastSlot + 1 : 0));
-      if (count >= 2) {
+      const count = data.localSlides >= 2 ? 1 : Math.min(Apply().carouselSize?.() || 10, Math.max(Number(data.slideCount) || 0, slides.length ? lastSlot + 1 : 0));
+      if (count >= 2 || data.localSlides >= 2) {
         // Slots up to the last one the brief meant to fill but did not (a
         // slide that could not be designed, or a slot the reply skipped) are
         // emptied too, so an earlier design never sits inside the new carousel.
@@ -1249,10 +1254,11 @@
   async function renderThumbs(controller) {
     const mine = session;
     const todo = mine.options.map((_, i) => i).filter(i => !mine.thumbs[i]);
-    if (!todo.length) return;
-    let api;
-    try { api = await renderer(mine.ws); } catch (error) { return; }
-    for (const i of todo) {
+    // (No option preview left to draw still leaves the slide strip: a
+    // one-option carousel kept slides 2-N as grey tiles.)
+    let api = null;
+    if (todo.length) { try { api = await renderer(mine.ws); } catch (error) { api = null; } }
+    for (const i of api ? todo : []) {
       if (session !== mine || controller.signal.aborted) return;
       try {
         // A new layout draws from its own scene (no editor frame needed).

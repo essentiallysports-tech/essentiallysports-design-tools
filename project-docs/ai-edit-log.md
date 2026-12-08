@@ -4,6 +4,71 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-08 — Suhail (Claude, Design from a brief: rollout hardening) (worktree ds-branches/brief-harden, off origin/main e619e8c, committed on branch brief-harden, NOT pushed)
+- Workflow step: fix the CONFIRMED findings from the pre-rollout brief probe, adding a regression test for each. The two-photo cover is out of scope (branch two-photo-cover).
+- **Words kept as typed:**
+  - The copy is no longer re-cased: CORE.recase is now the identity, and quotes are not title-cased in _brief-intent or es-generate draftPlan.
+  - "<" and ">" in copy survive. The new CORE.stripTags strips only real HTML tag names and comment, script and style blocks in a linear scan. It is used by cleanBrief, which cuts the brief before scanning, and by the core, intent and GEN clean.
+  - Labels (COVER, Slide 1 -, POST 1) are never printed as the headline. localOptions and rulesOptions use CORE.copyLines/leadCopy.
+- **Reading:**
+  - A ranking pasted as bare "1 Team" lines is read as a list in readTable, and the grid rule is now 10 or more rows.
+  - "Slide One:" through "Slide Twelve:" are read as slide labels, and "Cover /" as a cover label.
+  - Golf events (The Open, Ryder Cup, the Masters) are read as golf, not tennis.
+  - Two-column tables are split by column (LCORE.readColumns), and dataFrom rebuilds a bad AI versus split.
+  - paletteFor ignores a team word that is only a stat-row label, and ignores team words when the sport is individual.
+- **Directions never become copy:**
+  - More note forms are recognised: img, design note, pic idea, mood board, ref for the layout =, row-colour wishes, "-- … --", a trailing "- highlight X in gold", and "(cover)".
+  - Lines aimed at the AI ("Ignore previous instructions", "SYSTEM:") are treated as directions.
+  - FrameUp's own fallback designs drop the plan's instruction lines (PLAN.withoutInstructions).
+  - A slide that holds only directions gets no layout.
+  - A brief that is only directions returns 422 'no-copy'.
+- **Designs:**
+  - A one-line slide the cover holds no longer repeats the cover headline.
+  - long-quote is not offered when the quote has a speaker.
+  - checkOption checks the player-stat-line name against the brief.
+  - The bullets-photo title limit is now 72, so it never ends in "…".
+  - The free-mode 'listicle' 422 applies only to unsupplied, single-slide briefs.
+- **Notes:**
+  - Model notes are dropped when the plan was not used, and notes for templates that are not shown are dropped.
+  - The 10-slide note appears once, and footnote notes rank higher.
+  - New notes cover a kicker (a short ALL CAPS lead) and "side by side" asks that were not built.
+- **Page:**
+  - Undo/redo on carousels: designSignature ignores the automatic swipe button.
+  - The slide strip always draws.
+  - The no-AI fallback with slides fills slide 1, clears the old slides 2-10 with Put back, and its note says so.
+  - "Make it a carousel of 3" is not offered under a carousel.
+  - The layout status clears after a timeout or abort.
+  - Cache keys are now frameup-brief.js and frameup-layout-ai.js ?v=20261208-bh1, and the pinned tests were updated to match.
+- **Cost:**
+  - cleanBrief cuts the brief before the regex runs.
+  - Layout edit is capped at 120 layers and 200k characters (400 'too-large').
+  - Written carousels count as supplied, so no web check runs.
+  - "Not useful" research results are cached for 30 minutes.
+  - Billed usage is logged when a reply is refused or cut off (billedError).
+  - The planner system prompt is cached (cache_control).
+  - cost-7 changed the header comment only; model routing is an owner decision.
+- **Skipped:**
+  - cost-5: photo searches after the reply would need waitUntil or a redesign.
+  - The contradictory count note: the fix belongs in the planner prompt, AI only.
+  - A footnote field on the list templates: the template change is too invasive, so a note is shown instead.
+  - Nested quotes, multi-language slides and the closing emoji question.
+  - The bullets canLayout/design mismatch: partly improved.
+  - Why the AI quote-card failed in realistic-05: not investigated; only the fallback was fixed.
+  - The legacy missingLines check and the note for dropped columns (realistic-08).
+- **Tests (all pass):**
+  - New scripts/test-brief-harden.mjs: 23/23.
+  - Brief suites: test-brief-design 176, test-brief-plan 170, test-brief-plan-iq 337, test-brief-templates-iq 137, test-brief-split 409, test-brief-edit 243.
+  - Layout suites: test-layout-qa 32/32, test-layout-ai 37/37, check-carousel-10 66.
+  - Template and page suites: test-social-templates-4 155, test-qotd-brief 177, test-social-template-audit 41, test-reload-banner 36.
+  - AI and usage: test-ai-call, test-ai-guardrails, test-ai-routing, test-usage-tracking 25.
+  - Generate: test-es-generate*, test-generate-qa/type/final/variety/examples, test-reel-briefs 27.
+  - Headless page checks: check-brief-design (0 failures, 0 UI issues), check-brief-edit-grid.
+  - brief-eval:
+    - test-scorer 56.
+    - Offline run: 30/52 cases, 492/523 checks, contract 11/11. The base commit scored 22/49.
+    - 3 new cases: cfb-bare-numbered-ranking, nba-angle-brackets-as-copy, nba-written-slides-no-research.
+    - No case scored lower than on the base. wnba-copy-image-of-consistency and tennis-copy-title-race fail on the base too.
+
 ## 2026-12-07 — Suhail (Claude, Newsroom: reviewer fixes round 1) (worktree ds-branches/nr-server, committed on branch nr-server, NOT pushed)
 - Workflow step: fix every real high and medium reviewer finding, rebut the false ones, re-run all suites, re-render the screenshots. origin/main still c8ff629 (git fetch).
 - **Feed key pairing (medium):** resolveEnv() now reads fixed SOURCES only: NEWSPAPER_APi (+ NEWSPAPER_API_URL / NEWSPAPER_API_KEY), NEWSPAPER_API (same partners), NEWSPAPER_API_URL + _KEY, FRAMEUP_NEWSROOM_API_URL + _KEY, ES_NEWSPAPER_API_URL + _KEY. A key only goes to a URL from its own source (same JSON value or fixed pair); generic names (NEWSROOM_API_KEY, PAPER_API_KEY, ES_NEWS_*) are no longer read. Default auth is ONE header (Bearer); NEWSROOM_API_AUTH = x-api-key | both | query:<p> | none. Optional NEWSROOM_API_HOST locks the key to one host. Diag lists the sources and no longer matches NEWSLETTER_* names.

@@ -332,7 +332,7 @@ try {
 // ─── 4. Wiring ─────────────────────────────────────────────────────────────
 {
   const html = read('index.html');
-  ok(/<script src="frameup-brief\.js\?v=(?:20261201-qotdai1|20261203-grid1|20261204-audit1|20261204-tmpl1|20261205-merge1|20261205-iq1|20261207-nr1)"><\/script>/.test(html), 'index.html: frameup-brief.js at 20261201-qotdai1 (it loads -core / -apply at its own key)');
+  ok(/<script src="frameup-brief\.js\?v=(?:20261201-qotdai1|20261203-grid1|20261204-audit1|20261204-tmpl1|20261205-merge1|20261205-iq1|20261207-nr1|20261208-bh1)"><\/script>/.test(html), 'index.html: frameup-brief.js at 20261201-qotdai1 (it loads -core / -apply at its own key)');
   ok(/CORE\.checkFields\(workspace, template, fields, \{ brief: ctx\.edit \? '' : ctx\.brief \}\)/.test(read('netlify/functions/brief-design.js')), 'brief-design.js: checkOption passes the brief (not for Edit with AI)');
   ok(/'newsletter\/ig-quote-of-the-day'/.test(read('netlify/functions/_frameup-context.js')), 'context pack: a guide entry');
 }

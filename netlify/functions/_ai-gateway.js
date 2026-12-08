@@ -1022,14 +1022,16 @@ async function anthropicCall({ model, system, messages, effort, maxTokens, timeo
   const data = await response.json().catch(() => null);
   if (!response.ok) throw gatewayError(response.status, data?.error?.message, `AI request failed: ${response.status}`);
   // A refusal or a cut-off reply counts as a failure so the caller falls back.
-  if (data?.stop_reason === 'refusal') throw new Error('The AI declined this request.');
-  const truncated = data?.stop_reason === 'max_tokens';
-  if (truncated && !allowCutoff) throw new Error('The AI reply was cut off.');
+  // (It was billed all the same: the error carries its usage, so the caps count it.)
   const u = data?.usage || {};
+  const usage = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 };
+  if (data?.stop_reason === 'refusal') throw billedError('The AI declined this request.', usage);
+  const truncated = data?.stop_reason === 'max_tokens';
+  if (truncated && !allowCutoff) throw billedError('The AI reply was cut off.', usage);
   return {
     truncated,
     text: (data?.content || []).filter(block => block.type === 'text').map(block => block.text).join(''),
-    usage: { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 },
+    usage,
   };
 }
 
@@ -1047,6 +1049,13 @@ function toOpenAiContent(content) {
     return block;
   });
 }
+// An error for a reply the provider billed (cut off, refused, empty): it
+// carries the usage so the failure is logged at its real cost.
+function billedError(message, usage) {
+  const error = new Error(message);
+  if (usage && (usage.input || usage.output)) error.billedUsage = usage;
+  return error;
+}
 async function openaiCall({ model, system, messages, json, maxTokens, timeoutMs }) {
   const response = await fetch(`${GATEWAY}/chat/completions`, {
     method: 'POST',
@@ -1061,11 +1070,12 @@ async function openaiCall({ model, system, messages, json, maxTokens, timeoutMs 
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw gatewayError(response.status, data?.error?.message, `AI request failed: ${response.status}`);
-  if (data?.choices?.[0]?.finish_reason === 'length') throw new Error('The AI reply was cut off.');
   const u = data?.usage || {};
+  const usage = { input: u.prompt_tokens || 0, output: u.completion_tokens || 0 };
+  if (data?.choices?.[0]?.finish_reason === 'length') throw billedError('The AI reply was cut off.', usage);
   return {
     text: String(data?.choices?.[0]?.message?.content || ''),
-    usage: { input: u.prompt_tokens || 0, output: u.completion_tokens || 0 },
+    usage,
   };
 }
 
@@ -1093,7 +1103,7 @@ async function aiText({ tier = 'light', system, messages, json = false, effort =
     try {
       const call = model.startsWith('anthropic/') ? anthropicCall : openaiCall;
       const result = await call({ model, system, messages, json, effort, maxTokens, timeoutMs: sliceMs, cacheSystem, allowCutoff });
-      if (!result.text.trim()) throw new Error('The AI returned an empty reply.');
+      if (!result.text.trim()) throw billedError('The AI returned an empty reply.', result.usage);
       const cost = costUsd(model, result.usage);
       await logUsage(track, {
         model, ok: true,
@@ -1103,7 +1113,15 @@ async function aiText({ tier = 'light', system, messages, json = false, effort =
       });
       return { text: result.text, model, cost, usage: result.usage, truncated: Boolean(result.truncated), ms: Date.now() - t0 };
     } catch (error) {
-      await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, cost_usd: 0, duration_ms: Date.now() - t0, error: String(error.message || error).slice(0, 200) });
+      // A reply that was billed and then rejected (cut off, refused, empty) still counts against the caps.
+      const billed = error && error.billedUsage;
+      await logUsage(track, {
+        model, ok: false,
+        input_tokens: billed ? billed.input : 0, output_tokens: billed ? billed.output : 0,
+        ...(billed ? { cache_read_tokens: billed.cacheRead || 0, cache_write_tokens: billed.cacheWrite || 0 } : {}),
+        cost_usd: billed ? Number(costUsd(model, billed).toFixed(6)) : 0,
+        duration_ms: Date.now() - t0, error: String(error.message || error).slice(0, 200),
+      });
       try { if (error && typeof error === 'object') error.attemptMs = Date.now() - t0; } catch { /* frozen error */ }
       throw error;
     }
@@ -1220,7 +1238,9 @@ async function webResearchOnce({ model, system, prompt, maxUses, maxTokens, time
     });
     return { text, urls, searches, model, cost, ...(hasCap ? { capped } : {}) };
   } catch (error) {
-    await logUsage(track, { model, ok: false, input_tokens: usage.input, output_tokens: usage.output, cost_usd: 0, duration_ms: Date.now() - started, error: String(error.message || error).slice(0, 200) });
+    // (Tokens and searches already billed count against the caps.)
+    const spent = usage.input || usage.output || searches ? costUsd(model, usage) + searches * WEB_SEARCH_USD : 0;
+    await logUsage(track, { model, ok: false, input_tokens: usage.input, output_tokens: usage.output, cache_read_tokens: usage.cacheRead, cache_write_tokens: usage.cacheWrite, cost_usd: Number(spent.toFixed(6)), duration_ms: Date.now() - started, error: String(error.message || error).slice(0, 200) });
     throw error;
   }
 }

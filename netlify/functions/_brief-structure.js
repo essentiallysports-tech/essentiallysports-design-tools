@@ -43,8 +43,9 @@ const tidyUrl = url => String(url).replace(/[.,;:!?]+$/, '');
 // KEPT (a sheet paste is tab-separated: its columns must survive) and line
 // breaks kept. Capped at MAX_BRIEF characters.
 function cleanBrief(value) {
-  return String(value || '')
-    .replace(/<[^>]*>/g, ' ')
+  // Cut long input first (a crafted body is never scanned in full), then
+  // strip only real HTML tags: "<3", "<20", "3 < 5" and "<Name>" are copy.
+  return CORE.stripTags(String(value || '').slice(0, MAX_BRIEF * 2))
     // Invisible characters a doc pastes (zero-width space / joiners, BOM,
     // soft hyphen): "\u200bCOVER:" is still a label, never printed.
     .replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, '')
@@ -83,7 +84,7 @@ function tweetUrls(text) {
 // only when the brief numbers 2+ sections with the same word (readSkeleton
 // passes them in), so "Image 1: X celebrating" under a slide stays a photo note.
 const SECTION_WORDS = ['slide', 'card', 'frame', 'page', 'panel', 'graphic', 'image', 'part'];
-const COVER_RE = /^\s*(?:the\s+)?(?:cover(?:\s+(?:slide|page|card))?|title\s+(?:slide|page|card))\s*(?:[-–—:.|]+\s*(.*)|\s*$)/i;
+const COVER_RE = /^\s*(?:the\s+)?(?:cover(?:\s+(?:slide|page|card))?|title\s+(?:slide|page|card))\s*(?:[-–—:.|/]+\s*(.*)|\s*$)/i;
 // "Cover image: X", "cover photo - X": a photo note for slide 1, never a header.
 const COVER_PHOTO_RE = /^\s*[([]?\s*(?:the\s+)?(?:cover|title)\s+(?:images?|photos?|pics?|pictures?|visuals?|graphics?|art)\s*(?:[:\-–—]+\s*(.*?)|\s+of\s+(.*?))?\s*[)\]]?\s*$/i;
 const SLIDE_NUM_RE = new RegExp(`^\\s*slide\\s*#?\\s*${NUM}\\b\\s*(?:[-–—:.)|]+\\s*|\\s+|$)(.*)$`, 'i');
@@ -769,19 +770,26 @@ const dataLine = line => {
 function suppliesData(slides) {
   if (!slides.length) return false;
   if (slides.some(s => s.dir?.asks?.length)) return false;
-  const gap = slides.some(s => {
+  // A later slide's own title line counts as its data ("Slide 2: Jalen
+  // Brunson - 28.7 PPG" is read as the title with no items): a carousel that
+  // writes every entry on its slide supplies its data (live 2026-12-08: a
+  // paid web check ran on 5 written rookie slides, found nothing, and was
+  // never cached, so it ran again on every design).
+  const data = (s, i) => [...(i > 0 ? [s.title] : []), ...s.items].filter(dataLine).length;
+  const gap = slides.some((s, i) => {
     const m = `${s.title || ''} ${s.items[0] || ''}`.match(TOP_N);
     if (!m || s.table) return false;
     const want = toNum(m[1]) || 0;
-    const rows = s.title && TOP_N.test(s.title) ? s.items.length : s.items.length - 1;
+    let rows = s.title && TOP_N.test(s.title) ? s.items.length : s.items.length - 1;
+    // (A cover's "top 5" is answered by the slides after it.)
+    if (i === 0) rows = Math.max(rows, slides.slice(1).filter((x, j) => data(x, j + 1) >= 1).length);
     return want > 1 && rows < want;
   });
   if (gap) return false;
   if (slides.some(s => s.table && s.table.rows.length >= 3)) return true;
   if (slides.some(s => s.groups && s.groups.length >= 2)) return true;
-  const data = s => s.items.filter(dataLine).length;
-  if (slides.some(s => data(s) >= 3)) return true;
-  if (slides.filter(s => data(s) >= 1 || (s.tweetsOnly && s.tweets.length)).length >= 2) return true;
+  if (slides.some((s, i) => data(s, i) >= 3)) return true;
+  if (slides.filter((s, i) => data(s, i) >= 1 || (s.tweetsOnly && s.tweets.length)).length >= 2) return true;
   return false;
 }
 

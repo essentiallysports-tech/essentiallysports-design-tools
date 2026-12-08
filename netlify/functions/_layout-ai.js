@@ -194,7 +194,16 @@ function paletteFor(brief) {
   try {
     if (!COMPOSER) return { colors: ['#033162', '#0A7DFA', '#FFFFFF'], name: 'ES' };
     const read = COMPOSER.readCreative(brief, {});
-    const teams = read.teams.filter(t => t.kind === 'team');
+    // Never a team from a stat label ("Aces 412 298" in a tennis table is a
+    // stat row, not the Las Vegas Aces) or in an individual sport's post.
+    const solo = /\b(?:tennis|atp|wta|grand slams?|wimbledon|roland garros|us open|australian open|golf|pga|lpga|masters|ryder cup|open championship|ufc|mma|boxing|boxer|fighter)\b/i.test(String(brief || ''));
+    const statLabel = t => {
+      const word = String(t.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!word) return false;
+      const lines = String(brief || '').split('\n').filter(line => new RegExp(`\\b${word}\\b`, 'i').test(line));
+      return lines.length > 0 && lines.every(line => new RegExp(`^\\s*${word}\\b[^A-Za-z]*\\d[\\d\\s.,%/-]*$`, 'i').test(line));
+    };
+    const teams = solo ? [] : read.teams.filter(t => t.kind === 'team' && !statLabel(t));
     // One team: its colours. Several teams or none: the neutral ES look.
     if (teams.length === 1) return COMPOSER.paletteFor(read, null, { team: teams[0] });
     return { colors: ['#033162', '#0A7DFA', '#FFFFFF'], name: 'ES' };
@@ -398,7 +407,7 @@ async function critic({ brief, layouts = [], shape = '', track = {}, deps = {} }
 // are checked word for word after the edit. Every result is validated
 // (frameup-layout-ai-core validate); an edit that breaks an ES rule changes nothing.
 const EDIT_FEATURE = 'brief-design-layout-edit';
-const EDIT_LIMITS = { photoMs: 9000, aiMs: 26000, structuralMs: 34000 };
+const EDIT_LIMITS = { photoMs: 9000, aiMs: 26000, structuralMs: 34000, maxLayers: 120, maxChars: 200000 };
 const EDIT_TOKENS = { ops: 1200, spec: 3400 };
 const STRUCTURAL_EDIT = /\b(?:arrangement|rearrange|re-?arrange|layout|redesign|re-?do|restructure|different (?:design|look|structure|style)|another (?:design|look|structure|arrangement)|swap (?:the )?sides|mirror|flip|split|stack|grid|columns?|add (?:a |an |the )?(?:block|panel|section|band|stat|photo|row)|remove (?:the |a )?(?:block|panel|section|band|row|photo))\b/i;
 function editPrompt() {
@@ -439,6 +448,11 @@ async function edit({ instruction, copyMode = 'none', scene: rawScene, data: raw
   const said = clean(instruction).slice(0, 300);
   if (said.length < 2) return { status: 400, body: { error: 'Type what to change.' } };
   if (!rawScene || !Array.isArray(rawScene.layers) || !rawScene.layers.length) return { status: 400, body: { error: 'There is no AI layout to edit.' } };
+  // A real layout has a few dozen layers: a crafted scene of thousands would
+  // grow the prompt without limit and tie up the instance in validate.
+  let size = 0;
+  try { size = JSON.stringify(rawScene).length + JSON.stringify(rawData || {}).length; } catch (error) { size = Infinity; }
+  if (rawScene.layers.length > EDIT_LIMITS.maxLayers || size > EDIT_LIMITS.maxChars) return { status: 400, body: { error: 'This layout is too large to edit with AI. Edit it by hand.', reason: 'too-large' } };
   const scene = JSON.parse(JSON.stringify(rawScene));
   const data = LAYOUT.dataFrom({ brief: rawData?.brief || brief, ask: { headline: rawData?.headline || '', bullets: (rawData?.bullets || []).map(b => b.text) }, subject: rawData?.subject || '', photos: rawData?.photos || [] });
   // The page's data model as it is (slots and facts), on top of a fresh base.

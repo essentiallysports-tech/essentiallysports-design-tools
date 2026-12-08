@@ -179,8 +179,8 @@ const TEMPLATES = {
   },
 };
 
-const clean = value => String(value ?? '')
-  .replace(/<[^>]*>/g, ' ')
+// (Real HTML tags only: "3 < 5", "<3" and "<20" are the person's copy.)
+const clean = value => BRIEF_CORE.stripTags(String(value ?? ''))
   .replace(/&#8217;|&rsquo;/g, "'")
   .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;|&quot;/g, '"')
   .replace(/&#8211;|&#8212;|&ndash;|&mdash;/g, '-')
@@ -1136,8 +1136,10 @@ function tableDesign(table) {
   };
 }
 
-function draftPlan(brief, found, allowedTypes) {
+// opts.verbatim (Design from a brief): the person's words keep their own case.
+function draftPlan(brief, found, allowedTypes, { verbatim = false } = {}) {
   const allow = type => !allowedTypes.length || allowedTypes.includes(type);
+  const asTyped = verbatim ? clean : titleCase;
   // The person comes from the brief; an ES story is used only if it is about them.
   // A lower-case brief has no capitalised name to find: use its first two key words.
   const terms = keyTerms(brief);
@@ -1157,7 +1159,7 @@ function draftPlan(brief, found, allowedTypes) {
       .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, ' ').replace(/\s+/g, ' ').trim();
     const clause = words.split(/(?<!\d),|,(?!\d)|[.;:!?"“—\n]/)[0];
     const options = [instruction ? '' : clause, photoQuery]
-      .map(text => chunkWords(titleCase(text), 20, 3))
+      .map((text, i) => chunkWords(i === 0 ? asTyped(text) : titleCase(text), 20, 3))
       .filter(lines => lines.length);
     const pills = options[0] || [];
     // The name alone is the alternative, should the clause break a style rule.
@@ -1168,7 +1170,7 @@ function draftPlan(brief, found, allowedTypes) {
   const quoteSource = brief;
   const quote = (quoteSource.match(/[“"]([^”"]{8,200})[”"]/) || [])[1];
   if (quote) {
-    const short = chunkWords(titleCase(quote.replace(/[.,;:]+$/, '')), 16, 3);
+    const short = chunkWords(asTyped(quote.replace(/[.,;:]+$/, '')), 16, 3);
     if (short.length && allow('quote')) {
       designs.push({ postType: 'quote', title: quote, fields: { lines: short }, photoQuery, why: 'Your quote, split into short lines.', sources });
     } else if (allow('long-quote') && quote.length >= 20) {

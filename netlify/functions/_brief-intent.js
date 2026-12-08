@@ -38,8 +38,8 @@ const CORE = require('../../frameup-brief-core.js');
 const ALIAS = require('./_name-aliases.js');
 
 const VERSION = '2026-11-28-iq1';
-const clean = value => String(value ?? '')
-  .replace(/<[^>]*>/g, ' ')
+// (Real HTML tags only: "3 < 5", "<3" and "<20" are the person's copy.)
+const clean = value => CORE.stripTags(String(value ?? ''))
   .replace(/[‐-―−]/g, '-')
   .replace(/[’‘]/g, "'")
   .replace(/[“”]/g, '"')
@@ -96,8 +96,8 @@ const LEAGUES = [
   { re: /\bcollege football\b|\bcfb\b|\bncaaf\b/i, sport: 'CFB' },
   { re: /\bf1\b|\bformula (?:1|one)\b/i, sport: 'F1' },
   { re: /\bnascar\b/i, sport: 'NASCAR' },
-  { re: /\btennis\b|\batp\b|\bwta\b/i, sport: 'Tennis' },
-  { re: /\bgolf\b|\bpga\b|\bliv\b/i, sport: 'Golf' },
+  { re: /\bgolf\b|\bpga\b|\bliv\b|\bthe open\b|\bopen championship\b|\bryder cup\b|\bthe masters\b/i, sport: 'Golf' },
+  { re: /\btennis\b|\batp\b|\bwta\b|\bgrand slams?\b|\bwimbledon\b|\broland garros\b|\baustralian open\b|\bus open\b/i, sport: 'Tennis' },
   { re: /\bufc\b|\bmma\b/i, sport: 'UFC' },
 ];
 
@@ -116,7 +116,40 @@ function parseListBrief(brief) {
     const value = clean(split ? split[2] : '');
     if (entity) rows.push({ rank: String(Number(match[1])), entity, value });
   });
-  return rows.length >= 3 ? { title, rows: rows.slice(0, 10) } : null;
+  if (rows.length >= 3) return { title, rows: rows.slice(0, 10) };
+  return bareListBrief(lines);
+}
+
+// A pasted ranking written "1 Ohio State" (no "." or "#"): only a run of 3+
+// lines whose numbers count up 1, 2, 3 (ties repeat) is a list, so one
+// headline that starts with a number ("5 rookies who…") never is.
+function bareListBrief(lines) {
+  let best = null;
+  let run = [];
+  let title = '';
+  let lastText = '';
+  const close = () => {
+    if (run.length >= 3 && (!best || run.length > best.rows.length)) best = { title, rows: run };
+    run = [];
+  };
+  lines.forEach(line => {
+    const match = line.match(/^(\d{1,2})\s+([A-Za-z\u00c0-\u024f].*)$/);
+    if (!match) { close(); lastText = clean(line); return; }
+    const rank = Number(match[1]);
+    const last = run.length ? Number(run[run.length - 1].rank) : -1;
+    if (!(run.length && (rank === last + 1 || rank === last))) {
+      close();
+      if (rank > 2) return;
+      title = lastText;
+    }
+    const rest = clean(match[2]);
+    const split = rest.match(/^(.+?)\s*(?:\s[-–—:|]\s|,\s|\(|\t)\s*(.+?)\)?$/);
+    const entity = clean(split ? split[1] : rest);
+    const value = clean(split ? split[2] : '');
+    if (entity) run.push({ rank: String(rank), entity, value });
+  });
+  close();
+  return best ? { title: best.title, rows: best.rows.slice(0, 10) } : null;
 }
 
 // Capitalised names (people or teams), plus known single surnames the brief
@@ -530,11 +563,14 @@ function normaliseResearch(parsed, urls = []) {
 // deps: { aiWebResearch, track, timeoutMs, now }. -> research or null.
 // Never throws: a failed or skipped lookup is null (the design still ships,
 // built from what ES research has, with a note).
+const RESEARCH_MISS_TTL_MS = 30 * 60 * 1000;
 async function researchGaps(intent, { aiWebResearch = null, track = null, timeoutMs = 25000, now = new Date(), maxCostUsd = RESEARCH_MAX_USD } = {}) {
   if (!intent?.needs?.length || typeof aiWebResearch !== 'function') return null;
   const key = researchKey(intent, now.toISOString().slice(0, 10));
   const hit = RESEARCH_CACHE.get(key);
-  if (hit && clock.now() - hit.at < RESEARCH_TTL_MS) return { ...hit.value, cached: true, cost: 0 };
+  // (A check that found nothing is remembered for a shorter while: the same
+  // brief re-designed never pays for the same empty search again at once.)
+  if (hit && clock.now() - hit.at < (hit.value.useful ? RESEARCH_TTL_MS : RESEARCH_MISS_TTL_MS)) return { ...hit.value, cached: true, cost: 0 };
   try {
     const res = await aiWebResearch({
       tier: RESEARCH_TIER,
@@ -555,10 +591,8 @@ async function researchGaps(intent, { aiWebResearch = null, track = null, timeou
     const value = { ...normaliseResearch(parsed, res.urls || []), model: res.model || '', searches: res.searches || 0, ...(res.capped ? { capped: true } : {}) };
     const useful = value.items.length >= 3 || value.players.length || value.quote || value.facts.length;
     const out = { ...value, cost: Number(res.cost) || 0, cached: false, useful: Boolean(useful) };
-    if (useful) {
-      if (RESEARCH_CACHE.size > 200) RESEARCH_CACHE.delete(RESEARCH_CACHE.keys().next().value);
-      RESEARCH_CACHE.set(key, { at: clock.now(), value: { ...value, useful: true } });
-    }
+    if (RESEARCH_CACHE.size > 200) RESEARCH_CACHE.delete(RESEARCH_CACHE.keys().next().value);
+    RESEARCH_CACHE.set(key, { at: clock.now(), value: { ...value, useful: Boolean(useful) } });
     return out;
   } catch (error) {
     return { failed: true, error: String(error?.message || error).slice(0, 160), cost: 0, items: [], players: [], quote: null, facts: [], sources: [], confidence: 'low' };
@@ -655,7 +689,7 @@ function buildPastedList(intent) {
   const pick = (row, i) => clean(row.cells[i] ?? '');
   const titleSource = clean(table.title);
   const title = titleSource && titleSource.length <= 60 && !/^(?:make|create|turn|use)\b/i.test(titleSource)
-    ? (titleSource === titleSource.toUpperCase() ? titleSource : titleCase(titleSource))
+    ? titleSource
     : listTitle({ ...intent, n: rows.length });
   const fitTitle = title.length > 30 && !title.includes('\n') ? title : title;
   const values = i => rows.every(row => within(pick(row, i), 14) || pick(row, i) === '');
@@ -719,9 +753,10 @@ function buildFromBrief(intent) {
   if (ask.quotes.length) {
     const q = ask.quotes[0];
     const words = q.text.replace(/[.,;:!]+$/, '');
-    const lines = CORE.chunkWords(titleCase(words), 18, 3);
+    // (Their words as said, in their own case: never "I'Ve Got".)
+    const lines = CORE.chunkWords(clean(words), 18, 3);
     const speaker = splitName(q.name).full;
-    if (lines.length && lines.join(' ').toLowerCase() === titleCase(words).toLowerCase()) add({ ...base, postType: 'quote', title: words.slice(0, 80), fields: { lines }, why: 'Their words, as said.', photoQuery: speaker });
+    if (lines.length && lines.join(' ').toLowerCase() === clean(words).toLowerCase()) add({ ...base, postType: 'quote', title: words.slice(0, 80), fields: { lines }, why: 'Their words, as said.', photoQuery: speaker });
     else if (q.text.length >= 20 && q.text.length <= 220) add({ ...base, postType: 'long-quote', title: q.text.slice(0, 80), fields: { text: q.text }, why: 'Their full quote.', photoQuery: speaker });
   }
   if (ask.h2h) {

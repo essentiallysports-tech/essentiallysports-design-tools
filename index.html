@@ -20187,8 +20187,14 @@ function cloneDesignValue(value) {
 function designSignature(snapshot) {
   const seen = new WeakMap();
   let refId = 0;
-  return JSON.stringify(snapshot, (key, value) => {
+  return JSON.stringify(snapshot, function signatureValue(key, value) {
     if (key === 'isDraggingText') return undefined;
+    // The automatic swipe button is derived (render sets it from the slide's
+    // place in the carousel), not an edit: a snapshot taken before render set
+    // it must still match, or every Undo re-applied a stale entry that render
+    // changed straight back and Undo / Redo stuck on a carousel. A swipe the
+    // person set by hand (swipeMode 'manual') is still an edit.
+    if (this === snapshot && (key === 'swipeMode' || key === 'swipeButton') && snapshot.swipeMode !== 'manual') return undefined;
     if (value && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
       if (!seen.has(value)) seen.set(value, `ref:${refId += 1}:${value.src ? String(value.src).slice(-48) : value.constructor?.name}`);
       return seen.get(value);
@@ -25903,9 +25909,9 @@ loadFont().then(() => render());
 <script src="frameup-panel-ux.js?v=20261130-tpl4" defer></script>
 <!-- Layout AI (LAYOUT-AI lane): the AI Layout post type, brief layouts and Team layouts (on for everyone; ?layouts=off switches them off). frameup-compose.js loads on first use. -->
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
-<script src="frameup-layout-ai.js?v=20261205-lay1"></script>
+<script src="frameup-layout-ai.js?v=20261208-bh1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261205-iq1">
-<script src="frameup-brief.js?v=20261207-nr1"></script>
+<script src="frameup-brief.js?v=20261208-bh1"></script>
 <script src="newsroom-handoff.js?v=20261207-nr1"></script>
 </body>
 </html>
