@@ -10351,11 +10351,13 @@ function createDesignerState(defaultBottomAnchor) {
     statsDoublePrimaryPaletteIdx: 0,
     statsDoublePrimaryPalette: null,
     statsDoublePrimaryTeamChosen: false,
+    statsDoublePrimaryTeamFor: '',
     statsDoubleSecondarySport: 'NBA',
     statsDoubleSecondaryTeam: 'San Antonio Spurs',
     statsDoubleSecondaryPaletteIdx: 0,
     statsDoubleSecondaryPalette: null,
     statsDoubleSecondaryTeamChosen: false,
+    statsDoubleSecondaryTeamFor: '',
     quoteLogoPlacement: 'bottom',
     longQuoteName: 'BY ES STAFF',
     quoteName: '',
@@ -13072,7 +13074,14 @@ function initUI() {
     input.addEventListener('input', () => syncStatsPostLinesFromFields());
   });
   document.querySelectorAll('#stats-double-fields input').forEach(input => {
-    input.addEventListener('input', () => syncStatsDoubleEntLinesFromFields());
+    input.addEventListener('input', () => {
+      // A team picked for this side's person stays with the side while the
+      // person retypes the name (state.lines still holds the name before).
+      const follow = ['primary', 'secondary'].filter(group => isStatsDoubleTeamPickFor(group, state.lines?.[group === 'secondary' ? 6 : 1]));
+      syncStatsDoubleEntLinesFromFields(false);
+      follow.forEach(group => { state[getStatsDoubleTeamKeys(group).teamFor] = getStatsDoubleNameKey(getStatsDoubleSideName(group)); });
+      render();
+    });
   });
   document.getElementById('stats-double-sport-primary')?.addEventListener('change', event => {
     onStatsDoubleSportChange('primary', event.target.value);
@@ -18138,9 +18147,27 @@ function getStatsDoubleTeamKeys(group) {
     paletteIdx: `${prefix}PaletteIdx`,
     palette: `${prefix}Palette`,
     // A team picked in the select (not the default): the stand-in for a side
-    // with no photo shows that team (drawDoubleEntityStandIn).
+    // with no photo shows that team (drawDoubleEntityStandIn), only while the
+    // side still names the person it was picked for (teamFor: a name key), so
+    // a brief, Generate or Edit with AI that puts other players on the
+    // design never shows a team picked for earlier ones.
     chosen: `${prefix}TeamChosen`,
+    teamFor: `${prefix}TeamFor`,
   };
+}
+
+// A name as a team pick remembers it: case, accents and punctuation aside.
+function getStatsDoubleNameKey(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function getStatsDoubleSideName(group, data = getStatsDoubleEntData()) {
+  return group === 'secondary' ? `${data.secondaryFirstName} ${data.secondaryLastName}` : `${data.primaryFirstName} ${data.primaryLastName}`;
+}
+
+function isStatsDoubleTeamPickFor(group, name) {
+  const keys = getStatsDoubleTeamKeys(group);
+  return Boolean(state[keys.chosen] && state[keys.teamFor] && state[keys.teamFor] === getStatsDoubleNameKey(name));
 }
 
 function renderStatsDoublePalette(group) {
@@ -18208,6 +18235,7 @@ function onStatsDoubleSportChange(group, sport) {
   state[keys.sport] = sport;
   state[keys.team] = getTeams(sport)[0] || '';
   state[keys.chosen] = false;
+  state[keys.teamFor] = '';
   state[keys.paletteIdx] = 0;
   state[keys.palette] = null;
   syncStatsDoubleTeamControls(group);
@@ -18218,6 +18246,7 @@ function onStatsDoubleTeamChange(group, team) {
   const keys = getStatsDoubleTeamKeys(group);
   state[keys.team] = team;
   state[keys.chosen] = true;
+  state[keys.teamFor] = getStatsDoubleNameKey(getStatsDoubleSideName(group));
   state[keys.paletteIdx] = 0;
   state[keys.palette] = null;
   syncStatsDoubleTeamControls(group);
@@ -18261,10 +18290,12 @@ function drawStatsDoubleEntPost(ctx, W, H, scale) {
   ctx.fillStyle = t.background;
   ctx.fillRect(0, 0, W, H);
 
+  const primaryName = getStatsDoubleSideName('primary', data);
+  const secondaryName = getStatsDoubleSideName('secondary', data);
   drawDoubleEntitySide(ctx, state.photo, t.topImage, scale, state.photoOffsetX, state.photoOffsetY, state.photoScale,
-    { name: `${data.primaryFirstName} ${data.primaryLastName}`, team: getDoubleEntityStandInTeam('primary'), art: t.topStandInArt });
+    { name: primaryName, team: state.photo ? null : getDoubleEntityStandInTeam('primary', primaryName), art: t.topStandInArt });
   drawDoubleEntitySide(ctx, state.entityPhoto2, t.bottomImage, scale, state.entityOffsetX2, state.entityOffsetY2, state.entityScale2,
-    { name: `${data.secondaryFirstName} ${data.secondaryLastName}`, team: getDoubleEntityStandInTeam('secondary'), art: t.bottomStandInArt });
+    { name: secondaryName, team: state.entityPhoto2 ? null : getDoubleEntityStandInTeam('secondary', secondaryName), art: t.bottomStandInArt });
 
   drawStatsDoubleImageMist(ctx, t.topImage, scale);
   drawStatsDoubleImageMist(ctx, t.bottomImage, scale);
@@ -18272,8 +18303,13 @@ function drawStatsDoubleEntPost(ctx, W, H, scale) {
   ctx.fillStyle = t.divider.fill;
   ctx.fillRect(t.divider.x * scale, t.divider.y * scale, t.divider.width * scale, t.divider.height * scale);
 
-  const topAccent = getStatsDoubleAccent('primary');
-  const bottomAccent = getStatsDoubleAccent('secondary');
+  // A side with no photo sits on a near-black stand-in, where a dark team
+  // accent (the Nets' black, the Warriors' navy) would hide the stat labels
+  // and boxes: those draw in the stand-in's label colour. A side with a
+  // photo keeps its accent exactly as before.
+  const readableAccent = (accent, img) => (img || contrastRatio(accent, DOUBLE_ENTITY_STAND_IN.field[1]) >= 3 ? accent : DOUBLE_ENTITY_STAND_IN.label);
+  const topAccent = readableAccent(getStatsDoubleAccent('primary'), state.photo);
+  const bottomAccent = readableAccent(getStatsDoubleAccent('secondary'), state.entityPhoto2);
 
   // With the swipe button the ES mark sits top-left, so the top player's name
   // and stats move right of it (28px gap).
@@ -18658,7 +18694,7 @@ function drawImageCoverRect(ctx, img, rect, scale, offsetX = 0, offsetY = 0, zoo
 // colour with its library logo when the side's team is known (Head-to-Head:
 // a team picked in that side's Team select), else an ES card with the
 // person's initials in ES blue. A side with a photo draws exactly as before.
-const DOUBLE_ENTITY_STAND_IN = { field: ['#1F2126', '#101114'], ink: '#0A7DFA' };
+const DOUBLE_ENTITY_STAND_IN = { field: ['#1F2126', '#101114'], ink: '#0A7DFA', label: '#FFFFFF' };
 
 function drawDoubleEntitySide(ctx, img, rect, scale, offsetX, offsetY, zoom, standIn) {
   if (img) {
@@ -18669,14 +18705,22 @@ function drawDoubleEntitySide(ctx, img, rect, scale, offsetX, offsetY, zoom, sta
 }
 
 // The Head-to-Head side's team for its stand-in: only a team picked in the
-// side's Team select (the selects start on a default team, and a brief never
-// sets them, so an unpicked team is not the person's).
-function getDoubleEntityStandInTeam(group) {
+// side's Team select for the person the side names now (the selects start on
+// a default team, and a brief never sets them, so an unpicked team, or one
+// picked for earlier players, is not the person's). name: the side's name
+// (default: read from the fields). Library lookups are cached by sport|team.
+const doubleEntityStandInTeams = new Map();
+function getDoubleEntityStandInTeam(group, name) {
   const keys = getStatsDoubleTeamKeys(group);
   const library = window.FrameUpLogos;
   if (!state[keys.chosen] || !state[keys.team] || !library) return null;
-  const entry = library.findTeam(state[keys.team], state[keys.sport]);
-  return entry && /^#[0-9a-f]{6}$/i.test(entry.colors?.[0] || '') ? entry : null;
+  if (!isStatsDoubleTeamPickFor(group, name ?? getStatsDoubleSideName(group))) return null;
+  const cacheKey = `${state[keys.sport]}|${state[keys.team]}`;
+  if (!doubleEntityStandInTeams.has(cacheKey)) {
+    const entry = library.findTeam(state[keys.team], state[keys.sport]);
+    doubleEntityStandInTeams.set(cacheKey, entry && /^#[0-9a-f]{6}$/i.test(entry.colors?.[0] || '') ? entry : null);
+  }
+  return doubleEntityStandInTeams.get(cacheKey);
 }
 
 function getDoubleEntityStandInLogoSrc(team) {
@@ -18693,6 +18737,15 @@ function isDoubleEntityStandInLoading() {
     const cached = listicleLogoCache.get(getDoubleEntityStandInLogoSrc(team));
     return !cached || (!cached.ready && !cached.failed);
   });
+}
+
+// The stand-in's initials: first and last name, a suffix (Jr., Sr., II-V)
+// skipped ("Marvin Harrison Jr." -> MH).
+const DOUBLE_ENTITY_NAME_SUFFIX = /^(JR|SR|II|III|IV|V)$/;
+function getDoubleEntityInitials(name) {
+  const words = String(name || '').toUpperCase().split(/\s+/).map(word => word.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  while (words.length > 1 && DOUBLE_ENTITY_NAME_SUFFIX.test(words[words.length - 1])) words.pop();
+  return words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || '').slice(0, 1);
 }
 
 // standIn: { name, team (a logo-library entry or null), art: { cx, cy, size } }
@@ -18739,8 +18792,7 @@ function drawDoubleEntityStandIn(ctx, rect, scale, standIn = {}) {
     fill.addColorStop(1, DOUBLE_ENTITY_STAND_IN.field[1]);
     ctx.fillStyle = fill;
     ctx.fillRect(x, y, w, h);
-    const words = String(standIn.name || '').toUpperCase().split(/\s+/).map(word => word.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
-    const initials = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || '').slice(0, 1);
+    const initials = getDoubleEntityInitials(standIn.name);
     if (initials) {
       let fontSize = Math.round(size);
       ctx.font = `900 ${fontSize}px "${POST_FONT_FAMILY}", "Roboto Condensed", sans-serif`;

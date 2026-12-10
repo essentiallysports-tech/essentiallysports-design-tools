@@ -5,11 +5,17 @@
 //      person is on neither side stays off the design (it used to go on
 //      side A); a photo of this brief that an earlier design left on a side
 //      it does not match comes off; the person's own upload stays;
-//   2. a brief Head-to-Head forgets Team selects picked for earlier players
-//      (the stand-in shows the initials card, not that team);
+//      side b's photo name is the editor's entityPhotoName2; names match
+//      full name first, then surname (same-surname players each get their
+//      own side), with accents and a Jr./Sr./II-V suffix ignored;
+//   2. a Head-to-Head team pick belongs to the player it was picked for: a
+//      brief, Generate or Edit with AI with other players shows the initials
+//      card, one that keeps the players keeps the team (applying a design no
+//      longer resets the pick); the default team can be picked; retyping the
+//      name keeps the pick; the library lookup is cached;
 //   3. index.html wiring: a side with a photo draws through drawImageCoverRect
 //      exactly as before; a side without one draws the stand-in; export waits
-//      for its logo; the frameup-brief.js cache key.
+//      for its logo; initials skip a suffix; the frameup-brief.js cache key.
 // The pixels (byte-identical with photos, the stand-ins) are checked in real
 // headless Chrome by scripts/check-two-side-standin.mjs.
 // No AI, no network: frameup-brief-apply.js in a vm.
@@ -93,6 +99,41 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   const { ctx } = makeEditor();
   await apply(ctx, quote, { photo: ALLEN, photoWho: 'Josh Allen', sidePhoto: { ...MAHOMES, who: 'Patrick Mahomes' } });
   eq([src(ctx.state.photo), src(ctx.state.entityPhoto2)], [MAHOMES.url, ALLEN.url], 'each photo on its own person\'s side');
+  eq([ctx.state.photoName, ctx.state.entityPhotoName2], ['Mahomes', 'Allen'], 'photo names on the editor\'s keys (photoName, entityPhotoName2)');
+  ok(!('entityPhoto2Name' in ctx.state), 'no stray entityPhoto2Name key');
+}
+{
+  // Name suffixes: "Marvin Harrison Jr." is a Harrison (it used to compare "jr").
+  const HARRISON = { url: 'https://photos.example/harrison.jpg', title: 'Harrison' };
+  const GRIFFEY = { url: 'https://photos.example/griffey.jpg', title: 'Griffey' };
+  const { ctx } = makeEditor();
+  await apply(ctx, { ...quote, fields: { a: { name: 'Patrick Mahomes II' }, b: { name: 'Marvin Harrison Jr.' } } }, { photo: HARRISON, photoWho: 'Marvin Harrison', sidePhoto: { ...MAHOMES, who: 'Patrick Mahomes' } });
+  eq([src(ctx.state.photo), src(ctx.state.entityPhoto2)], [MAHOMES.url, HARRISON.url], 'suffixes (II, Jr.) on the design\'s names: each photo still on its side');
+  const back = makeEditor();
+  await apply(back.ctx, { ...quote, fields: { a: { name: 'Ken Griffey' }, b: { name: 'Josh Allen' } } }, { photo: GRIFFEY, photoWho: 'Ken Griffey Jr' });
+  eq(src(back.ctx.state.photo), GRIFFEY.url, 'a suffix on the photo\'s person: still matched');
+  const sr = makeEditor();
+  await apply(sr.ctx, { ...quote, fields: { a: { name: 'Josh Allen' }, b: { name: 'Jr.' } } }, { photo: ALLEN, photoWho: 'Josh Allen' });
+  eq(src(sr.ctx.state.photo), ALLEN.url, 'a one-word name that looks like a suffix is kept as the name');
+  // Accents: "Luka Dončić" in the design, "Luka Doncic" on the photo.
+  const LUKA = { url: 'https://photos.example/luka.jpg', title: 'Doncic' };
+  const accent = makeEditor();
+  await apply(accent.ctx, { ...quote, fields: { a: { name: 'Josh Allen' }, b: { name: 'Luka Dončić' } } }, { photo: LUKA, photoWho: 'Luka Doncic' });
+  eq(src(accent.ctx.state.entityPhoto2), LUKA.url, 'accents ignored: Dončić matches Doncic');
+}
+{
+  // Same surname: full name first, then surname (it used to put both on side A).
+  const JASON = { url: 'https://photos.example/jason.jpg', title: 'Jason Kelce' };
+  const kelces = { ...quote, fields: { a: { name: 'Jason Kelce' }, b: { name: 'Travis Kelce' } } };
+  const { ctx } = makeEditor();
+  await apply(ctx, kelces, { photo: KELCE, photoWho: 'Travis Kelce' });
+  eq([src(ctx.state.photo), src(ctx.state.entityPhoto2)], [null, KELCE.url], 'Travis Kelce\'s photo on Travis\'s side (B), not side A');
+  const both = makeEditor();
+  await apply(both.ctx, kelces, { photo: KELCE, photoWho: 'Travis Kelce', sidePhoto: { ...JASON, who: 'Jason Kelce' } });
+  eq([src(both.ctx.state.photo), src(both.ctx.state.entityPhoto2)], [JASON.url, KELCE.url], 'both Kelces: each on his own side');
+  const surname = makeEditor();
+  await apply(surname.ctx, kelces, { photo: KELCE, photoWho: 'Kelce', sidePhoto: { ...JASON, who: 'Kelce' } });
+  eq([src(surname.ctx.state.photo), src(surname.ctx.state.entityPhoto2)], [KELCE.url, JASON.url], 'surname only: first photo on side A, the second on the free side B');
 }
 {
   // An earlier design of this brief (a Cover) left its photo in the slot: it
@@ -100,7 +141,7 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   const { ctx } = makeEditor({ photo: { src: KELCE.url }, photoName: 'Kelce' });
   await apply(ctx, quote, { photo: KELCE, photoWho: 'Travis Kelce', subject: 'Travis Kelce' });
   eq(ctx.state.photo, null, 'a stale brief photo of someone on neither side comes off side A');
-  eq(ctx.state.photoName, '', 'its name goes too');
+  eq(ctx.state.photoName, null, 'its name goes too');
   // A topic photo (team / place) from the Cover: off as well.
   const topic = makeEditor({ photo: { src: CHIEFS.url } });
   await apply(topic.ctx, quote, { photo: CHIEFS, photoTopic: true, subject: 'Patrick Mahomes' });
@@ -109,6 +150,8 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   const moved = makeEditor({ entityPhoto2: { src: ALLEN.url } });
   await apply(moved.ctx, { ...quote, fields: { a: { name: 'Patrick Mahomes' }, b: { name: 'Travis Kelce' } } }, { photo: MAHOMES, photoWho: 'Patrick Mahomes', sidePhoto: { ...ALLEN, who: 'Josh Allen' } });
   eq([src(moved.ctx.state.photo), moved.ctx.state.entityPhoto2], [MAHOMES.url, null], 'a side photo whose person left the design comes off');
+  eq(moved.ctx.state.entityPhotoName2, null, 'side B\'s photo name (the editor\'s entityPhotoName2) is cleared with it');
+  ok(!('entityPhoto2Name' in moved.ctx.state), 'no stray entityPhoto2Name key');
 }
 {
   // The person's own upload (not a photo of this brief) is never removed.
@@ -121,14 +164,67 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   ok(none.ctx.state.photo === upload, 'no brief photo at all: the side is left as it was');
 }
 {
-  // 2. A brief Head-to-Head forgets Team selects picked for earlier players.
-  const { ctx } = makeEditor({ postType: 'stats-double-ent', statsDoublePrimaryTeamChosen: true, statsDoubleSecondaryTeamChosen: true });
+  // 2. Applying a design (a brief, Edit with AI) leaves the team pick alone:
+  // the pick is bound to its player in index.html (tested below), so an
+  // Edit with AI that keeps the players keeps the team panel.
+  const { ctx } = makeEditor({ postType: 'stats-double-ent', statsDoublePrimaryTeamChosen: true, statsDoublePrimaryTeamFor: 'patrick mahomes', statsDoubleSecondaryTeamChosen: true, statsDoubleSecondaryTeamFor: 'josh allen' });
   await apply(ctx, h2h, { photo: MAHOMES, photoWho: 'Patrick Mahomes' });
-  eq([ctx.state.statsDoublePrimaryTeamChosen, ctx.state.statsDoubleSecondaryTeamChosen], [false, false], 'Head-to-Head from a brief: picked teams are forgotten');
+  eq([ctx.state.statsDoublePrimaryTeamChosen, ctx.state.statsDoubleSecondaryTeamChosen], [true, true], 'Head-to-Head from a brief / Edit with AI: the picks are not reset here');
+  eq([ctx.state.statsDoublePrimaryTeamFor, ctx.state.statsDoubleSecondaryTeamFor], ['patrick mahomes', 'josh allen'], 'and stay bound to their players');
   eq(src(ctx.state.photo), MAHOMES.url, 'Head-to-Head: Mahomes on the top side');
-  const tpq = makeEditor({ statsDoublePrimaryTeamChosen: true });
-  await apply(tpq.ctx, quote, {});
-  eq(tpq.ctx.state.statsDoublePrimaryTeamChosen, true, 'other templates leave the Head-to-Head selects alone');
+  ok(!/TeamChosen\s*=\s*false/.test(read('frameup-brief-apply.js')), 'frameup-brief-apply.js no longer resets the picks');
+  ok(!/entityPhoto2Name/.test(read('frameup-brief-apply.js')), 'frameup-brief-apply.js uses entityPhotoName2 everywhere (brief photos, YouTube cut-outs)');
+}
+
+// ─── 2b. index.html: the team pick is bound to its player ─────────────────
+{
+  const html = read('index.html');
+  const fn = name => {
+    const at = html.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, `index.html has ${name}`);
+    return html.slice(at, html.indexOf('\n}\n', at) + 2);
+  };
+  const code = ['getStatsDoubleTeamKeys', 'getStatsDoubleNameKey', 'getStatsDoubleSideName', 'isStatsDoubleTeamPickFor', 'getDoubleEntityStandInTeam', 'onStatsDoubleTeamChange', 'onStatsDoubleSportChange', 'getDoubleEntityInitials'].map(fn).join('\n');
+  const consts = ['const doubleEntityStandInTeams = new Map();', 'const DOUBLE_ENTITY_NAME_SUFFIX = /^(JR|SR|II|III|IV|V)$/;'];
+  consts.forEach(line => ok(html.includes(line), `index.html: ${line.slice(6, 40)}`));
+  let lookups = 0;
+  const names = { primaryFirstName: 'Patrick', primaryLastName: 'Mahomes', secondaryFirstName: 'Josh', secondaryLastName: 'Allen' };
+  const box = {
+    state: { statsDoublePrimarySport: 'NFL', statsDoublePrimaryTeam: 'Kansas City Chiefs', statsDoublePrimaryTeamChosen: false, statsDoublePrimaryTeamFor: '', statsDoubleSecondarySport: 'NFL', statsDoubleSecondaryTeam: 'Buffalo Bills', statsDoubleSecondaryTeamChosen: false, statsDoubleSecondaryTeamFor: '' },
+    getStatsDoubleEntData: () => ({ ...names }),
+    getTeams: () => ['Arizona Cardinals', 'Buffalo Bills', 'Kansas City Chiefs'],
+    syncStatsDoubleTeamControls: () => {}, render: () => {},
+  };
+  box.window = { FrameUpLogos: { findTeam: (team, sport) => { lookups += 1; return { id: `${sport}-${team}`, colors: ['#E31837', '#FFB81C'] }; } } };
+  vm.createContext(box);
+  vm.runInContext(`${consts.join('\n')}\n${code}\nthis.api = { getDoubleEntityStandInTeam, onStatsDoubleTeamChange, onStatsDoubleSportChange, getDoubleEntityInitials, getStatsDoubleNameKey };`, box);
+  const { api, state } = box;
+  const teamOf = group => api.getDoubleEntityStandInTeam(group)?.id || null;
+  eq([teamOf('primary'), teamOf('secondary')], [null, null], 'nothing picked: no team stand-in');
+  api.onStatsDoubleTeamChange('primary', 'Kansas City Chiefs');
+  eq(state.statsDoublePrimaryTeamFor, 'patrick mahomes', 'a pick remembers the side\'s player');
+  eq(teamOf('primary'), 'NFL-Kansas City Chiefs', 'the default team picked again (the dropdown fires change for it): the team stand-in');
+  eq(teamOf('secondary'), null, 'the other side is not picked');
+  names.primaryFirstName = 'Joe'; names.primaryLastName = 'Burrow';
+  eq(teamOf('primary'), null, 'other players on the side (a brief, Generate, Edit with AI): no team stand-in, the initials card');
+  names.primaryFirstName = 'PATRICK'; names.primaryLastName = 'Mahomes';
+  eq(teamOf('primary'), 'NFL-Kansas City Chiefs', 'the same player again (Edit with AI that keeps the players, any case): the team stays');
+  ok(api.getDoubleEntityStandInTeam('primary', 'Joe Burrow') === null, 'a name passed in is the one compared');
+  const before = lookups;
+  for (let i = 0; i < 5; i += 1) api.getDoubleEntityStandInTeam('primary', 'Patrick Mahomes');
+  eq(lookups - before, 0, 'the library lookup is cached by sport|team (not every render)');
+  api.onStatsDoubleSportChange('primary', 'NFL');
+  eq([state.statsDoublePrimaryTeamChosen, state.statsDoublePrimaryTeamFor, teamOf('primary')], [false, '', null], 'a sport change forgets the pick');
+  eq(api.getStatsDoubleNameKey('  Luka   Dončić! '), 'luka doncic', 'name key: case, accents and punctuation aside');
+  eq(['Marvin Harrison Jr.', 'Patrick Mahomes II', 'Ken Griffey Jr', 'Davis Love III', 'Luka Dončić', 'Jr.', 'Neymar', ''].map(api.getDoubleEntityInitials), ['MH', 'PM', 'KG', 'DL', 'LD', 'J', 'N', ''], 'initials skip a suffix (Marvin Harrison Jr. -> MH)');
+  // Retyping a side's name keeps its pick (the listener moves teamFor along).
+  const listener = html.slice(html.indexOf("document.querySelectorAll('#stats-double-fields input')"), html.indexOf("document.getElementById('stats-double-sport-primary')"));
+  ok(/isStatsDoubleTeamPickFor\(group, state\.lines\?\.\[group === 'secondary' \? 6 : 1\]\)/.test(listener) && /syncStatsDoubleEntLinesFromFields\(false\);\s*follow\.forEach\(group => \{ state\[getStatsDoubleTeamKeys\(group\)\.teamFor\] = getStatsDoubleNameKey\(getStatsDoubleSideName\(group\)\); \}\);\s*render\(\);/.test(listener), 'typing in a side\'s name keeps a pick that matched the name before');
+  ok(/statsDoublePrimaryTeamFor: '',/.test(html) && /statsDoubleSecondaryTeamFor: '',/.test(html), 'new designs: no pick bound');
+  const draw = fn('drawStatsDoubleEntPost');
+  ok(/team: state\.photo \? null : getDoubleEntityStandInTeam\('primary', primaryName\)/.test(draw) && /team: state\.entityPhoto2 \? null : getDoubleEntityStandInTeam\('secondary', secondaryName\)/.test(draw), 'the team lookup runs only for a side with no photo');
+  ok(/const team = img \? null : getDoubleEntityStandInTeam\(group\);/.test(fn('isDoubleEntityStandInLoading')), 'the export wait looks up a team only for a side with no photo');
+  ok(/const initials = getDoubleEntityInitials\(standIn\.name\);/.test(fn('drawDoubleEntityStandIn')), 'the stand-in draws getDoubleEntityInitials');
 }
 
 // ─── 3. index.html wiring ──────────────────────────────────────────────────
@@ -150,14 +246,18 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   const standIn = fn('drawDoubleEntityStandIn');
   ok(/`900 \$\{fontSize\}px "\$\{POST_FONT_FAMILY\}"/.test(standIn), 'the initials use the ES post font (Acumin Condensed Black)');
   ok(!/#[0-9a-f]{6}/i.test(standIn.replace(/'#000000'/g, '')), 'the stand-in has no hard-coded colours beyond its ES constants and the team colour');
-  ok(/const DOUBLE_ENTITY_STAND_IN = \{ field: \['#1F2126', '#101114'\], ink: '#0A7DFA' \};/.test(html), 'ES colours: charcoal field, ES blue initials');
+  ok(/const DOUBLE_ENTITY_STAND_IN = \{ field: \['#1F2126', '#101114'\], ink: '#0A7DFA', label: '#FFFFFF' \};/.test(html), 'ES colours: charcoal field, ES blue initials, white stat labels when the accent is too dark');
+  ok(/const readableAccent = \(accent, img\) => \(img \|\| contrastRatio\(accent, DOUBLE_ENTITY_STAND_IN\.field\[1\]\) >= 3 \? accent : DOUBLE_ENTITY_STAND_IN\.label\);/.test(fn('drawStatsDoubleEntPost')) && /readableAccent\(getStatsDoubleAccent\('primary'\), state\.photo\)/.test(fn('drawStatsDoubleEntPost')) && /readableAccent\(getStatsDoubleAccent\('secondary'\), state\.entityPhoto2\)/.test(fn('drawStatsDoubleEntPost')), 'Head-to-Head: a side with a photo keeps its accent; an empty side with a dark accent gets readable labels');
   ok(/if \(isDoubleEntityStandInLoading\(\)\) return true;/.test(fn('isBrandLogoLoading')), 'export waits for a stand-in\'s team logo');
   const team = fn('getDoubleEntityStandInTeam');
   ok(/!state\[keys\.chosen\]/.test(team), 'the team stand-in needs a team picked in the side\'s select');
   ok(/state\[keys\.chosen\] = true;/.test(fn('onStatsDoubleTeamChange')), 'picking a team marks it chosen');
   ok(/state\[keys\.chosen\] = false;/.test(fn('onStatsDoubleSportChange')), 'changing the sport (team = first of the list) is not a choice');
   ok(/statsDoublePrimaryTeamChosen: false,/.test(html) && /statsDoubleSecondaryTeamChosen: false,/.test(html), 'new designs start with no team chosen');
-  ok(/<script src="frameup-brief\.js\?v=20261204-standin1"><\/script>/.test(html), 'index.html: frameup-brief.js at 20261204-standin1 (it loads -apply at its own key)');
+  // Any later key (a release merge or another branch bumps the same tag).
+  const key = (html.match(/<script src="frameup-brief\.js\?v=(\d{8}-[a-z0-9]+)"><\/script>/) || [])[1] || '';
+  const [, day = '', tag = ''] = key.match(/^(\d{8})-(.+)$/) || [];
+  ok(day > '20261204' || (day === '20261204' && !['audit1', 'split1', 'split2', 'nlyt1', 'tmpl1'].includes(tag)), `index.html: frameup-brief.js at 20261204-standin1 or later (it loads -apply at its own key; now ${key || 'missing'})`);
 }
 
 console.log(`two side stand-in: ${passed} checks passed`);

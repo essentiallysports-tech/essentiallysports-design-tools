@@ -9,12 +9,20 @@
 //     card (charcoal field, the person's initials in ES blue);
 //   - Head-to-Head with a team picked in the side's Team select: the empty
 //     side is that team's colour with its library logo; export waits for the
-//     logo and stays exportable (no tainted canvas); a sport change forgets it.
+//     logo and stays exportable (no tainted canvas); a sport change forgets it;
+//   - the pick belongs to its player: other names on the side (as a brief,
+//     Generate or Edit with AI sets them) give the initials card, the same
+//     names give the team back, retyping the name keeps it; the default team
+//     can be picked from the dropdown;
+//   - main: every both-photo export is byte-identical to the same export from
+//     the merge-base's index.html (git show), not only to the patched old
+//     drawing in this build.
 // Run: node scripts/check-two-side-standin.mjs    (skips without Chrome)
 //      STANDIN_SHOTS=<dir> saves each export as PNG.
 import fs from 'node:fs';
 import path from 'node:path';
-import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg } from './_qa-chrome.mjs';
+import { execFileSync } from 'node:child_process';
+import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg, ROOT } from './_qa-chrome.mjs';
 
 const CHROME = findChrome();
 if (!CHROME) { console.log('two side stand-in: skipped (no Chrome found; set CHROME_PATH)'); process.exit(0); }
@@ -22,7 +30,17 @@ if (typeof WebSocket !== 'function') { console.log('two side stand-in: skipped (
 const SHOTS = process.env.STANDIN_SHOTS ? path.resolve(process.env.STANDIN_SHOTS) : '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
-const { server, base } = await startServer({});
+// main's index.html (the merge-base with origin/main, else main) at /index.html?main=1.
+let mainHtml = '';
+let mainRef = '';
+for (const ref of ['origin/main', 'main']) {
+  try {
+    mainRef = execFileSync('git', ['merge-base', 'HEAD', ref], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    mainHtml = execFileSync('git', ['show', `${mainRef}:index.html`], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+    break;
+  } catch (error) { mainHtml = ''; }
+}
+const { server, base } = await startServer({ extra: url => (url.pathname === '/index.html' && url.searchParams.has('main') && mainHtml ? { type: 'text/html; charset=utf-8', body: mainHtml } : null) });
 // Software canvas: GPU canvas readback can differ by a few anti-aliased pixels run to run.
 const chrome = await startChrome(CHROME, { args: ['--disable-gpu', '--disable-accelerated-2d-canvas'] });
 const { send, evaluate: ev } = chrome;
@@ -203,6 +221,104 @@ ok(await ev(`state.statsDoublePrimaryTeamChosen === false && state.statsDoubleSe
   const none = await run(`await __setup(null, null, true); onStatsDoubleTeamChange('primary', state.statsDoublePrimaryTeam); const n = await __stable(false); window.__h2hNone = n.canvas; return n.standIns;`);
   ok(none === 2, 'Head-to-Head, no photos, both teams picked: two team stand-ins');
   await save('h2h-no-photos-teams-swipe', 'window.__h2hNone');
+}
+
+// A black team accent (the Nets) on the near-black stand-in: the stat labels draw white.
+{
+  const nets = await ev(`getTeams('NBA').find(t => /Nets/.test(t)) || ''`);
+  const r = await run(`await __setup('A', null, false); onStatsDoubleSportChange('secondary', 'NBA'); onStatsDoubleTeamChange('secondary', ${JSON.stringify(nets)});
+    const accent = getStatsDoubleAccent('secondary'); const n = await __stable(false); window.__h2hNets = n.canvas;
+    const label = { x: 96, y: 950, width: 160, height: 40 };
+    await __setup('A', 'B', false); const withPhoto = await __stable(false);
+    return { accent, white: __count(n.canvas, label, '#FFFFFF', 30).n, photoWhite: __count(withPhoto.canvas, label, '#FFFFFF', 30).n };`);
+  ok(r.white > 150, `Nets picked (accent ${r.accent}), bottom side empty: the stat labels are readable (white, ${r.white} px)`);
+  ok(r.photoWhite === 0, 'with a photo the Nets labels keep the team accent (unchanged)');
+  await save('h2h-bottom-empty-nets', 'window.__h2hNets');
+  await ev(`onStatsDoubleSportChange('secondary', 'NBA'), true`);
+}
+
+// ─── The pick belongs to its player; the default team can be picked ────────
+{
+  await ev(`onStatsDoubleSportChange('primary', 'NBA'), onStatsDoubleSportChange('secondary', 'NBA'), true`);
+  // The custom dropdown: click the option that is already selected.
+  const r = await run(`const select = document.getElementById('stats-double-team-primary'); const dropdown = select._customDropdown;
+    dropdown.querySelector('.select-dropdown-trigger').click();
+    const value = select.value; const button = [...dropdown.querySelectorAll('.select-dropdown-option')].find(b => b.dataset.value === value);
+    button.click();
+    return { value, team: state.statsDoublePrimaryTeam, chosen: state.statsDoublePrimaryTeamChosen, teamFor: state.statsDoublePrimaryTeamFor, name: getStatsDoubleNameKey(getStatsDoubleSideName('primary')) };`);
+  ok(r.chosen && r.team === r.value && r.teamFor === r.name && Boolean(r.name), `the default team (${r.value}) picked again from the dropdown counts as a pick, for ${r.name}`);
+  const art = '{ x: 842 - 172, y: 340 - 172, width: 344, height: 344 }';
+  const look = `const n = await __stable(false); const team = getDoubleEntityStandInTeam('primary'); return { team: team?.id || null, standIns: n.standIns, blue: __count(n.canvas, ${art}, '#0A7DFA', 24).n, url: n.url };`;
+  const picked = await run(`await __setup(null, 'B', false); ${look}`);
+  ok(Boolean(picked.team) && picked.blue === 0, `top side empty, team picked for its player: the team stand-in (${picked.team})`);
+  // Other players, as a brief / Generate / Edit with AI sets them (FrameUpSpec applyLines).
+  const lines = names => JSON.stringify(['Who won?', names[0], '30 PTS', '8 AST', '7 REB', '1 MVP', names[1], '28 PTS', '9 AST', '6 REB', '0 MVP']);
+  const saved = await ev(`JSON.stringify([...state.lines])`);
+  const other = await run(`state.lines = ${lines(['Joe Burrow', 'Josh Allen'])}; syncStatsDoubleEntFieldsFromLines(); syncStatsDoubleEntLinesFromFields(false); ${look}`);
+  ok(other.team === null && other.blue > 2000, `other players on the side: no team stand-in, the initials card (${other.blue} ES-blue px)`);
+  ok(await ev(`state.statsDoublePrimaryTeamChosen === true`), 'the pick itself is kept (it comes back with its player)');
+  const back = await run(`state.lines = ${saved}; syncStatsDoubleEntFieldsFromLines(); syncStatsDoubleEntLinesFromFields(false); ${look}`);
+  ok(back.team === picked.team && back.url === picked.url, 'the same players again (Edit with AI that keeps them): the team stand-in, byte-identical');
+  // Typing in the side's name keeps the pick.
+  const typed = await run(`const input = document.getElementById('stats-double-first-name-primary'); input.value = 'Anthony'; input.dispatchEvent(new Event('input', { bubbles: true }));
+    const last = document.getElementById('stats-double-last-name-primary'); last.value = 'Edwards'; last.dispatchEvent(new Event('input', { bubbles: true }));
+    const out = await (async () => { ${look} })(); out.teamFor = state.statsDoublePrimaryTeamFor; return out;`);
+  ok(typed.team === picked.team && typed.teamFor === 'anthony edwards', `retyping the side's name by hand keeps its team (${typed.teamFor})`);
+  // Another player set by Edit with AI, then typing: the old pick does not come back.
+  const retyped = await run(`state.lines = ${lines(['Joe Burrow', 'Josh Allen'])}; syncStatsDoubleEntFieldsFromLines(); syncStatsDoubleEntLinesFromFields(false);
+    const input = document.getElementById('stats-double-first-name-primary'); input.value = 'Joey'; input.dispatchEvent(new Event('input', { bubbles: true })); ${look}`);
+  ok(retyped.team === null, 'a side whose player changed, then retyped: the earlier pick stays off');
+  await run(`state.lines = ${saved}; syncStatsDoubleEntFieldsFromLines(); syncStatsDoubleEntLinesFromFields(false); return true;`);
+}
+
+// ─── Both photos: byte-identical to main's index.html ─────────────────────
+const SAMPLES = [
+  ['double-entity-quote', false, false], ['double-entity-quote', true, false],
+  ['stats-double-ent', false, false], ['stats-double-ent', true, false],
+  ['stats-double-ent', false, true], ['stats-double-ent', true, true],
+];
+const sampleAll = async () => {
+  const out = [];
+  for (const [type, swipe, picked] of SAMPLES) {
+    out.push(await run(`await __setType(${JSON.stringify(type)});
+      if (${picked}) { onStatsDoubleTeamChange('primary', state.statsDoublePrimaryTeam); onStatsDoubleTeamChange('secondary', ${JSON.stringify(celtics)}); }
+      else if (${JSON.stringify(type)} === 'stats-double-ent') { onStatsDoubleSportChange('primary', 'NBA'); onStatsDoubleSportChange('secondary', 'NBA'); }
+      await __setup('A', 'B', ${swipe}); const n = await __plain();
+      const bytes = new TextEncoder().encode(n); const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(b => b.toString(16).padStart(2, '0')).join('');
+      return hash;`));
+  }
+  return out;
+};
+const PLAIN = `window.__plain = async () => { let prev = ''; for (let i = 0; i < 8; i += 1) { await document.fonts.ready; for (let j = 0; j < 60 && isBrandLogoLoading(); j += 1) { render(); await new Promise(r => setTimeout(r, 80)); } const url = renderExportImage().offscreen.toDataURL('image/png'); if (url === prev) return url; prev = url; await new Promise(r => setTimeout(r, 150)); } return prev; }; true`;
+await ev(PLAIN);
+const ours = await sampleAll();
+ok(new Set(ours).size === SAMPLES.length, `the six samples are six different exports (${new Set(ours).size} distinct), so the comparison can tell them apart`);
+if (!mainHtml) {
+  console.log('skip  main comparison (git show of the merge-base failed)');
+} else {
+  await send('Page.navigate', { url: `${base}/index.html?main=1#instagram` });
+  await sleep(500);
+  let mainReady = false;
+  for (let t = 0; t < 40000 && !mainReady; t += 200) { mainReady = await ev('Boolean(location.search.includes("main") && window.FrameUpEditorUI?.ready && typeof renderExportImage === "function" && postFontLoaded && window.FrameUpLogos)').catch(() => false); if (!mainReady) await sleep(200); }
+  ok(mainReady && await ev('typeof drawDoubleEntitySide === "undefined"'), `main's index.html (${mainRef.slice(0, 7)}) loaded, without the stand-in`);
+  await sleep(800);
+  await ev(`(() => {
+    const load = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = src; });
+    window.__A = load(${JSON.stringify(svg('#1D428A'))});
+    window.__B = load(${JSON.stringify(svg('#CE1141'))});
+    window.__setType = async type => { const s = document.getElementById('instagram-post-type-select'); s.value = type; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 150)); return state.postType; };
+    window.__setup = async (a, b, swipe) => {
+      const A = await __A, B = await __B;
+      Object.assign(state, { photo: a ? A : null, photoName: a ? 'a' : '', photoOffsetX: 0, photoOffsetY: 0, photoScale: 1, entityPhoto2: b ? B : null, entityOffsetX2: 0, entityOffsetY2: 0, entityScale2: 1 });
+      state.swipeMode = 'manual';
+      state.swipeButton = swipe ? 'dark' : 'none';
+      if (typeof syncSwipeButtonControls === 'function') syncSwipeButtonControls();
+    };
+    return true;
+  })()`);
+  await ev(PLAIN);
+  const theirs = await sampleAll();
+  SAMPLES.forEach(([type, swipe, picked], i) => ok(ours[i] === theirs[i], `${type}, both photos, swipe ${swipe ? 'on' : 'off'}${type === 'stats-double-ent' ? `, teams ${picked ? 'picked' : 'default'}` : ''}: export byte-identical to main's index.html`));
 }
 
 ok(!errors.length, `no uncaught errors (${errors.slice(0, 3).join(' | ')})`);

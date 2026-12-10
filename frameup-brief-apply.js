@@ -183,8 +183,16 @@
   // no photo gets the template's stand-in (index.html drawDoubleEntityStandIn:
   // the side's team or an initials card), never someone else's photo.
   const TWO_PHOTO = new Set(['stats-double-ent', 'double-entity-quote']);
-  // (Accents folded first, as the server's lastOf does: "Dončić" -> "doncic", never "i".)
-  const last = name => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).pop() || '';
+  // A name's words: accents off, lower case, a trailing suffix (Jr., Sr.,
+  // II-V) dropped, so "Marvin Harrison Jr." is a Harrison.
+  const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v)$/;
+  const nameWords = name => {
+    const words = String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+    while (words.length > 1 && NAME_SUFFIX.test(words[words.length - 1])) words.pop();
+    return words;
+  };
+  const last = name => nameWords(name).pop() || '';
+  const fullName = name => nameWords(name).join(' ');
   const sameSrc = (img, url) => {
     if (!img?.src || !url) return false;
     try { return img.src === new URL(url, typeof location !== 'undefined' ? location.href : 'http://localhost/').href; } catch (error) { return img.src === url; }
@@ -194,21 +202,26 @@
     // A stand-in (a team or topic photo, not the person) never goes on a side.
     const people = [ctx.photo && !ctx.photoTopic ? { who: ctx.photoWho || ctx.subject || '', photo: ctx.photo } : null, ctx.sidePhoto ? { who: ctx.sidePhoto.who || '', photo: ctx.sidePhoto } : null].filter(Boolean);
     const names = [f.a?.name, f.b?.name];
-    const sideOf = who => names.findIndex(n => n && last(n) && last(n) === last(who));
+    // The sides a person can go on: the full name first, then the surname
+    // (Jason vs Travis Kelce: each on his own side, not both on side a).
+    const sidesOf = who => {
+      const match = key => names.map((n, i) => (n && key(n) && key(n) === key(who) ? i : -1)).filter(i => i >= 0);
+      return [...new Set([...match(fullName), ...match(last)])];
+    };
     const slots = [null, null];
-    people.forEach(p => { const at = sideOf(p.who); if (at >= 0 && !slots[at]) slots[at] = p.photo; });
+    people.forEach(p => { const at = sidesOf(p.who).find(i => !slots[i]); if (at !== undefined) slots[at] = p.photo; });
     // A photo whose person is on neither side (a team, a nickname, someone
     // else) stays off the design, and a photo of this brief that an earlier
     // design left on a side it does not match comes off (audit 2026-12-04).
     const own = [ctx.photo, ctx.sidePhoto].filter(photo => photo?.url);
     const stale = img => own.some(photo => sameSrc(img, photo.url));
     let cleared = false;
-    if (!slots[0] && stale(state.photo)) { state.photo = null; state.photoName = ''; cleared = true; }
-    if (!slots[1] && stale(state.entityPhoto2)) { state.entityPhoto2 = null; state.entityPhoto2Name = ''; cleared = true; }
+    if (!slots[0] && stale(state.photo)) { state.photo = null; state.photoName = null; cleared = true; }
+    if (!slots[1] && stale(state.entityPhoto2)) { state.entityPhoto2 = null; state.entityPhotoName2 = null; cleared = true; }
     const load = async photo => { if (!photo?.url) return null; try { return await loadImageFromUrl(photo.url); } catch (error) { return null; } };
     const [top, bottom] = await Promise.all(slots.map(load));
     if (top) { state.photo = top; state.photoName = slots[0].title || 'Photo'; state.photoOffsetX = 0; state.photoOffsetY = 0; state.photoScale = 1; }
-    if (bottom) { state.entityPhoto2 = bottom; state.entityPhoto2Name = slots[1].title || 'Photo'; state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1; }
+    if (bottom) { state.entityPhoto2 = bottom; state.entityPhotoName2 = slots[1].title || 'Photo'; state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1; }
     if (!top && !bottom && !cleared) return;
     call('saveMediaContext');
     call('syncPhotoControls');
@@ -296,10 +309,10 @@
       await api.apply(spec);
       focusPlacedPhoto(ctx);
       if (option.template === 'cover' && option.twoPhoto) await setCoverTwo(option, ctx);
-      // The Head-to-Head's Team selects are not set from a brief, so a team
-      // picked there for earlier players is not this design's: a side with no
-      // photo shows its initials card, not that team's logo.
-      if (option.template === 'stats-double-ent') { state.statsDoublePrimaryTeamChosen = false; state.statsDoubleSecondaryTeamChosen = false; }
+      // The Head-to-Head's Team selects are not set from a brief. A team
+      // picked there belongs to the player it was picked for (index.html
+      // getDoubleEntityStandInTeam): new players get the initials card, and
+      // an Edit with AI that keeps the players keeps their team.
       if (TWO_PHOTO.has(option.template)) await setTwoPhotos(option, ctx);
       if (option.template === 'long-quote') setLongQuoteName(option, ctx);
       if (option.template === 'listicle-type-1' || option.template === 'listicle-type-2') applyRowHighlight(option, ctx);
@@ -882,7 +895,7 @@
       state.entityOffsetX = 0; state.entityOffsetY = 0; state.entityScale = 1;
       if (variation === 'variation-3') {
         state.entityPhoto2 = two;
-        state.entityPhoto2Name = two ? (cutouts[1].person || 'Player') : '';
+        state.entityPhotoName2 = two ? (cutouts[1].person || 'Player') : null;
         state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1;
       }
       call('saveMediaContext');

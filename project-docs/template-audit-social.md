@@ -85,7 +85,7 @@ re-checked here).
 | --- | --- | --- | --- | --- |
 | Guidelines | Issue | Names in Roboto Condensed (X1). | - | Medium |
 | Context | Fixed / Issue | Takes exactly 4 stats a side; a 2-3 stat comparison used to fall to one-player templates (F2, now the Stat Table). | F2 | High |
-| Features | Fixed / Issue | A side with no photo was a plain grey gradient: now the team colour + library logo when that side's Team select was picked, else the ES initials card (2026-12-04, suhail/two-side-standin). Swap photo hidden (X3); no chip to switch to the Stat Table. | X3, X4 | Medium |
+| Features | Fixed / Issue | A side with no photo was a plain grey gradient: now the team colour + library logo when that side's Team select was picked for the player it names, else the ES initials card (2026-12-04, suhail/two-side-standin; pick bound to the player 2026-12-10). Swap photo hidden (X3); no chip to switch to the Stat Table. | X3, X4 | Medium |
 | Rendering | OK | No clipping. | - | - |
 
 ### Player Stat Line (`player-stat-line`)
