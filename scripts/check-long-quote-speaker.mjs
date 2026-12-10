@@ -7,6 +7,10 @@
 //   Design from a brief (frameup-brief-apply.js): the brief's speaker on the
 //   tag; an edit of a Long Quote (ctx.edit) keeps a typed name; a new brief
 //   design with no named speaker resets it.
+//   Generate page (generate.html, ES templates, Long Quote picked): a reply
+//   with no designs and the server's "No Long Quote:" note shows that note
+//   (name the speaker), not the generic "didn't fit this brief"; checked at
+//   1440 and 375, light and dark, with no horizontal scroll.
 // Run: node scripts/check-long-quote-speaker.mjs  (skips without Chrome)
 //   QUOTE_SHOTS=<dir> saves the canvas for each state.
 import fs from 'node:fs';
@@ -19,7 +23,16 @@ if (typeof WebSocket !== 'function') { console.log('long quote speaker: skipped 
 const SHOTS = process.env.QUOTE_SHOTS || '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
-const { server, base } = await startServer({ api: async () => ({ status: 200, body: { ok: false } }) });
+const SPEAKER_NOTE = 'No Long Quote: it shows who said the words, and neither the brief nor the research names them. Name the speaker in the brief (for example: Mahomes: "...").';
+const genBodies = [];
+const api = async (req, url, body) => {
+  if (url.pathname === '/api/ai-status') return { body: { ok: true, mode: 'ai', userLimitUsd: 20, userSpentUsd: 1, teamLimitUsd: 45, teamSpentUsd: 2, admin: false } };
+  if (url.pathname === '/api/es-generate' && req.method === 'GET') return { body: { roles: {} } };
+  if (url.pathname === '/api/es-generate' && !body?.mode) { genBodies.push(body); return { body: { designs: [], runId: 'qa', notes: ['Skipped design 1 (long-quote): long quote names no speaker from the brief or the research', SPEAKER_NOTE] } }; }
+  if (url.pathname === '/api/es-generate') return { body: { designs: [] } };
+  return { status: 200, body: { ok: false } };
+};
+const { server, base } = await startServer({ api });
 const browser = await startChrome(CHROME, { width: 1440, height: 900 });
 const { send, evaluate } = browser;
 const errors = [];
@@ -91,6 +104,35 @@ try {
   const width = await evaluate(`(() => { const c = document.createElement('canvas').getContext('2d'); c.font = '900 29px "' + POST_FONT_FAMILY + '", "Roboto Condensed", sans-serif'; return Math.ceil(c.measureText('X'.repeat(40)).width + 12) + LONG_QUOTE_TEMPLATE.card.x + LONG_QUOTE_TEMPLATE.byline.x; })()`);
   expect(width <= 1080, `long name: a 40-character tag ends inside the 1080 px canvas (${width} px, worst case)`);
   await shot('3-generate-long-name');
+
+  // 5. Generate page: the speaker note reaches the person.
+  await send('Page.navigate', { url: `${base}/__blank` });
+  await waitFor(`location.pathname === '/__blank'`);
+  await evaluate(`localStorage.setItem('frameup.generate.look.v1', 'templates'); localStorage.setItem('frameup.generate.director.v1', JSON.stringify({ plan: false })); sessionStorage.clear(); true`);
+  await send('Page.navigate', { url: `${base}/generate.html` });
+  if (!await waitFor(`document.readyState === 'complete' && Boolean(window.FrameUpGenerate) && Boolean(document.querySelector('#gen-formats [data-type="long-quote"]'))`, 30000)) throw new Error('Generate did not load');
+  await sleep(600);
+  await evaluate(`(() => { const s = document.createElement('style'); s.textContent = '*{animation:none!important;transition:none!important}'; document.head.appendChild(s); document.querySelector('.fu-tour-toast, .fu-offer')?.remove(); return true; })()`);
+  await evaluate(`document.getElementById('gen-plan')?.getAttribute('aria-checked') === 'true' && document.getElementById('gen-plan').click(), true`);
+  await evaluate(`document.querySelector('#gen-formats [data-type="long-quote"]').click(), true`);
+  await evaluate(`(() => { const b = document.getElementById('gen-brief'); b.value = ${JSON.stringify(`Long quote post: "${QUOTE}"`)}; b.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('gen-submit').click(); return true; })()`);
+  expect(await waitFor(`!document.getElementById('gen-notice').hidden && !window.FrameUpGenerate.isBusy()`, 20000), 'Generate: the empty reply shows a notice');
+  expect(genBodies.length === 1 && JSON.stringify(genBodies[0].formats) === '["long-quote"]', `Generate: one request, Long Quote picked (${JSON.stringify(genBodies.map(b => b.formats))})`);
+  const notice = await evaluate(`document.getElementById('gen-notice').innerText`);
+  expect(/No Long Quote this time/.test(notice) && /Name the speaker in the brief/.test(notice) && !/No Long Quote:/.test(notice) && /It shows who said the words/.test(notice), `Generate: the speaker note is shown (${JSON.stringify(notice)})`);
+  expect(!/didn't fit this brief/.test(notice), 'Generate: not the generic "didn\'t fit this brief"');
+  expect(await evaluate(`[...document.querySelectorAll('#gen-notice button')].some(b => /Use Auto and retry/.test(b.textContent))`), 'Generate: the "Use Auto and retry" action stays');
+  for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [375, 'light'], [375, 'dark']]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await evaluate(`window.FrameUpTheme?.apply?.(${JSON.stringify(theme)}), true`);
+    await sleep(300);
+    const fit = await evaluate(`(() => { const n = document.getElementById('gen-notice'); n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); const doc = document.documentElement; return { scroll: doc.scrollWidth - doc.clientWidth, left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth, clipped: [...n.querySelectorAll('*')].some(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible') }; })()`);
+    expect(fit.scroll <= 0 && fit.left >= 0 && fit.right <= fit.vw && !fit.clipped, `Generate notice at ${width} ${theme}: inside the page, no horizontal scroll (${JSON.stringify(fit)})`);
+    if (SHOTS) {
+      const capture = await send('Page.captureScreenshot', { format: 'png' });
+      if (capture.result?.data) fs.writeFileSync(path.join(SHOTS, `4-generate-note-${width}-${theme}.png`), Buffer.from(capture.result.data, 'base64'));
+    }
+  }
 
   expect(!errors.length, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } catch (error) {

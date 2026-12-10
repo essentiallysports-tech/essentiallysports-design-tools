@@ -2357,7 +2357,14 @@
             els.grid.replaceChildren();
             progress.stop();
             els.empty.hidden = false;
-            if (chosen !== 'auto') {
+            // A Long Quote set aside because nobody is named as the speaker:
+            // the server's note says how to fix the brief (es-generate.js).
+            const speakerNote = (Array.isArray(data.notes) ? data.notes : []).find(line => /^No Long Quote:/.test(String(line)));
+            const retryAuto = chosen !== 'auto' ? { label: 'Use Auto and retry', run: () => { selectFormat('auto'); generate(); } } : null;
+            if (speakerNote) {
+              const why = String(speakerNote).replace(/^No Long Quote:\s*/, '');
+              setNotice('No Long Quote this time', ` ${why.charAt(0).toUpperCase()}${why.slice(1)}`, '', retryAuto);
+            } else if (chosen !== 'auto') {
               const name = FORMATS.find(([type]) => type === chosen)?.[1] || 'This format';
               setNotice('No designs this time', ` ${name} didn't fit this brief. Let the AI pick a format, or add the key facts (numbers, a quote).`, '', { label: 'Use Auto and retry', run: () => { selectFormat('auto'); generate(); } });
             } else {

@@ -62,7 +62,23 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief, corpus: 'Travis Kelce caught 8 passes' }), 'Mahomes', 'the brief says who said it: the writer\'s other name loses');
   eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', { brief: `Chiefs QB Patrick Mahomes said: "${QUOTE}"` }), 'Patrick Mahomes', 'a long lead-in ("Chiefs QB Patrick") gives way to the writer\'s name');
   eq(quoteSpeaker(QUOTE, 'Josh Allen', { brief: `Make a long quote post on this: "${QUOTE}"` }), '', 'never invented: a name in neither the brief nor the research');
-  eq(quoteSpeaker(QUOTE, 'Josh Allen', { brief: `Make a long quote post on this: "${QUOTE}"`, corpus: `Josh Allen told reporters: ${QUOTE}` }), 'Josh Allen', 'the writer\'s name from the research');
+  eq(quoteSpeaker(QUOTE, 'Josh Allen', { brief: `Make a long quote post on this: "${QUOTE}"`, corpus: `Josh Allen told reporters: ${QUOTE}`, person: 'Josh Allen' }), 'Josh Allen', 'no attribution in the brief: the writer\'s name when it is the run\'s person and the research has it');
+  eq(quoteSpeaker(QUOTE, 'Josh Allen', { brief: `Make a long quote post on this: "${QUOTE}"`, corpus: `Josh Allen told reporters: ${QUOTE}` }), '', 'no attribution and no main person: the writer\'s name is not taken on trust');
+
+  // Review 2026-12-10: a name that only SHARES a word with the brief's never wins.
+  eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Jason Kelce on the loss: "${QUOTE}"`, corpus: 'Travis Kelce caught 8 passes', person: 'Travis Kelce' }), 'Jason Kelce', 'brief Jason Kelce, writer Travis Kelce (same surname): the brief wins');
+  eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', { brief: `Patrick Surtain after the game: "${QUOTE}"`, corpus: 'Patrick Mahomes threw for 280 yards', person: 'Patrick Mahomes' }), 'Patrick Surtain', 'brief Patrick Surtain, writer Patrick Mahomes (same first name): the brief wins');
+  eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Jason Kelce on Travis Kelce's loss: "${QUOTE}"` }), 'Jason Kelce', 'the other name written elsewhere in the lead-in is not the speaker');
+  eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Kelce on the loss: "${QUOTE}"`, corpus: 'Travis Kelce caught 8 passes', person: 'Jason Kelce' }), 'Travis Kelce', 'more of the brief\'s name (Kelce -> Travis Kelce): the writer\'s fuller name');
+  eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', { brief: `Patrick on the loss: "${QUOTE}"`, corpus: 'Patrick Mahomes threw' }), 'Patrick Mahomes', 'more of the brief\'s name (Patrick -> Patrick Mahomes)');
+  // Review 2026-12-10: a name the research only mentions is not who said the words.
+  const aboutMahomes = { brief: `Make a long quote post about Mahomes: "${QUOTE}"`, corpus: 'Andy Reid praised Patrick Mahomes after the game.', person: 'Patrick Mahomes' };
+  eq(quoteSpeaker(QUOTE, 'Andy Reid', aboutMahomes), '', 'no attribution: a name only mentioned in the research (Andy Reid) is rejected');
+  eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', aboutMahomes), 'Patrick Mahomes', 'no attribution: the run\'s own person is accepted');
+  eq(quoteSpeaker(QUOTE, 'Mahomes', aboutMahomes), 'Patrick Mahomes', 'no attribution: the person\'s surname becomes the full name');
+  eq(quoteSpeaker(QUOTE, 'Jason Kelce', { brief: `Long quote: "${QUOTE}"`, corpus: 'Jason Kelce and Travis Kelce', person: 'Travis Kelce' }), '', 'no attribution: the person\'s brother (same surname, other first name) is rejected');
+  const prompt2 = G.buildPrompt('quote', { digest: '' }, [], 4);
+  ok(/speaker is whoever the brief or the research says said those exact words/.test(prompt2) && !/speaker is that person/.test(prompt2), 'prompt: the speaker is who said the words, not "the main person"');
   eq(quoteSpeaker(QUOTE, '', { brief: `"${QUOTE}"`, person: 'Patrick Mahomes' }), '', 'no attribution: the run\'s person is NOT assumed');
   eq(quoteSpeaker(QUOTE, '', { brief: 'a quote from Kelce on the loss', corpus: `Quote by Travis Kelce: "${QUOTE}"`, quotes: [{ name: 'Travis Kelce', text: QUOTE }] }), 'Travis Kelce', 'the web research quote\'s speaker');
   eq(quoteSpeaker('Some other words he never said at all', '', { brief: 'quote', corpus: 'Quote by Travis Kelce', quotes: [{ name: 'Travis Kelce', text: QUOTE }] }), '', 'a research quote with other words names nobody');
@@ -82,11 +98,12 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   const rewrite = { postType: 'long-quote', fields: { text: QUOTE } };
   eq(nameSpeaker(rewrite, { brief: 'quote' }, 'Patrick Mahomes'), 'Patrick Mahomes', 'rewrite / second look: the design\'s own speaker carries over');
   eq(nameSpeaker({ postType: 'long-quote', fields: { text: QUOTE } }, { brief: 'quote' }, 'BY ES STAFF'), '', 'rewrite: "BY ES STAFF" is never carried as a speaker');
+  eq(nameSpeaker({ postType: 'long-quote', fields: { text: QUOTE, speaker: 'Mahomes' } }, { brief, person: 'Patrick Mahomes' }, 'Patrick Mahomes'), 'Patrick Mahomes', 'rewrite: the design\'s full name is kept (never shortened to the brief\'s surname)');
   eq(nameSpeaker({ postType: 'cover', fields: { pills: ['A'] } }, { brief }), '', 'nameSpeaker: other templates untouched');
 
   // The rewrite and second-look paths call it (same rule, no new AI call).
   const src = read('netlify/functions/es-generate.js');
-  ok(/spec\.postType === 'long-quote' && !nameSpeaker\(checked\.spec, \{ brief, corpus: found\.corpus \|\| found\.digest \}, spec\.fields\.speaker\)/.test(src), 'rewrite: keeps a named speaker or refuses the rewrite');
+  ok(/spec\.postType === 'long-quote' && !nameSpeaker\(checked\.spec, \{ brief, corpus: found\.corpus \|\| found\.digest, person: speakerName\(spec\.fields\?\.speaker\) \}, spec\.fields\?\.speaker\)/.test(src), 'rewrite: keeps a named speaker (its own full name as the person) or refuses the rewrite');
   ok(/checked\.spec\.postType === 'long-quote' && !nameSpeaker\(checked\.spec, speakerCtx\(\), current\?\.fields\?\.speaker\)\) return null;/.test(src), 'second look: keeps a named speaker');
   ok(/const fixable = problem => !\/format not requested\|unsupported post type\|names no speaker\//.test(src), 'no speaker: skipped, never a repair call');
 }
@@ -102,6 +119,8 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   };
   const groqRequests = [];
   let groqReplies = [];
+  const gatewayRequests = [];
+  let gatewayReply = '{}';
   globalThis.fetch = async (url, options = {}) => {
     const href = String(url);
     const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
@@ -109,6 +128,11 @@ const fnPath = path.join(fnDir, 'es-generate.js');
     if (href.startsWith('https://api.groq.com/openai/v1/chat/completions')) {
       groqRequests.push(JSON.parse(options.body));
       return reply(200, { choices: [{ message: { content: groqReplies.shift() || '{"designs": []}' } }] });
+    }
+    if (href.startsWith('https://ai-gateway.vercel.sh/v1/')) {
+      gatewayRequests.push(JSON.parse(options.body));
+      const usage = { input_tokens: 900, output_tokens: 60, prompt_tokens: 900, completion_tokens: 60 };
+      return reply(200, { content: [{ type: 'text', text: gatewayReply }], choices: [{ message: { content: gatewayReply }, finish_reason: 'stop' }], usage });
     }
     return reply(404, {});
   };
@@ -144,7 +168,42 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   eq(groqRequests.length, 1, 'run (no speaker): no repair or re-plan call (AI cost unchanged)');
   ok((res.body.notes || []).some(n => /names no speaker/.test(n)), 'run (no speaker): the skipped note says why');
   ok((res.body.notes || []).some(n => /^No Long Quote: .*Name the speaker in the brief/.test(n)), 'run (no speaker): a plain note says how to get one');
+
+  // Review 2026-12-10: on Auto, a nameless Long Quote no longer turns off the
+  // locked-intent re-plan; the re-plan leaves Long Quote out, so an
+  // unattributed quote can come back as a Quote card (which shows no name).
+  groqRequests.length = 0;
+  groqReplies = [JSON.stringify({ designs: [longQuote(undefined)] }), JSON.stringify({ designs: [] })];
+  res = await post(handlerFresh(), { brief: `Quote post: "${QUOTE}"` });
+  eq(res.status, 200, 'run (Auto, no speaker): 200');
+  eq(groqRequests.length, 2, 'run (Auto, no speaker): the locked-intent re-plan still runs');
+  const replanAsk = groqRequests[1]?.messages?.[0]?.content || '';
+  const replanList = (replanAsk.match(/Reply again using ONLY these templates: ([^.]*)\./) || [])[1] || '';
+  ok(/\bquote\b/.test(replanList) && !/long-quote/.test(replanList), `run (Auto, no speaker): the re-plan asks for the other quote templates, not Long Quote (${replanList})`);
+  ok(!res.body.designs.some(d => d.postType === 'long-quote'), 'run (Auto, no speaker): no nameless Long Quote');
+  // A short unattributed quote on Auto: the Quote card (no name on it) is made.
+  groqRequests.length = 0;
+  const SHORT = 'We are not done yet. Not even close.';
+  groqReplies = [JSON.stringify({ designs: [{ ...longQuote(undefined), fields: { text: SHORT } }] })];
+  res = await post(handlerFresh(), { brief: `Quote post: "${SHORT}"` });
+  ok(res.body.designs.some(d => d.postType === 'quote') && !res.body.designs.some(d => d.postType === 'long-quote'), 'run (Auto, short quote, no speaker): a Quote card, no nameless Long Quote');
   delete process.env.GROQ_API_KEY;
+
+  // Rewrites (Gateway mocked): the speaker's full name stays; a design with
+  // nothing to name is refused before any AI call; fields: null is a 400.
+  process.env.AI_GATEWAY_API_KEY = 'gw-test';
+  const rewriteSpec = { postType: 'long-quote', title: 'Mahomes', sport: 'NFL', team: 'Kansas City Chiefs', fields: { text: QUOTE, speaker: 'Patrick Mahomes' }, lines: [QUOTE], photoQuery: 'Patrick Mahomes Chiefs' };
+  gatewayReply = JSON.stringify({ fields: { text: 'We have to be better in the fourth quarter.', speaker: 'Mahomes' } });
+  res = await post(handlerFresh(), { mode: 'rewrite', instruction: 'shorter', brief: `Mahomes on the loss: "${QUOTE}"`, spec: rewriteSpec });
+  eq(res.status, 200, `rewrite: 200 (${res.body.error || ''})`);
+  eq(res.body.design?.fields?.speaker, 'Patrick Mahomes', 'rewrite: the speaker stays Patrick Mahomes (not shortened to the brief\'s "Mahomes")');
+  gatewayRequests.length = 0;
+  res = await post(handlerFresh(), { mode: 'rewrite', instruction: 'shorter', brief: `Mahomes on the loss: "${QUOTE}"`, spec: { ...rewriteSpec, fields: null } });
+  eq([res.status, gatewayRequests.length], [400, 0], 'rewrite: fields null is a 400, no AI call');
+  res = await post(handlerFresh(), { mode: 'rewrite', instruction: 'shorter', brief: `"${QUOTE}"`, spec: { ...rewriteSpec, fields: { text: QUOTE } } });
+  eq([res.status, gatewayRequests.length], [422, 0], 'rewrite: an unnamed Long Quote and a brief naming nobody: refused before the AI call');
+  ok(/does not say who said it/.test(res.body.error || ''), 'rewrite: the refusal says to add the speaker');
+  delete process.env.AI_GATEWAY_API_KEY;
 }
 
 // ─── 3. The page: Design from a brief -> the spec bridge -> the name tag ──

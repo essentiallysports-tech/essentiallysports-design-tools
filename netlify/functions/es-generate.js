@@ -835,12 +835,21 @@ function fakeQuote(spec, source) {
 // holds, never invented:
 //   1. the brief's own attribution of these words ("Mahomes on the loss:
 //      "..."", frameup-brief-core readQuotes, the rule of
-//      frameup-brief-apply.js speakerOf) when the writer's name is not the
-//      same person ("Mahomes" / "Patrick Mahomes" is);
-//   2. the writer's "speaker" when the brief or the research has that name;
+//      frameup-brief-apply.js speakerOf). The writer's name replaces it only
+//      when it is MORE of the same name: every word of the brief's name plus
+//      more ("Mahomes" -> "Patrick Mahomes"), or the brief's own words at that
+//      spot ("Chiefs QB Patrick Mahomes said:" reads as "Chiefs QB Patrick";
+//      "Patrick Mahomes" is written there). A name that only shares a word
+//      never wins: "Jason Kelce on the loss" stays Jason, never "Travis Kelce";
+//   2. no attribution in the brief: the writer's "speaker" only when it is
+//      the run's own person (same surname, one name inside the other) and
+//      the brief or the research has that name. The prompt allows Long Quote
+//      only for the main person's words; a name merely mentioned in the
+//      research ("Andy Reid praised Patrick Mahomes") is not who said them;
 //   3. a research quote with these words (the web research's speaker).
 // Then the full name when the run's person has the same surname (the brief
 // rule). '' = nobody named: generate() drops that Long Quote (no AI call).
+// A wrong name on a quote is worse than none, so every doubt names nobody.
 // A name: capitalised words (name particles aside), never ES itself or an
 // instruction ("Make a long quote post: "..."" names nobody).
 const NAME_PARTICLE = /^(?:de|da|di|del|della|der|den|van|von|la|le|du|st\.?|jr\.?|sr\.?|ii|iii|iv)$/i;
@@ -855,20 +864,38 @@ function quoteSpeaker(text, given, { brief = '', corpus = '', person = '', quote
   const source = squash(`${brief}\n${corpus}`);
   const said = squash(text).trim();
   // A named quote whose words are these (or hold them: the writer may trim).
-  const attribution = list => {
+  const attributed = list => {
     const named = (Array.isArray(list) ? list : [])
       .map(q => ({ name: speakerName(q?.name), text: squash(q?.text).trim() }))
       .filter(q => q.name && q.text.length >= 4);
-    return (said && named.find(q => q.text.includes(said) || said.includes(q.text)))?.name || '';
+    return (said && named.find(q => q.text.includes(said) || said.includes(q.text))) || null;
   };
-  const fromBrief = attribution(BRIEF_CORE.readQuotes(String(brief || '')));
+  const briefQuote = attributed(BRIEF_CORE.readQuotes(String(brief || '')));
+  const fromBrief = briefQuote?.name || '';
   const writer = speakerName(given);
   const writerKnown = writer && source.includes(squash(writer));
-  const words = name => new Set(squash(name).trim().split(' ').filter(word => word.length > 1));
-  const samePerson = (a, b) => [...words(a)].some(word => words(b).has(word));
-  let name = fromBrief && !(writerKnown && samePerson(writer, fromBrief)) ? fromBrief
-    : writerKnown ? writer
-      : attribution(quotes.filter(q => source.includes(squash(q?.name))));
+  const words = name => squash(name).trim().split(' ').filter(word => word.length > 1);
+  const inside = (part, whole) => words(part).length > 0 && words(part).every(word => words(whole).includes(word));
+  // The writer's name is the brief's attribution with more of the name.
+  const moreOfBrief = () => {
+    if (inside(fromBrief, writer) && words(writer).length > words(fromBrief).length) return true;
+    // The brief's words at the attribution spot: the writer's name overlaps them.
+    const text = squash(brief);
+    const quoteAt = text.indexOf(` ${briefQuote.text} `);
+    const short = ` ${squash(fromBrief).trim()} `;
+    const nameAt = text.lastIndexOf(short, quoteAt < 0 ? text.length : quoteAt);
+    if (nameAt < 0) return false;
+    const full = ` ${squash(writer).trim()} `;
+    for (let at = text.indexOf(full); at >= 0; at = text.indexOf(full, at + 1)) {
+      if (at < nameAt + short.length - 1 && at + full.length - 1 > nameAt) return true;
+    }
+    return false;
+  };
+  // The run's own person: same surname, one name inside the other.
+  const isPerson = name => Boolean(person) && lastWord(name) === lastWord(person) && (inside(name, person) || inside(person, name));
+  let name = fromBrief ? (writerKnown && moreOfBrief() ? writer : fromBrief)
+    : writerKnown && isPerson(writer) ? writer
+      : attributed(quotes.filter(q => source.includes(squash(q?.name))))?.name || '';
   // A surname alone becomes the person's full name ("Travis Kelce" never becomes "Jason Kelce").
   const full = clean(person);
   if (name && full && !name.includes(' ') && lastWord(full) === lastWord(name)) name = full;
@@ -947,7 +974,7 @@ function buildPrompt(brief, found, allowedTypes, count, pastExamples = '', avoid
     '- If the brief is an instruction (e.g. "stats post on Mahomes\' last game"), write the copy yourself using ONLY facts from the ES research below.',
     'Rules:',
     '- Never invent numbers, quotes or results. If a fact is missing, choose a template that does not need it, or return fewer designs.',
-    '- Quotes must be real (from the brief or the research). Quote shows no name and Long Quote names only its "speaker", so use them ONLY for words said BY the post\'s main person (a Long Quote\'s speaker is that person, named as the brief or the research writes it). Words said about them by someone else need the Two-Person Quote (which names both speakers) or no quote at all.',
+    '- Quotes must be real (from the brief or the research). Quote shows no name and Long Quote names only its "speaker", so use them ONLY for words said BY the post\'s main person (a Long Quote\'s speaker is whoever the brief or the research says said those exact words, named as written there; leave it empty when neither says who; never a name only mentioned nearby). Words said about them by someone else need the Two-Person Quote (which names both speakers) or no quote at all.',
     '- Player Stats and Head-to-Head are ONLY for real game or season performance numbers with standard labels (PTS, REB, AST, YDS, TD, INT, HR, RBI, AVG, G, GOALS...). Never use ages, years, dates, contract money, deficits or rankings as stats. No such numbers: skip the stats templates.',
     '- Player Stat Line is ONE player\'s line from ONE game: 3-7 stats from the brief or research, each value kept with its own label exactly as written there (never move a number to another label; 30 PTS stays 30 | PTS). opponent is "V/S THE <TEAM NICKNAME>" only when the opponent is stated, else empty. Prefer it over Player Stats when there are 4 or more stats.',
     '- Team Record / Score only when the brief or research states the record or final score (10-0, 31-28): copy it exactly, set team to that team. The subline is a short label (UNDEFEATED SEASON, FINAL), never a new number.',
@@ -2266,11 +2293,16 @@ async function generate({ brief, formats, count, avoid, token, email, steer = ''
       for (let i = designs.length - 1; i >= 0; i -= 1) if (!answers(designs[i])) held.unshift(dropAt(i));
       addBuilt(30);
     }
-    // Still nothing that answers the ask: one re-plan call that names it
-    // (not when the writer's Long Quote was set aside only for naming nobody).
-    if (intent.locked && !editorChose && !designs.some(answers) && !noSpeaker && provider && !aiFailed && brain !== 'draft' && elapsed() < REPAIR_START_BY_MS) {
+    // Still nothing that answers the ask: one re-plan call that names it.
+    // A Long Quote set aside for naming nobody is left out of it (the same
+    // words would come back nameless); with nothing else to ask for (Long
+    // Quote picked alone), no call. A Quote card shows no name, so an
+    // unattributed quote can still come back as one.
+    const replanTypes = INTENT.family(intent).strict.filter(type => TEMPLATES[type]
+      && (!allowedTypes.length || allowedTypes.includes(type)) && !(noSpeaker && type === 'long-quote'));
+    if (intent.locked && !editorChose && !designs.some(answers) && replanTypes.length && provider && !aiFailed && brain !== 'draft' && elapsed() < REPAIR_START_BY_MS) {
       try {
-        const replan = `${prompt}\n\nYour last reply did not answer this brief. It asks for: ${intent.format}${intent.n ? ` of exactly ${intent.n} rows` : ''}. Reply again using ONLY these templates: ${INTENT.family(intent).strict.filter(type => TEMPLATES[type]).join(', ')}. Finished copy only, facts only from the brief and the research.`;
+        const replan = `${prompt}\n\nYour last reply did not answer this brief. It asks for: ${intent.format}${intent.n ? ` of exactly ${intent.n} rows` : ''}. Reply again using ONLY these templates: ${replanTypes.join(', ')}. Finished copy only, facts only from the brief and the research.`;
         const problems = keepValid(designsFrom(extractJson(await chat(provider, [{ role: 'user', content: replan }]))), 40, { repairRound: true });
         notes.push(...skipped(problems.filter(p => !fixable(p))));
         iq.replanned = true;
@@ -2597,7 +2629,12 @@ async function rewriteDesign({ brief, spec, instruction, fix = '', token, email 
   if (!how) return { status: 400, body: { error: 'Unknown rewrite.' } };
   const fixLine = instruction === 'fix' ? fixText(fix) : '';
   if (instruction === 'fix' && fixLine.length < 6) return { status: 400, body: { error: 'Missing fix.' } };
-  if (!spec || !TEMPLATES[spec.postType] || typeof spec.fields !== 'object') return { status: 400, body: { error: 'Missing design.' } };
+  if (!spec || !TEMPLATES[spec.postType] || !spec.fields || typeof spec.fields !== 'object') return { status: 400, body: { error: 'Missing design.' } };
+  // A Long Quote that names nobody (an older design) and a brief that names no
+  // speaker: no rewrite could keep a name, so say so before paying for the call.
+  if (spec.postType === 'long-quote' && !speakerName(spec.fields.speaker) && !BRIEF_CORE.readQuotes(String(brief || '')).some(q => speakerName(q?.name))) {
+    return { status: 422, body: { error: 'This Long Quote does not say who said it. Add the speaker to the brief (for example: Mahomes: "...") and make it again.' } };
+  }
   if (!gatewayConfigured()) return { status: 503, body: { error: 'AI rewrites are not available right now.', reason: 'off' } };
   // Facts for the checker: ES coverage of the brief (cached for 10 minutes).
   const found = await research(brief, null, {}, []).catch(() => ({ digest: '', corpus: '', sources: [], articles: [] }));
@@ -2621,7 +2658,7 @@ async function rewriteDesign({ brief, spec, instruction, fix = '', token, email 
     const checked = checkSpec({ postType: spec.postType, fields: parsed?.fields || parsed, title: spec.title, sport: spec.sport, team: spec.team, photoQuery: spec.photoQuery, why: spec.why }, 0, []);
     if (checked.error) return { status: 422, body: { error: 'That rewrite did not fit the template. Try again.' } };
     // A Long Quote keeps a named speaker (the design's own when the rewrite names none).
-    if (spec.postType === 'long-quote' && !nameSpeaker(checked.spec, { brief, corpus: found.corpus || found.digest }, spec.fields.speaker)) {
+    if (spec.postType === 'long-quote' && !nameSpeaker(checked.spec, { brief, corpus: found.corpus || found.digest, person: speakerName(spec.fields?.speaker) }, spec.fields?.speaker)) {
       return { status: 422, body: { error: 'That rewrite lost who said the quote, so it was not used. Try again.' } };
     }
     const lint = lintSpec(checked.spec, { brief, corpus: found.corpus || found.digest, leads: new Set() });
