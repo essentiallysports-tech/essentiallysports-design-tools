@@ -228,7 +228,7 @@ try {
   ok(/state\.entityPhoto2 = img;\s*state\.entityPhotoName2 = /.test(apply), 'apply: side b is the second entity photo (the editor\'s own name key)');
   ok(/swapPhoto\(workspace, option, ctx\.photo, \{ who: ctx\.photoWho, topic: ctx\.photoTopic \}\)/.test(apply), 'apply: an Edit with AI photo goes to the side naming its person');
   // Any later photos key (the next bump does not break this test).
-  ok(/<script src="frameup-brief\.js\?v=202612\d\d-photos\d+"><\/script>/.test(read('index.html')) && /frameup-brief\.css\?v=202612\d\d-photos\d+"/.test(read('index.html')), 'index.html: cache keys 202612xx-photosN');
+  { const h = read('index.html'); const js = (h.match(/frameup-brief\.js\?v=(202612\d\d-[a-z]+\d+)"/) || [])[1], css = (h.match(/frameup-brief\.css\?v=(202612\d\d-[a-z]+\d+)"/) || [])[1]; ok(js && css && !/^20261210-(table3|err1)$/.test(js) && !/^20261210-(table3|err1)$/.test(css), 'index.html: frameup-brief.js and .css have dated keys newer than the pre-swap-photo ones'); }
 }
 
 // ─── 5. frameup-brief-apply.js swapPhoto in a vm (review 2026-12-10) ─────────

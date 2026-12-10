@@ -4,6 +4,14 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-11 — Suhail: release of three backlog branches: two-side stand-in, swap photo, Long Quote speaker (branch suhail/release-1211)
+- Status: pushing (owner said "push all 3").
+- The three branches combined in order (swap photo was already stacked on two-side stand-in; Long Quote cherry-picked on top). Conflicts were cache keys, edit-log entries and release notes only; no code conflicts.
+- Fresh keys: frameup-brief.js and .css 20261211-rel1 (all three changed frameup-brief), frameup-spec.js 20261211-quote1 (Long Quote changed it). The three release notes are dated 2026-12-11, the day they go live.
+- test-brief-photo-slots' key check now accepts any dated key newer than the pre-swap-photo ones (it pinned "photosN").
+- Tests: test-long-quote-speaker 113, test-brief-photo-slots 161, test-two-side-standin 74, test-brief-round2 18/18, test-brief-design 176, test-brief-edit 253, test-brief-split 409, test-qotd-brief 177, test-reload-banner 36, test-social-template-audit 41, test-brief-templates-iq 137, test-nl-quote 269, test-brief-pasted-table 251, test-client-errors ok, test-generate-creative ok, test-gen-director ok; check-two-side-standin 52, check-brief-photo-slots, check-long-quote-speaker, check-brief-load-retry all passed, check-swipe-all-ig 520; inline-syntax ok.
+- Not tried live with a real Generate run or a signed-in browser.
+
 ## 2026-12-10 — Suhail: Long Quote speaker review 2 (the speaker is the name right before the quote) + rebase on 27d2254 (branch suhail/long-quote-speaker)
 - Status: committed, not pushed (rebased on 27d2254; code fix 4db22c8 + this entry). Owner asked: "fix the backlog branches and rebase them".
 - Rebase conflicts (both sides kept): frameup-brief-apply.js: main's `applyRowHighlight(option, ctx)` kept, the branch's removal of `setLongQuoteName` kept (the name goes through fields.speaker). es-generate.js: main's `clean` (BRIEF_CORE.stripTags) kept with the branch's `writerShape` above it; `exports._test` = main's keys (generateIntent...) plus the branch's (quoteSpeaker, nameSpeaker, speakerName, writerShape). index.html: main's lines, frameup-brief.js at 20261210-quote1 (frameup-spec.js stays at the branch's 20261204-speaker1). test-qotd-brief / test-reload-banner / test-social-template-audit: main's dated-key patterns kept (they accept any dated key). Edit log and tours/updates.json: both sides' entries kept.
