@@ -11,7 +11,7 @@
 //   export     the Export row is not inside the visible pane (desktop)
 //   overflow   sideways scroll of the page or the pane
 // Phones / tablets (≤ 900px) keep their bottom-bar sheets: only mode, dropdown and
-// overflow are checked there (the Content sheet is opened first). Every API is stubbed;
+// overflow are checked there (the Format sheet, which holds the template dropdown). Every API is stubbed;
 // nothing real is called. Run: node scripts/check-panel-one-pane.mjs
 import { findChrome, startServer, startChrome, sleep, FAKE_SESSION } from './_qa-chrome.mjs';
 
@@ -48,7 +48,7 @@ const MEASURE = `(() => {
   const list = items.filter(c => key(c) && key(c) !== 'export').sort((a, b) => top(a) - top(b)).map(c => ({ key: key(c), open: c.classList.contains('is-open') }));
   const exportRow = items.find(c => key(c) === 'export');
   const ws = document.body.dataset.currentPage;
-  const dropdowns = ws === 'instagram' ? ['#post-type-control'] : ws === 'newsletter' ? ['#newsletter-asset-card', '#newsletter-brand-select'] : ['.youtube-control-row'];
+  const dropdowns = ws === 'instagram' ? ['#post-type-control'] : ws === 'newsletter' ? (innerWidth > 900 ? ['#newsletter-asset-card', '#newsletter-brand-select'] : ['#newsletter-asset-card']) : ['.youtube-control-row'];
   const dropdownShown = dropdowns.every(sel => { const el = document.querySelector(sel); return el && (shown(el) || shown(el.closest('.card')) || shown(el.parentElement?.querySelector('.select-dropdown'))); });
   p.scrollTop = p.scrollHeight;
   const er = exportRow?.getBoundingClientRect();
@@ -107,7 +107,8 @@ try {
         }
         await sleep(asset ? 1400 : 700);
         if (w <= 900) {
-          await evaluate(`(() => { const b = document.querySelector('[data-mobile-editor-nav] button'); b?.click(); return Boolean(b); })()`);
+          // The template dropdown lives in the phone's Format sheet.
+          await evaluate(`(() => { const b = document.querySelector('[data-mobile-editor-trigger="format"]') || document.querySelector('[data-mobile-editor-nav] button'); b?.click(); return Boolean(b); })()`);
           await sleep(600);
         }
         const m = await evaluate(MEASURE);
