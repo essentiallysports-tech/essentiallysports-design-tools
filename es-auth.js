@@ -5,6 +5,7 @@
   const PROFILE_STORAGE_KEY = 'es.ai.profile';
   const ACCESS_REQUESTS_KEY = 'es.accessRequests.v1';
   const KNOWN_EMAILS_KEY = 'es.authKnownEmails.v1';
+  const SHELL_ADMIN_KEY = 'frameup.shellAdmin.v1'; // app-shell.js ADMIN_CACHE_KEY
   const ACCESS_REQUESTS_TABLE = 'es_designer_access_requests';
   const AUTH_CALLBACK_PATH = '/auth-callback.html';
   const AUTH_CALLBACK_TYPES = new Set(['email', 'email_change', 'invite', 'magiclink', 'recovery', 'signup']);
@@ -1154,7 +1155,9 @@
     try {
       window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
       // Personal details shouldn't outlive the session on a shared machine.
-      [PROFILE_STORAGE_KEY, ACCESS_REQUESTS_KEY, KNOWN_EMAILS_KEY, LOGIN_AT_KEY].forEach(key => window.localStorage.removeItem(key));
+      // SHELL_ADMIN_KEY: app-shell.js's last-known admin flag (shows the admin
+      // links early); signing out drops it so the next account starts clean.
+      [PROFILE_STORAGE_KEY, ACCESS_REQUESTS_KEY, KNOWN_EMAILS_KEY, LOGIN_AT_KEY, SHELL_ADMIN_KEY].forEach(key => window.localStorage.removeItem(key));
       window.sessionStorage.removeItem(LOGIN_AT_KEY);
     } catch (error) {
       // Ignore storage failures.
@@ -1196,6 +1199,7 @@
     try {
       window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
       window.localStorage.removeItem(PROFILE_STORAGE_KEY);
+      window.localStorage.removeItem(SHELL_ADMIN_KEY);
       const remainingKnownEmails = getKnownEmails().filter(email => email !== accountEmail);
       writeJson(KNOWN_EMAILS_KEY, remainingKnownEmails);
     } catch (storageError) {

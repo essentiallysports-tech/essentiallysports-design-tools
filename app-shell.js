@@ -195,9 +195,172 @@
     return null;
   }
 
-  function isAdmin() {
+  // ─── Admin-only items (Newsroom, Hero FI, Dashboard) ───────────────────
+  // They used to show only where dashboard-data.js revealed the navbar's
+  // Dashboard link, read once 2.5 s after load: Home and a few pages, and not
+  // even there on a slow role check (owner report 2026-12-09). Now every page
+  // asks the server itself and the items follow whenever the answer lands.
+  // On pages with dashboard-data.js its own (cached) check is the answer;
+  // elsewhere one is_es_designer_admin RPC through ESAuth (no heartbeat or
+  // other dashboard side effects). A last-known flag, kept per user as a hash
+  // (never the email), may show the items early; the server answer decides,
+  // and a signed-out or different user drops it (es-auth.js logout clears
+  // ADMIN_CACHE_KEY too). This only shows links: the
+  // admin APIs (/api/newsroom, /api/fi-restyle) check admin themselves.
+  const ADMIN_CACHE_KEY = 'frameup.shellAdmin.v1';
+  const ADMIN_CHECK_MS = 8000;
+  let adminDecision = null; // the server's answer for adminEmail: true / false / null (not yet)
+  let adminEmail = '';
+  let adminChecking = null;
+  let adminRecheck = false;
+  let afterAdminSync = null; // the sidebar's scroll-fade sync, once built
+
+  const normalizeAdminEmail = email => String(email || '').trim().toLowerCase();
+  function adminUserKey(email) {
+    let hash = 0x811c9dc5; // FNV-1a
+    for (const char of normalizeAdminEmail(email)) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+    return hash.toString(36);
+  }
+  // The signed-in email ESAuth mirrors into this tab, readable at once.
+  function mirroredEmail() {
+    try {
+      const key = window.ESAuth?.AUTH_STORAGE_KEY;
+      return key ? normalizeAdminEmail(JSON.parse(window.sessionStorage.getItem(key) || 'null')?.user?.email) : '';
+    } catch (error) { return ''; }
+  }
+  function cachedAdmin() {
+    const email = mirroredEmail();
+    if (!email) return false;
+    try {
+      const cached = JSON.parse(window.localStorage.getItem(ADMIN_CACHE_KEY) || 'null');
+      if (!cached) return false;
+      if (cached.user !== adminUserKey(email)) { window.localStorage.removeItem(ADMIN_CACHE_KEY); return false; }
+      return cached.admin === true;
+    } catch (error) { return false; }
+  }
+  // A page framed inside another (Generate's hidden editor, index.html?embed=)
+  // only reads the flag: the visible page's check keeps it. Its own page may
+  // answer "no" for a failed check (dashboard-data.js counts errors as no).
+  let framed = false;
+  try { framed = window.self !== window.top; } catch (error) { framed = true; }
+  function rememberAdmin(email, admin) {
+    if (framed) return;
+    try {
+      if (admin && email) window.localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify({ user: adminUserKey(email), admin: true }));
+      else window.localStorage.removeItem(ADMIN_CACHE_KEY);
+    } catch (error) { /* storage blocked: the server check still runs */ }
+  }
+
+  function navbarAdminShown() {
     const link = document.querySelector('.navbar [data-admin-only]');
     return Boolean(link && !link.hidden);
+  }
+
+  // Shown when the server said yes, when another server check on this page
+  // revealed the navbar link (dashboard-data.js, newsroom-view.js), or, until
+  // the server answers, when this user was an admin last time.
+  function isAdmin() {
+    return adminDecision === true || navbarAdminShown() || (adminDecision === null && cachedAdmin());
+  }
+
+  // Idempotent: touches only elements whose state changes, so the observer
+  // below never loops on its own writes.
+  function syncAdminItems() {
+    const on = isAdmin();
+    let changed = false;
+    document.querySelectorAll('[data-shell-admin]').forEach(el => {
+      if (el.hidden === on) { el.hidden = !on; changed = true; }
+    });
+    if (changed) {
+      afterAdminSync?.();
+      if (palette?.open) renderPalette(palette.querySelector('input')?.value || '');
+    }
+  }
+
+  // Pages without dashboard-data.js: show or hide the navbar's Dashboard link
+  // the way its showAdminNavigation does, from a server answer only.
+  function applyNavbarAdmin(allowed) {
+    if (window.ESDashboardData) return;
+    document.querySelectorAll('.navbar [data-admin-only]').forEach(el => {
+      if (el.hidden !== !allowed) el.hidden = !allowed;
+      el.setAttribute('aria-hidden', allowed ? 'false' : 'true');
+      el.classList.toggle('is-admin-visible', allowed);
+    });
+    document.documentElement.classList.toggle('has-dashboard-admin', allowed);
+  }
+
+  const withinMs = (promise, ms, fallback) => Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise(resolve => setTimeout(() => resolve(fallback), ms)),
+  ]);
+
+  // { email, admin }: admin true / false from the server, null when it could
+  // not answer (offline, auth not ready); email '' when nobody is signed in.
+  async function askServerAdmin() {
+    const auth = window.ESAuth;
+    if (!auth?.getSession || !auth.ensureSupabaseReady) return { email: mirroredEmail(), admin: null };
+    if (!await withinMs(auth.ensureSupabaseReady(5000), ADMIN_CHECK_MS, false)) return { email: mirroredEmail(), admin: null };
+    const session = await withinMs(auth.getSession(), ADMIN_CHECK_MS, undefined);
+    if (session === undefined) return { email: mirroredEmail(), admin: null };
+    const email = normalizeAdminEmail(session?.user?.email);
+    if (!email) return { email: '', admin: false };
+    const dashboard = window.ESDashboardData;
+    if (dashboard?.isCurrentUserAdmin) {
+      // The page's own check (cached a minute), so both always agree.
+      return { email, admin: Boolean(await withinMs(dashboard.isCurrentUserAdmin(), ADMIN_CHECK_MS, false)) };
+    }
+    if (!email.endsWith('@essentiallysports.com')) return { email, admin: false };
+    const client = auth.getSupabaseClient?.();
+    if (!client?.rpc) return { email, admin: null };
+    const result = await withinMs(client.rpc('is_es_designer_admin'), ADMIN_CHECK_MS, { error: true });
+    if (!result || result.error) return { email, admin: null };
+    return { email, admin: result.data === true };
+  }
+
+  function checkAdmin() {
+    if (adminChecking) { adminRecheck = true; return adminChecking; }
+    adminChecking = (async () => {
+      do {
+        adminRecheck = false;
+        let answer;
+        try { answer = await askServerAdmin(); } catch (error) { answer = { email: mirroredEmail(), admin: null }; }
+        if (answer.email !== adminEmail) { adminEmail = answer.email; adminDecision = null; }
+        if (answer.admin !== null) {
+          adminDecision = answer.admin;
+          rememberAdmin(answer.email, answer.admin);
+          applyNavbarAdmin(answer.admin);
+        }
+        syncAdminItems();
+        // Asked again meanwhile (auth ready / updated) for the user this
+        // answer already covers: no second round trip.
+        if (adminRecheck && answer.admin !== null && answer.email === mirroredEmail()) adminRecheck = false;
+      } while (adminRecheck);
+    })().finally(() => { adminChecking = null; });
+    return adminChecking;
+  }
+
+  let adminWatchStarted = false;
+  function watchAdmin() {
+    if (adminWatchStarted || !document.body) return;
+    adminWatchStarted = true;
+    syncAdminItems();
+    // Another server check on the page (dashboard-data.js, newsroom-view.js)
+    // shows or hides the navbar's Dashboard link: follow it at once.
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(records => {
+        if (records.some(record => record.target.matches?.('[data-admin-only]'))) syncAdminItems();
+      }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    }
+    // Signed in, or a different user in this tab: drop the old answer, ask again.
+    window.addEventListener('es:auth-updated', event => {
+      const email = normalizeAdminEmail(event.detail?.email);
+      if (email === adminEmail && adminDecision !== null) return;
+      if (email !== adminEmail) { adminEmail = email; adminDecision = null; }
+      syncAdminItems();
+      checkAdmin();
+    });
+    window.addEventListener('es:auth-ready', () => { if (adminDecision === null) checkAdmin(); });
+    checkAdmin();
   }
 
   // ─── Sidebar ───────────────────────────────────────────────────────────
@@ -269,11 +432,11 @@
     scroller.addEventListener('scroll', syncScrollEnd, { passive: true });
     window.addEventListener('resize', syncScrollEnd);
     syncScrollEnd();
-    setTimeout(syncScrollEnd, 2600); // after the admin link may appear
+    afterAdminSync = syncScrollEnd; // the admin items change the nav's height
     startUsage(aside.querySelector('[data-shell-usage]'));
     startRequestCount();
 
-    if (isAdmin()) aside.querySelectorAll('[data-shell-admin]').forEach(link => { link.hidden = false; });
+    syncAdminItems();
 
     // Reuse the existing account menu (profile, settings, theme, logout).
     const profile = document.querySelector('.navbar .profile-menu');
@@ -749,8 +912,8 @@
         menu.closest('.navbar')?.querySelector('.mobile-menu-toggle')?.click();
         openWhatsNew();
       });
-      if (isAdmin()) list.querySelectorAll('[data-shell-admin]').forEach(link => { link.hidden = false; });
     });
+    syncAdminItems();
     syncMobileNavCurrent();
     startRequestCount();
   }
@@ -1108,8 +1271,6 @@
     document.addEventListener('keydown', onKeydown);
     // Enable collapse/expand animation only after the first paint.
     setTimeout(() => document.documentElement.classList.add('es-shell-ready'), 400);
-    // The admin link is revealed asynchronously after the role check.
-    setTimeout(() => { if (isAdmin()) document.querySelectorAll('[data-shell-admin]').forEach(link => { link.hidden = false; }); }, 2500);
   }
 
   // Apply shell layout classes immediately (this script loads in <head>), so the
@@ -1199,8 +1360,8 @@
     const syncRoute = () => { if (built) syncActive(); syncMobileNavCurrent(); };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('frameup:routechange', syncRoute);
-    // The admin link is revealed after the role check.
-    setTimeout(() => { if (isAdmin()) document.querySelectorAll('.es-mobile-nav [data-shell-admin]').forEach(link => { link.hidden = false; }); }, 2500);
+    // Admin-only items follow the server's role check whenever it lands.
+    setTimeout(watchAdmin, 0);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
@@ -1213,5 +1374,5 @@
     if (slot && profile && profile.parentElement !== slot) slot.appendChild(profile);
   });
 
-  window.FrameUpShell = { openPalette, setCollapsed, nav: NAV, addPaletteSource, isNavItemNew };
+  window.FrameUpShell = { openPalette, setCollapsed, nav: NAV, addPaletteSource, isNavItemNew, isAdmin, checkAdmin };
 })();
