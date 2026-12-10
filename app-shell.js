@@ -243,11 +243,14 @@
   // answer "no" for a failed check (dashboard-data.js counts errors as no).
   let framed = false;
   try { framed = window.self !== window.top; } catch (error) { framed = true; }
-  function rememberAdmin(email, admin) {
+  // keepFlag: a "no" that may only mean the check failed (dashboard-data.js
+  // answers no on an RPC error) hides the items but leaves the flag; a page
+  // without dashboard-data.js drops it on a real "no".
+  function rememberAdmin(email, admin, keepFlag = false) {
     if (framed) return;
     try {
       if (admin && email) window.localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify({ user: adminUserKey(email), admin: true }));
-      else window.localStorage.removeItem(ADMIN_CACHE_KEY);
+      else if (!keepFlag) window.localStorage.removeItem(ADMIN_CACHE_KEY);
     } catch (error) { /* storage blocked: the server check still runs */ }
   }
 
@@ -303,11 +306,18 @@
     const session = await withinMs(auth.getSession(), ADMIN_CHECK_MS, undefined);
     if (session === undefined) return { email: mirroredEmail(), admin: null };
     const email = normalizeAdminEmail(session?.user?.email);
-    if (!email) return { email: '', admin: false };
+    if (!email) {
+      // No session from the SDK right now (say a token refresh failed offline)
+      // while this tab still has a signed-in user: unknown, not "no".
+      const mirrored = mirroredEmail();
+      return mirrored ? { email: mirrored, admin: null } : { email: '', admin: false };
+    }
     const dashboard = window.ESDashboardData;
     if (dashboard?.isCurrentUserAdmin) {
-      // The page's own check (cached a minute), so both always agree.
-      return { email, admin: Boolean(await withinMs(dashboard.isCurrentUserAdmin(), ADMIN_CHECK_MS, false)) };
+      // The page's own check (cached a minute), so both always agree. Its
+      // "no" also covers a failed RPC, so it hides without dropping the flag.
+      const admin = Boolean(await withinMs(dashboard.isCurrentUserAdmin(), ADMIN_CHECK_MS, false));
+      return { email, admin, keepFlag: !admin };
     }
     if (!email.endsWith('@essentiallysports.com')) return { email, admin: false };
     const client = auth.getSupabaseClient?.();
@@ -320,14 +330,24 @@
   function checkAdmin() {
     if (adminChecking) { adminRecheck = true; return adminChecking; }
     adminChecking = (async () => {
+      let staleRounds = 0;
       do {
         adminRecheck = false;
         let answer;
         try { answer = await askServerAdmin(); } catch (error) { answer = { email: mirroredEmail(), admin: null }; }
+        // A different user signed in while this was asked (es:auth-updated set
+        // adminEmail, or the tab's mirror moved on): the answer is for the
+        // previous user. Drop it untouched and ask again (a few times at most).
+        const current = mirroredEmail();
+        if (answer.email && ((current && answer.email !== current) || (adminEmail && answer.email !== adminEmail))) {
+          staleRounds += 1;
+          adminRecheck = staleRounds < 3;
+          continue;
+        }
         if (answer.email !== adminEmail) { adminEmail = answer.email; adminDecision = null; }
         if (answer.admin !== null) {
           adminDecision = answer.admin;
-          rememberAdmin(answer.email, answer.admin);
+          rememberAdmin(answer.email, answer.admin, answer.keepFlag);
           applyNavbarAdmin(answer.admin);
         }
         syncAdminItems();

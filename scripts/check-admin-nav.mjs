@@ -16,7 +16,11 @@
 //     same user only; signing out drops it; a "no" from the server hides them
 //     and drops the flag;
 //     a flag for a different user is ignored and dropped; a failed check
-//     leaves things as they were (servers enforce admin anyway).
+//     leaves things as they were (servers enforce admin anyway);
+//   - a failed check on Home (dashboard-data.js answers "no") hides the items
+//     but keeps the flag; no SDK session while the tab is signed in keeps it;
+//     Generate's framed editor (index.html?embed=) never drops it;
+//   - a user switch in one tab: the previous user's late "yes" never shows.
 // Run: node scripts/check-admin-nav.mjs   (skips without Chrome)
 import { findChrome, startServer, startChrome, sleep, FAKE_SESSION } from './_qa-chrome.mjs';
 
@@ -51,18 +55,29 @@ const STUB = `(() => {
   Object.defineProperty(window, 'ESAuth', { configurable: true, enumerable: true, get() { return real; }, set(value) {
     if (!value || value.__qa) { real = value; return; }
     const getClient = value.getSupabaseClient;
-    real = Object.freeze({ ...value, __qa: true, getSupabaseClient() {
+    const getSession = value.getSession;
+    real = Object.freeze({ ...value, __qa: true, async getSession(...args) {
+      // A user switch in this tab: window.__qaUser is the new signed-in email.
+      if (window.__qaUser) return { user: { email: window.__qaUser } };
+      // The SDK has no session right now (a refresh failed offline).
+      if (cfg.noSession) return null;
+      return getSession(...args);
+    }, getSupabaseClient() {
       const client = getClient();
       if (!client) return client;
       return new Proxy(client, { get(target, key) {
         if (key === 'rpc') return (name, ...args) => {
           if (name !== 'is_es_designer_admin') return target.rpc(name, ...args);
           window.__qaRpc.push(performance.now());
+          // The answer is fixed when asked: a framed page uses frameAdmin when
+          // set, and window.__qaAdminNow overrides both (a user switch).
+          const framed = window.self !== window.top;
+          const admin = window.__qaAdminNow !== undefined ? window.__qaAdminNow : (framed && cfg.frameAdmin !== undefined ? cfg.frameAdmin : cfg.admin);
           return new Promise(resolve => {
-            const answer = () => (window.__qaAnswered = (window.__qaAnswered || 0) + 1, resolve(cfg.admin === 'error' ? { data: null, error: { message: 'stub failure' } } : { data: cfg.admin === true, error: null }));
+            const answer = () => (window.__qaAnswered = (window.__qaAnswered || 0) + 1, resolve(admin === 'error' ? { data: null, error: { message: 'stub failure' } } : { data: admin === true, error: null }));
             // delay 'manual': held until the test calls __qaRelease(), so the
             // "before the answer" state is checked without racing a timer.
-            if (cfg.delay === 'manual') (window.__qaHeld = window.__qaHeld || []).push(answer);
+            if (cfg.delay === 'manual' && !framed) (window.__qaHeld = window.__qaHeld || []).push(answer);
             else setTimeout(answer, cfg.delay || 0);
           });
         };
@@ -91,11 +106,11 @@ const msSinceLoad = 'performance.now()';
 const PALETTE_HAS = label => `(() => { window.FrameUpShell.openPalette(); const t = document.querySelector('.es-palette__list')?.textContent || ''; document.querySelector('.es-palette')?.close(); return t.includes(${JSON.stringify(label)}); })()`;
 
 // cache: undefined = leave as is, null = remove, string = set.
-async function open(page, { admin, delay = DELAY, cache } = {}) {
+async function open(page, { admin, delay = DELAY, cache, frameAdmin, noSession } = {}) {
   await send('Page.navigate', { url: `${base}/__blank` });
   await waitFor(`location.pathname === '/__blank'`);
   await evaluate(FAKE_SESSION);
-  await evaluate(`(() => { let h = 0x811c9dc5; for (const ch of ${JSON.stringify(EMAIL)}) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } for (const k of ['frameup.tours.v1:u' + h.toString(36), 'frameup.tours.v1:device']) localStorage.setItem(k, JSON.stringify({ welcome: 'never' })); localStorage.setItem('__qa_admin', ${JSON.stringify(JSON.stringify({ admin, delay }))}); return true; })()`);
+  await evaluate(`(() => { let h = 0x811c9dc5; for (const ch of ${JSON.stringify(EMAIL)}) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } for (const k of ['frameup.tours.v1:u' + h.toString(36), 'frameup.tours.v1:device']) localStorage.setItem(k, JSON.stringify({ welcome: 'never' })); localStorage.setItem('__qa_admin', ${JSON.stringify(JSON.stringify({ admin, delay, frameAdmin, noSession }))}); return true; })()`);
   if (cache === null) await evaluate(`localStorage.removeItem(${JSON.stringify(CACHE_KEY)}), true`);
   else if (typeof cache === 'string') await evaluate(`localStorage.setItem(${JSON.stringify(CACHE_KEY)}, ${JSON.stringify(cache)}), true`);
   await send('Page.navigate', { url: `${base}/${page}` });
@@ -112,13 +127,12 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
 
   // ── 1. Generate (no dashboard-data.js), admin, slow check, nothing cached.
-  await open('generate.html', { admin: true, cache: null });
+  // The answer is held until released, so "before the answer" is not a race.
+  await open('generate.html', { admin: true, delay: 'manual', cache: null });
   await waitFor('window.__qaRpc.length > 0', 10000);
-  // Read in one go with "answered yet?": on a loaded machine the 4 s answer can
-  // land before this runs, which says nothing about the code (skipped, noted).
-  const early = await evaluate(`window.__qaAnswered ? 'late' : ${hidden(SIDEBAR_NEWS)}`);
-  if (early === 'late') console.log('admin nav: note: the stub answered before the first look (slow machine); "hidden while checking" not observed');
-  expect(early === 'late' || early === true, 'generate admin: hidden while the check is still running (nothing cached)');
+  await sleep(DELAY); // longer than the old one-shot 2.5 s timer
+  expect(await evaluate(`!window.__qaAnswered && ${hidden(SIDEBAR_NEWS)} && ${hidden(SIDEBAR_FI)}`), 'generate admin: hidden while the check is still running (nothing cached)');
+  await evaluate('window.__qaRelease()');
   expect(await waitFor(`${shown(SIDEBAR_NEWS)} && ${shown(SIDEBAR_FI)}`, 15000), 'generate admin: Newsroom and Hero FI appear in the sidebar after a slow check');
   const revealedAt = await evaluate(`window.__qaRpc[0]`);
   expect(await evaluate(`${msSinceLoad} - ${revealedAt} >= ${DELAY - 200}`), 'generate admin: revealed by the server answer (not before it)');
@@ -186,6 +200,61 @@ try {
   await open('index.html', { admin: false, delay: 1500, cache: null });
   await sleep(2500);
   expect(await evaluate(`${hidden(SIDEBAR_NEWS)} && ${hidden(SIDEBAR_FI)}`), 'home non-admin: hidden');
+
+  // ── 9. Home, the check fails: dashboard-data.js counts that as "no", so the
+  // items hide, but the flag stays for the next page (one outage on Home must
+  // not wipe it everywhere).
+  await open('index.html', { admin: 'error', delay: 200, cache: cached });
+  await waitFor('window.__qaAnswered > 0', 10000);
+  expect(await waitFor(`${hidden(SIDEBAR_NEWS)} && ${hidden(SIDEBAR_FI)}`, 10000), 'home error: dashboard-data\'s "no" hides the items');
+  await sleep(800);
+  expect(await evaluate(`${cacheValue} === ${JSON.stringify(cached)}`), 'home error: a failed check on Home keeps the flag');
+
+  // ── 10. Generate's hidden editor (index.html?embed=) only reads the flag:
+  // its own check answering "no" (or failing) never drops it.
+  await open('generate.html', { admin: 'error', frameAdmin: false, delay: 200, cache: cached });
+  await waitFor('window.__qaAnswered > 0', 10000);
+  await evaluate(`(() => { const f = document.createElement('iframe'); f.id = '__qaFrame'; f.src = 'index.html?embed=generate#instagram'; f.style.cssText = 'position:fixed;left:-9999px;width:800px;height:600px'; document.body.appendChild(f); return true; })()`);
+  const frameAnswered = await waitFor(`(() => { try { return (document.getElementById('__qaFrame').contentWindow.__qaAnswered || 0) > 0; } catch (e) { return false; } })()`, 20000);
+  expect(frameAnswered, 'framed: (setup) the framed editor ran its own role check');
+  await sleep(1500);
+  expect(await evaluate(`${cacheValue} === ${JSON.stringify(cached)}`), 'framed: the framed editor\'s "no" leaves the flag in place');
+  expect(await evaluate(shown(SIDEBAR_NEWS)), 'framed: the visible page keeps the admin items (its own check failed, flag kept)');
+
+  // ── 10b. The SDK gives no session right now but the tab is still signed in:
+  // unknown, so the flag and the items stay.
+  await open('generate.html', { admin: true, delay: 200, cache: cached, noSession: true });
+  await sleep(2000);
+  expect(await evaluate(`${cacheValue} === ${JSON.stringify(cached)} && ${shown(SIDEBAR_NEWS)}`), 'no session yet: the flag and the items stay (unknown, not no)');
+
+  // ── 11. A different user signs in inside this tab while A's check is in
+  // flight: A's late "yes" must never show the items to B.
+  const OTHER = 'other@essentiallysports.com';
+  await open('generate.html', { admin: true, delay: 'manual', cache: null });
+  await waitFor('window.__qaRpc.length > 0', 10000);
+  await evaluate(`(() => {
+    window.__qaEverShown = false;
+    window.__qaEvents = [];
+    window.addEventListener('es:auth-updated', e => window.__qaEvents.push('updated:' + e.detail?.email));
+    window.addEventListener('es:auth-ready', () => window.__qaEvents.push('ready'));
+    const watch = () => { for (const s of [${JSON.stringify(SIDEBAR_NEWS)}, ${JSON.stringify(PHONE_NEWS)}, ${JSON.stringify(NAVBAR_DASH)}]) { const el = document.querySelector(s); if (el && !el.hidden) window.__qaEverShown = true; } };
+    new MutationObserver(watch).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    window.__qaAdminNow = false;
+    window.__qaUser = ${JSON.stringify(OTHER)};
+    for (const k of Object.keys(localStorage).filter(k => /^sb-.*-auth-token$/.test(k))) { try { const v = JSON.parse(localStorage.getItem(k)); v.user.email = ${JSON.stringify(OTHER)}; localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    sessionStorage.setItem(window.ESAuth.AUTH_STORAGE_KEY, JSON.stringify({ user: { email: ${JSON.stringify(OTHER)} }, mode: 'supabase' }));
+    window.dispatchEvent(new CustomEvent('es:auth-updated', { detail: { email: ${JSON.stringify(OTHER)} } }));
+    return true;
+  })()`);
+  expect(await evaluate('window.__qaRelease()') === 1, 'user switch: (setup) A\'s answer was held');
+  expect(await waitFor('window.__qaRpc.length >= 2', 10000), 'user switch: the shell asks again for the new user');
+  await evaluate('window.__qaRelease()');
+  await sleep(800);
+  expect(await evaluate(`!window.__qaEverShown && ${hidden(SIDEBAR_NEWS)} && ${hidden(PHONE_NEWS)} && ${hidden(NAVBAR_DASH)}`), 'user switch: the previous user\'s "yes" never shows the items to the new user');
+  expect(await evaluate(`${cacheValue} === null`), 'user switch: no flag stored from the previous user\'s answer');
+  // 2 normally; 3 when es-auth re-mirrors its own stored session mid-check (a
+  // stubbed switch only): the stale-answer retry is capped, so never more.
+  expect(await evaluate('window.__qaRpc.length') <= 3, `user switch: the re-ask is bounded, no loop (${await evaluate('window.__qaRpc.length')}; ${await evaluate('window.__qaEvents.join(", ")')})`);
 
   // ── Static: no one-shot timer left.
   const fs = await import('node:fs');
