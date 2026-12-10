@@ -10,7 +10,7 @@
       "items": [
         {
           "title": "Generate names who said it",
-          "text": "Long Quotes from Generate now show the speaker's name instead of BY ES STAFF. The name comes from your brief, or from the ES research when it says who said the words. If nobody is named, Generate skips the Long Quote and tells you to add the speaker's name.",
+          "text": "Long Quotes from Generate now show the speaker's name instead of BY ES STAFF. The name comes from your brief, or from the ES research when it says who said the words. If nobody is named, Generate leaves the Long Quote out. When that leaves no designs, it tells you to add the speaker's name to your brief.",
           "page": "generate.html"
         },
         {

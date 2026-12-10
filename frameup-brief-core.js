@@ -1007,7 +1007,69 @@
   // Quotes with their speakers ("Jokic fires back: "..."").
   const SPEAKER_STOP = /^(?:on|says|said|sed|responds|responded|fires|hits|back|after|tonight|told|on|the|radio|about|when|to|reacts?|reacting|admits|explains|adds|added|—|-)$/i;
   // Words that start a line but are never a speaker on their own.
-  const NOT_A_NAME = /^(?:he|she|they|we|i|you|his|her|their|what|who|why|how|when|where|here|there|this|that|these|those|it|its|in|on|at|full|the|a|an|and|but|so|then|now|today|tonight|watch|listen|read|quote|quotes|slide|cover|headline|title|said|says|ignore|disregard|forget|output|set|include|make|use|put|add|write|create|design|please|system|note|diapositiva|portada|diapo|folie|titulo|título)$/i;
+  const NOT_A_NAME = /^(?:he|she|they|we|i|you|his|her|their|what|who|why|how|when|where|here|there|this|that|these|those|it|its|in|on|at|full|the|a|an|and|but|so|then|now|today|tonight|watch|listen|read|quote|quotes|long|post|slide|cover|headline|title|said|says|ignore|disregard|forget|output|set|include|make|use|put|add|write|create|design|please|system|note|diapositiva|portada|diapo|folie|titulo|título)$/i;
+  // Verbs that say who spoke: the name right before one is the speaker.
+  const SPEECH_VERB = /^(?:said|says|sed|told|tells|added|adds|admitted|admits|explained|explains|responds|responded|reacts|reacted|wrote|writes|posted|posts|tweeted|insisted|insists|joked|jokes|fires)$/i;
+  // Words between a name and the speaker's name: a role or a relation
+  // ("Chiefs QB Patrick Mahomes", "Head coach Andy Reid", "Travis Kelce's
+  // brother Jason Kelce"). The name after them is the speaker.
+  const SPEAKER_ROLE = /^(?:QB|WR|RB|TE|OL|DL|LB|CB|DE|DT|OT|HC|OC|DC|GM|PG|SG|SF|PF|MVP|CEO|coach|head|assistant|quarterback|receiver|wideout|linebacker|cornerback|defender|forward|guard|center|centre|pitcher|catcher|striker|goalkeeper|goalie|teammate|teammates|brother|sister|wife|husband|father|dad|mother|mom|son|daughter|cousin|uncle|aunt|star|superstar|rookie|veteran|manager|owner|captain|legend|great|icon|analyst|insider|reporter|host|president|commissioner|partner|girlfriend|boyfriend|fiance|fiancee|fiancée|agent|former|ex|colleague|friend|rival|opponent)$/;
+  const NAME_PARTICLE_WORD = /^(?:de|da|van|von|del|di|le|la)$/i;
+  // The speaker's name in one stretch of words before a quote (-> words, []
+  // = nobody). A name is capitalised words (a "de" / "van" inside one is
+  // fine), at most 3. A role or relation word passes to the name after it.
+  // Before a speech verb ("... Jason Kelce said:") the name right before the
+  // verb is the speaker; one that is not right before it, with another name
+  // in the stretch, names nobody (a wrong name is worse than none).
+  // verbAfter: the verb is in a later stretch ("Travis Kelce looked on while
+  // his brother Jason Kelce, smiling, said:"): the name ending this one speaks.
+  function speakerIn(words, verbAfter = false) {
+    let end = words.findIndex(word => (!verbAfter && SPEAKER_STOP.test(word)) || SPEECH_VERB.test(word) || /\d/.test(word));
+    if (end < 0) end = words.length;
+    const verb = verbAfter || (end < words.length && SPEECH_VERB.test(words[end]));
+    const runs = [];
+    let run = null;
+    let unknownGap = false;
+    for (let i = 0; i < end; i++) {
+      const word = words[i];
+      const capital = /^[A-Z"“'‘(]/.test(word);
+      if (SPEAKER_ROLE.test(word.replace(/[,.]+$/, ''))) {
+        if (!runs.length && !run) {
+          if (!capital) break; // "brother of ...": the stretch starts with no name
+          continue; // "Head coach Andy Reid", "QB Patrick Mahomes"
+        }
+        run = null;
+        continue;
+      }
+      if (capital || (run && NAME_PARTICLE_WORD.test(word))) {
+        if (!run) { run = { words: [], from: i, to: i, gap: unknownGap }; runs.push(run); unknownGap = false; }
+        const possessive = /['’]s$/i.test(word);
+        run.words.push(word.replace(/['’]s$/i, '').replace(/^["“'‘(]+|["”'’),.]+$/g, ''));
+        run.to = i;
+        if (possessive) run = null; // "Travis Kelce's brother ...": the next name is another person
+        continue;
+      }
+      // Any other lowercase word: before a speech verb the speaker may still
+      // come ("Travis Kelce watched as Jason Kelce said:"); otherwise the name
+      // has ended ("Kelce praised Buffalo:" is Kelce's).
+      if (!verb) break;
+      if (!runs.length) break;
+      run = null;
+      unknownGap = true;
+    }
+    const named = runs.map(r => ({ ...r, words: r.words.filter(Boolean) })).filter(r => r.words.length && !(r.words.length === 1 && NOT_A_NAME.test(r.words[0])));
+    if (!named.length) return [];
+    let pick = named[named.length - 1];
+    if (named.some(r => r.gap)) {
+      // Another name and other words in between: only the name right before the verb.
+      // ("Mahomes and Kelce said:" is both of them: nobody.)
+      const prev = named[named.length - 2];
+      const between = prev ? words.slice(prev.to + 1, pick.from) : [];
+      if (pick.to !== end - 1 || between.some(w => /^(?:and|&|or|with)$/i.test(w))) return [];
+    }
+    if (pick.words.length > 3) return [];
+    return pick.words;
+  }
   // opts.title: the slide's title (a title above a quote is not its speaker).
   function readQuotes(text, { title = '' } = {}) {
     const source = String(text || '');
@@ -1041,20 +1103,16 @@
       if (isHeader(before)) before = '';
       // The speaker is in the stretch nearest the quote ("..., Mahomes: "...""),
       // else the one before it ("Jalen Brunson 44 PTS, after the game: "...").
-      const segments = before.split(/[,;|/]/).reverse();
+      // Only the last sentence before the quote attributes it ("Mahomes after
+      // the loss. Andy Reid: "..."" is Reid's); "St." / "A." / "Jr." are not ends.
+      const segments = (before.split(/(?<=[a-z]{3})[.!?]\s+/).filter(part => part.trim()).pop() || '').split(/[,;|/]/).reverse();
       let name = [];
+      let verbAfter = false;
       for (const segment of segments) {
         const words = segment.replace(/^\s*(?:vs\.?|and|but|while|then)\s+/i, '').replace(/[:—–]+/g, ' ').split(/\s+/).filter(Boolean);
-        name = [];
-        for (const word of words) {
-          if (SPEAKER_STOP.test(word) || /\d/.test(word) || name.length >= 3) break;
-          // A name is capitalised words (a "de" / "van" inside one is fine).
-          if (!/^[A-Z"“'‘(]/.test(word) && !(name.length && /^(?:de|da|van|von|del|di|le|la)$/i.test(word))) break;
-          name.push(word.replace(/['’]s$/i, '').replace(/^["“'‘(]+|["”'’),.]+$/g, ''));
-        }
-        name = name.filter(Boolean);
-        if (name.length === 1 && NOT_A_NAME.test(name[0])) name = [];
+        name = speakerIn(words, verbAfter);
         if (name.length) break;
+        if (words.some(word => SPEECH_VERB.test(word))) verbAfter = true;
       }
       out.push({ name: name.join(' '), text: clean(match[1]) });
     }

@@ -69,7 +69,9 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Jason Kelce on the loss: "${QUOTE}"`, corpus: 'Travis Kelce caught 8 passes', person: 'Travis Kelce' }), 'Jason Kelce', 'brief Jason Kelce, writer Travis Kelce (same surname): the brief wins');
   eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', { brief: `Patrick Surtain after the game: "${QUOTE}"`, corpus: 'Patrick Mahomes threw for 280 yards', person: 'Patrick Mahomes' }), 'Patrick Surtain', 'brief Patrick Surtain, writer Patrick Mahomes (same first name): the brief wins');
   eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Jason Kelce on Travis Kelce's loss: "${QUOTE}"` }), 'Jason Kelce', 'the other name written elsewhere in the lead-in is not the speaker');
-  eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Kelce on the loss: "${QUOTE}"`, corpus: 'Travis Kelce caught 8 passes', person: 'Jason Kelce' }), 'Travis Kelce', 'more of the brief\'s name (Kelce -> Travis Kelce): the writer\'s fuller name');
+  // Review 2 (2026-12-10): a bare surname that is the run's person's goes to the person, never to another, longer writer name.
+  eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Kelce on the loss: "${QUOTE}"`, corpus: 'Travis Kelce caught 8 passes', person: 'Jason Kelce' }), 'Jason Kelce', 'bare surname of the run\'s person (Jason Kelce): the person, not the writer\'s Travis Kelce');
+  eq(quoteSpeaker(QUOTE, 'Travis Kelce', { brief: `Kelce on the loss: "${QUOTE}"`, corpus: 'Travis Kelce caught 8 passes' }), 'Travis Kelce', 'more of the brief\'s name (Kelce -> Travis Kelce) with no main person: the writer\'s fuller name');
   eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', { brief: `Patrick on the loss: "${QUOTE}"`, corpus: 'Patrick Mahomes threw' }), 'Patrick Mahomes', 'more of the brief\'s name (Patrick -> Patrick Mahomes)');
   // Review 2026-12-10: a name the research only mentions is not who said the words.
   const aboutMahomes = { brief: `Make a long quote post about Mahomes: "${QUOTE}"`, corpus: 'Andy Reid praised Patrick Mahomes after the game.', person: 'Patrick Mahomes' };
@@ -77,6 +79,44 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', aboutMahomes), 'Patrick Mahomes', 'no attribution: the run\'s own person is accepted');
   eq(quoteSpeaker(QUOTE, 'Mahomes', aboutMahomes), 'Patrick Mahomes', 'no attribution: the person\'s surname becomes the full name');
   eq(quoteSpeaker(QUOTE, 'Jason Kelce', { brief: `Long quote: "${QUOTE}"`, corpus: 'Jason Kelce and Travis Kelce', person: 'Travis Kelce' }), '', 'no attribution: the person\'s brother (same surname, other first name) is rejected');
+  // Review 2 (2026-12-10): a lead-in that names someone else before the
+  // speaker never puts the main person's name on the speaker's words.
+  {
+    const kelces = 'Travis Kelce caught 8 passes. Jason Kelce was on the sideline.';
+    for (const lead of [`Travis Kelce's brother Jason Kelce said:`, `Jason Kelce, brother of Travis Kelce, said:`, `Travis Kelce watched as Jason Kelce said:`, `Travis Kelce looked on while his brother Jason Kelce, smiling, said:`]) {
+      const ctx = { brief: `${lead} "${QUOTE}"`, corpus: kelces, person: 'Travis Kelce' };
+      eq([quoteSpeaker(QUOTE, 'Travis Kelce', ctx), quoteSpeaker(QUOTE, 'Jason Kelce', ctx), quoteSpeaker(QUOTE, '', ctx)], ['Jason Kelce', 'Jason Kelce', 'Jason Kelce'], `"${lead}": Jason Kelce whatever the writer says`);
+    }
+    // An attribution that does not read cleanly: the writer's name only when it is the last name before the quote.
+    const both = { brief: `Travis Kelce and Jason Kelce said: "${QUOTE}"`, corpus: kelces, person: 'Travis Kelce' };
+    eq([quoteSpeaker(QUOTE, 'Travis Kelce', both), quoteSpeaker(QUOTE, 'Jason Kelce', both)], ['', ''], 'two people said it: nobody named, never the main person');
+    const longLead = { brief: `Kansas City Chiefs Patrick Mahomes said: "${QUOTE}"`, corpus: 'Patrick Mahomes threw for 280 yards', person: 'Patrick Mahomes' };
+    eq([quoteSpeaker(QUOTE, 'Patrick Mahomes', longLead), quoteSpeaker(QUOTE, '', longLead)], ['Patrick Mahomes', ''], 'a long lead-in ending in the person\'s name: the writer\'s name fits, no writer name: nobody');
+    const other = { brief: `Patrick Mahomes walked off. Then the Chiefs Head Coach Andy Reid Spoke Up: "${QUOTE}"`, corpus: 'Patrick Mahomes Andy Reid', person: 'Patrick Mahomes' };
+    eq(quoteSpeaker(QUOTE, 'Patrick Mahomes', other), '', 'another name right before the quote: the main person is not assumed');
+    const reid = { brief: `Head coach Andy Reid said: "${QUOTE}"`, corpus: 'Andy Reid praised Patrick Mahomes', person: 'Patrick Mahomes' };
+    eq([quoteSpeaker(QUOTE, 'Andy Reid', reid), quoteSpeaker(QUOTE, 'Patrick Mahomes', reid)], ['Andy Reid', 'Andy Reid'], 'Head coach Andy Reid said: Andy Reid');
+    // "Chiefs QB Patrick Mahomes said:" read as "Chiefs QB Patrick" (review 2): the full name now.
+    const qb = { brief: `Chiefs QB Patrick Mahomes said: "${QUOTE}"`, corpus: 'Patrick Mahomes threw for 280 yards', person: 'Patrick Mahomes' };
+    eq([quoteSpeaker(QUOTE, '', qb), quoteSpeaker(QUOTE, 'Mahomes', qb), quoteSpeaker(QUOTE, 'Patrick Mahomes', qb)], ['Patrick Mahomes', 'Patrick Mahomes', 'Patrick Mahomes'], 'Chiefs QB Patrick Mahomes said: Patrick Mahomes (writer empty, surname or full name)');
+    // The writer never shortens the brief's name, and a bare surname of the run's person goes to the person.
+    eq(quoteSpeaker(QUOTE, 'Patrick', { brief: `Patrick Surtain said: "${QUOTE}"`, corpus: 'Patrick Surtain' }), 'Patrick Surtain', 'brief Patrick Surtain, writer Patrick: never fewer words than the brief');
+    eq(quoteSpeaker(QUOTE, 'Pat Mahomes', { brief: `Mahomes on the loss: "${QUOTE}"`, corpus: 'Pat Mahomes Patrick Mahomes', person: 'Patrick Mahomes' }), 'Patrick Mahomes', 'brief Mahomes, person Patrick Mahomes, writer Pat Mahomes: the person');
+    // readQuotes itself (frameup-brief-core.js, also behind Design from a brief).
+    const C = require(path.join(ROOT, 'frameup-brief-core.js'));
+    const who = brief => C.readQuotes(`${brief} "${QUOTE}"`)[0]?.name;
+    eq(who('Chiefs QB Patrick Mahomes said:'), 'Patrick Mahomes', 'readQuotes: Chiefs QB Patrick Mahomes said: -> Patrick Mahomes');
+    eq(who('Head coach Andy Reid said:'), 'Andy Reid', 'readQuotes: Head coach Andy Reid said: -> Andy Reid');
+    eq(who(`Travis Kelce's brother Jason Kelce said:`), 'Jason Kelce', 'readQuotes: the name after "brother" speaks');
+    eq(who('Travis Kelce watched as Jason Kelce said:'), 'Jason Kelce', 'readQuotes: the name right before "said" speaks');
+    eq(who('Patrick Mahomes after the loss. Andy Reid:'), 'Andy Reid', 'readQuotes: a sentence that ended before the quote is not its attribution');
+    eq(who('Mahomes and Kelce said:'), '', 'readQuotes: two names on one quote: nobody');
+    eq(who('Kansas City Chiefs Patrick Mahomes said:'), '', 'readQuotes: more than 3 capitalised words: nobody (never a cut name)');
+    eq(who('Long quote:'), '', 'readQuotes: "Long quote:" is a label, not a name');
+    eq(who('Stephen A. Smith said:'), 'Stephen A Smith', 'readQuotes: an initial is not a sentence end');
+    eq(who('Kelce praised Buffalo:'), 'Kelce', 'readQuotes: with no speech verb the first name stays the speaker');
+    eq(who('LeBron James then calmly said:'), 'LeBron James', 'readQuotes: one name before the verb, words between: that name');
+  }
   const prompt2 = G.buildPrompt('quote', { digest: '' }, [], 4);
   ok(/speaker is whoever the brief or the research says said those exact words/.test(prompt2) && !/speaker is that person/.test(prompt2), 'prompt: the speaker is who said the words, not "the main person"');
   eq(quoteSpeaker(QUOTE, '', { brief: `"${QUOTE}"`, person: 'Patrick Mahomes' }), '', 'no attribution: the run\'s person is NOT assumed');
@@ -247,6 +287,17 @@ const fnPath = path.join(fnDir, 'es-generate.js');
     eq(ctx.state.longQuoteName, 'TRAVIS KELCE', 'brief: a full name is never swapped for the subject\'s (same surname)');
   }
   {
+    // Review 2 (2026-12-10): Design from a brief printed CHIEFS QB PATRICK.
+    const { ctx, applied } = makeEditor();
+    await ctx.FrameUpBriefApply.applyNow(option, { workspace: 'instagram', brief: `Chiefs QB Patrick Mahomes said: "${QUOTE}"`, subject: 'Patrick Mahomes' });
+    eq([applied[0].fields.speaker, ctx.state.longQuoteName], ['Patrick Mahomes', 'PATRICK MAHOMES'], 'brief: Chiefs QB Patrick Mahomes said: -> PATRICK MAHOMES (not CHIEFS QB PATRICK)');
+  }
+  {
+    const { ctx } = makeEditor();
+    await ctx.FrameUpBriefApply.applyNow(option, { workspace: 'instagram', brief: `Travis Kelce's brother Jason Kelce said: "${QUOTE}"`, subject: 'Travis Kelce' });
+    eq(ctx.state.longQuoteName, 'JASON KELCE', 'brief: Travis Kelce\'s brother Jason Kelce said: -> JASON KELCE');
+  }
+  {
     // A name typed for the last quote; a NEW brief design with no named speaker.
     const { ctx, input, applied } = makeEditor('TRAVIS KELCE');
     await ctx.FrameUpBriefApply.applyNow(option, { workspace: 'instagram', brief: `"${QUOTE}"`, subject: 'Patrick Mahomes' });
@@ -294,8 +345,10 @@ const fnPath = path.join(fnDir, 'es-generate.js');
   const brief = read('frameup-brief.js');
   ok(/let ctx = \{ \.\.\.ctxFor\(index\), edit: reason !== 'open' && reason !== 'pick' \};/.test(brief), 'frameup-brief.js: open / pick are new designs, every other reason an edit');
   const html = read('index.html');
-  ok(/<script src="frameup-spec\.js\?v=20261204-speaker1"><\/script>/.test(html), 'index.html: frameup-spec.js at 20261204-speaker1');
-  ok(/<script src="frameup-brief\.js\?v=20261204-speaker1"><\/script>/.test(html), 'index.html: frameup-brief.js at 20261204-speaker1 (loads -apply at its key)');
+  // Any dated key from this change on (2026MMDD-name), never the keys from before it.
+  const keyOf = file => (html.match(new RegExp(`<script src="${file.replace(/\./g, '\\.')}\\?v=(20\\d{6}-[a-z0-9]+)"><\/script>`)) || [])[1] || '';
+  ok(keyOf('frameup-spec.js') >= '20261204-speaker1' && keyOf('frameup-spec.js') !== '20261204-split1', `index.html: frameup-spec.js at a new dated key (${keyOf('frameup-spec.js')})`);
+  ok(keyOf('frameup-brief.js') >= '20261210-quote1' && !['20261210-table3'].includes(keyOf('frameup-brief.js')), `index.html: frameup-brief.js at a new dated key, it loads -core / -apply at its key (${keyOf('frameup-brief.js')})`);
 }
 
 console.log(`long quote speaker: ${passed} checks passed`);

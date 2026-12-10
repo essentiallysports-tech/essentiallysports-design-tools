@@ -838,14 +838,20 @@ function fakeQuote(spec, source) {
 //      frameup-brief-apply.js speakerOf). The writer's name replaces it only
 //      when it is MORE of the same name: every word of the brief's name plus
 //      more ("Mahomes" -> "Patrick Mahomes"), or the brief's own words at that
-//      spot ("Chiefs QB Patrick Mahomes said:" reads as "Chiefs QB Patrick";
-//      "Patrick Mahomes" is written there). A name that only shares a word
+//      spot (readQuotes reads "Chiefs QB Patrick Mahomes said:" as Patrick
+//      Mahomes since 2026-12-10; a shorter cut it may still make is overlapped
+//      by the name written there). A name that only shares a word
 //      never wins: "Jason Kelce on the loss" stays Jason, never "Travis Kelce";
+//      never fewer words than the brief's ("Patrick Surtain" never "Patrick"),
+//      and a bare surname of the run's person goes to the person;
 //   2. no attribution in the brief: the writer's "speaker" only when it is
 //      the run's own person (same surname, one name inside the other) and
 //      the brief or the research has that name. The prompt allows Long Quote
 //      only for the main person's words; a name merely mentioned in the
 //      research ("Andy Reid praised Patrick Mahomes") is not who said them;
+//      when the brief quotes these words, the writer's name must also be the
+//      last name written before the quote ("Travis Kelce and Jason Kelce
+//      said:" names nobody, never the main person);
 //   3. a research quote with these words (the web research's speaker).
 // Then the full name when the run's person has the same surname (the brief
 // rule). '' = nobody named: generate() drops that Long Quote (no AI call).
@@ -859,6 +865,8 @@ function speakerName(value) {
   if (/\b(?:es|staff|essentiallysports)\b/i.test(name) || /^(?:make|create|do|design|give|need|want|please|post|use|turn|write|build)\b/i.test(name)) return '';
   return name.split(' ').every(word => /^\p{Lu}/u.test(word) || NAME_PARTICLE.test(word)) ? name : '';
 }
+// Capitalised words that are not a name (a sentence start, a label, an ask).
+const NOT_SPEAKER_WORD = /^(?:the|an|he|she|his|her|they|their|we|it|its|this|that|these|those|here|there|what|who|why|how|when|where|after|before|in|on|at|for|and|but|so|then|now|today|tonight|watch|listen|read|make|create|design|use|write|please|post|long|quote|quotes|slide|cover|headline|title|text|caption|image|photo|full|said|says|es|essentiallysports|nfl|nba|wnba|mlb|nhl|cfb|cbb)$/;
 const lastWord = value => squash(value).trim().split(' ').pop() || '';
 function quoteSpeaker(text, given, { brief = '', corpus = '', person = '', quotes = [] } = {}) {
   const source = squash(`${brief}\n${corpus}`);
@@ -876,9 +884,16 @@ function quoteSpeaker(text, given, { brief = '', corpus = '', person = '', quote
   const writerKnown = writer && source.includes(squash(writer));
   const words = name => squash(name).trim().split(' ').filter(word => word.length > 1);
   const inside = (part, whole) => words(part).length > 0 && words(part).every(word => words(whole).includes(word));
+  // The run's own person: same surname, one name inside the other.
+  const isPerson = name => Boolean(person) && lastWord(name) === lastWord(person) && (inside(name, person) || inside(person, name));
   // The writer's name is the brief's attribution with more of the name.
   const moreOfBrief = () => {
+    // A bare surname that is the run's person's goes to the person (below),
+    // never to another, longer writer name ("Mahomes" stays Patrick, not "Pat Mahomes").
+    if (words(fromBrief).length === 1 && person && lastWord(person) === lastWord(fromBrief) && !isPerson(writer)) return false;
     if (inside(fromBrief, writer) && words(writer).length > words(fromBrief).length) return true;
+    // Never fewer words than the brief wrote ("Patrick Surtain" never becomes "Patrick").
+    if (words(writer).length < words(fromBrief).length) return false;
     // The brief's words at the attribution spot: the writer's name overlaps them.
     const text = squash(brief);
     const quoteAt = text.indexOf(` ${briefQuote.text} `);
@@ -891,10 +906,30 @@ function quoteSpeaker(text, given, { brief = '', corpus = '', person = '', quote
     }
     return false;
   };
-  // The run's own person: same surname, one name inside the other.
-  const isPerson = name => Boolean(person) && lastWord(name) === lastWord(person) && (inside(name, person) || inside(person, name));
+  // The brief has these words in a quote but its attribution did not read
+  // cleanly: the writer's name counts only when it is the last name written
+  // before the quote ("Chiefs QB Patrick Mahomes said:"). Another name closer
+  // to the quote ("Travis Kelce's brother Jason Kelce said:") names nobody,
+  // never the run's main person.
+  const nearestNameFits = () => {
+    const raw = String(brief || '');
+    let from = 0;
+    for (const match of raw.matchAll(/["“]([^"”]{2,400})["”]/g)) {
+      const quoted = squash(match[1]).trim();
+      if (quoted.length >= 4 && said && (quoted.includes(said) || said.includes(quoted))) {
+        const names = (raw.slice(from, match.index).match(/\p{Lu}[\p{L}\p{M}'’.-]*(?:[ \t]+(?:\p{Lu}[\p{L}\p{M}'’.-]*|de|da|di|del|van|von|la|le))*/gu) || [])
+          .map(run => run.replace(/['’]s\b/g, '').replace(/[.]+$/, ''))
+          .filter(run => words(run).length && !words(run).every(word => NOT_SPEAKER_WORD.test(word)));
+        if (!names.length) return true; // no name before it at all: the person rule below
+        const nearest = names[names.length - 1];
+        return lastWord(nearest) === lastWord(writer) && (inside(writer, nearest) || inside(nearest, writer));
+      }
+      from = match.index + match[0].length;
+    }
+    return true; // the words are not quoted in the brief (research words)
+  };
   let name = fromBrief ? (writerKnown && moreOfBrief() ? writer : fromBrief)
-    : writerKnown && isPerson(writer) ? writer
+    : writerKnown && isPerson(writer) && nearestNameFits() ? writer
       : attributed(quotes.filter(q => source.includes(squash(q?.name))))?.name || '';
   // A surname alone becomes the person's full name ("Travis Kelce" never becomes "Jason Kelce").
   const full = clean(person);
@@ -2632,6 +2667,8 @@ async function rewriteDesign({ brief, spec, instruction, fix = '', token, email 
   if (!spec || !TEMPLATES[spec.postType] || !spec.fields || typeof spec.fields !== 'object') return { status: 400, body: { error: 'Missing design.' } };
   // A Long Quote that names nobody (an older design) and a brief that names no
   // speaker: no rewrite could keep a name, so say so before paying for the call.
+  // (A cost guard: the web research quote, step 3 of quoteSpeaker, is not looked
+  // up for a rewrite, so a design only that research could name is refused too.)
   if (spec.postType === 'long-quote' && !speakerName(spec.fields.speaker) && !BRIEF_CORE.readQuotes(String(brief || '')).some(q => speakerName(q?.name))) {
     return { status: 422, body: { error: 'This Long Quote does not say who said it. Add the speaker to the brief (for example: Mahomes: "...") and make it again.' } };
   }
