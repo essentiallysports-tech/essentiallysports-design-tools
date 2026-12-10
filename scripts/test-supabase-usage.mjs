@@ -140,6 +140,101 @@ await test('spikes: a day 3x the usual one, above a floor', () => {
   assert.deepEqual(U.spikes(jump.slice(2), cycle), []);
 });
 
+// Egress fix (2026-12-10). The 9 Dec card said "Sudden jump: Cached egress
+// grew 1.5 GB in a day (usually 346 MB)" for a newsletter send (mail clients
+// fetching the issue's link images) while the cycle was projected at ~11%.
+// Edge-log rows: one a day, taken on day D, covering logs up to D - 1.
+const logsSeries = (metric, perDay, { start = '2026-12-04T06:30:00Z' } = {}) => {
+  let total = 0;
+  return perDay.map((gb, i) => {
+    total += gb * GB;
+    const taken = new Date(at(start) + i * DAY).toISOString();
+    return { metric, value: total, source: 'logs', taken_at: taken, taken_on: taken.slice(0, 10), covered_days: i + 1 };
+  });
+};
+const DEC9 = at('2026-12-09T07:00:00Z');
+
+await test('egress spikes: a newsletter send day far under quota stays On track', () => {
+  const cycle = U.cycleFor(DEC9);
+  // 3 Dec quiet, 4 Dec an earlier send, quiet days, 8 Dec the send (1.5 GB).
+  const rows = logsSeries('cached_egress', [0.35, 2.5, 0.3, 0.35, 0.35, 1.5]);
+  assert.deepEqual(U.spikes(rows, cycle), [], 'not bigger than the earlier send, and 1.5 GB a day is far from 250 GB');
+  // Even the biggest day so far is no alarm while its pace stays under quota.
+  const biggest = logsSeries('cached_egress', [0.35, 0.3, 0.3, 0.35, 0.35, 5]);
+  assert.deepEqual(U.spikes(biggest, cycle), [], '5 GB a day x 30 = 150 GB, projected ~13%');
+  const s = U.summarize(rows, { now: DEC9, cycle });
+  assert.equal(s.metrics.find(m => m.key === 'cached_egress').tone, 'good');
+  assert.ok(s.metrics.find(m => m.key === 'cached_egress').projectedShare < 0.15);
+  const banner = U.bannerMarkup(s);
+  assert.match(banner, /On track/);
+  assert.doesNotMatch(banner, /Sudden jump/);
+  // The old rule (3x the median day, 1 GB floor) would have fired here.
+  const deltas = [0.35, 2.5, 0.3, 0.35, 0.35].sort((a, b) => a - b);
+  assert.ok(1.5 >= 3 * deltas[2] && 1.5 >= 1, 'fixture is the case the old rule flagged');
+});
+
+await test('egress spikes: still flagged when the pace would use the quota or the cycle is past half', () => {
+  const cycle = U.cycleFor(DEC9);
+  // A sustained rise: the biggest day yet, at a pace that would use 250 GB.
+  const rising = logsSeries('cached_egress', [0.4, 0.3, 0.35, 0.3, 0.35, 9]);
+  const found = U.spikes(rising, cycle);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].key, 'cached_egress');
+  assert.equal(Math.round(found[0].lastDay / 1e6), 9000);
+  // Not the biggest day, but the cycle is already projected past 50%.
+  const heavy = logsSeries('egress', [5, 5, 20, 5, 5, 15]);
+  const heavyFound = U.spikes(heavy, cycle);
+  assert.deepEqual(heavyFound.map(s => s.key), ['egress']);
+  // Counts (not egress) keep the plain 3x rule.
+  const calls = logsSeries('edge_invocations', [0, 0, 0, 0, 0, 0]).map((r, i) => ({ ...r, source: 'manual', covered_days: undefined, value: [1, 2, 3, 4, 5, 6][i] * 2000 + (i === 5 ? 60000 : 0) }));
+  assert.deepEqual(U.spikes(calls, cycle).map(s => s.key), ['edge_invocations']);
+  assert.equal(U.EGRESS_SPIKE_SHARE, 0.5);
+});
+
+await test('egress spikes: the first day of logs counts as one day (covered_days), not two', () => {
+  const cycle = U.cycleFor(DEC9);
+  // 3 Dec 1.2 GB (read on 4 Dec), then 0.3, 1.0, and a 12 GB day.
+  const rows = logsSeries('cached_egress', [1.2, 0.3, 1.0, 12]);
+  const found = U.spikes(rows, cycle);
+  assert.equal(found.length, 1);
+  assert.equal(Math.round(found[0].typicalDay / 1e6), 1000, 'median of 1.2 / 0.3 / 1.0 GB (the old code halved the first day: 0.6)');
+  // A run that read two days at once: the growth is per day of logs.
+  const gap = logsSeries('cached_egress', [1, 1, 1, 1]);
+  gap.push({ ...gap[3], taken_at: '2026-12-09T06:30:00Z', taken_on: '2026-12-09', covered_days: 6, value: gap[3].value + 2 * GB });
+  assert.deepEqual(U.spikes(gap, cycle), [], 'two 1 GB days, not one 2 GB day');
+  // A snapshot with no new day of logs is not a day without growth.
+  const same = logsSeries('cached_egress', [0.4, 0.3, 0.35, 0.3]);
+  same.push({ ...same[3], taken_at: '2026-12-08T06:30:00Z', taken_on: '2026-12-08' });
+  same.push({ ...same[3], taken_at: '2026-12-09T06:30:00Z', taken_on: '2026-12-09', covered_days: 5, value: same[3].value + 9 * GB });
+  assert.deepEqual(U.spikes(same, cycle).map(s => s.key), ['cached_egress']);
+});
+
+await test('egress spikes: the files behind the day are named when known', () => {
+  const cycle = U.cycleFor(DEC9);
+  const rows = logsSeries('cached_egress', [0.4, 0.3, 0.35, 0.3, 0.35, 9]);
+  const top = { cached_egress: [
+    { object: 'frameup-links/2026/12/es-newsletter-b.jpeg', hits: 20000, bytes: 1.2 * GB },
+    { object: 'frameup-links/2026/12/es-newsletter-a.jpeg', hits: 25000, bytes: 7.5 * GB },
+    { object: '', hits: 3, bytes: 1 }, { object: 'x/zero', hits: 3, bytes: 0 },
+    ...[1, 2, 3, 4, 5].map(n => ({ object: `gen-assets/c${n}.png`, hits: n, bytes: n * 1e6 })),
+  ] };
+  const s = U.summarize(rows, { now: DEC9, cycle, top });
+  const spike = s.spikes[0];
+  assert.equal(spike.top.length, U.TOP_FILES);
+  assert.equal(spike.top[0].object, 'frameup-links/2026/12/es-newsletter-a.jpeg', 'biggest first');
+  assert.ok(spike.top.every(f => f.object && f.bytes > 0));
+  const banner = U.bannerMarkup(s);
+  assert.match(banner, /Sudden jump/);
+  assert.match(banner, /mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(25,000 downloads, 7\.5 GB\), frameup-links\/2026\/12\/es-newsletter-b\.jpeg/);
+  assert.equal((banner.match(/downloads?,/g) || []).length, 3, 'banner names three files');
+  // Unknown: the banner says what it knows, nothing invented.
+  assert.doesNotMatch(U.bannerMarkup(U.summarize(rows, { now: DEC9, cycle })), /mostly/);
+  assert.equal(U.topFilesText([{ object: 'b/one.png', hits: 1, bytes: 2e6 }]), 'b/one.png (1 download, 2 MB)');
+  // Escaped in the page.
+  const evil = U.summarize(rows, { now: DEC9, cycle, top: { cached_egress: [{ object: 'b/<img src=x>.png', hits: 1, bytes: 9e9 }] } });
+  assert.doesNotMatch(U.bannerMarkup(evil), /<img/);
+});
+
 await test('card markup: loading keeps the same rows; banner says what to do', () => {
   const loading = U.cardMarkup(null);
   assert.equal((loading.match(/class="supa-row is-/g) || []).length, 8, 'eight placeholder rows');
@@ -366,6 +461,86 @@ await test('storage paths: public, signed and image renders; others ignored', ()
   assert.equal(watch.parseStoragePath('/rest/v1/table'), null);
   assert.equal(watch.isCacheHit('HIT'), true);
   assert.equal(watch.isCacheHit('MISS'), false);
+});
+
+await test('estimate: the query returns the status; 206 and resized images are an upper bound; sent bytes win', async () => {
+  env({ SUPABASE_MGMT_TOKEN: TOKEN });
+  assert.match(watch.EDGE_LOGS_SQL, /log_attributes\['response\.status_code'\] AS status/);
+  assert.match(watch.EDGE_LOGS_SQL, /GROUP BY path, cache, status/);
+  assert.match(read('netlify/functions/_supabase-usage.js'), /TODO\(egress-bytes\)/, 'the missing response-length field is flagged');
+  world({
+    logs: [
+      { path: '/storage/v1/object/public/frameup-links/n.jpeg', cache: 'HIT', status: '200', hits: 100 },
+      { path: '/storage/v1/object/public/frameup-links/n.jpeg', cache: 'MISS', status: '200', hits: 2 },
+      { path: '/storage/v1/object/public/video/clip.mp4', cache: 'HIT', status: '206', hits: 4 },
+      { path: '/storage/v1/render/image/public/frameup-links/n.jpeg?width=300', cache: 'HIT', status: 200, hits: 10 },
+      // A future query that returns the bytes sent: used as they are.
+      { path: '/storage/v1/object/public/video/clip.mp4', cache: 'MISS', status: '206', hits: 3, bytes: 3e5 },
+      { path: '/storage/v1/object/public/frameup-links/gone.png', cache: 'MISS', status: '200', hits: 9 },
+      { path: '/rest/v1/nope', cache: 'MISS', status: '200', hits: 50 },
+    ],
+    sizes: { 'frameup-links/n.jpeg': 6e4, 'video/clip.mp4': 5e7 },
+  });
+  const est = await watch.estimateEgressDay(watch.config(), at('2026-12-08T00:00:00Z'), globalThis.fetch);
+  assert.equal(est.cached_egress, 100 * 6e4 + 4 * 5e7 + 10 * 6e4, 'no length in the logs yet: full file size (upper bound)');
+  assert.equal(est.egress, 2 * 6e4 + 3e5, 'misses x size, plus the bytes a row says it sent');
+  assert.deepEqual(est.fullSize, { requests: 4 + 10, bytes: 4 * 5e7 + 10 * 6e4 });
+  assert.equal(est.requests, 178);
+  assert.equal(est.matched, 100 + 2 + 4 + 10 + 3);
+  const top = watch.topOfDays([est, est]);
+  assert.deepEqual(top.cached_egress.map(f => f.object), ['video/clip.mp4', 'frameup-links/n.jpeg']);
+  assert.deepEqual(top.cached_egress[1], { object: 'frameup-links/n.jpeg', hits: 220, bytes: 2 * 110 * 6e4 }, 'object and render requests of one file add up; days add up');
+  assert.deepEqual(top.egress.map(f => f.object), ['video/clip.mp4', 'frameup-links/n.jpeg']);
+});
+
+// The daily cron on 9 Dec (logs read up to 8 Dec) with stored rows for 3-7 Dec.
+const DEC9_CRON = at('2026-12-09T06:30:00Z');
+function storedThroughDec7() {
+  const cached = logsSeries('cached_egress', [0.35, 2.5, 0.3, 0.35, 0.35]);
+  const plain = logsSeries('egress', [0.004, 0.004, 0.003, 0.004, 0.004]);
+  return cached.concat(plain);
+}
+const sendLogs = hits => [
+  { path: '/storage/v1/object/public/frameup-links/2026/12/es-newsletter-a.jpeg', cache: 'HIT', status: '200', hits },
+  { path: '/storage/v1/object/public/frameup-links/2026/12/es-newsletter-a.jpeg', cache: 'MISS', status: '200', hits: 40 },
+  { path: '/storage/v1/object/public/frameup-links/gen-assets/cutouts/p.png', cache: 'HIT', status: '200', hits: 20 },
+];
+const sendSizes = { 'frameup-links/2026/12/es-newsletter-a.jpeg': 6e4, 'frameup-links/gen-assets/cutouts/p.png': 1e6 };
+
+await test('cron: a normal newsletter send (1.5 GB) is On track, no Slack alert', async () => {
+  env({ SUPABASE_MGMT_TOKEN: TOKEN, SLACK_AI_ALERTS_WEBHOOK_URL: 'https://hooks.slack.test/abc' });
+  const w = world({ stored: storedThroughDec7(), logs: sendLogs(25000), sizes: sendSizes });
+  const result = await watch.getUsage({ mode: 'cron', now: DEC9_CRON });
+  const logCalls = w.calls.filter(c => c.url.includes('/analytics/endpoints/logs?'));
+  assert.equal(logCalls.length, 1, 'only 8 Dec is new');
+  assert.match(new URL(logCalls[0].url).searchParams.get('iso_timestamp_start'), /^2026-12-08T00:00:00Z$/);
+  const cachedRow = w.writes.find(r => r.metric === 'cached_egress' && r.source === 'logs');
+  assert.equal(cachedRow.covered_days, 6);
+  assert.deepEqual(result.summary.spikes, []);
+  assert.equal(result.summary.worst, 'good');
+  assert.match(U.bannerMarkup(result.summary), /On track/);
+  const alerts = await watch.sendAlerts({ summary: result.summary, cycle: result.cycle, now: DEC9_CRON, cfg: result.cfg });
+  assert.deepEqual(alerts.sent, []);
+  assert.equal(w.slack.length, 0);
+});
+
+await test('cron: a real jump names the files behind it in the banner and on Slack', async () => {
+  env({ SUPABASE_MGMT_TOKEN: TOKEN, SLACK_AI_ALERTS_WEBHOOK_URL: 'https://hooks.slack.test/abc' });
+  const w = world({ stored: storedThroughDec7(), logs: sendLogs(200000), sizes: sendSizes });
+  const result = await watch.getUsage({ mode: 'cron', now: DEC9_CRON });
+  assert.deepEqual(result.summary.spikes.map(s => s.key), ['cached_egress']);
+  const spike = result.summary.spikes[0];
+  assert.equal(spike.top[0].object, 'frameup-links/2026/12/es-newsletter-a.jpeg');
+  assert.equal(spike.top[0].hits, 200000);
+  assert.equal(spike.top[1].object, 'frameup-links/gen-assets/cutouts/p.png');
+  assert.match(U.bannerMarkup(result.summary), /mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(200,000 downloads, 12\.0 GB\)/);
+  await watch.sendAlerts({ summary: result.summary, cycle: result.cycle, now: DEC9_CRON, cfg: result.cfg });
+  assert.equal(w.slack.length, 1);
+  assert.match(w.slack[0].text, /Cached egress: grew 12\.0 GB in a day \(usually \d+ MB\); mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(200,000 downloads, 12\.0 GB\)/);
+  // A later view reads the stored rows: the files aren't stored (no column), so none are named.
+  const later = U.summarize(storedThroughDec7().concat(w.writes), { now: DEC9_CRON + 3600e3 });
+  assert.equal(later.spikes.length, 1);
+  assert.equal(later.spikes[0].top, undefined);
 });
 
 // ── 3. Wiring ───────────────────────────────────────────────────────────────

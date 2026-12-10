@@ -13,6 +13,7 @@ body.dashboard-page .supa-banner {
   font: var(--es-type-body-weight, 400) var(--es-type-body-size)/1.4 var(--es-font-ui);
   color: var(--dov-ink); background: var(--dov-soft);
   border-left: 4px solid var(--dov-line);
+  overflow-wrap: anywhere; /* file names behind a jump can be one long word */
 }
 body.dashboard-page .supa-banner strong { font-weight: 700; margin-right: var(--es-space-1); }
 body.dashboard-page .supa-banner.is-good { background: var(--dov-good-bg); border-left-color: var(--dov-good); }

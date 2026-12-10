@@ -19,6 +19,8 @@
  *                           daily rate over the days read x cycle days)
  *   toneFor(share)          'good' | 'warn' (70% projected) | 'bad' (90%)
  *   spikes(rows, cycle)     metrics whose last day grew 3x their usual day
+ *                           (egress: only when it matters for the quota, so
+ *                           a newsletter send day stays "On track")
  *   overageUsd(metric, v)   (v - quota) x the overage price, 0 under quota
  *   summarize(rows, opts)   rows from frameup_supabase_usage -> the card
  *   mount(el)               the dashboard card; auto-mounts into #dov-supa
@@ -111,7 +113,9 @@
   }
 
   // rows: [{ metric, value, taken_at, source }]; returns the card's data.
-  function summarize(rows, { now = Date.now(), cycle = cycleFor(now) } = {}) {
+  // top: the files behind the newest day of edge logs, when this read just
+  // collected them ({ cached_egress: [...], egress: [...] }); see spikes().
+  function summarize(rows, { now = Date.now(), cycle = cycleFor(now), top = null } = {}) {
     const byMetric = new Map();
     (rows || []).forEach(row => {
       const metric = BY_KEY[row?.metric];
@@ -139,7 +143,7 @@
       };
     });
     const tracked = metrics.filter(m => m.hasData);
-    const spikeList = spikes(rows, cycle);
+    const spikeList = spikes(rows, cycle, { top });
     const alerts = tracked.filter(m => m.tone === 'bad').map(m => ({ key: m.key, label: m.label, projectedShare: m.projectedShare, overageUsd: m.overageUsd }));
     const worst = tracked.some(m => m.tone === 'bad') ? 'bad' : tracked.some(m => m.tone === 'warn') ? 'warn' : tracked.length ? 'good' : 'neutral';
     return {
@@ -150,13 +154,27 @@
     };
   }
 
+  // Egress (cached or not) grows in bursts: every newsletter send is a day
+  // of mail clients fetching the issue's link images (1-2 GB, 3x a quiet
+  // day) while the cycle stays far under quota. Such a day is no alarm.
+  const isEgress = metric => metric.kind === 'cumulative' && metric.unit === 'bytes';
+  const EGRESS_SPIKE_SHARE = 0.5;
+
   // Day-over-day growth. One value per UTC day (the newest that day); the
-  // growth of a day is the change from the day before, per day of gap
-  // (cumulative metrics reset at the cycle start, so the first day counts
-  // from 0). A spike: the last day grew at least SPIKE_FACTOR x the median
-  // of the days before (needs SPIKE_MIN_DAYS of them) and by more than a
-  // floor (1 GB, or 2% of the quota for counts), so noise doesn't alert.
-  function spikes(rows, cycle = cycleFor()) {
+  // growth of a day is the change from the day before, per day between them.
+  // Edge-log rows carry covered_days (a snapshot taken on day D covers logs
+  // up to D - 1), so their growth is the change per day of logs read, not
+  // per day between snapshots; other cumulative metrics reset at the cycle
+  // start, so their first day counts from 0.
+  // A spike: the last day grew at least SPIKE_FACTOR x the median of the days
+  // before (needs SPIKE_MIN_DAYS of them) and by more than a floor (1 GB, or
+  // 2% of the quota for counts), so noise doesn't alert. Egress must also
+  // matter for the quota: the cycle is projected at EGRESS_SPIKE_SHARE of it
+  // or more, or the day is bigger than every earlier day and that pace kept
+  // up would use the whole quota (quota / cycle days, ~8.3 GB for 250 GB).
+  // options.top: { [metric key]: [{ object, hits, bytes }] } for the newest
+  // day read, when known; a spike on that metric carries it as `top`.
+  function spikes(rows, cycle = cycleFor(), options = {}) {
     const out = [];
     METRICS.forEach(metric => {
       // One source per series (a manual total next to a log estimate isn't a jump).
@@ -169,14 +187,19 @@
         const value = Number(row.value);
         if (!Number.isFinite(at) || !Number.isFinite(value) || at < cycle.start || at >= cycle.end) return;
         const day = Math.floor(at / DAY);
+        const covered = Number(row.covered_days);
         const prev = days.get(day);
-        if (!prev || at >= prev.at) days.set(day, { at, value, day });
+        if (!prev || at >= prev.at) days.set(day, { at, value, day, covered: Number.isFinite(covered) && covered > 0 ? covered : null });
       });
       const list = [...days.values()].sort((a, b) => a.day - b.day);
       const deltas = [];
-      let before = metric.kind === 'cumulative' ? { day: Math.floor(cycle.start / DAY) - 1, value: 0 } : null;
+      let before = metric.kind === 'cumulative' ? { day: Math.floor(cycle.start / DAY) - 1, value: 0, covered: 0 } : null;
       list.forEach(point => {
-        if (before) deltas.push(Math.max(0, (point.value - before.value) / Math.max(1, point.day - before.day)));
+        if (before) {
+          const span = point.covered != null && before.covered != null ? point.covered - before.covered : Math.max(1, point.day - before.day);
+          if (span <= 0) return; // no new days of logs: not a day of growth
+          deltas.push(Math.max(0, (point.value - before.value) / span));
+        }
         before = point;
       });
       if (deltas.length < SPIKE_MIN_DAYS + 1) return;
@@ -184,11 +207,32 @@
       const prior = deltas.slice(0, -1).sort((a, b) => a - b);
       const median = prior[Math.floor(prior.length / 2)];
       const floor = metric.unit === 'bytes' ? GB : metric.quota * 0.02;
-      if (last >= floor && last >= SPIKE_FACTOR * Math.max(median, floor / SPIKE_FACTOR)) {
-        out.push({ key: metric.key, label: metric.label, unit: metric.unit, lastDay: last, typicalDay: median });
+      if (!(last >= floor && last >= SPIKE_FACTOR * Math.max(median, floor / SPIKE_FACTOR))) return;
+      if (isEgress(metric)) {
+        const projected = project(metric, list.map(p => ({ at: p.at, value: p.value, coveredDays: p.covered })), cycle);
+        const nearQuota = projected / metric.quota >= EGRESS_SPIKE_SHARE;
+        const biggestAtQuotaPace = last > prior[prior.length - 1] && last * cycle.days >= metric.quota;
+        if (!nearQuota && !biggestAtQuotaPace) return;
       }
+      const top = topFiles(options.top?.[metric.key]);
+      out.push({ key: metric.key, label: metric.label, unit: metric.unit, lastDay: last, typicalDay: median, ...(top.length ? { top } : {}) });
     });
     return out;
+  }
+
+  // The files behind a day of egress: [{ object: 'bucket/name', hits, bytes }],
+  // biggest first, at most TOP_FILES; anything malformed is dropped.
+  const TOP_FILES = 5;
+  function topFiles(list) {
+    return (Array.isArray(list) ? list : [])
+      .map(f => ({ object: String(f?.object || '').slice(0, 200), hits: Math.max(0, Math.round(Number(f?.hits) || 0)), bytes: Math.max(0, Number(f?.bytes) || 0) }))
+      .filter(f => f.object && f.bytes > 0)
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, TOP_FILES);
+  }
+  // "frameup-links/2026/12/a.jpeg (24,180 downloads, 1.2 GB), ..."
+  function topFilesText(list, count = 3) {
+    return topFiles(list).slice(0, count).map(f => `${f.object} (${f.hits.toLocaleString('en-US')} ${f.hits === 1 ? 'download' : 'downloads'}, ${fmtValue('bytes', f.bytes)})`).join(', ');
   }
 
   // ── Formatting ───────────────────────────────────────────────────────────
@@ -222,7 +266,11 @@
       return `<p class="supa-banner is-bad" role="alert"><strong>Projected over 90% of quota:</strong> ${esc(names)}.${esc(cost)}</p>`;
     }
     if (summary.spikes?.length) {
-      const names = summary.spikes.map(sp => `${sp.label} grew ${fmtValue(sp.unit, sp.lastDay)} in a day (usually ${fmtValue(sp.unit, sp.typicalDay)})`).join('; ');
+      // When the files behind the day are known, say so: a send explains itself.
+      const names = summary.spikes.map(sp => {
+        const top = topFilesText(sp.top);
+        return `${sp.label} grew ${fmtValue(sp.unit, sp.lastDay)} in a day (usually ${fmtValue(sp.unit, sp.typicalDay)})${top ? `, mostly ${top}` : ''}`;
+      }).join('; ');
       return `<p class="supa-banner is-warn" role="status"><strong>Sudden jump:</strong> ${esc(names)}.</p>`;
     }
     if (summary.worst === 'warn') return '<p class="supa-banner is-warn" role="status"><strong>Watch:</strong> at least one metric is projected past 70% of its quota.</p>';
@@ -263,7 +311,7 @@
     if (!data.configured) {
       notes.push(`<li><strong>Not configured: egress estimate and disk use.</strong> Add <code>SUPABASE_MGMT_TOKEN</code> in Vercel (the frameup project, Production): a scoped personal access token for this project only, with <em>Logs</em> and <em>Disk config</em> set to Read only. Then egress is estimated each day from the edge logs (Storage downloads × file size) and disk use comes from the Management API. Until then the database size comes from Postgres.</li>`);
     } else {
-      notes.push('<li><strong>Egress</strong> is estimated each day from the edge logs: Storage downloads × file size, split by CDN cache hits (cached egress). It leaves out database, Auth and Realtime traffic, so check Supabase usage now and then and add the real totals below.</li>');
+      notes.push('<li><strong>Egress</strong> is estimated each day from the edge logs: Storage downloads × file size, split by CDN cache hits (cached egress). Partial downloads and resized images count at the full file size, so it can read a little high. It leaves out database, Auth and Realtime traffic, so check Supabase usage now and then and add the real totals below.</li>');
     }
     if (s.serviceKey === false) notes.push('<li><strong>Storage, database size and sign-ins:</strong> <code>SUPABASE_SERVICE_ROLE_KEY</code> isn’t set on the server, so these can’t be read.</li>');
     if (s.table === false) notes.push('<li><strong>Daily snapshots:</strong> they start once the migration <code>20261130190000_frameup_supabase_usage.sql</code> runs. Until then figures are read live, at most every 15 minutes.</li>');
@@ -416,8 +464,8 @@
 
   return Object.freeze({
     METRICS, BY_KEY, AMBER, RED, GB, CYCLE_ANCHOR_DAY,
-    SPIKE_FACTOR, SPIKE_MIN_DAYS,
-    cycleFor, project, toneFor, overageUsd, summarize, spikes,
+    SPIKE_FACTOR, SPIKE_MIN_DAYS, EGRESS_SPIKE_SHARE, TOP_FILES,
+    cycleFor, project, toneFor, overageUsd, summarize, spikes, topFiles, topFilesText,
     fmtValue, cardMarkup, bannerMarkup, parseManual, mount,
     state: () => state,
   });

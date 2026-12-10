@@ -39,16 +39,26 @@ const MAX_LOG_DAYS = 7;              // Pro keeps 7 days of logs
 // Storage downloads in the edge logs. Field names follow the edge_logs
 // schema (request.path, request.method, response.status_code,
 // response.headers.cf_cache_status) as keys of the flat log_attributes map.
+// The status is returned too: a 206 (range request: part of a video or
+// audio file) sends only part of the file.
+// TODO(egress-bytes): sum the bytes each response actually sent and return
+// them as `bytes` (estimateEgressDay already uses a row's `bytes` when it is
+// there). No field for the response length is confirmed for this table yet:
+// check one Storage line in Logs Explorer (e.g. a content_length or
+// content_range response header) before adding it here. Until then 206s
+// and /render/image (resized) responses count at the full file size, an
+// upper bound reported as fullSize.
 const EDGE_LOGS_SQL = [
   "SELECT log_attributes['request.path'] AS path,",
   "  log_attributes['response.headers.cf_cache_status'] AS cache,",
+  "  log_attributes['response.status_code'] AS status,",
   '  count() AS hits',
   'FROM logs',
   "WHERE source = 'edge_logs'",
   "  AND log_attributes['request.method'] = 'GET'",
   "  AND (log_attributes['request.path'] LIKE '/storage/v1/object/%' OR log_attributes['request.path'] LIKE '/storage/v1/render/image/%')",
   "  AND log_attributes['response.status_code'] IN ('200', '206')",
-  'GROUP BY path, cache',
+  'GROUP BY path, cache, status',
   'ORDER BY hits DESC',
   'LIMIT 5000',
 ].join('\n');
@@ -110,8 +120,14 @@ function parseStoragePath(path) {
   try { return { bucket: decodeURIComponent(match[1]), name: decodeURIComponent(match[2]) }; } catch { return null; }
 }
 const isCacheHit = cache => /^hit$/i.test(String(cache || '').trim());
+const isRender = path => /^\/storage\/v1\/render\/image\//.test(String(path || ''));
 
-// One day's estimate: { egress, cached_egress, requests, matched }.
+// One day's estimate: { egress, cached_egress, requests, matched, fullSize,
+// files }. A log row's bytes are what its responses sent, when the query
+// returns them (`bytes`, see the TODO on EDGE_LOGS_SQL); otherwise each
+// request counts at the file's size. fullSize: the partial (206) and resized
+// (/render/image) requests counted at the full size, an upper bound.
+// files: per file { object: 'bucket/name', hit, miss, hitBytes, missBytes }.
 async function estimateEgressDay(cfg, dayStart, fetchImpl) {
   const logRows = await readEdgeLogDay(cfg, dayStart, fetchImpl);
   const objects = new Map();
@@ -122,8 +138,17 @@ async function estimateEgressDay(cfg, dayStart, fetchImpl) {
     requests += hits;
     if (!obj || !hits) return;
     const key = `${obj.bucket}/${obj.name}`;
-    const entry = objects.get(key) || { ...obj, hit: 0, miss: 0 };
-    if (isCacheHit(row.cache)) entry.hit += hits; else entry.miss += hits;
+    const entry = objects.get(key) || { ...obj, hit: 0, miss: 0, sized: { hit: 0, miss: 0 }, sent: { hit: 0, miss: 0 }, sentHits: 0, full: 0 };
+    const side = isCacheHit(row.cache) ? 'hit' : 'miss';
+    entry[side] += hits;
+    const sent = Number(row?.bytes);
+    if (row?.bytes != null && row.bytes !== '' && Number.isFinite(sent) && sent >= 0) {
+      entry.sent[side] += sent;
+      entry.sentHits += hits;
+    } else {
+      entry.sized[side] += hits;
+      if (String(row?.status ?? '').trim() === '206' || isRender(String(row?.path || '').split('?')[0])) entry.full += hits;
+    }
     objects.set(key, entry);
   });
   const wanted = [...objects.values()].slice(0, 1000).map(({ bucket, name }) => ({ bucket, name }));
@@ -135,14 +160,36 @@ async function estimateEgressDay(cfg, dayStart, fetchImpl) {
   let egress = 0;
   let cached = 0;
   let matched = 0;
+  const fullSize = { requests: 0, bytes: 0 };
+  const files = [];
   objects.forEach((entry, key) => {
-    const size = sizes.get(key);
-    if (!size) return;
-    matched += entry.hit + entry.miss;
-    egress += entry.miss * size;
-    cached += entry.hit * size;
+    const size = sizes.get(key) || 0;
+    matched += size ? entry.hit + entry.miss : entry.sentHits;
+    const hitBytes = entry.sent.hit + entry.sized.hit * size;
+    const missBytes = entry.sent.miss + entry.sized.miss * size;
+    if (size && entry.full) { fullSize.requests += entry.full; fullSize.bytes += entry.full * size; }
+    if (!hitBytes && !missBytes) return;
+    egress += missBytes;
+    cached += hitBytes;
+    files.push({ object: key, hit: entry.hit, miss: entry.miss, hitBytes, missBytes });
   });
-  return { egress, cached_egress: cached, requests, matched };
+  return { egress, cached_egress: cached, requests, matched, fullSize, files };
+}
+
+// The files behind some days of estimates, biggest first, per metric:
+// { cached_egress: [{ object, hits, bytes }], egress: [...] } (USAGE.topFiles).
+function topOfDays(ests) {
+  const merged = new Map();
+  (ests || []).forEach(est => (est?.files || []).forEach(f => {
+    const m = merged.get(f.object) || { object: f.object, hit: 0, miss: 0, hitBytes: 0, missBytes: 0 };
+    m.hit += f.hit; m.miss += f.miss; m.hitBytes += f.hitBytes; m.missBytes += f.missBytes;
+    merged.set(f.object, m);
+  }));
+  const all = [...merged.values()];
+  return {
+    cached_egress: USAGE.topFiles(all.map(f => ({ object: f.object, hits: f.hit, bytes: f.hitBytes }))),
+    egress: USAGE.topFiles(all.map(f => ({ object: f.object, hits: f.miss, bytes: f.missBytes }))),
+  };
 }
 
 // ── Snapshot table ─────────────────────────────────────────────────────────
@@ -196,18 +243,21 @@ async function collect({ cfg, now, cycle, stored, withLogs, fetchImpl }) {
       if (error?.code !== 'not_installed') setup.statsError = safeError(error);
     }
   }
+  let top = null;
   if (withLogs && cfg.token && cfg.ref && cfg.serviceKey) {
     try {
       const est = await collectEgress({ cfg, now, cycle, stored, fetchImpl });
       rows.push(...est.rows);
       setup.logs = true;
       setup.logsDays = est.days;
+      if (est.days) setup.logsFullSize = est.fullSize;
+      top = est.top;
     } catch (error) {
       setup.logs = false;
       setup.logsError = safeError(error);
     }
   }
-  return { rows, setup };
+  return { rows, setup, top };
 }
 
 // Adds whole UTC days of edge logs not read yet (yesterday back to the cycle
@@ -231,15 +281,22 @@ async function collectEgress({ cfg, now, cycle, stored, fetchImpl }) {
   const dayList = [];
   for (let day = from; day <= lastComplete; day += DAY) dayList.push(day);
   const ests = await Promise.all(dayList.map(day => estimateEgressDay(cfg, day, fetchImpl)));
+  const fullSize = { requests: 0, bytes: 0 };
   for (const est of ests) {
     egress += est.egress;
     cached += est.cached_egress;
+    fullSize.requests += est.fullSize?.requests || 0;
+    fullSize.bytes += est.fullSize?.bytes || 0;
     covered += 1;
     days += 1;
   }
-  if (!days) return { rows: [], days: 0 };
+  if (!days) return { rows: [], days: 0, top: null, fullSize };
+  // The files behind the days just read. Kept for this run only (the alert
+  // and this response): the snapshot table has no column for them.
   return {
     days,
+    top: topOfDays(ests),
+    fullSize,
     rows: [
       makeRow('egress', egress, 'logs', now, cycle, { covered_days: covered }),
       makeRow('cached_egress', cached, 'logs', now, cycle, { covered_days: covered }),
@@ -259,7 +316,8 @@ function alertCandidates(summary, cycle, now) {
     out.push({ key: `supabase:${dayIso(cycle.start)}:${m.key}:${level}`, level, text: `${m.label}: projected ${USAGE.fmtValue(m.unit, m.projected)} by ${dayIso(cycle.end)} (${Math.round(m.projectedShare * 100)}% of ${USAGE.fmtValue(m.unit, m.quota)})${cost}` });
   });
   (summary.spikes || []).forEach(sp => {
-    out.push({ key: `supabase-spike:${dayIso(now)}:${sp.key}`, level: 'spike', text: `${sp.label}: grew ${USAGE.fmtValue(sp.unit, sp.lastDay)} in a day (usually ${USAGE.fmtValue(sp.unit, sp.typicalDay)})` });
+    const files = USAGE.topFilesText(sp.top, USAGE.TOP_FILES);
+    out.push({ key: `supabase-spike:${dayIso(now)}:${sp.key}`, level: 'spike', text: `${sp.label}: grew ${USAGE.fmtValue(sp.unit, sp.lastDay)} in a day (usually ${USAGE.fmtValue(sp.unit, sp.typicalDay)})${files ? `; mostly ${files}` : ''}` });
   });
   return out;
 }
@@ -303,6 +361,7 @@ async function getUsage({ env = process.env, now = Date.now(), mode = 'view', fe
   let setup = memory.setup;
   let rows = stored || [];
   let collected = false;
+  let top = null;
 
   const throttled = mode === 'refresh' && now - memory.refreshedAt < REFRESH_GAP_MS;
   const needs = mode === 'cron'
@@ -312,6 +371,7 @@ async function getUsage({ env = process.env, now = Date.now(), mode = 'view', fe
   if (needs) {
     const result = await collect({ cfg, now, cycle, stored: tableKnown ? stored : null, withLogs: true, fetchImpl });
     setup = result.setup;
+    top = result.top;
     collected = true;
     if (mode === 'refresh') memory.refreshedAt = now;
     if (stored !== null) {
@@ -327,7 +387,7 @@ async function getUsage({ env = process.env, now = Date.now(), mode = 'view', fe
   }
   setup = { ...(setup || { mgmtToken: Boolean(cfg.token), serviceKey: Boolean(cfg.serviceKey), projectRef: Boolean(cfg.ref) }), table: stored !== null ? true : (tableKnown ? false : null) };
   if (readError) setup.readError = readError;
-  const summary = USAGE.summarize(rows, { now, cycle });
+  const summary = USAGE.summarize(rows, { now, cycle, top });
   const checkedAt = rows.reduce((max, r) => Math.max(max, Date.parse(r.taken_at) || 0), 0);
   return { cfg, cycle, summary, setup, collected, throttled, checkedAt: checkedAt ? new Date(checkedAt).toISOString() : null };
 }
@@ -351,7 +411,7 @@ async function recordManual({ values, email, env = process.env, now = Date.now()
 }
 
 module.exports = {
-  config, getUsage, recordManual, sendAlerts, alertCandidates, collect, estimateEgressDay,
+  config, getUsage, recordManual, sendAlerts, alertCandidates, collect, estimateEgressDay, topOfDays,
   parseStoragePath, isCacheHit, EDGE_LOGS_SQL, MGMT_BASE,
   _reset() { Object.assign(memory, { at: 0, rows: [], setup: null, refreshedAt: 0 }); },
 };
