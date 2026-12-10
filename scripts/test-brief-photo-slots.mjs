@@ -291,6 +291,10 @@ try {
     eq(A.sideIndex(nba, 'Kristaps Porzingis'), 1, 'sideIndex: ASCII "Kristaps Porzingis" is "Kristaps Porziņģis"');
     eq([A.sideIndex(nba, 'i'), A.sideIndex(nba, 'is')], [-1, -1], 'sideIndex: "i" / "is" name no side');
     eq(A.sideIndex({ fields: { a: { name: 'Luka Doncic' }, b: { name: 'X Y' } } }, 'Luka Dončić'), 0, 'sideIndex: and the other way round');
+    // The same rule as setTwoPhotos (suhail/two-side-standin): full name first, then surname.
+    const kelces = { fields: { a: { name: 'Jason Kelce' }, b: { name: 'Travis Kelce' } } };
+    eq([A.sideIndex(kelces, 'Jason Kelce'), A.sideIndex(kelces, 'Travis Kelce')], [0, 1], 'sideIndex: same surname, each full name its own side');
+    eq(A.sideIndex(kelces, 'Donna Kelce'), -1, 'sideIndex: a full name sharing both surnames but naming neither is someone else');
   }
   // A photo that fails to load throws, and the photo already there stays (side a too).
   {
