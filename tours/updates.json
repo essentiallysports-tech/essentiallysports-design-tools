@@ -3,6 +3,18 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-10-admin-links-on-every-page",
+      "date": "2026-12-10",
+      "title": "Admin links on every page",
+      "commit": "151de0b",
+      "items": [
+        {
+          "title": "Admin links stay in the sidebar",
+          "text": "Admins: Newsroom and Hero FI now stay in the sidebar on every page, not just Home. Dashboard too. They also show in the phone menu and in search."
+        }
+      ]
+    },
+    {
       "id": "2026-12-10-nl-puzzle",
       "date": "2026-12-10",
       "title": "NL Puzzle: the newsletter guess-who puzzle",
