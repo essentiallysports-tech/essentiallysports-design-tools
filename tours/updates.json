@@ -3,8 +3,8 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
-      "id": "2026-12-10-long-quote-speaker",
-      "date": "2026-12-10",
+      "id": "2026-12-11-long-quote-speaker",
+      "date": "2026-12-11",
       "title": "Long Quotes name the speaker",
       "commit": "4db22c8",
       "items": [
@@ -16,8 +16,14 @@
         {
           "title": "A fresh name tag on each new quote",
           "text": "A name you typed for one Long Quote no longer stays on the next one. Edits to the same quote keep the name you typed.",
-      "id": "2026-12-10-swap-photo-more-templates",
-      "date": "2026-12-10",
+          "page": "index.html",
+          "route": "#instagram"
+        }
+      ]
+    },
+    {
+      "id": "2026-12-11-swap-photo-more-templates",
+      "date": "2026-12-11",
       "title": "Swap photo on more templates",
       "items": [
         {
@@ -29,8 +35,8 @@
       ]
     },
     {
-      "id": "2026-12-10-two-side-standin",
-      "date": "2026-12-10",
+      "id": "2026-12-11-two-side-standin",
+      "date": "2026-12-11",
       "title": "No more grey blocks on two-person posts",
       "items": [
         {
