@@ -3,6 +3,23 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-10-nl-puzzle",
+      "date": "2026-12-10",
+      "title": "NL Puzzle: the newsletter guess-who puzzle",
+      "items": [
+        {
+          "title": "NL Puzzle",
+          "text": "A new tool under Create, below Newsletter. Add a photo and it is cut into 9 shuffled tiles, with one tile hidden behind a green question mark. Type the question and 3 or 4 answers, then download a 1344 x 704 JPG or PNG.",
+          "page": "nl-puzzle.html"
+        },
+        {
+          "title": "Pick what to hide",
+          "text": "Drag the square onto the face, zoom in, and click a tile to hide it. Shuffle again for a new order, and set how much blur to add.",
+          "page": "nl-puzzle.html"
+        }
+      ]
+    },
+    {
       "id": "2026-12-04-lists-5-a-slide",
       "date": "2026-12-04",
       "title": "Long lists split into slides, and template fixes",
