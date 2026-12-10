@@ -505,6 +505,8 @@
     await nextFrame();
     // Only a photo was asked for and it did not change: the edit says why.
     if (problem && ops.every(op => op.op === 'photo')) throw problem;
+    // Mixed with other changes (they stay): the caller hears why the photo did not.
+    if (problem && Array.isArray(ctx.missed)) ctx.missed.push(problem.message);
     return true;
   }
 

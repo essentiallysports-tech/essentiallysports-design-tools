@@ -143,6 +143,30 @@ try {
   await noSearch(h2hII, 'use a photo of Mahomes', /Swap photo → Bottom: Patrick Mahomes II/, 'server two: side b "Patrick Mahomes II" is Mahomes');
   const quote2 = { workspace: 'instagram', template: 'double-entity-quote', label: 'Two-Person Quote', layout: 'default', subject: 'Josh Allen', sport: 'NFL', fields: { a: { quote: 'We keep going', name: 'Josh Allen' }, b: { quote: 'Respect to him', name: 'Marvin Harrison Jr.' } } };
   await noSearch(quote2, 'use a photo of Harrison', /Swap photo → Bottom: Marvin Harrison Jr\./, 'server two: "Marvin Harrison Jr." is Harrison');
+  // Accents are folded first (review 2026-12-10): "Ronald Acuña Jr." is acuna,
+  // never the fragment "a", so an ordinary word does not name him.
+  const mlb = { workspace: 'instagram', template: 'stats-double-ent', label: 'Head-to-Head Stats', layout: 'default', subject: 'Aaron Judge', sport: 'MLB', fields: { headline: 'Judge vs Acuña', a: { name: 'Aaron Judge', stats: h2h.fields.a.stats }, b: { name: 'Ronald Acuña Jr.', stats: h2h.fields.b.stats } } };
+  photoCalls = [];
+  // (The AI path, as the review found it: the AI's photo query names the subject.)
+  aiQueue.push({ ops: [{ op: 'photo', query: 'Aaron Judge hitting a home run' }], reply: 'Swapped.' });
+  const judge = await call({ mode: 'edit', workspace: 'instagram', brief: 'Judge vs Acuña', design: mlb, instruction: 'show the big man from the Bronx hitting a home run in the playoff game please' });
+  aiQueue = [];
+  ok(photoCalls.length > 0 && photoCalls.every(c => c.person === 'Aaron Judge'), `server two: "hitting a home run" is not Acuña's photo (${judge.body.reply})`);
+  eq(judge.body.ops[0]?.op, 'photo', 'server two: ...a photo for the subject\'s side');
+  aiQueue.push({ ops: [{ op: 'photo', query: 'Ronald Acuña Jr. trophy' }], reply: 'Swapped.' });
+  photoCalls = [];
+  const acunaAi = await call({ mode: 'edit', workspace: 'instagram', brief: 'Judge vs Acuña', design: mlb, instruction: 'show the Braves star lifting the trophy after the big win please' });
+  aiQueue = [];
+  ok(photoCalls.length === 0 && /Swap photo → Bottom: Ronald Acuña Jr\./.test([acunaAi.body.reply, ...(acunaAi.body.notes || [])].join(' ')), `server two (AI): an accented other player is not searched (${acunaAi.body.reply})`);
+  await noSearch(mlb, 'use a photo of Acuna', /Swap photo → Bottom: Ronald Acuña Jr\./, 'server two: "Acuna" (no accent) is "Ronald Acuña Jr."');
+  await noSearch(mlb, 'use a photo of Acuña', /Swap photo → Bottom: Ronald Acuña Jr\./, 'server two: "Acuña" is "Ronald Acuña Jr."');
+  // An ASCII subject matches the accented side; "is" / "i" are not names.
+  const nba = { ...h2h, sport: 'NBA', subject: 'Luka Doncic', fields: { headline: 'Doncic vs Porzingis', a: { name: 'Luka Dončić', stats: h2h.fields.a.stats }, b: { name: 'Kristaps Porziņģis', stats: h2h.fields.b.stats } } };
+  photoCalls = [];
+  const luka = await call({ mode: 'edit', workspace: 'instagram', brief: 'Doncic vs Porzingis', design: nba, instruction: 'this is the dunk, use a celebration photo' });
+  ok(photoCalls.length > 0 && photoCalls.every(c => c.person === 'Luka Doncic'), `server two: subject "Luka Doncic" is side a "Luka Dončić", "this is" names no one (${luka.body.reply})`);
+  await noSearch(nba, 'use a photo of Porzingis', /Swap photo → Bottom: Kristaps Porziņģis/, 'server two: "Porzingis" is "Kristaps Porziņģis"');
+  await noSearch({ ...nba, subject: 'Kristaps Porzingis' }, 'use a photo of Doncic', /Swap photo → Top: Luka Dončić/, 'server two: "Doncic" is "Luka Dončić"');
   // No subject, or a subject on neither side: the search would change nothing.
   await noSearch({ ...h2h, subject: '' }, 'use a celebration photo', /photo per person: use Swap photo → Top or Bottom/, 'server two: no subject');
   await noSearch({ ...h2h, subject: 'Travis Kelce' }, 'use a celebration photo', /photo per person: use Swap photo → Top or Bottom/, 'server two: a subject on neither side');
@@ -188,17 +212,19 @@ try {
   const apply = read('frameup-brief-apply.js');
   const edit = read('frameup-brief-edit.js');
   ok(/const hasPhoto = Boolean\(kind\)/.test(brief) && /photoKindOf\(option\)/.test(brief), 'page: Swap photo shows on every photo kind');
-  ok(/els\.swapWrap\.hidden = !hasPhoto/.test(brief), 'page: the whole Swap photo cell goes when there is no photo');
+  ok(/const swapOff = !hasPhoto \|\| swap\.off \|\| Boolean\(scope\);/.test(brief) && /els\.swapWrap\.hidden = swapOff;/.test(brief), 'page: the whole Swap photo cell goes when there is no photo, nothing to swap or another slide is open');
   ok(/data-swap-menu/.test(brief) && /role="menuitem" data-side=/.test(brief) && /if \(button\.dataset\.side\) \{ closeMenu\(\); swapPhoto\(button\.dataset\.side\)/.test(brief), 'page: two photos -> a side menu (Top / Bottom)');
   ok(/if \(kind === 'slots'\) \{ openSlotPicker\(option\); return; \}/.test(brief) && /data-tpl4-pool="\$\{index\}"/.test(brief), 'page: slots -> the row / panel ES Image Pool picker');
   ok(/kind === 'backdrop'/.test(brief) && /await Apply\(\)\.setPhoto\(null\)/.test(brief), 'page: backdrop -> each photo, then none');
   ok(/swap: side => swapPhoto\(side\)/.test(brief), 'page: Edit with AI can open Swap photo');
   ok(/photoKind\?\.\(s\.ws, design\.template\) === 'slots'\) \{\s*const opened = Boolean\(Brief\(\)\?\.openSlots\?\.\(design\.template\)\);/.test(edit), 'edit: a photo ask on a slot template opens the picker of the template on screen (no search)');
   ok(/setStatus\('info', opened \? 'Each photo here has its own picker/.test(edit), 'edit: "the first empty one is open" only when the picker opened');
-  ok(/openSlots: template => \{\s*if \(!session \|\| photoKindOf\(\{ template \}\) !== 'slots'/.test(brief) && /openSlotPicker\(\{ template \}\);\s*return true;/.test(brief), 'page: openSlots(template) opens that template\'s picker, not the brief option\'s');
-  ok(/const broken = url =>/.test(brief) && /p\.url && !broken\(p\.url\)/.test(brief) && /session\.brokenPhotos = \[\.\.\.\(session\.brokenPhotos \|\| \[\]\), photo\.url\]/.test(brief), 'page: a side / backdrop photo that fails to load is skipped next time');
+  ok(/openSlots: template => \{\s*if \(!session \|\| running \|\| photoKindOf\(\{ template \}\) !== 'slots' \|\| Apply\(\)\?\.currentTemplate\?\.\(\) !== template/.test(brief) && /openSlotPicker\(\{ template \}\);\s*return true;/.test(brief), 'page: openSlots(template) opens that template\'s picker (only when it is on the canvas and nothing is running), not the brief option\'s');
+  ok(/const broken = url =>/.test(brief) && /p\.url && !broken\(p\.url\)/.test(brief) && /&& error\?\.photoUrl\) session\.brokenPhotos = \[\.\.\.\(session\.brokenPhotos \|\| \[\]\), error\.photoUrl\]/.test(brief), 'page: a side / backdrop photo that fails to load (only a failed load) is skipped next time');
   ok(!/if \(photo\) session\.photoIndex = next\.index;/.test(brief) && /\(kind === 'two' \|\| kind === 'backdrop'\) && photo\) \{ const k = session\.photos\.findIndex/.test(brief), 'page: the backdrop index moves only after its photo is on');
   ok(/catch \(error\) \{ session\.photoIndex = photoBefore; throw error; \}/.test(brief), 'page: an Edit with AI photo that did not go on keeps the brief\'s photo');
+  ok(/if \(ctx\.missed\.length\) \{ session\.photoIndex = photoBefore; if \(Array\.isArray\(missed\)\) missed\.push\(\.\.\.ctx\.missed\); \}/.test(brief), 'page: mixed with other changes, a photo that did not go on keeps the brief\'s photo too, and says why');
+  ok(/applyEdit\(next, \{ photos, photoIndex, reason: `ai-edit-\$\{E\.kindOf\(ops\)\}`, ops, missed \}\)/.test(edit) && /setStatus\(missed\.length \? 'warn' : 'good'/.test(edit), 'edit: the reply adds why the photo did not change (a warning)');
   ok(/state\.entityPhoto2 = img;\s*state\.entityPhotoName2 = /.test(apply), 'apply: side b is the second entity photo (the editor\'s own name key)');
   ok(/swapPhoto\(workspace, option, ctx\.photo, \{ who: ctx\.photoWho, topic: ctx\.photoTopic \}\)/.test(apply), 'apply: an Edit with AI photo goes to the side naming its person');
   // Any later photos key (the next bump does not break this test).
@@ -255,6 +281,16 @@ try {
     ok(ctx.state.entityPhoto2?.src === KELCE.url && ctx.state.photo === null, 'swapPhoto: ...placed on side b');
     eq(A.sideIndex(h2h, 'Mahomes'), 1, 'sideIndex: surname rule, suffix left off');
     eq(A.sideIndex({ fields: { a: { name: 'Marvin Harrison Jr.' }, b: { name: 'X Y' } } }, 'Marvin Harrison'), 0, 'sideIndex: "Jr." left off');
+    // Accents folded, as the server (review 2026-12-10): no fragments, either spelling.
+    const mlb = { fields: { a: { name: 'Aaron Judge' }, b: { name: 'Ronald Acuña Jr.' } } };
+    eq(A.sideIndex(mlb, 'Ronald Acuna'), 1, 'sideIndex: "Ronald Acuna" is "Ronald Acuña Jr."');
+    eq(A.sideIndex(mlb, 'Ronald Acuña Jr.'), 1, 'sideIndex: the accented name itself');
+    eq(A.sideIndex(mlb, 'a'), -1, 'sideIndex: the fragment "a" names no side');
+    const nba = { fields: { a: { name: 'Luka Dončić' }, b: { name: 'Kristaps Porziņģis' } } };
+    eq(A.sideIndex(nba, 'Luka Doncic'), 0, 'sideIndex: ASCII "Luka Doncic" is "Luka Dončić"');
+    eq(A.sideIndex(nba, 'Kristaps Porzingis'), 1, 'sideIndex: ASCII "Kristaps Porzingis" is "Kristaps Porziņģis"');
+    eq([A.sideIndex(nba, 'i'), A.sideIndex(nba, 'is')], [-1, -1], 'sideIndex: "i" / "is" name no side');
+    eq(A.sideIndex({ fields: { a: { name: 'Luka Doncic' }, b: { name: 'X Y' } } }, 'Luka Dončić'), 0, 'sideIndex: and the other way round');
   }
   // A photo that fails to load throws, and the photo already there stays (side a too).
   {
@@ -289,6 +325,17 @@ try {
     passed += 1;
     eq(await A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }], { photo: ALLEN, photoWho: 'Josh Allen' }), true, 'applyInPlace: the subject\'s photo goes on the subject\'s side');
     eq(ctx.state.photo?.src, ALLEN.url, 'applyInPlace: ...side a');
+  }
+  // Mixed with another change: that change stays, and ctx.missed says why the photo did not.
+  {
+    const { ctx, A } = makeEditor({ photo: OLD });
+    const run = { photo: KELCE, photoWho: 'Travis Kelce', missed: [] };
+    eq(await A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }, { op: 'layout', layout: 'default' }], run), true, 'applyInPlace (mixed): the other change still applies');
+    ok(ctx.state.photo === OLD, 'applyInPlace (mixed): the photos stay');
+    ok(run.missed.length === 1 && /Neither side here is Travis Kelce/.test(run.missed[0]), `applyInPlace (mixed): says why the photo did not change (${run.missed[0]})`);
+    const fine = { photo: ALLEN, photoWho: 'Josh Allen', missed: [] };
+    await A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }, { op: 'layout', layout: 'default' }], fine);
+    eq(fine.missed, [], 'applyInPlace (mixed): nothing said when the photo went on');
   }
   {
     const { A } = makeEditor({ photo: OLD }, { fail: [BAD.url] });

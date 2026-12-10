@@ -1909,7 +1909,9 @@
       if ((kind === 'two' || kind === 'backdrop') && photo) { const k = session.photos.findIndex(p => p.url === photo.url); if (k >= 0) session.photoIndex = k; }
       announce(said);
     } catch (error) {
-      if ((kind === 'two' || kind === 'backdrop') && photo?.url) session.brokenPhotos = [...(session.brokenPhotos || []), photo.url];
+      // Only a photo that failed to load is skipped next time (loadOrThrow in
+      // frameup-brief-apply.js tags it with photoUrl), not any other error.
+      if ((kind === 'two' || kind === 'backdrop') && error?.photoUrl) session.brokenPhotos = [...(session.brokenPhotos || []), error.photoUrl];
       window.showToast?.('That photo could not be loaded.', 'error');
     }
     setBusy(false);
@@ -1950,7 +1952,8 @@
   // and start a session from a design that is already on the canvas.
   // ops: style-only edits (line breaks, position, colours, team, layout,
   // photo) are applied in place, so what the person set by hand stays.
-  async function applyEdit(option, { photos = [], photoIndex = null, reason = 'ai-edit', ops = null } = {}) {
+  // missed: an array that gets why a photo did not go on when other changes did.
+  async function applyEdit(option, { photos = [], photoIndex = null, reason = 'ai-edit', ops = null, missed = null } = {}) {
     if (!session || running) throw new Error('Wait for the design to finish first.');
     const index = session.current >= 0 ? session.current : 0;
     photos.forEach(photo => { if (photo?.url && !session.photos.some(p => p.url === photo.url)) session.photos.push(photo); });
@@ -1966,7 +1969,10 @@
       if (ops && A.canApplyInPlace?.(ops)) {
         // A photo that did not go on (frameup-brief-apply.js applyInPlace
         // throws why): the brief keeps the photo it had.
-        try { await asOneStep(() => A.serial(() => A.applyInPlace(session.ws, option, ops, ctxFor(index)))); } catch (error) { session.photoIndex = photoBefore; throw error; }
+        const ctx = { ...ctxFor(index), missed: [] };
+        try { await asOneStep(() => A.serial(() => A.applyInPlace(session.ws, option, ops, ctx))); } catch (error) { session.photoIndex = photoBefore; throw error; }
+        // The other changes went on but the photo did not: its index goes back too.
+        if (ctx.missed.length) { session.photoIndex = photoBefore; if (Array.isArray(missed)) missed.push(...ctx.missed); }
         session.current = index;
         captureThumb(index);
       } else {
@@ -1984,16 +1990,16 @@
   // Edit with AI on another slide of the carousel (slideScope): that slide
   // alone changes, as one undo step. Slide 1's alternatives, thumbnails and
   // the session's options stay as they are.
-  async function applySlideEdit(option, { slot, ops = null, photo = null } = {}) {
+  async function applySlideEdit(option, { slot, ops = null, photo = null, missed = null } = {}) {
     if (!session || running) throw new Error('Wait for the design to finish first.');
     if (!Number.isInteger(slot) || slot === homeSlot()) throw new Error('That edit belongs to the design itself.');
     try { if (activeSlide() !== slot) switchInstagramSlide(slot); } catch (error) { throw new Error('That slide could not be opened.'); }
     const A = Apply();
-    const ctx = { ...ctxFor(session.current >= 0 ? session.current : 0), photo: photo?.url ? { url: photo.url, title: photo.title || '', sourceUrl: photo.sourceUrl || '' } : null, palette: Number.isInteger(option.palette) ? option.palette : 0, photoFallback: false };
+    const ctx = { ...ctxFor(session.current >= 0 ? session.current : 0), photo: photo?.url ? { url: photo.url, title: photo.title || '', sourceUrl: photo.sourceUrl || '' } : null, palette: Number.isInteger(option.palette) ? option.palette : 0, photoFallback: false, missed: [] };
     setBusy(true);
     try {
       await asOneStep(async () => {
-        if (ops && A.canApplyInPlace?.(ops)) { await A.serial(() => A.applyInPlace(session.ws, option, ops, ctx)); return; }
+        if (ops && A.canApplyInPlace?.(ops)) { await A.serial(() => A.applyInPlace(session.ws, option, ops, ctx)); if (ctx.missed.length && Array.isArray(missed)) missed.push(...ctx.missed); return; }
         await A.apply(option, ctx);
         const left = A.checks(session.ws, option);
         if (left.length) await A.repair(session.ws, option, left, ctx);
@@ -2170,9 +2176,10 @@
       // Swap photo, as the button does (the "Different photo" chip on a Stat Table / Three-Up opens the slot picker).
       swap: side => swapPhoto(side),
       // A Stat Table / Three-Up on screen (the template it shows, which may not
-      // be the brief's option): its row / panel picker. -> whether it opened.
+      // be the brief's option): its row / panel picker. -> whether it opened
+      // (not while a design is being made, nor for a template not on the canvas).
       openSlots: template => {
-        if (!session || photoKindOf({ template }) !== 'slots' || !document.getElementById(`${template}-fields`)) return false;
+        if (!session || running || photoKindOf({ template }) !== 'slots' || Apply()?.currentTemplate?.() !== template || !document.getElementById(`${template}-fields`)) return false;
         openSlotPicker({ template });
         return true;
       },

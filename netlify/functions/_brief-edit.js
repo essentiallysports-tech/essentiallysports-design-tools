@@ -230,7 +230,10 @@ function checkSlides(op, { design, brief, ctx, intent, checkOption }) {
 // person's photo, the top / bottom photo, or a design whose subject is on
 // neither side is pointed at Swap photo, with no paid search.
 const SUFFIX = /^(?:jr|sr|ii|iii|iv|v)$/;
-const nameWords = name => String(name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).filter(w => w && !SUFFIX.test(w));
+// Accents folded first (frameup-brief-apply.js surname the same): "Ronald Acuña Jr."
+// is acuna and "Luka Dončić" doncic, never the fragments "a" / "i".
+const foldName = name => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim();
+const nameWords = name => foldName(name).split(/\s+/).filter(w => w && !SUFFIX.test(w));
 const surnameOf = name => nameWords(name).pop() || '';
 function twoSideReply(design, query) {
   const names = [design.fields?.a?.name, design.fields?.b?.name].map(n => String(n || '').trim());
@@ -242,7 +245,8 @@ function twoSideReply(design, query) {
   const asked = words.includes('top') || words.includes('upper') ? 0 : words.includes('bottom') || words.includes('lower') ? 1 : -1;
   if (asked >= 0) return end(`To change the ${where[asked].toLowerCase()} photo${names[asked] ? ` (${names[asked]})` : ''}, use ${menu(asked)}`);
   const own = design.subject ? sideOf(design.subject) : -1;
-  const named = names.findIndex((n, k) => k !== own && n && words.includes(surnameOf(n)));
+  // A surname of 3 letters or more counts as named (a 1-2 letter one would match ordinary words).
+  const named = names.findIndex((n, k) => k !== own && n && surnameOf(n).length >= 3 && words.includes(surnameOf(n)));
   if (named >= 0) return end(`To change ${names[named]}'s photo, use ${menu(named)}`);
   if (own < 0) return `${design.label} has a photo per person: use Swap photo → Top or Bottom to change one.`;
   return '';
@@ -253,7 +257,7 @@ function subjectlessQuery(workspace, design, query) {
   const text = String(query || '');
   if (CORE.photoKind(workspace, design.template) !== 'two' || !design.subject) return text;
   const own = new Set(nameWords(design.subject));
-  return text.split(/\s+/).filter(w => w && !own.has(w.toLowerCase().replace(/[^a-z0-9]+/g, ''))).join(' ');
+  return text.split(/\s+/).filter(w => w && !own.has(foldName(w).replace(/\s+/g, ''))).join(' ');
 }
 function noPhotoReply(workspace, design, query = '') {
   const kind = CORE.photoKind(workspace, design.template);

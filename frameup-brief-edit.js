@@ -482,6 +482,7 @@
     const index = s.current >= 0 ? s.current : 0;
     const before = { option: clone(s.options[index]), photoIndex: s.photoIndex, current: index };
     const entry = { id: `e${++seq}`, instruction, reply: patch.reply || '', ops: [], engine: patch.engine || 'ai', before, ms };
+    const missed = [];
     busy = true;
     setStatus('busy', 'Applying…');
     try {
@@ -532,7 +533,7 @@
           const known = s.photos.findIndex(p => p.url === photos[0].url);
           photoIndex = known >= 0 ? known : s.photos.length;
         }
-        await Brief().applyEdit(next, { photos, photoIndex, reason: `ai-edit-${E.kindOf(ops)}`, ops });
+        await Brief().applyEdit(next, { photos, photoIndex, reason: `ai-edit-${E.kindOf(ops)}`, ops, missed });
         if (whole) { await Apply().clearSlidesAfter(0, Brief().asOneStep); s.listCarousel = null; }
         // Recorded with what the page resolved (a colour pick becomes its index).
         const opened = session()?.options[index] || next;
@@ -544,8 +545,9 @@
       busy = false;
       els.input.value = '';
       grow();
-      const extra = (patch.notes || []).filter(Boolean).join(' ');
-      setStatus('good', `${entry.reply || 'Done.'}${extra ? ` ${extra}` : ''}`);
+      // A photo that did not go on while the other changes did: said, as a warning.
+      const extra = [...(patch.notes || []), ...missed].filter(Boolean).join(' ');
+      setStatus(missed.length ? 'warn' : 'good', `${entry.reply || 'Done.'}${extra ? ` ${extra}` : ''}`);
       Brief()?.announce?.(`${entry.reply || 'Done.'} Undo is in the edit list.`);
       track(entry, patch);
     } catch (error) {
@@ -571,6 +573,7 @@
       return;
     }
     const entry = { id: `e${++seq}`, instruction, reply: patch.reply || '', ops: [], engine: patch.engine || 'ai', before: { option: clone(design), slot }, slot, ms };
+    const missed = [];
     busy = true;
     setStatus('busy', 'Applying…');
     try {
@@ -592,7 +595,7 @@
       if (!kept.ok) throw Object.assign(new Error(`That would change your words ("${kept.missing[0]}"), so nothing changed. Ask to change the text if you want it reworded.`), { copy: true });
       const next = { ...after };
       delete next.workspace; delete next.subject; delete next.tweets; delete next.photo; delete next.listSlides; delete next.carousel;
-      await Brief().applySlideEdit(next, { slot, ops, photo });
+      await Brief().applySlideEdit(next, { slot, ops, photo, missed });
       entry.ops = ops;
       entry.after = { option: { ...clone(next), photo }, slot };
       entry.before.option.photo = design.photo || null;
@@ -601,8 +604,9 @@
       busy = false;
       els.input.value = '';
       grow();
-      const extra = (patch.notes || []).filter(Boolean).join(' ');
-      setStatus('good', `${entry.reply || 'Done.'}${extra ? ` ${extra}` : ''}`);
+      // A photo that did not go on while the other changes did: said, as a warning.
+      const extra = [...(patch.notes || []), ...missed].filter(Boolean).join(' ');
+      setStatus(missed.length ? 'warn' : 'good', `${entry.reply || 'Done.'}${extra ? ` ${extra}` : ''}`);
       Brief()?.announce?.(`${entry.reply || 'Done.'} Undo is in the edit list.`);
       track(entry, patch);
     } catch (error) {

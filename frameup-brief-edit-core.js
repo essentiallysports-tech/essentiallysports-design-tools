@@ -458,7 +458,8 @@
 
     // Another photo (no description: the next checked one; a description goes to the server).
     if (/\b(?:photo|picture|pic|image|shot)\b/.test(text) && !/\b(?:brighter|darker|zoom|crop|move|bigger|smaller|left|right|blur)\b/.test(text)) {
-      const described = text.replace(/\b(?:use|try|give me|get|find|pick|show|put|a|an|the|different|another|other|new|next|change|swap|replace|photo|picture|pic|image|shot|please|of|him|her|them|his|their|with|one|instead|it|to|for|me|i|want|need|can|you|could|make|this|that|in|on|from|es|pool|better)\b/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+      // (Accents folded first: "Acuña" is acuna, never "acu a".)
+      const described = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\b(?:use|try|give me|get|find|pick|show|put|a|an|the|different|another|other|new|next|change|swap|replace|photo|picture|pic|image|shot|please|of|him|her|them|his|their|with|one|instead|it|to|for|me|i|want|need|can|you|could|make|this|that|in|on|from|es|pool|better)\b/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
       if (!described && /\b(?:different|another|other|new|next|change|swap|replace)\b/.test(text)) return done([{ op: 'photo', next: true }], 'Swapped in the next checked photo.', 'photo');
       // "a celebration photo", "photo of him dunking": one ES Image Pool search (no AI).
       if (described && described.split(' ').length <= 4) return done([{ op: 'photo', query: described }], `Looking for a ${described} photo.`, 'photo');
@@ -523,7 +524,7 @@
         case 'photo':
           if (op.photo && /^(?:https:\/\/|\/|data:image\/)/.test(String(op.photo.url || ''))) out.push({ op: 'photo', photo: { url: String(op.photo.url), title: clean(op.photo.title).slice(0, 120), sourceUrl: String(op.photo.sourceUrl || '') } });
           else if (op.next) out.push({ op: 'photo', next: true });
-          else if (clean(op.query)) out.push({ op: 'photo', query: clean(op.query).replace(/[^\w\s'-]/g, ' ').slice(0, 60).trim() });
+          else if (clean(op.query)) out.push({ op: 'photo', query: clean(op.query).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\s'-]/g, ' ').slice(0, 60).trim() });
           else dropped.push('photo: needs a query');
           return;
         case 'slides': {

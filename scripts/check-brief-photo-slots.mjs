@@ -4,7 +4,8 @@
 //     next checked photo of its own person; the other side stays; the
 //     "Different photo" chip swaps the subject's side with no server call;
 //   Two-Person Quote whose subject is side b: the chip swaps the bottom photo;
-//     one photo per person: Swap photo is greyed;
+//     one photo per person: Swap photo is not shown (main's rule: an action
+//     that can't run is hidden, a greyed button reads as broken);
 //   Three-Up: Swap photo opens the template fields with the first panel's ES
 //     Image Pool search; the chip does the same with no server call;
 //   Multiple Tweets: Swap photo puts each checked photo behind the posts, then
@@ -247,7 +248,7 @@ try {
   await waitFor(idle, 6000);
   // One photo per person: nothing else to swap in.
   expect(await design('quote-one', 'Mahomes and Allen trade words: "We just keep winning" - Patrick Mahomes; "Our time is coming" - Josh Allen.'), 'quote one: ready');
-  expect(await waitFor(`state.postType === 'double-entity-quote' && ${swap}.disabled && !${swap}.hidden && /No other checked/.test(${swap}.title)`, 6000), 'quote one: Swap photo shows, greyed, and says why');
+  expect(await waitFor(`state.postType === 'double-entity-quote' && ${swap}.disabled && ${swap}.hidden && ${swap}.closest('[data-swap-wrap]').hidden`, 6000), 'quote one: nothing to swap in, so Swap photo is not shown (as on main)');
 
   // ── Three-Up: the panel photo picker.
   expect(await design('three', 'Celtics injury report: Jalen Brown out, Jayson Tatum questionable, Derrick White in'), 'three-up: ready');
