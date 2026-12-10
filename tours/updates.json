@@ -3,6 +3,19 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-10-long-quote-speaker",
+      "date": "2026-12-10",
+      "title": "Long Quotes name the speaker",
+      "commit": "408f2a5",
+      "items": [
+        {
+          "title": "Generate names who said it",
+          "text": "Long Quotes from Generate now show the speaker's name instead of BY ES STAFF. The name comes from your brief, or from the ES research when it says who said the words. If nobody is named, Generate skips the Long Quote and tells you to add the speaker's name.",
+          "page": "generate.html"
+        },
+        {
+          "title": "A fresh name tag on each new quote",
+          "text": "A name you typed for one Long Quote no longer stays on the next one. Edits to the same quote keep the name you typed.",
       "id": "2026-12-10-swap-photo-more-templates",
       "date": "2026-12-10",
       "title": "Swap photo on more templates",
@@ -76,24 +89,6 @@
         {
           "title": "Tables pasted from a Google Doc",
           "text": "Paste a ranking table from a doc and the headline is just your headline (not \"SLIDE 1 HEADLINE:\"), every player name shows, each team gets its logo and \"— 1\" keeps its dash. A list split over slides shows the swipe button on slide 1, and the Rankings Table keeps the ES logo top-right.",
-          "page": "index.html",
-          "route": "#instagram"
-        }
-      ]
-    },
-    {
-      "id": "2026-12-04-long-quote-speaker",
-      "date": "2026-12-04",
-      "title": "Long Quotes name the speaker",
-      "items": [
-        {
-          "title": "Generate names who said it",
-          "text": "Long Quotes from Generate now show the speaker's name instead of BY ES STAFF. The name comes from your brief or the ES research. If nobody is named, Generate skips the Long Quote and tells you to add the speaker's name.",
-          "page": "generate.html"
-        },
-        {
-          "title": "A fresh name tag on each new quote",
-          "text": "A name you typed for one Long Quote no longer stays on the next one. Edits to the same quote keep the name you typed.",
           "page": "index.html",
           "route": "#instagram"
         }
