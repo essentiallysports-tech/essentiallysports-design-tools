@@ -66,4 +66,42 @@ for (const [raw, want] of [["Last Week's Rank", 'Last Week'], ['Previous Week Ra
   assert.equal(d.fields.metric2Header, want, raw);
 }
 checks += 7;
+
+// After the rebase on main (2026-12-09): main's table reading (tie ranks,
+// up to 50 rows, bare numbered lines) works under a Google Doc's labels, and
+// a slide's table read from its lines as written still drops bullet marks.
+const table = brief => CORE.readAsk(brief).table;
+const labelled = 'SLIDE 1\nHEADLINE:\n';
+{
+  const t = table(`${labelled}TOP 5 OFFENSES\n1 Ohio State\n2 Georgia\n3 Texas\n4 Oregon\n5 Indiana`);
+  assert.equal(t?.title, 'TOP 5 OFFENSES', 'bare numbered lines: the labels are not the title');
+  assert.deepEqual(t.rows.map(row => row.cells[0]), ['Ohio State', 'Georgia', 'Texas', 'Oregon', 'Indiana'], 'bare numbered lines: every row');
+}
+{
+  const t = table('SLIDE 1\nHEADLINE: NFL QB RANKINGS\nRank\tTeam\tPlayer\n1\tBengals\tJoe Burrow\nT-2\tCowboys\tDak Prescott\nT-2\tChiefs\tPatrick Mahomes\n4\tLions\tJared Goff');
+  assert.equal(t?.title, 'NFL QB RANKINGS', 'ties under a slide label: title');
+  assert.deepEqual(t.rows.map(row => [row.rank, row.rankText || '']), [['1', ''], ['2', 'T-2'], ['2', 'T-2'], ['4', '']], 'ties under a slide label: tie ranks kept');
+}
+{
+  const t = table(`${labelled}TOP 12 SCORERS\n${Array.from({ length: 12 }, (_, i) => `${i + 1}\tPlayer ${String.fromCharCode(65 + i)} Smith\t${30 - i}`).join('\n')}`);
+  assert.equal(t?.rows.length, 12, 'more than 10 rows are kept (main: up to 50)');
+}
+{
+  const t = table('SLIDE 1\nImage: Joe Burrow throwing\nNFL QB RANKINGS\nRank\tTeam\tPlayer\n1\tBengals\tJoe Burrow\n2\tCowboys\tDak Prescott\n3\tChiefs\tPatrick Mahomes');
+  assert.equal(t?.title, 'NFL QB RANKINGS', 'an image note above the table is not the title');
+  assert.deepEqual(t.headers, ['Team', 'Player'], 'an image note above the table: headers');
+}
+{
+  // Bulleted numbered rows in a slide: the bullet comes off, the row still splits.
+  const t = table('SLIDE 1 - NFL QB RANKINGS\n- 1. Joe Burrow - Bengals\n- 2. Dak Prescott - Cowboys\n- 3. Patrick Mahomes - Chiefs\nSLIDE 2\nWho is your QB1?');
+  assert.deepEqual(t?.rows.map(row => row.cells), [['Joe Burrow', 'Bengals'], ['Dak Prescott', 'Cowboys'], ['Patrick Mahomes', 'Chiefs']], 'bulleted numbered rows split as before');
+  const tabs = table('SLIDE 1: TOP SCORERS\n• 1\tLuka Doncic\t33.9\n• 2\tShai Gilgeous-Alexander\t32.7\n• 3\tGiannis Antetokounmpo\t30.4\nSLIDE 2\nThoughts?');
+  assert.deepEqual(tabs?.rows.map(row => row.cells), [['Luka Doncic', '33.9'], ['Shai Gilgeous-Alexander', '32.7'], ['Giannis Antetokounmpo', '30.4']], 'bulleted tab rows keep their columns');
+}
+{
+  // One cell a line: a cell that is only "-" stays in its column.
+  const t = table(`${labelled}QB RANKINGS\nRank\nTeam\nPlayer\nLast Week\n1\nBengals\nJoe Burrow\n-\n2\nCowboys\nDak Prescott\n▲ 5\n3\nChiefs\nPatrick Mahomes\n▲ 4`);
+  assert.deepEqual(t?.rows.map(row => row.cells), [['Bengals', 'Joe Burrow', '-'], ['Cowboys', 'Dak Prescott', '▲ 5'], ['Chiefs', 'Patrick Mahomes', '▲ 4']], 'a "-" cell keeps the columns in place');
+}
+checks += 12;
 console.log(`brief pasted table ok (${checks} checks)`);

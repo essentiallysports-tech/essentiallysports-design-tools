@@ -1602,7 +1602,11 @@
       if (directions.photo?.both && !directions.photo.people.length) directions.photo.people = bothPeople(title, source);
       // raw: the slide's lines as written (directions out), for its table: the
       // rows above are cleaned and bullet-stripped, which turned "— 1" into "1".
-      return { n: section.n, title, label, bullets: rows.slice(0, 40), text: [title, ...rows].join('\n'), raw: body.join('\n'), tweets, directions };
+      // Only a bullet mark comes off ("- 1. Joe Burrow - Bengals" is still a
+      // numbered row); a cell that is only a dash or a dash and a number
+      // ("— 1", "-") stays as typed.
+      const rawLines = body.map(line => (/^\s*[-–—]+\s*\d{0,3}\s*$/.test(line) ? line : line.replace(BULLET_RE, '')));
+      return { n: section.n, title, label, bullets: rows.slice(0, 40), text: [title, ...rows].join('\n'), raw: rawLines.join('\n'), tweets, directions };
     }).filter(section => section.title || section.tweets.length || section.bullets.length)
       // A cover beside "SLIDE 1": number the slides in order.
       .map((section, i, all) => (new Set(all.map(sec => sec.n)).size < all.length ? { ...section, n: i + 1 } : section));
