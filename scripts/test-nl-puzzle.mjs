@@ -1,0 +1,130 @@
+// NL Puzzle render helpers (nl-puzzle-render.js) and page wiring, in Node.
+// Run: node scripts/test-nl-puzzle.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const R = require(path.join(ROOT, 'nl-puzzle-render.js'));
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+
+let failed = 0;
+async function test(name, fn) {
+  try { await fn(); console.log(`  ok  ${name}`); } catch (error) { failed++; console.log(`  FAIL ${name}\n       ${error.message}`); }
+}
+
+await test('planTiles: "?" in the centre, 8 pieces shown once, the hidden one left out', () => {
+  for (let seed = 1; seed < 400; seed++) {
+    for (const hidden of [0, 4, 8]) {
+      const slots = R.planTiles(seed, hidden);
+      assert.equal(slots.length, 9);
+      assert.equal(slots[R.Q_SLOT], -1);
+      const shown = slots.filter(p => p >= 0).sort((a, b) => a - b);
+      assert.deepEqual(shown, [0, 1, 2, 3, 4, 5, 6, 7, 8].filter(p => p !== hidden));
+    }
+  }
+});
+
+await test('planTiles: no piece stays in its own place', () => {
+  for (let seed = 1; seed < 2000; seed++) {
+    const slots = R.planTiles(seed, seed % 9);
+    slots.forEach((piece, slot) => assert.notEqual(piece, slot, `seed ${seed} slot ${slot}`));
+  }
+});
+
+await test('planTiles: same seed, same order; a new seed usually differs', () => {
+  assert.deepEqual(R.planTiles(42), R.planTiles(42));
+  const distinct = new Set(Array.from({ length: 50 }, (_, i) => R.planTiles(i + 1).join(',')));
+  assert.ok(distinct.size > 40, `only ${distinct.size} distinct orders`);
+});
+
+await test('planTiles: a bad hidden index falls back to the centre piece', () => {
+  for (const bad of [-1, 9, 2.5, undefined, null, 'x']) assert.ok(!R.planTiles(7, bad).includes(4));
+});
+
+await test('clampCrop: square, inside the photo, zoom 1..3', () => {
+  const a = R.clampCrop(1600, 900, {});
+  assert.equal(a.side, 900); assert.equal(a.y, 0); assert.equal(a.x, 350);
+  const b = R.clampCrop(1600, 900, { zoom: 9, cx: 0, cy: 1 });
+  assert.equal(b.zoom, 3); assert.equal(b.side, 300); assert.equal(b.x, 0); assert.equal(b.y, 600);
+  const c = R.clampCrop(800, 1200, { zoom: 0.2, cx: 2, cy: -1 });
+  assert.equal(c.zoom, 1); assert.equal(c.x, 0); assert.equal(c.y, 0); assert.equal(c.side, 800);
+});
+
+await test('pieceAt: maps a point in the crop to its 3x3 piece', () => {
+  const crop = { x: 100, y: 50, side: 300 };
+  assert.equal(R.pieceAt(crop, 101, 51), 0);
+  assert.equal(R.pieceAt(crop, 250, 200), 4);
+  assert.equal(R.pieceAt(crop, 399, 349), 8);
+  assert.equal(R.pieceAt(crop, 99, 200), -1);
+  assert.equal(R.pieceAt(null, 1, 1), -1);
+});
+
+await test('layout: the grid fits the left square, the text column stays inside the image', () => {
+  const last = R.tileRect(8);
+  assert.equal(R.tileRect(0).x, R.PAD);
+  assert.ok(last.x + last.w <= R.HEIGHT, 'grid wider than the image height');
+  assert.ok(last.y + last.h <= R.HEIGHT - R.PAD + 1);
+  assert.ok(R.TEXT_X > last.x + last.w + 24, 'text column too close to the grid');
+});
+
+// Rough measure: bold Roboto is ~0.56 em per character.
+const measureAt = (size, text) => String(text).length * size * 0.56;
+await test('layoutText: 3 and 4 answers fit the height, pills do not overlap', () => {
+  const q = "Which Golfer Recently Said Global Schedule Doesn't Work for Americans?";
+  for (const opts of [['Bryson DeChambeau', 'Brooks Koepka', 'David Frost'], ['A', 'B', 'C', 'D']]) {
+    const lay = R.layoutText(measureAt, q, opts);
+    assert.equal(lay.pills.length, opts.length);
+    assert.ok(lay.headline.top >= 24, 'headline starts too high');
+    assert.ok(lay.headline.lines.length >= 1 && lay.headline.lines.length <= 4);
+    const lastPill = lay.pills[lay.pills.length - 1];
+    assert.ok(lastPill.y + lastPill.h <= R.HEIGHT - 24, 'pills run off the bottom');
+    for (let i = 1; i < lay.pills.length; i++) assert.ok(lay.pills[i].y >= lay.pills[i - 1].y + lay.pills[i - 1].h);
+    assert.ok(lay.pills[0].y >= lay.headline.top + lay.headline.lines.length * lay.headline.lineH);
+  }
+});
+
+await test('layoutText: a very long question shrinks instead of overflowing', () => {
+  const long = 'Which veteran golfer, who won twice on tour this season and once again topped the senior money list, said the schedule fails Americans?';
+  const lay = R.layoutText(measureAt, long, ['One', 'Two', 'Three', 'Four']);
+  assert.ok(lay.headline.size < 60);
+  const width = R.WIDTH - 8 - R.TEXT_X;
+  lay.headline.lines.forEach(line => assert.ok(measureAt(lay.headline.size, line) <= width + 1, line));
+});
+
+await test('cleanOptions: always 3 to 4 answers', () => {
+  assert.equal(R.cleanOptions([]).length, 3);
+  assert.equal(R.cleanOptions(['a']).length, 3);
+  assert.equal(R.cleanOptions(['a', 'b', 'c', 'd', 'e']).length, 4);
+});
+
+await test('wrapText keeps every word, in order', () => {
+  const text = 'one two three four five six seven eight nine ten';
+  const lines = R.wrapText(t => t.length * 10, text, 100);
+  assert.equal(lines.join(' '), text);
+  lines.forEach(line => assert.ok(line.length * 10 <= 100 || !line.includes(' ')));
+});
+
+await test('fileName: short, safe slug', () => {
+  assert.equal(R.fileName("Which golfer said it doesn't work?"), 'nl-puzzle-which-golfer-said-it-doesn-t-work');
+  assert.equal(R.fileName(''), 'nl-puzzle');
+  assert.ok(R.fileName('x'.repeat(200)).length <= 'nl-puzzle-'.length + 48);
+});
+
+await test('page: nav entry under Newsletter, page id, scripts loaded, no innerHTML', () => {
+  const shell = read('app-shell.js');
+  assert.match(shell, /id: 'newsletter'[^\n]*\n\s*\{ id: 'nl-puzzle', label: 'NL Puzzle'[^}]*href: 'nl-puzzle\.html'/);
+  assert.match(shell, /'nl-puzzle\.html': 'nl-puzzle'/);
+  assert.match(shell, /\bpuzzle: icon\(/);
+  const html = read('nl-puzzle.html');
+  assert.match(html, /<script src="nl-puzzle-render\.js\?v=[^"]+"><\/script>\s*<script src="nl-puzzle\.js\?v=[^"]+"><\/script>/);
+  assert.match(html, /requireAuth\(`nl-puzzle\.html/);
+  assert.equal((html.match(/es-btn--primary/g) || []).length, 1, 'one primary button');
+  assert.doesNotMatch(read('nl-puzzle.js'), /innerHTML|insertAdjacentHTML|document\.write/);
+});
+
+if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
+console.log('\nnl puzzle: all passed');

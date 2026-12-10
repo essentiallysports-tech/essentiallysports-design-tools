@@ -1,0 +1,65 @@
+/* FrameUp NL Puzzle (nl-puzzle.html). Tokens only (design-tokens.css, es-ui.css,
+   ai-studio.css); light and dark come from the tokens. The puzzle image itself
+   (canvas) keeps its own fixed newsletter colours in both themes. */
+.np-view { font-family: var(--es-font-ui); display: grid; gap: var(--es-space-6); padding-block: var(--es-space-8); }
+.np-head__kicker { margin: 0 0 var(--es-space-1); color: var(--es-ink-3); font-family: var(--es-font-ui); font-size: var(--es-type-kicker-size); }
+.np-head__title { margin: 0; color: var(--es-ink); font-family: var(--es-type-page-title-family); font-size: var(--es-type-page-title-size); font-weight: var(--es-type-page-title-weight); line-height: var(--es-type-page-title-line); letter-spacing: var(--es-type-page-title-tracking); }
+.np-head__lede { max-width: var(--es-type-lede-measure); margin: var(--es-space-2) 0 0; color: var(--es-ink-2); font-size: var(--es-type-lede-size); line-height: var(--es-type-lede-line); }
+.np-notice[hidden], .np-results[hidden], .np-crop[hidden], .np-empty[hidden] { display: none; }
+.np-notice[data-tone="warn"] { color: var(--es-ink); }
+.np-notice[data-tone="bad"] { color: var(--es-bad); }
+
+.np-grid { display: grid; grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); gap: var(--es-space-6); align-items: start; }
+.np-col { display: grid; gap: var(--es-space-6); min-width: 0; }
+.np-col--output { position: sticky; top: var(--es-space-4); }
+.np-step { display: grid; gap: var(--es-space-4); min-width: 0; padding: var(--es-card-pad-md); border-radius: var(--es-radius-card); background: var(--es-surface); box-shadow: var(--es-hairline); }
+.np-step__title { display: flex; align-items: center; gap: var(--es-space-2); margin: 0; color: var(--es-ink); font-family: var(--es-type-section-family); font-size: var(--es-type-section-size-sm); font-weight: 700; }
+.np-step__num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--es-brand-soft); color: var(--es-brand-text); font-family: var(--es-font-ui); font-size: 14px; font-weight: 700; }
+.np-row { display: flex; gap: var(--es-space-2); align-items: center; margin: 0; }
+.np-row .es-input { flex: 1 1 auto; min-width: 0; }
+.np-empty { margin: 0; color: var(--es-ink-3); font-size: var(--es-type-helper-size); }
+
+.np-drop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--es-space-3); padding: var(--es-space-4); border: 1px dashed var(--es-line-2); border-radius: var(--es-radius-control); background: var(--es-sunk); }
+.np-drop[data-over="true"] { border-color: var(--es-brand-fill); background: var(--es-brand-soft); }
+.np-drop__hint { color: var(--es-ink-2); font-size: var(--es-type-helper-size); }
+.np-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.np-drop:has(.np-file:focus-visible) label { box-shadow: var(--es-focus-halo); }
+
+.np-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: var(--es-space-2); }
+.np-result { aspect-ratio: 1; padding: 0; overflow: hidden; border: 0; border-radius: var(--es-radius-chip); background: var(--es-bg); box-shadow: var(--es-hairline); cursor: pointer; }
+.np-result img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.np-result[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--es-brand-fill), var(--es-focus-halo); }
+.np-result:focus-visible { outline: none; box-shadow: var(--es-focus-halo); }
+
+.np-crop { display: grid; gap: var(--es-space-2); justify-items: center; }
+.np-crop__canvas { display: block; max-width: 100%; border-radius: var(--es-radius-chip); cursor: move; touch-action: none; }
+.np-crop__canvas:focus-visible { outline: none; box-shadow: var(--es-focus-halo); }
+.np-crop .es-field__hint { justify-self: stretch; }
+.np-range { width: 100%; margin: 0; accent-color: var(--es-brand-fill); }
+.es-field__label output { margin-left: var(--es-space-1); color: var(--es-ink-3); font-weight: 400; }
+#np-shuffle { justify-self: start; }
+
+.np-textarea { min-height: 88px; padding-block: var(--es-space-2); resize: vertical; font-family: var(--es-font-ui); line-height: 1.4; }
+.np-options { display: grid; gap: var(--es-space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.np-options legend { padding: 0; margin-bottom: var(--es-space-2); }
+.np-count { color: var(--es-ink-3); font-weight: 400; }
+.np-options__list { display: grid; gap: var(--es-space-2); margin: 0; padding: 0; list-style: none; }
+.np-option { display: flex; align-items: center; gap: var(--es-space-2); }
+.np-option .es-input { flex: 1 1 auto; min-width: 0; }
+#np-add { justify-self: start; }
+
+.np-canvas { display: block; width: 100%; height: auto; border-radius: var(--es-radius-control); box-shadow: var(--es-hairline); }
+.np-missing:empty { display: none; }
+.np-downloads { display: flex; flex-wrap: wrap; gap: var(--es-space-2); align-items: center; }
+
+/* Dark: the same role remap as Hero FI (fi-studio.css). */
+html[data-theme="dark"] .np-view { --es-ink: var(--es-white); --es-ink-2: var(--es-slate-100); --es-ink-3: var(--es-slate-200); --es-bg: var(--es-slate-800); --es-line: var(--es-slate-700); --es-line-2: var(--es-slate-600); --es-sunk: var(--es-slate-700); --es-surface: var(--es-slate-800); --es-brand-text: var(--es-blue-300); --es-brand-tint: color-mix(in srgb, var(--es-blue-300) 55%, transparent); --es-brand-soft: color-mix(in srgb, var(--es-blue-300) 16%, transparent); --es-warn: var(--es-warn-on-dark); --es-good: var(--es-good-on-dark); --es-bad: var(--es-bad-on-dark); --es-hairline: inset 0 0 0 1px var(--es-slate-700); }
+
+@media (max-width: 1100px) {
+  .np-grid { grid-template-columns: minmax(0, 1fr); }
+  .np-col--output { position: static; order: -1; }
+}
+@media (max-width: 600px) {
+  .np-view { padding-block: var(--es-space-4); }
+  .np-head__title { font-size: var(--es-type-page-title-size-sm); }
+}
