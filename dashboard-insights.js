@@ -141,8 +141,13 @@
     } else if (supa && Array.isArray(supa.spikes) && supa.spikes.length) {
       out.push({
         id: 'supabase-spike', tone: 'warn',
-        title: `Supabase: sudden jump in ${listNames(supa.spikes.map(s => s.label.toLowerCase()))}`,
-        detail: 'The last day grew at least 3 times more than a usual day.',
+        // pace: egress at a pace past 70% of the quota, no 3x jump.
+        title: supa.spikes.every(s => s.pace)
+          ? `Supabase: ${listNames(supa.spikes.map(s => s.label.toLowerCase()))} at quota pace`
+          : `Supabase: sudden jump in ${listNames(supa.spikes.map(s => s.label.toLowerCase()))}`,
+        detail: supa.spikes.every(s => s.pace)
+          ? 'The last day grew at a pace that would use most of the quota this cycle.'
+          : 'The last day grew at least 3 times more than a usual day.',
         action: { label: 'See Supabase usage', anchor: 'dov-supa-title' },
       });
     }

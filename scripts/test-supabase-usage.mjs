@@ -191,6 +191,49 @@ await test('egress spikes: still flagged when the pace would use the quota or th
   assert.equal(U.EGRESS_SPIKE_SHARE, 0.5);
 });
 
+await test('egress spikes: a day at quota pace warns every day it lasts, not just the first', () => {
+  // Review finding: day 2 and 3 of a 10 GB/day run said "On track" (the
+  // projection averages the cycle and lagged at 34% / 44%).
+  const cycle = U.cycleFor(at('2026-12-12T12:00:00Z'));
+  const quiet = [0.3, 0.3, 0.3, 0.3, 0.3, 0.3];
+  const run = perDay => {
+    const rows = logsSeries('egress', perDay, { start: '2026-12-04T01:00:00Z' });
+    const now = at(rows[rows.length - 1].taken_at) + 1000;
+    const s = U.summarize(rows, { now, cycle: U.cycleFor(now) });
+    return { s, spikes: s.spikes, banner: U.bannerMarkup(s), share: s.metrics.find(m => m.key === 'egress').projectedShare };
+  };
+  for (let n = 1; n <= 10; n += 1) {
+    const r = run(quiet.concat(Array(n).fill(10)));
+    assert.deepEqual(r.spikes.map(sp => sp.key), ['egress'], `10 GB/day, day ${n}: still flagged`);
+    assert.equal(Math.round(r.spikes[0].lastDay / GB), 10);
+    if (r.share < U.RED) assert.doesNotMatch(r.banner, /On track/, `day ${n}: not On track at ${Math.round(r.share * 100)}% projected`);
+  }
+  // Day 2 is still a 3x jump (the usual day is 0.3 GB): "Sudden jump".
+  assert.match(run(quiet.concat([10, 10])).banner, /Sudden jump/);
+  // Once 10 GB days are the usual ones it is no jump, but the pace still warns.
+  const plateau = run(quiet.concat(Array(8).fill(10)));
+  assert.equal(plateau.spikes[0].pace, true);
+  assert.match(plateau.banner, /At quota pace:<\/strong> Egress grew 10\.0 GB in a day \(usually 10\.0 GB\), a pace of 310 GB this cycle \(quota 250 GB\)/);
+  // A steady 7-9 GB a day: flagged every day (7 GB x 31 = 217 GB, 87% of the quota).
+  for (const gb of [7, 8, 9]) {
+    for (let n = 1; n <= 4; n += 1) {
+      const r = run(quiet.concat(Array(n).fill(gb)));
+      assert.deepEqual(r.spikes.map(sp => sp.key), ['egress'], `${gb} GB/day, day ${n}`);
+    }
+  }
+  // A send day well under the pace stays quiet (1.5 and 2.5 GB; the line is ~5.6 GB a day).
+  assert.equal(U.EGRESS_PACE_SHARE, U.AMBER);
+  assert.deepEqual(run([0.3, 0.3, 2.5, 0.3, 0.3, 0.3, 1.5]).spikes, []);
+  assert.deepEqual(run([0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 2.5]).spikes, []);
+  // A steady low pace never warns, even late in the cycle.
+  assert.deepEqual(run(Array(20).fill(2)).spikes, []);
+  // Needs attention says which it is.
+  const insights = require(path.join(ROOT, 'dashboard-insights.js'));
+  const paceItem = insights.computeInsights({ supabaseUsage: { alerts: [], spikes: [{ key: 'egress', label: 'Egress', pace: true }] } }).items.find(i => i.id === 'supabase-spike');
+  assert.match(paceItem.title, /egress at quota pace/);
+  assert.match(paceItem.detail, /most of the quota/);
+});
+
 await test('egress spikes: the first day of logs counts as one day (covered_days), not two', () => {
   const cycle = U.cycleFor(DEC9);
   // 3 Dec 1.2 GB (read on 4 Dec), then 0.3, 1.0, and a 12 GB day.
@@ -227,6 +270,11 @@ await test('egress spikes: the files behind the day are named when known', () =>
   assert.match(banner, /Sudden jump/);
   assert.match(banner, /mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(25,000 downloads, 7\.5 GB\), frameup-links\/2026\/12\/es-newsletter-b\.jpeg/);
   assert.equal((banner.match(/downloads?,/g) || []).length, 3, 'banner names three files');
+  // Files read over more than one day of logs: the text says how many.
+  const two = U.summarize(rows, { now: DEC9, cycle, top: { ...top, days: 2 } });
+  assert.equal(two.spikes[0].topDays, 2);
+  assert.match(U.bannerMarkup(two), /in a day \(usually [^)]+\); over the 2 days of logs read, mostly frameup-links/);
+  assert.equal(s.spikes[0].topDays, undefined, 'one day: no extra words');
   // Unknown: the banner says what it knows, nothing invented.
   assert.doesNotMatch(U.bannerMarkup(U.summarize(rows, { now: DEC9, cycle })), /mostly/);
   assert.equal(U.topFilesText([{ object: 'b/one.png', hits: 1, bytes: 2e6 }]), 'b/one.png (1 download, 2 MB)');
@@ -452,6 +500,12 @@ await test('alert candidates: 70% and 90% levels and spikes', () => {
   ], { now, cycle });
   const keys = watch.alertCandidates(s, cycle, now).map(a => a.key);
   assert.deepEqual(keys, ['supabase:2026-11-03:storage:70', 'supabase:2026-11-03:db_disk:90']);
+  // A day at quota pace alerts once a day while it lasts (one key per day).
+  const pace = { metrics: [], spikes: [{ key: 'egress', label: 'Egress', unit: 'bytes', lastDay: 9 * GB, typicalDay: 9 * GB, pace: true, cycleDays: 30 }] };
+  const day1 = watch.alertCandidates(pace, cycle, now);
+  const day2 = watch.alertCandidates(pace, cycle, now + DAY);
+  assert.deepEqual([day1[0].key, day2[0].key], ['supabase-spike:2026-11-13:egress', 'supabase-spike:2026-11-14:egress']);
+  assert.match(day1[0].text, /^Egress grew 9\.0 GB in a day \(usually 9\.0 GB\), a pace of 270 GB this cycle \(quota 250 GB\)$/);
 });
 
 await test('storage paths: public, signed and image renders; others ignored', () => {
@@ -463,16 +517,18 @@ await test('storage paths: public, signed and image renders; others ignored', ()
   assert.equal(watch.isCacheHit('MISS'), false);
 });
 
-await test('estimate: the query returns the status; 206 and resized images are an upper bound; sent bytes win', async () => {
+await test('estimate: the query counts 206s per row; 206 and resized images are an upper bound; sent bytes win', async () => {
   env({ SUPABASE_MGMT_TOKEN: TOKEN });
-  assert.match(watch.EDGE_LOGS_SQL, /log_attributes\['response\.status_code'\] AS status/);
-  assert.match(watch.EDGE_LOGS_SQL, /GROUP BY path, cache, status/);
+  assert.match(watch.EDGE_LOGS_SQL, /sum\(CASE WHEN log_attributes\['response\.status_code'\] = '206' THEN 1 ELSE 0 END\) AS partial/);
+  assert.match(watch.EDGE_LOGS_SQL, /GROUP BY path, cache\n/, 'not split by status: the LIMIT keeps its room');
+  assert.doesNotMatch(watch.EDGE_LOGS_SQL, /AS status/);
+  assert.match(watch.EDGE_LOGS_SQL, /LIMIT 5000$/);
   assert.match(read('netlify/functions/_supabase-usage.js'), /TODO\(egress-bytes\)/, 'the missing response-length field is flagged');
   world({
     logs: [
-      { path: '/storage/v1/object/public/frameup-links/n.jpeg', cache: 'HIT', status: '200', hits: 100 },
+      { path: '/storage/v1/object/public/frameup-links/n.jpeg', cache: 'HIT', hits: 100, partial: 0 },
       { path: '/storage/v1/object/public/frameup-links/n.jpeg', cache: 'MISS', status: '200', hits: 2 },
-      { path: '/storage/v1/object/public/video/clip.mp4', cache: 'HIT', status: '206', hits: 4 },
+      { path: '/storage/v1/object/public/video/clip.mp4', cache: 'HIT', hits: 4, partial: '4' },
       { path: '/storage/v1/render/image/public/frameup-links/n.jpeg?width=300', cache: 'HIT', status: 200, hits: 10 },
       // A future query that returns the bytes sent: used as they are.
       { path: '/storage/v1/object/public/video/clip.mp4', cache: 'MISS', status: '206', hits: 3, bytes: 3e5 },
@@ -491,6 +547,19 @@ await test('estimate: the query returns the status; 206 and resized images are a
   assert.deepEqual(top.cached_egress.map(f => f.object), ['video/clip.mp4', 'frameup-links/n.jpeg']);
   assert.deepEqual(top.cached_egress[1], { object: 'frameup-links/n.jpeg', hits: 220, bytes: 2 * 110 * 6e4 }, 'object and render requests of one file add up; days add up');
   assert.deepEqual(top.egress.map(f => f.object), ['video/clip.mp4', 'frameup-links/n.jpeg']);
+  assert.equal(top.days, 2);
+  assert.equal(est.truncated, false);
+  // A row with some 206s among its hits counts only those at the full size.
+  world({ logs: [{ path: '/storage/v1/object/public/video/clip.mp4', cache: 'HIT', hits: 10, partial: 3 }], sizes: { 'video/clip.mp4': 5e7 } });
+  const mixed = await watch.estimateEgressDay(watch.config(), at('2026-12-08T00:00:00Z'), globalThis.fetch);
+  assert.deepEqual(mixed.fullSize, { requests: 3, bytes: 3 * 5e7 });
+  // A day that fills the LIMIT is flagged (the least downloaded files are missing).
+  const full = Array.from({ length: 5000 }, (_, i) => ({ path: `/storage/v1/object/public/b/f${i}.png`, cache: 'HIT', hits: 1, partial: 0 }));
+  world({ logs: full, sizes: {} });
+  assert.equal((await watch.estimateEgressDay(watch.config(), at('2026-12-08T00:00:00Z'), globalThis.fetch)).truncated, true);
+  const note = U.cardMarkup({ ok: true, configured: true, setup: { table: true, logsTruncated: 2 }, summary: U.summarize([], { now: DEC9 }) });
+  assert.match(note, /Egress may read low:<\/strong> on 2 days of the last read/);
+  assert.doesNotMatch(U.cardMarkup({ ok: true, configured: true, setup: { table: true }, summary: U.summarize([], { now: DEC9 }) }), /may read low/);
 });
 
 // The daily cron on 9 Dec (logs read up to 8 Dec) with stored rows for 3-7 Dec.
@@ -536,7 +605,8 @@ await test('cron: a real jump names the files behind it in the banner and on Sla
   assert.match(U.bannerMarkup(result.summary), /mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(200,000 downloads, 12\.0 GB\)/);
   await watch.sendAlerts({ summary: result.summary, cycle: result.cycle, now: DEC9_CRON, cfg: result.cfg });
   assert.equal(w.slack.length, 1);
-  assert.match(w.slack[0].text, /Cached egress: grew 12\.0 GB in a day \(usually \d+ MB\); mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(200,000 downloads, 12\.0 GB\)/);
+  assert.match(w.slack[0].text, /Cached egress grew 12\.0 GB in a day \(usually \d+ MB\), mostly frameup-links\/2026\/12\/es-newsletter-a\.jpeg \(200,000 downloads, 12\.0 GB\)/);
+  assert.equal(spike.topDays, undefined, 'the cron read one day');
   // A later view reads the stored rows: the files aren't stored (no column), so none are named.
   const later = U.summarize(storedThroughDec7().concat(w.writes), { now: DEC9_CRON + 3600e3 });
   assert.equal(later.spikes.length, 1);

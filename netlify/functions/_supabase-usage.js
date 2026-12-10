@@ -39,8 +39,11 @@ const MAX_LOG_DAYS = 7;              // Pro keeps 7 days of logs
 // Storage downloads in the edge logs. Field names follow the edge_logs
 // schema (request.path, request.method, response.status_code,
 // response.headers.cf_cache_status) as keys of the flat log_attributes map.
-// The status is returned too: a 206 (range request: part of a video or
-// audio file) sends only part of the file.
+// Partial responses are counted too (`partial`): a 206 (range request: part
+// of a video or audio file) sends only part of the file. Counted in the row,
+// not grouped by status, so a file stays one row per cache status and a send
+// day doesn't push the long tail of small files past the LIMIT. A day that
+// still returns LIMIT rows is reported as truncated (setup.logsTruncated).
 // TODO(egress-bytes): sum the bytes each response actually sent and return
 // them as `bytes` (estimateEgressDay already uses a row's `bytes` when it is
 // there). No field for the response length is confirmed for this table yet:
@@ -48,19 +51,20 @@ const MAX_LOG_DAYS = 7;              // Pro keeps 7 days of logs
 // content_range response header) before adding it here. Until then 206s
 // and /render/image (resized) responses count at the full file size, an
 // upper bound reported as fullSize.
+const EDGE_LOGS_LIMIT = 5000;
 const EDGE_LOGS_SQL = [
   "SELECT log_attributes['request.path'] AS path,",
   "  log_attributes['response.headers.cf_cache_status'] AS cache,",
-  "  log_attributes['response.status_code'] AS status,",
-  '  count() AS hits',
+  '  count() AS hits,',
+  "  sum(CASE WHEN log_attributes['response.status_code'] = '206' THEN 1 ELSE 0 END) AS partial",
   'FROM logs',
   "WHERE source = 'edge_logs'",
   "  AND log_attributes['request.method'] = 'GET'",
   "  AND (log_attributes['request.path'] LIKE '/storage/v1/object/%' OR log_attributes['request.path'] LIKE '/storage/v1/render/image/%')",
   "  AND log_attributes['response.status_code'] IN ('200', '206')",
-  'GROUP BY path, cache, status',
+  'GROUP BY path, cache',
   'ORDER BY hits DESC',
-  'LIMIT 5000',
+  `LIMIT ${EDGE_LOGS_LIMIT}`,
 ].join('\n');
 
 function config(env = process.env) {
@@ -120,10 +124,18 @@ function parseStoragePath(path) {
   try { return { bucket: decodeURIComponent(match[1]), name: decodeURIComponent(match[2]) }; } catch { return null; }
 }
 const isCacheHit = cache => /^hit$/i.test(String(cache || '').trim());
+// Partial (206) requests of a log row: its `partial` count, or all of its hits
+// when the row carries a 206 `status` instead (one status per row).
+const partialOf = (row, hits) => {
+  const partial = Number(row?.partial);
+  if (row?.partial != null && row.partial !== '' && Number.isFinite(partial)) return Math.min(hits, Math.max(0, partial));
+  return String(row?.status ?? '').trim() === '206' ? hits : 0;
+};
 const isRender = path => /^\/storage\/v1\/render\/image\//.test(String(path || ''));
 
 // One day's estimate: { egress, cached_egress, requests, matched, fullSize,
-// files }. A log row's bytes are what its responses sent, when the query
+// files, truncated } (truncated: the log query hit its LIMIT, so the smallest
+// files of the day are missing and the estimate reads low). A log row's bytes are what its responses sent, when the query
 // returns them (`bytes`, see the TODO on EDGE_LOGS_SQL); otherwise each
 // request counts at the file's size. fullSize: the partial (206) and resized
 // (/render/image) requests counted at the full size, an upper bound.
@@ -147,7 +159,7 @@ async function estimateEgressDay(cfg, dayStart, fetchImpl) {
       entry.sentHits += hits;
     } else {
       entry.sized[side] += hits;
-      if (String(row?.status ?? '').trim() === '206' || isRender(String(row?.path || '').split('?')[0])) entry.full += hits;
+      entry.full += isRender(String(row?.path || '').split('?')[0]) ? hits : partialOf(row, hits);
     }
     objects.set(key, entry);
   });
@@ -173,11 +185,13 @@ async function estimateEgressDay(cfg, dayStart, fetchImpl) {
     cached += hitBytes;
     files.push({ object: key, hit: entry.hit, miss: entry.miss, hitBytes, missBytes });
   });
-  return { egress, cached_egress: cached, requests, matched, fullSize, files };
+  return { egress, cached_egress: cached, requests, matched, fullSize, files, truncated: logRows.length >= EDGE_LOGS_LIMIT };
 }
 
 // The files behind some days of estimates, biggest first, per metric:
-// { cached_egress: [{ object, hits, bytes }], egress: [...] } (USAGE.topFiles).
+// { cached_egress: [{ object, hits, bytes }], egress: [...], days }
+// (USAGE.topFiles). days: how many days they cover, so the alert can say
+// so when a run read more than one (a missed run, a cycle's first run).
 function topOfDays(ests) {
   const merged = new Map();
   (ests || []).forEach(est => (est?.files || []).forEach(f => {
@@ -189,6 +203,7 @@ function topOfDays(ests) {
   return {
     cached_egress: USAGE.topFiles(all.map(f => ({ object: f.object, hits: f.hit, bytes: f.hitBytes }))),
     egress: USAGE.topFiles(all.map(f => ({ object: f.object, hits: f.miss, bytes: f.missBytes }))),
+    days: (ests || []).length,
   };
 }
 
@@ -251,6 +266,7 @@ async function collect({ cfg, now, cycle, stored, withLogs, fetchImpl }) {
       setup.logs = true;
       setup.logsDays = est.days;
       if (est.days) setup.logsFullSize = est.fullSize;
+      if (est.truncated) setup.logsTruncated = est.truncated;
       top = est.top;
     } catch (error) {
       setup.logs = false;
@@ -282,21 +298,24 @@ async function collectEgress({ cfg, now, cycle, stored, fetchImpl }) {
   for (let day = from; day <= lastComplete; day += DAY) dayList.push(day);
   const ests = await Promise.all(dayList.map(day => estimateEgressDay(cfg, day, fetchImpl)));
   const fullSize = { requests: 0, bytes: 0 };
+  let truncated = 0;
   for (const est of ests) {
     egress += est.egress;
     cached += est.cached_egress;
     fullSize.requests += est.fullSize?.requests || 0;
     fullSize.bytes += est.fullSize?.bytes || 0;
+    if (est.truncated) truncated += 1;
     covered += 1;
     days += 1;
   }
-  if (!days) return { rows: [], days: 0, top: null, fullSize };
+  if (!days) return { rows: [], days: 0, top: null, fullSize, truncated };
   // The files behind the days just read. Kept for this run only (the alert
   // and this response): the snapshot table has no column for them.
   return {
     days,
     top: topOfDays(ests),
     fullSize,
+    truncated,
     rows: [
       makeRow('egress', egress, 'logs', now, cycle, { covered_days: covered }),
       makeRow('cached_egress', cached, 'logs', now, cycle, { covered_days: covered }),
@@ -316,8 +335,8 @@ function alertCandidates(summary, cycle, now) {
     out.push({ key: `supabase:${dayIso(cycle.start)}:${m.key}:${level}`, level, text: `${m.label}: projected ${USAGE.fmtValue(m.unit, m.projected)} by ${dayIso(cycle.end)} (${Math.round(m.projectedShare * 100)}% of ${USAGE.fmtValue(m.unit, m.quota)})${cost}` });
   });
   (summary.spikes || []).forEach(sp => {
-    const files = USAGE.topFilesText(sp.top, USAGE.TOP_FILES);
-    out.push({ key: `supabase-spike:${dayIso(now)}:${sp.key}`, level: 'spike', text: `${sp.label}: grew ${USAGE.fmtValue(sp.unit, sp.lastDay)} in a day (usually ${USAGE.fmtValue(sp.unit, sp.typicalDay)})${files ? `; mostly ${files}` : ''}` });
+    // One a day per metric while it lasts (a day at quota pace repeats daily).
+    out.push({ key: `supabase-spike:${dayIso(now)}:${sp.key}`, level: 'spike', text: USAGE.spikeText(sp, USAGE.TOP_FILES) });
   });
   return out;
 }

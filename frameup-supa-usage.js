@@ -20,7 +20,9 @@
  *   toneFor(share)          'good' | 'warn' (70% projected) | 'bad' (90%)
  *   spikes(rows, cycle)     metrics whose last day grew 3x their usual day
  *                           (egress: only when it matters for the quota, so
- *                           a newsletter send day stays "On track")
+ *                           a newsletter send day stays "On track"; a day at
+ *                           a pace past 70% of the quota warns every day)
+ *   spikeText(spike)        one spike in words (banner and Slack alert)
  *   overageUsd(metric, v)   (v - quota) x the overage price, 0 under quota
  *   summarize(rows, opts)   rows from frameup_supabase_usage -> the card
  *   mount(el)               the dashboard card; auto-mounts into #dov-supa
@@ -159,6 +161,9 @@
   // day) while the cycle stays far under quota. Such a day is no alarm.
   const isEgress = metric => metric.kind === 'cumulative' && metric.unit === 'bytes';
   const EGRESS_SPIKE_SHARE = 0.5;
+  // A day whose pace, kept up for the whole cycle, would pass the card's 70%
+  // "Watch" line (~5.6 GB a day for 250 GB over 31 days).
+  const EGRESS_PACE_SHARE = AMBER;
 
   // Day-over-day growth. One value per UTC day (the newest that day); the
   // growth of a day is the change from the day before, per day between them.
@@ -168,12 +173,15 @@
   // start, so their first day counts from 0.
   // A spike: the last day grew at least SPIKE_FACTOR x the median of the days
   // before (needs SPIKE_MIN_DAYS of them) and by more than a floor (1 GB, or
-  // 2% of the quota for counts), so noise doesn't alert. Egress must also
-  // matter for the quota: the cycle is projected at EGRESS_SPIKE_SHARE of it
-  // or more, or the day is bigger than every earlier day and that pace kept
-  // up would use the whole quota (quota / cycle days, ~8.3 GB for 250 GB).
-  // options.top: { [metric key]: [{ object, hits, bytes }] } for the newest
-  // day read, when known; a spike on that metric carries it as `top`.
+  // 2% of the quota for counts), so noise doesn't alert. Egress must matter
+  // for the quota instead: such a jump counts only when the cycle is projected
+  // at EGRESS_SPIKE_SHARE of it or more; and any day at a pace that, kept up
+  // for the cycle, would use EGRESS_PACE_SHARE of the quota (70%: ~5.6 GB a
+  // day for 250 GB) counts, jump or not, every day it lasts (marked
+  // `pace: true` when it is no 3x jump).
+  // options.top: { [metric key]: [{ object, hits, bytes }], days } for the
+  // days the newest read covered, when known; a spike on that metric carries
+  // the list as `top` (and `topDays` when it covers more than one day).
   function spikes(rows, cycle = cycleFor(), options = {}) {
     const out = [];
     METRICS.forEach(metric => {
@@ -207,15 +215,25 @@
       const prior = deltas.slice(0, -1).sort((a, b) => a - b);
       const median = prior[Math.floor(prior.length / 2)];
       const floor = metric.unit === 'bytes' ? GB : metric.quota * 0.02;
-      if (!(last >= floor && last >= SPIKE_FACTOR * Math.max(median, floor / SPIKE_FACTOR))) return;
+      if (!(last >= floor)) return;
+      const jump = last >= SPIKE_FACTOR * Math.max(median, floor / SPIKE_FACTOR);
+      let pace = false;
       if (isEgress(metric)) {
+        // A day at quota pace warns every day the pace lasts, also once such
+        // days are the usual ones: the projection averages the whole cycle,
+        // so it lags days behind a real rise.
+        pace = last * cycle.days >= EGRESS_PACE_SHARE * metric.quota;
         const projected = project(metric, list.map(p => ({ at: p.at, value: p.value, coveredDays: p.covered })), cycle);
         const nearQuota = projected / metric.quota >= EGRESS_SPIKE_SHARE;
-        const biggestAtQuotaPace = last > prior[prior.length - 1] && last * cycle.days >= metric.quota;
-        if (!nearQuota && !biggestAtQuotaPace) return;
-      }
+        if (!pace && !(jump && nearQuota)) return;
+      } else if (!jump) return;
       const top = topFiles(options.top?.[metric.key]);
-      out.push({ key: metric.key, label: metric.label, unit: metric.unit, lastDay: last, typicalDay: median, ...(top.length ? { top } : {}) });
+      const topDays = Math.max(1, Math.round(Number(options.top?.days) || 1));
+      out.push({
+        key: metric.key, label: metric.label, unit: metric.unit, lastDay: last, typicalDay: median,
+        ...(jump ? {} : { pace: true, cycleDays: cycle.days }),
+        ...(top.length ? { top, ...(topDays > 1 ? { topDays } : {}) } : {}),
+      });
     });
     return out;
   }
@@ -233,6 +251,18 @@
   // "frameup-links/2026/12/a.jpeg (24,180 downloads, 1.2 GB), ..."
   function topFilesText(list, count = 3) {
     return topFiles(list).slice(0, count).map(f => `${f.object} (${f.hits.toLocaleString('en-US')} ${f.hits === 1 ? 'download' : 'downloads'}, ${fmtValue('bytes', f.bytes)})`).join(', ');
+  }
+  // One spike in words, for the banner and the Slack alert. When the files
+  // behind it are known, say so: a send explains itself. Files read over
+  // several days say so, as their bytes cover all of those days.
+  function spikeText(sp, count = 3) {
+    const grew = `${sp.label} grew ${fmtValue(sp.unit, sp.lastDay)} in a day (usually ${fmtValue(sp.unit, sp.typicalDay)})`;
+    const quota = BY_KEY[sp.key]?.quota;
+    const days = Number(sp.cycleDays) || 0;
+    const pace = sp.pace && quota && days ? `, a pace of ${fmtValue(sp.unit, sp.lastDay * days)} this cycle (quota ${fmtValue(sp.unit, quota)})` : '';
+    const files = topFilesText(sp.top, count);
+    const over = sp.topDays > 1 ? `; over the ${sp.topDays} days of logs read, mostly ` : ', mostly ';
+    return `${grew}${pace}${files ? over + files : ''}`;
   }
 
   // ── Formatting ───────────────────────────────────────────────────────────
@@ -266,12 +296,9 @@
       return `<p class="supa-banner is-bad" role="alert"><strong>Projected over 90% of quota:</strong> ${esc(names)}.${esc(cost)}</p>`;
     }
     if (summary.spikes?.length) {
-      // When the files behind the day are known, say so: a send explains itself.
-      const names = summary.spikes.map(sp => {
-        const top = topFilesText(sp.top);
-        return `${sp.label} grew ${fmtValue(sp.unit, sp.lastDay)} in a day (usually ${fmtValue(sp.unit, sp.typicalDay)})${top ? `, mostly ${top}` : ''}`;
-      }).join('; ');
-      return `<p class="supa-banner is-warn" role="status"><strong>Sudden jump:</strong> ${esc(names)}.</p>`;
+      const names = summary.spikes.map(sp => spikeText(sp)).join('; ');
+      const title = summary.spikes.every(sp => sp.pace) ? 'At quota pace' : 'Sudden jump';
+      return `<p class="supa-banner is-warn" role="status"><strong>${title}:</strong> ${esc(names)}.</p>`;
     }
     if (summary.worst === 'warn') return '<p class="supa-banner is-warn" role="status"><strong>Watch:</strong> at least one metric is projected past 70% of its quota.</p>';
     if (summary.worst === 'good') return '<p class="supa-banner is-good" role="status"><strong>On track:</strong> every tracked metric is projected under 70% of its quota.</p>';
@@ -313,6 +340,7 @@
     } else {
       notes.push('<li><strong>Egress</strong> is estimated each day from the edge logs: Storage downloads × file size, split by CDN cache hits (cached egress). Partial downloads and resized images count at the full file size, so it can read a little high. It leaves out database, Auth and Realtime traffic, so check Supabase usage now and then and add the real totals below.</li>');
     }
+    if (Number(s.logsTruncated) > 0) { const n = Math.round(Number(s.logsTruncated)); notes.push(`<li><strong>Egress may read low:</strong> on ${n} ${n === 1 ? 'day' : 'days'} of the last read the edge logs held more files than one read returns (5,000), so the least downloaded were left out.</li>`); }
     if (s.serviceKey === false) notes.push('<li><strong>Storage, database size and sign-ins:</strong> <code>SUPABASE_SERVICE_ROLE_KEY</code> isn’t set on the server, so these can’t be read.</li>');
     if (s.table === false) notes.push('<li><strong>Daily snapshots:</strong> they start once the migration <code>20261130190000_frameup_supabase_usage.sql</code> runs. Until then figures are read live, at most every 15 minutes.</li>');
     if (s.stats === false && s.serviceKey !== false) notes.push('<li><strong>Postgres figures:</strong> the same migration adds the function that reads them.</li>');
@@ -464,8 +492,8 @@
 
   return Object.freeze({
     METRICS, BY_KEY, AMBER, RED, GB, CYCLE_ANCHOR_DAY,
-    SPIKE_FACTOR, SPIKE_MIN_DAYS, EGRESS_SPIKE_SHARE, TOP_FILES,
-    cycleFor, project, toneFor, overageUsd, summarize, spikes, topFiles, topFilesText,
+    SPIKE_FACTOR, SPIKE_MIN_DAYS, EGRESS_SPIKE_SHARE, EGRESS_PACE_SHARE, TOP_FILES,
+    cycleFor, project, toneFor, overageUsd, summarize, spikes, topFiles, topFilesText, spikeText,
     fmtValue, cardMarkup, bannerMarkup, parseManual, mount,
     state: () => state,
   });
