@@ -465,6 +465,7 @@
   const canApplyInPlace = ops => Array.isArray(ops) && ops.length > 0 && ops.every(op => IN_PLACE.has(op.op));
   async function applyInPlace(workspace, option, ops, ctx = {}) {
     if (!canApplyInPlace(ops)) return false;
+    let problem = null;
     for (const op of ops) {
       if (op.op === 'reflow') {
         setLines(op.lines);
@@ -486,7 +487,14 @@
         }
         call('renderPillPositionControls');
       } else if (op.op === 'photo' && ctx.photo?.url) {
-        await swapPhoto(workspace, option, ctx.photo, { who: ctx.photoWho, topic: ctx.photoTopic });
+        try {
+          const placed = await swapPhoto(workspace, option, ctx.photo, { who: ctx.photoWho, topic: ctx.photoTopic });
+          // Two-Person Quote / Head-to-Head: a photo of someone on neither
+          // side changes nothing; say so rather than "swapped".
+          if (!placed && workspace === 'instagram' && TWO_PHOTO.has(option.template)) {
+            problem = new Error(ctx.photoWho && !ctx.photoTopic ? `Neither side here is ${ctx.photoWho}, so the photos stay. Use Swap photo to pick a side's photo.` : 'That photo is not of either person, so the photos stay. Use Swap photo to pick a side\'s photo.');
+          }
+        } catch (error) { problem = error; }
       }
     }
     call('syncAllCustomSelects');
@@ -495,6 +503,8 @@
     call('flushPendingRender');
     if (ops.some(op => op.op === 'position') && applyPosition(workspace, option)) { call('saveTextContext'); render(); call('flushPendingRender'); }
     await nextFrame();
+    // Only a photo was asked for and it did not change: the edit says why.
+    if (problem && ops.every(op => op.op === 'photo')) throw problem;
     return true;
   }
 
@@ -941,40 +951,62 @@
   const sidePhotoSrc = side => (side === 'b' ? state.entityPhoto2 : state.photo)?.src || '';
   // Swap the photo on the design on screen, wherever its template keeps it.
   // Two-Person Quote / Head-to-Head: on the side asked for, else the side
-  // naming `who` (side a when no side names them); a stand-in (`topic`) never
-  // goes on a side. Stat Table / Three-Up keep a photo per slot (their own
-  // picker, frameup-brief.js): nothing changes here.
+  // naming `who`; a photo whose person is on neither side, and a stand-in
+  // (`topic`), go on no side. Stat Table / Three-Up keep a photo per slot
+  // (their own picker, frameup-brief.js): nothing changes here.
+  // -> true when a photo was placed, false when nothing changed. A photo for
+  // a side or the Multiple Tweets backdrop that fails to load throws, and the
+  // photo already there stays (the page shows "could not be loaded").
+  const loadOrThrow = async photo => {
+    let img = null;
+    if (photo?.url) { try { img = await loadImageFromUrl(photo.url); } catch (error) { img = null; } }
+    if (!img) throw Object.assign(new Error('That photo could not be loaded.'), { photoUrl: photo?.url || '' });
+    return img;
+  };
   async function swapPhoto(workspace, option, photo, { side = '', who = '', topic = false } = {}) {
     if (workspace === 'instagram' && TWO_PHOTO.has(option.template)) {
-      const at = side === 'a' ? 0 : side === 'b' ? 1 : topic ? -1 : Math.max(0, sideIndex(option, who));
-      if (at < 0) return;
+      const at = side === 'a' ? 0 : side === 'b' ? 1 : topic ? -1 : sideIndex(option, who);
+      if (at < 0) return false;
+      const img = await loadOrThrow(photo);
       if (at === 1) {
-        let img = null;
-        if (photo?.url) { try { img = await loadImageFromUrl(photo.url); } catch (error) { img = null; } }
-        if (!img) return;
         state.entityPhoto2 = img;
         state.entityPhotoName2 = photo.title || 'Photo';
         state.entityOffsetX2 = 0; state.entityOffsetY2 = 0; state.entityScale2 = 1;
         call('saveMediaContext');
         call('syncEntityPhotoControls2');
-        return;
+        return true;
       }
+      state.photo = img;
+      state.photoName = photo.title || 'Photo';
+      state.photoOffsetX = 0; state.photoOffsetY = 0; state.photoScale = 1;
+      call('saveMediaContext');
+      call('syncPhotoControls');
+      return true;
     }
-    if (workspace === 'instagram' && ['stat-table', 'three-up'].includes(option.template)) return;
+    if (workspace === 'instagram' && ['stat-table', 'three-up'].includes(option.template)) return false;
+    if (workspace === 'instagram' && option.template === 'twitter-multi' && photo) {
+      const img = await loadOrThrow(photo);
+      state.photo = img;
+      state.photoName = photo.title || 'Photo';
+      state.photoOffsetX = 0; state.photoOffsetY = 0; state.photoScale = 1;
+      call('saveMediaContext');
+      call('syncPhotoControls');
+      return true;
+    }
     if (workspace === 'newsletter' && String(option.template).startsWith(INFOGRAPHIC_PREFIX)) {
       const template = getInfographicTemplate(option.template);
       const slot = (typeof getInfographicMainPhotoLayer === 'function' ? getInfographicMainPhotoLayer(template) : null) || template?.layers.find(layer => layer.type === 'photo');
-      if (!template || !slot) return;
+      if (!template || !slot) return false;
       let img = null;
       try { img = await loadImageFromUrl(photo.url); } catch (error) { img = null; }
       if (img) getInfographicStore(template).photos[slot.id] = { img, url: photo.url };
-      return;
+      return Boolean(img);
     }
     if (workspace === 'newsletter' && HTML_ASSETS.has(option.template)) {
       fillWidget(option, { photo });
-      return;
+      return true;
     }
-    await setPhoto(photo);
+    return (await setPhoto(photo)) === 'photo';
   }
   const isHtml = (workspace, template) => workspace === 'newsletter' && HTML_ASSETS.has(template);
 

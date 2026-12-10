@@ -225,9 +225,40 @@ function checkSlides(op, { design, brief, ctx, intent, checkOption }) {
 // A photo search fits the main photo, a two-person design's subject side and
 // the Multiple Tweets backdrop. A Stat Table / Three-Up has a photo per row /
 // panel (picked in the page) -> the reason no search runs, or ''.
-function noPhotoReply(workspace, design) {
+// Two-Person Quote / Head-to-Head: the search is for the subject's side only
+// (the page puts it on the side naming the subject). An ask for the other
+// person's photo, the top / bottom photo, or a design whose subject is on
+// neither side is pointed at Swap photo, with no paid search.
+const SUFFIX = /^(?:jr|sr|ii|iii|iv|v)$/;
+const nameWords = name => String(name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).filter(w => w && !SUFFIX.test(w));
+const surnameOf = name => nameWords(name).pop() || '';
+function twoSideReply(design, query) {
+  const names = [design.fields?.a?.name, design.fields?.b?.name].map(n => String(n || '').trim());
+  const where = ['Top', 'Bottom'];
+  const menu = k => `Swap photo → ${where[k]}${names[k] ? `: ${names[k]}` : ''}`;
+  const end = text => (/[.!?]$/.test(text) ? text : `${text}.`);
+  const sideOf = who => names.findIndex(n => n && surnameOf(n) && surnameOf(n) === surnameOf(who));
+  const words = nameWords(query);
+  const asked = words.includes('top') || words.includes('upper') ? 0 : words.includes('bottom') || words.includes('lower') ? 1 : -1;
+  if (asked >= 0) return end(`To change the ${where[asked].toLowerCase()} photo${names[asked] ? ` (${names[asked]})` : ''}, use ${menu(asked)}`);
+  const own = design.subject ? sideOf(design.subject) : -1;
+  const named = names.findIndex((n, k) => k !== own && n && words.includes(surnameOf(n)));
+  if (named >= 0) return end(`To change ${names[named]}'s photo, use ${menu(named)}`);
+  if (own < 0) return `${design.label} has a photo per person: use Swap photo → Top or Bottom to change one.`;
+  return '';
+}
+// Two people: the subject's own name is the search's person, not its words
+// ("a photo of Allen" on Allen's side searches Josh Allen, no "allen" query).
+function subjectlessQuery(workspace, design, query) {
+  const text = String(query || '');
+  if (CORE.photoKind(workspace, design.template) !== 'two' || !design.subject) return text;
+  const own = new Set(nameWords(design.subject));
+  return text.split(/\s+/).filter(w => w && !own.has(w.toLowerCase().replace(/[^a-z0-9]+/g, ''))).join(' ');
+}
+function noPhotoReply(workspace, design, query = '') {
   const kind = CORE.photoKind(workspace, design.template);
   if (kind === 'slots') return `${design.label} has a photo per ${design.template === 'stat-table' ? 'row' : 'panel'}: use Swap photo to pick them.`;
+  if (kind === 'two') return twoSideReply(design, query);
   return kind ? '' : `${design.label} has no photo.`;
 }
 async function photoFor(op, design, { findPhotos, track, ms }) {
@@ -282,9 +313,9 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
   // no other checked one): one ES Image Pool search for the subject, no AI call.
   const photoAsk = local?.ops.find(op => op.op === 'photo' && (op.next || op.query));
   if (photoAsk) {
-    const noPhoto = noPhotoReply(workspace, design);
+    const noPhoto = noPhotoReply(workspace, design, photoAsk.query);
     if (noPhoto) return { status: 200, body: { ok: false, reply: noPhoto, ops: [], kind: 'none', engine: 'rules', tier: 'free', costUsd: 0, ms: elapsed() } };
-    const query = photoAsk.query || '';
+    const query = subjectlessQuery(workspace, design, photoAsk.query);
     const found = await photoFor({ query }, design, { findPhotos: kit.findPhotos, track: { ...track, feature: 'brief-design-photo' }, ms: EDIT_LIMITS.photoMs }).catch(() => ({ photos: [], cost: 0 }));
     const ops = found.photos.length ? [{ op: 'photo', photo: found.photos[0], more: found.photos.slice(1) }] : [];
     const who = design.subject ? ` of ${design.subject}` : '';
@@ -337,9 +368,9 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
         continue;
       }
       if (op.op === 'photo' && op.query) {
-        const noPhoto = noPhotoReply(workspace, design);
+        const noPhoto = noPhotoReply(workspace, design, op.query);
         if (noPhoto) { notes.push(noPhoto); continue; }
-        const found = await photoFor(op, design, { findPhotos: kit.findPhotos, track: { ...track, feature: 'brief-design-photo' }, ms: Math.max(2500, Math.min(EDIT_LIMITS.photoMs, EDIT_LIMITS.doneBy - elapsed() - 1500)) }).catch(() => ({ photos: [], cost: 0 }));
+        const found = await photoFor({ ...op, query: subjectlessQuery(workspace, design, op.query) }, design, { findPhotos: kit.findPhotos, track: { ...track, feature: 'brief-design-photo' }, ms: Math.max(2500, Math.min(EDIT_LIMITS.photoMs, EDIT_LIMITS.doneBy - elapsed() - 1500)) }).catch(() => ({ photos: [], cost: 0 }));
         cost += found.cost;
         if (found.photos.length) ops.push({ op: 'photo', photo: found.photos[0], more: found.photos.slice(1) });
         else notes.push(`No ES photo${design.subject ? ` of ${design.subject}` : ''} matched "${op.query}", so the photo stays as it is.`);

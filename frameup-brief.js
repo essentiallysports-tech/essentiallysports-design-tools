@@ -1803,6 +1803,9 @@
   // blurred photo behind Multiple Tweets (each checked photo, then none).
   const photoKindOf = option => (option ? (Core()?.photoKind ? Core().photoKind(session.ws, option.template) : (Core()?.templateOf(session.ws, option.template)?.photo ? 'one' : '')) : '');
   const absUrl = url => { try { return new URL(url, location.href).href; } catch (error) { return String(url || ''); } };
+  // A photo that failed to load is skipped by the next Swap photo (else every
+  // click would retry it: the next photo is worked out from what is on screen).
+  const broken = url => Boolean(url && session?.brokenPhotos?.includes(url));
   // Two photos: each side's checked photos (a side only takes its own
   // person's; your own photo fits either; names that match no photo: any).
   function sideChoices(option) {
@@ -1810,7 +1813,7 @@
     const people = [
       ...session.photos.filter(p => !p.topic).map(p => ({ url: p.url, title: p.title, sourceUrl: p.sourceUrl || '', who: p.own ? '' : session.subject || '', own: Boolean(p.own) })),
       ...(session.sidePhotos || []).flatMap(side => (side.photos || []).map(p => ({ url: p.url, title: p.title || side.who || '', sourceUrl: p.sourceUrl || '', who: side.who || '' }))),
-    ].filter((p, i, all) => p.url && all.findIndex(o => o.url === p.url) === i);
+    ].filter((p, i, all) => p.url && !broken(p.url) && all.findIndex(o => o.url === p.url) === i);
     const at = people.map(p => (p.own ? -2 : A.sideIndex(option, p.who)));
     const matched = at.some(i => i >= 0);
     return ['a', 'b'].map((side, k) => {
@@ -1830,7 +1833,8 @@
   function backdropNext() {
     const now = Apply().sidePhotoSrc('a');
     const at = now ? session.photos.findIndex(p => absUrl(p.url) === now) : -1;
-    const i = now ? at + 1 : 0;
+    let i = now ? at + 1 : 0;
+    while (session.photos[i] && broken(session.photos[i].url)) i += 1;
     return { on: Boolean(now), photo: session.photos[i] || null, index: session.photos[i] ? i : -1 };
   }
   // -> { off, title, sides } for the Swap photo button.
@@ -1884,8 +1888,6 @@
       const next = backdropNext();
       if (!next.photo && !next.on) return;
       photo = next.photo;
-      // Cleared: the brief's photo stays where it was for the other options.
-      if (photo) session.photoIndex = next.index;
       said = photo ? `Backdrop: photo ${next.index + 1} of ${session.photos.length}.` : 'Backdrop cleared.';
     } else {
       if (session.photos.length < 2) return;
@@ -1902,10 +1904,12 @@
         render();
         try { flushPendingRender(); } catch (error) { /* ignore */ }
       }));
-      // A photo of the brief's subject is now its photo for the other options too.
-      if (kind === 'two') { const k = session.photos.findIndex(p => p.url === photo.url); if (k >= 0) session.photoIndex = k; }
+      // A photo of the brief's subject (or the backdrop) is now its photo for
+      // the other options too. Cleared backdrop: the brief's photo stays.
+      if ((kind === 'two' || kind === 'backdrop') && photo) { const k = session.photos.findIndex(p => p.url === photo.url); if (k >= 0) session.photoIndex = k; }
       announce(said);
     } catch (error) {
+      if ((kind === 'two' || kind === 'backdrop') && photo?.url) session.brokenPhotos = [...(session.brokenPhotos || []), photo.url];
       window.showToast?.('That photo could not be loaded.', 'error');
     }
     setBusy(false);
@@ -1950,6 +1954,7 @@
     if (!session || running) throw new Error('Wait for the design to finish first.');
     const index = session.current >= 0 ? session.current : 0;
     photos.forEach(photo => { if (photo?.url && !session.photos.some(p => p.url === photo.url)) session.photos.push(photo); });
+    const photoBefore = session.photoIndex;
     if (Number.isInteger(photoIndex) && session.photos[photoIndex]) session.photoIndex = photoIndex;
     toHome();
     session.options[index] = freshWarnings(option, session.options[index]);
@@ -1959,7 +1964,9 @@
     try {
       const A = Apply();
       if (ops && A.canApplyInPlace?.(ops)) {
-        await asOneStep(() => A.serial(() => A.applyInPlace(session.ws, option, ops, ctxFor(index))));
+        // A photo that did not go on (frameup-brief-apply.js applyInPlace
+        // throws why): the brief keeps the photo it had.
+        try { await asOneStep(() => A.serial(() => A.applyInPlace(session.ws, option, ops, ctxFor(index)))); } catch (error) { session.photoIndex = photoBefore; throw error; }
         session.current = index;
         captureThumb(index);
       } else {
@@ -2162,6 +2169,13 @@
       ready: () => editLibs(),
       // Swap photo, as the button does (the "Different photo" chip on a Stat Table / Three-Up opens the slot picker).
       swap: side => swapPhoto(side),
+      // A Stat Table / Three-Up on screen (the template it shows, which may not
+      // be the brief's option): its row / panel picker. -> whether it opened.
+      openSlots: template => {
+        if (!session || photoKindOf({ template }) !== 'slots' || !document.getElementById(`${template}-fields`)) return false;
+        openSlotPicker({ template });
+        return true;
+      },
     }),
   });
 })();

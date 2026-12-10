@@ -11,6 +11,10 @@
 //      photo ask on a two-person design searches the ES Image Pool for the
 //      subject; on a Stat Table / Three-Up it says to use Swap photo (no search)
 //   4. page wiring (frameup-brief.js / -apply.js / -edit.js, read as text)
+//   5. frameup-brief-apply.js swapPhoto / applyInPlace in a vm (review fixes
+//      2026-12-10: a person on neither side, suffixes, failed loads)
+// Section 3 also covers the review fixes: on a two-person design an ask for
+// the other player's photo or the top / bottom photo runs no paid search.
 // The page itself is checked in headless Chrome by check-brief-photo-slots.mjs.
 // Every network call is mocked: no AI, no Supabase, no image search.
 import assert from 'node:assert/strict';
@@ -59,6 +63,8 @@ const eq = (a, b, message) => { assert.deepEqual(a, b, message); passed += 1; };
   const tweets = { workspace: 'instagram', template: 'twitter-multi', fields: { headline: '' } };
   ok(E.suggestions(tweets, { photos: 2 }).includes('Different photo'), 'chips: a Multiple Tweets backdrop with checked photos');
   ok(!E.suggestions(tweets, { photos: 0 }).some(c => /photo/i.test(c)), 'chips: no photo chip on Multiple Tweets with no photos');
+  // One checked photo: the chip would be a paid search (Swap photo clears the backdrop instead).
+  ok(!E.suggestions(tweets, { photos: 1 }).some(c => /photo/i.test(c)), 'chips: no photo chip on Multiple Tweets with one photo (no paid search)');
   ok(!E.suggestions({ workspace: 'instagram', template: 'power-rankings', fields: { rows: [] } }, { photos: 3 }).some(c => /photo/i.test(c)), 'chips: the grid still has no photo chip');
   ok(E.suggestions({ workspace: 'instagram', template: 'cover', fields: { pills: ['A'] } }, { photos: 2 }).includes('Different photo'), 'chips: the Cover is unchanged');
   // The chip reads as a local "next photo" (Stat Table / Three-Up: the page opens the slot picker).
@@ -90,7 +96,13 @@ try {
   const Brief = require('../netlify/functions/brief-design.js');
   const T = Brief._test;
   let aiCalls = 0;
-  T.deps.aiEdit = async () => { aiCalls += 1; throw new Error('no AI in this test'); };
+  // No AI unless a test queues a mocked reply.
+  let aiQueue = [];
+  T.deps.aiEdit = async () => {
+    const next = aiQueue.shift();
+    if (!next) { aiCalls += 1; throw new Error('no AI in this test'); }
+    return { text: JSON.stringify(next), cost: 0.006, model: 'mock' };
+  };
   let photoCalls = [];
   T.deps.findPhotos = async args => {
     photoCalls.push(args);
@@ -109,6 +121,49 @@ try {
   ok(photoCalls.every(c => c.exclude.includes('https://image-cdn.essentiallysports.com/old.jpg')), 'server two: never the photo already on the design');
   eq(a.body.ops[0]?.op, 'photo', `server two: a photo op comes back (${a.body.reply})`);
   ok(a.body.engine === 'rules' && aiCalls === 0, 'server two: no AI call');
+
+  // The other person's photo, or the top / bottom photo: no paid search (it
+  // would have searched the subject and changed the subject's side), the
+  // reply points at Swap photo → that side (review 2026-12-10, problem 1).
+  const noSearch = async (design, instruction, pattern, what) => {
+    photoCalls = [];
+    const r = await call({ mode: 'edit', workspace: 'instagram', brief: 'Allen vs Mahomes', design, instruction });
+    eq(r.status, 200, `${what}: 200`);
+    eq(r.body.ops, [], `${what}: no photo op`);
+    ok(photoCalls.length === 0 && aiCalls === 0 && r.body.costUsd === 0, `${what}: no search, no AI, no cost`);
+    ok(pattern.test(r.body.reply), `${what}: ${r.body.reply}`);
+  };
+  await noSearch(h2h, 'use a photo of Mahomes', /^To change Patrick Mahomes's photo, use Swap photo → Bottom: Patrick Mahomes\.$/, 'server two: "use a photo of <other player>"');
+  await noSearch(h2h, 'change Mahomes photo', /Swap photo → Bottom: Patrick Mahomes/, 'server two: "change <other player> photo"');
+  await noSearch(h2h, 'swap the bottom photo', /^To change the bottom photo \(Patrick Mahomes\), use Swap photo → Bottom: Patrick Mahomes\.$/, 'server two: "swap the bottom photo"');
+  await noSearch(h2h, 'different photo for the bottom', /Swap photo → Bottom: Patrick Mahomes/, 'server two: "different photo for the bottom"');
+  await noSearch(h2h, 'swap the top photo', /^To change the top photo \(Josh Allen\), use Swap photo → Top: Josh Allen\.$/, 'server two: "swap the top photo" (even the subject\'s side)');
+  // The surname rule leaves a suffix off (jr / sr / ii / iii / iv / v).
+  const h2hII = { ...h2h, fields: { ...h2h.fields, b: { ...h2h.fields.b, name: 'Patrick Mahomes II' } } };
+  await noSearch(h2hII, 'use a photo of Mahomes', /Swap photo → Bottom: Patrick Mahomes II/, 'server two: side b "Patrick Mahomes II" is Mahomes');
+  const quote2 = { workspace: 'instagram', template: 'double-entity-quote', label: 'Two-Person Quote', layout: 'default', subject: 'Josh Allen', sport: 'NFL', fields: { a: { quote: 'We keep going', name: 'Josh Allen' }, b: { quote: 'Respect to him', name: 'Marvin Harrison Jr.' } } };
+  await noSearch(quote2, 'use a photo of Harrison', /Swap photo → Bottom: Marvin Harrison Jr\./, 'server two: "Marvin Harrison Jr." is Harrison');
+  // No subject, or a subject on neither side: the search would change nothing.
+  await noSearch({ ...h2h, subject: '' }, 'use a celebration photo', /photo per person: use Swap photo → Top or Bottom/, 'server two: no subject');
+  await noSearch({ ...h2h, subject: 'Travis Kelce' }, 'use a celebration photo', /photo per person: use Swap photo → Top or Bottom/, 'server two: a subject on neither side');
+  // The subject's own name: a search for the subject, the name not in its words.
+  photoCalls = [];
+  const own = await call({ mode: 'edit', workspace: 'instagram', brief: 'Allen vs Mahomes', design: h2h, instruction: 'use a photo of Allen' });
+  ok(photoCalls.length > 0 && photoCalls.every(c => c.person === 'Josh Allen' && c.query === ''), `server two: "a photo of <subject>" searches the subject (${JSON.stringify(photoCalls.map(c => c.query))})`);
+  eq(own.body.ops[0]?.op, 'photo', 'server two: and returns a photo for the subject\'s side');
+  // A subject with a suffix still finds its side.
+  photoCalls = [];
+  await call({ mode: 'edit', workspace: 'instagram', brief: 'Mahomes vs Allen', design: { ...h2hII, subject: 'Patrick Mahomes' }, instruction: 'use a celebration photo' });
+  ok(photoCalls.length > 0 && photoCalls.every(c => c.person === 'Patrick Mahomes' && c.query === 'celebration'), 'server two: subject "Patrick Mahomes" is side b "Patrick Mahomes II": one search');
+  // The AI path: a photo op naming the other player is not searched either.
+  aiQueue.push({ ops: [{ op: 'photo', query: 'Mahomes trophy' }], reply: 'Swapped.' });
+  photoCalls = [];
+  const viaAi = await call({ mode: 'edit', workspace: 'instagram', brief: 'Allen vs Mahomes', design: h2h, instruction: 'show the guy from Kansas City lifting the trophy after the big win please' });
+  ok(photoCalls.length === 0, 'server two (AI): no search for the other player');
+  ok(!(viaAi.body.ops || []).some(op => op.op === 'photo'), 'server two (AI): no photo op');
+  ok(/Swap photo → Bottom: Patrick Mahomes/.test([viaAi.body.reply, ...(viaAi.body.notes || [])].join(' ')), `server two (AI): says to use Swap photo (${viaAi.body.reply} ${(viaAi.body.notes || []).join(' ')})`);
+  aiQueue = [];
+  aiCalls = 0;
 
   const table = { workspace: 'instagram', template: 'stat-table', label: 'Stat Table', layout: 'default', subject: '', fields: { title: 'Leaders', league: 'nba', team: '', columns: ['PTS'], rows: [{ name: 'Jalen Brown', team: '', stats: ['25'] }, { name: 'VJ Edgecombe', team: '', stats: ['21'] }] } };
   photoCalls = [];
@@ -138,10 +193,108 @@ try {
   ok(/if \(kind === 'slots'\) \{ openSlotPicker\(option\); return; \}/.test(brief) && /data-tpl4-pool="\$\{index\}"/.test(brief), 'page: slots -> the row / panel ES Image Pool picker');
   ok(/kind === 'backdrop'/.test(brief) && /await Apply\(\)\.setPhoto\(null\)/.test(brief), 'page: backdrop -> each photo, then none');
   ok(/swap: side => swapPhoto\(side\)/.test(brief), 'page: Edit with AI can open Swap photo');
-  ok(/photoKind\?\.\(s\.ws, design\.template\) === 'slots' && Brief\(\)\?\.swap/.test(edit), 'edit: a photo ask on a slot template opens the picker (no search)');
+  ok(/photoKind\?\.\(s\.ws, design\.template\) === 'slots'\) \{\s*const opened = Boolean\(Brief\(\)\?\.openSlots\?\.\(design\.template\)\);/.test(edit), 'edit: a photo ask on a slot template opens the picker of the template on screen (no search)');
+  ok(/setStatus\('info', opened \? 'Each photo here has its own picker/.test(edit), 'edit: "the first empty one is open" only when the picker opened');
+  ok(/openSlots: template => \{\s*if \(!session \|\| photoKindOf\(\{ template \}\) !== 'slots'/.test(brief) && /openSlotPicker\(\{ template \}\);\s*return true;/.test(brief), 'page: openSlots(template) opens that template\'s picker, not the brief option\'s');
+  ok(/const broken = url =>/.test(brief) && /p\.url && !broken\(p\.url\)/.test(brief) && /session\.brokenPhotos = \[\.\.\.\(session\.brokenPhotos \|\| \[\]\), photo\.url\]/.test(brief), 'page: a side / backdrop photo that fails to load is skipped next time');
+  ok(!/if \(photo\) session\.photoIndex = next\.index;/.test(brief) && /\(kind === 'two' \|\| kind === 'backdrop'\) && photo\) \{ const k = session\.photos\.findIndex/.test(brief), 'page: the backdrop index moves only after its photo is on');
+  ok(/catch \(error\) \{ session\.photoIndex = photoBefore; throw error; \}/.test(brief), 'page: an Edit with AI photo that did not go on keeps the brief\'s photo');
   ok(/state\.entityPhoto2 = img;\s*state\.entityPhotoName2 = /.test(apply), 'apply: side b is the second entity photo (the editor\'s own name key)');
   ok(/swapPhoto\(workspace, option, ctx\.photo, \{ who: ctx\.photoWho, topic: ctx\.photoTopic \}\)/.test(apply), 'apply: an Edit with AI photo goes to the side naming its person');
-  ok(/<script src="frameup-brief\.js\?v=20261204-photos1"><\/script>/.test(read('index.html')) && /frameup-brief\.css\?v=20261204-photos1/.test(read('index.html')), 'index.html: cache keys 20261204-photos1');
+  // Any later photos key (the next bump does not break this test).
+  ok(/<script src="frameup-brief\.js\?v=202612\d\d-photos\d+"><\/script>/.test(read('index.html')) && /frameup-brief\.css\?v=202612\d\d-photos\d+"/.test(read('index.html')), 'index.html: cache keys 202612xx-photosN');
+}
+
+// ─── 5. frameup-brief-apply.js swapPhoto in a vm (review 2026-12-10) ─────────
+{
+  const vm = await import('node:vm');
+  const makeEditor = (initial = {}, { fail = [] } = {}) => {
+    const loaded = [];
+    const ctx = {
+      console, setTimeout, clearTimeout, Promise, URL,
+      requestAnimationFrame: fn => setTimeout(fn, 0),
+      FrameUpSpec: { SUPPORTED: [], apply: async () => {}, ready: async () => {} },
+      activeWorkspace: 'instagram',
+      state: { postType: 'stats-double-ent', photo: null, photoName: '', entityPhoto2: null, entityPhotoName2: null, ...initial },
+      loadImageFromUrl: async url => { loaded.push(url); if (fail.includes(url)) throw new Error('404'); return { src: new URL(url, 'http://localhost/').href }; },
+      document: { readyState: 'complete', fonts: { ready: Promise.resolve() }, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+      addEventListener: () => {},
+      render: () => {},
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(read('frameup-brief-apply.js'), ctx, { filename: 'frameup-brief-apply.js' });
+    return { ctx, A: ctx.FrameUpBriefApply, loaded };
+  };
+  const OLD = { src: 'http://localhost/old.jpg' };
+  const KELCE = { url: 'https://photos.example/kelce.jpg', title: 'Kelce' };
+  const ALLEN = { url: 'https://photos.example/allen.jpg', title: 'Allen' };
+  const BAD = { url: 'https://photos.example/broken.jpg', title: 'Broken' };
+  const h2h = { template: 'stats-double-ent', fields: { a: { name: 'Josh Allen' }, b: { name: 'Patrick Mahomes II' } } };
+
+  // A photo whose person is on neither side: placed nowhere (it used to go on side a).
+  {
+    const { ctx, A, loaded } = makeEditor({ photo: OLD });
+    eq(await A.swapPhoto('instagram', h2h, KELCE, { who: 'Travis Kelce' }), false, 'swapPhoto: a person on neither side -> false');
+    ok(ctx.state.photo === OLD && ctx.state.entityPhoto2 === null && loaded.length === 0, 'swapPhoto: ...and nothing changes or loads');
+    eq(await A.swapPhoto('instagram', h2h, KELCE, { who: '' }), false, 'swapPhoto: no person -> false (not side a)');
+    eq(await A.swapPhoto('instagram', h2h, ALLEN, { who: 'Josh Allen', topic: true }), false, 'swapPhoto: a stand-in (topic) photo never goes on a side');
+  }
+  // A side given: placed there whoever it shows.
+  {
+    const { ctx, A } = makeEditor();
+    eq(await A.swapPhoto('instagram', h2h, KELCE, { side: 'b' }), true, 'swapPhoto: side b given -> placed');
+    ok(ctx.state.entityPhoto2?.src === KELCE.url && ctx.state.entityPhotoName2 === 'Kelce' && ctx.state.photo === null, 'swapPhoto: ...on side b only');
+    eq(await A.swapPhoto('instagram', h2h, ALLEN, { side: 'a' }), true, 'swapPhoto: side a given -> placed');
+    eq(ctx.state.photo?.src, ALLEN.url, 'swapPhoto: ...on side a');
+  }
+  // The side naming the person, a suffix left off.
+  {
+    const { ctx, A } = makeEditor();
+    eq(await A.swapPhoto('instagram', h2h, KELCE, { who: 'Patrick Mahomes' }), true, 'swapPhoto: "Patrick Mahomes" is side b "Patrick Mahomes II"');
+    ok(ctx.state.entityPhoto2?.src === KELCE.url && ctx.state.photo === null, 'swapPhoto: ...placed on side b');
+    eq(A.sideIndex(h2h, 'Mahomes'), 1, 'sideIndex: surname rule, suffix left off');
+    eq(A.sideIndex({ fields: { a: { name: 'Marvin Harrison Jr.' }, b: { name: 'X Y' } } }, 'Marvin Harrison'), 0, 'sideIndex: "Jr." left off');
+  }
+  // A photo that fails to load throws, and the photo already there stays (side a too).
+  {
+    const { ctx, A } = makeEditor({ photo: OLD, entityPhoto2: OLD }, { fail: [BAD.url] });
+    await assert.rejects(() => A.swapPhoto('instagram', h2h, BAD, { side: 'a' }), /could not be loaded/);
+    await assert.rejects(() => A.swapPhoto('instagram', h2h, BAD, { side: 'b' }), /could not be loaded/);
+    passed += 2;
+    ok(ctx.state.photo === OLD && ctx.state.entityPhoto2 === OLD, 'swapPhoto: a failed load leaves both sides as they were (side a is not blanked)');
+  }
+  // Multiple Tweets backdrop: a failed load throws and keeps the backdrop.
+  {
+    const { ctx, A } = makeEditor({ postType: 'twitter-multi', photo: OLD }, { fail: [BAD.url] });
+    await assert.rejects(() => A.swapPhoto('instagram', { template: 'twitter-multi', fields: {} }, BAD, {}), /could not be loaded/);
+    passed += 1;
+    ok(ctx.state.photo === OLD, 'swapPhoto: a backdrop that fails to load keeps the one showing');
+    eq(await A.swapPhoto('instagram', { template: 'twitter-multi', fields: {} }, ALLEN, {}), true, 'swapPhoto: a backdrop that loads -> true');
+    eq(ctx.state.photo?.src, ALLEN.url, 'swapPhoto: ...and shows');
+  }
+  // Stat Table / Three-Up: nothing here (their own picker).
+  {
+    const { A } = makeEditor();
+    eq(await A.swapPhoto('instagram', { template: 'three-up', fields: {} }, ALLEN, {}), false, 'swapPhoto: Three-Up -> false');
+  }
+  // Edit with AI (applyInPlace): a photo of someone on neither side says so
+  // instead of "swapped"; mixed with another change it does not block it.
+  {
+    const { ctx, A } = makeEditor({ photo: OLD });
+    await assert.rejects(() => A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }], { photo: KELCE, photoWho: 'Travis Kelce' }), /Neither side here is Travis Kelce/);
+    passed += 1;
+    ok(ctx.state.photo === OLD, 'applyInPlace: the photos stay');
+    await assert.rejects(() => A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }], { photo: KELCE, photoTopic: true }), /not of either person/);
+    passed += 1;
+    eq(await A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }], { photo: ALLEN, photoWho: 'Josh Allen' }), true, 'applyInPlace: the subject\'s photo goes on the subject\'s side');
+    eq(ctx.state.photo?.src, ALLEN.url, 'applyInPlace: ...side a');
+  }
+  {
+    const { A } = makeEditor({ photo: OLD }, { fail: [BAD.url] });
+    await assert.rejects(() => A.applyInPlace('instagram', h2h, [{ op: 'photo', next: true }], { photo: BAD, photoWho: 'Josh Allen' }), /could not be loaded/);
+    passed += 1;
+  }
 }
 
 console.log(`brief photo slots: ${passed} checks passed`);

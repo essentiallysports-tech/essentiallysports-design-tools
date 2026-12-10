@@ -10,10 +10,18 @@
 //   Multiple Tweets: Swap photo puts each checked photo behind the posts, then
 //     clears the backdrop;
 //   the side menu fits at 1440, 1024, 768 and 375, light and dark; no page errors.
+// Review fixes (2026-12-10):
+//   a side photo that fails to load shows "could not be loaded", leaves both
+//     sides as they were, and the next Bottom click skips it;
+//   the chip on a design whose subject is on neither side says so (no swap,
+//     the brief keeps its photo);
+//   a Head-to-Head brief switched by hand to Three-Up: "different photo" in
+//     Edit with AI opens the Three-Up panel picker (not the brief's Swap photo).
 // Run: node scripts/check-brief-photo-slots.mjs  (skips without Chrome)
 //   PHOTO_SHOTS=<dir> saves screenshots.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg } from './_qa-chrome.mjs';
 
 const CHROME = findChrome();
@@ -25,18 +33,31 @@ if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const photo = (who, n) => ({ url: `/__qa/photo/p-${who}-${n}.svg`, title: who, verified: true, sourceUrl: `https://image-cdn.essentiallysports.com/${who}-${n}.jpg` });
 const withIds = list => list.map((option, rank) => ({ ...option, id: `brief-qa-${rank}`, rank }));
 const H2H_FIELDS = { headline: 'Mahomes vs Allen', a: { name: 'Patrick Mahomes', stats: [{ value: '320', label: 'YDS' }, { value: '3', label: 'TD' }, { value: '1', label: 'INT' }, { value: '110', label: 'RTG' }] }, b: { name: 'Josh Allen', stats: [{ value: '290', label: 'YDS' }, { value: '2', label: 'TD' }, { value: '0', label: 'INT' }, { value: '105', label: 'RTG' }] } };
+// The lines the server sends with the fields (es-generate.js checkFields), so
+// the canvas shows these players (Edit with AI reads the canvas).
+const H2H_LINES = createRequire(import.meta.url)('../netlify/functions/es-generate.js').briefKit.checkFields('stats-double-ent', H2H_FIELDS).lines;
 const QUOTE_FIELDS = { a: { quote: 'We just keep winning', name: 'Patrick Mahomes', context: '' }, b: { quote: 'Our time is coming', name: 'Josh Allen', context: '' } };
 const TWEET = n => ({ url: `https://x.com/espn/status/12345678${n}`, authorName: 'ESPN', handle: 'espn', text: `Post number ${n} about the game tonight.`, dateLabel: 'Dec 4, 2026', metrics: '', avatarDataUrl: '', avatarUrl: '', verified: true });
 
 let mode = 'h2h';
+const missing = (who, n) => ({ url: `/__qa/missing/p-${who}-${n}.svg`, title: who, verified: true, sourceUrl: `https://image-cdn.essentiallysports.com/${who}-${n}-gone.jpg` });
 let calls = [];
 const api = async (req, url, body) => {
   if (url.pathname !== '/api/brief-design') return null;
   calls.push(body);
   if (body?.mode === 'edit') return { status: 200, body: { ok: false, reply: 'Nothing changed.', ops: [], kind: 'none', engine: 'rules', tier: 'free', costUsd: 0, ms: 1 } };
   if (mode === 'h2h') {
-    return { status: 200, delay: 200, body: { options: withIds([{ template: 'stats-double-ent', label: 'Head-to-Head Stats', why: 'Both players, the same four stats', layout: 'default', fields: H2H_FIELDS, lines: [], listicle: null, sport: 'NFL', team: '', warnings: [], source: 'ai' }]),
+    return { status: 200, delay: 200, body: { options: withIds([{ template: 'stats-double-ent', label: 'Head-to-Head Stats', why: 'Both players, the same four stats', layout: 'default', fields: H2H_FIELDS, lines: H2H_LINES, listicle: null, sport: 'NFL', team: '', warnings: [], source: 'ai' }]),
       photos: [photo('mahomes', 1), photo('mahomes', 2)], sidePhotos: [{ slot: 'right', who: 'Josh Allen', photos: [photo('allen', 1), photo('allen', 2)] }], tweets: [], subject: 'Patrick Mahomes', notes: [], engine: 'ai', ms: 200, costUsd: 0.002 } };
+  }
+  if (mode === 'h2h-broken') {
+    return { status: 200, delay: 200, body: { options: withIds([{ template: 'stats-double-ent', label: 'Head-to-Head Stats', why: 'Both players, the same four stats', layout: 'default', fields: H2H_FIELDS, lines: H2H_LINES, listicle: null, sport: 'NFL', team: '', warnings: [], source: 'ai' }]),
+      photos: [photo('mahomes', 1), photo('mahomes', 2)], sidePhotos: [{ slot: 'right', who: 'Josh Allen', photos: [photo('allen', 1), missing('allen', 9), photo('allen', 2)] }], tweets: [], subject: 'Patrick Mahomes', notes: [], engine: 'ai', ms: 200, costUsd: 0.002 } };
+  }
+  if (mode === 'h2h-kelce') {
+    // The brief's subject is on neither side (the photos are of Kelce).
+    return { status: 200, delay: 200, body: { options: withIds([{ template: 'stats-double-ent', label: 'Head-to-Head Stats', why: 'Both players, the same four stats', layout: 'default', fields: H2H_FIELDS, lines: H2H_LINES, listicle: null, sport: 'NFL', team: '', warnings: [], source: 'ai' }]),
+      photos: [photo('kelce', 1), photo('kelce', 2)], sidePhotos: [{ slot: 'right', who: 'Josh Allen', photos: [photo('allen', 1)] }], tweets: [], subject: 'Travis Kelce', notes: [], engine: 'ai', ms: 200, costUsd: 0.002 } };
   }
   if (mode === 'quote-b' || mode === 'quote-one') {
     // The brief is about Allen (side b); the plan found one other photo of Mahomes.
@@ -166,6 +187,50 @@ try {
   expect(await waitFor(`/mahomes-1/.test(${top}) && /allen-2/.test(${bottom})`, 6000), 'h2h chip: the top (Mahomes) takes his next photo; Allen stays');
   expect(!calls.some(c => c?.mode === 'edit'), 'h2h chip: no server call');
   await waitFor(idle, 6000);
+
+  // ── A side photo that fails to load: a message, both sides stay, the next click skips it.
+  expect(await design('h2h-broken', 'Mahomes vs Allen this season, again: Patrick Mahomes 320 YDS, 3 TD, 1 INT, 110 RTG; Josh Allen 290 YDS, 2 TD, 0 INT, 105 RTG'), 'broken: ready');
+  expect(await waitFor(`state.postType === 'stats-double-ent' && /mahomes-1/.test(${top}) && /allen-1/.test(${bottom})`, 8000), 'broken: Mahomes top, Allen bottom');
+  await evaluate(`(() => { window.__toasts = []; const t = window.showToast; window.showToast = (m, k) => { window.__toasts.push(m); return t?.(m, k); }; return true; })()`);
+  await evaluate(`${swap}.click(), true`);
+  await waitFor(`!document.querySelector('[data-swap-menu]').hidden`, 2000);
+  await evaluate(`${items}[1].click(), true`);
+  expect(await waitFor(`window.__toasts.some(m => /could not be loaded/.test(m))`, 8000), 'broken: "That photo could not be loaded." shows');
+  await waitFor(idle, 6000);
+  expect(await evaluate(`/allen-1/.test(${bottom}) && /mahomes-1/.test(${top})`), 'broken: both sides stay as they were');
+  await evaluate(`${swap}.click(), true`);
+  await waitFor(`!document.querySelector('[data-swap-menu]').hidden`, 2000);
+  await evaluate(`${items}[1].click(), true`);
+  expect(await waitFor(`/allen-2/.test(${bottom}) && /mahomes-1/.test(${top})`, 6000), 'broken: the next Bottom click skips the broken photo (Allen photo 2)');
+  await waitFor(idle, 6000);
+
+  // ── The chip when the subject is on neither side: says so, nothing changes.
+  expect(await design('h2h-kelce', 'Kelce on Mahomes vs Allen: Patrick Mahomes 320 YDS, 3 TD, 1 INT, 110 RTG; Josh Allen 290 YDS, 2 TD, 0 INT, 105 RTG'), 'neither: ready');
+  await waitFor(`state.postType === 'stats-double-ent' && /allen-1/.test(${bottom})`, 8000);
+  const before = await evaluate(`JSON.stringify([${top}, ${bottom}, window.FrameUpBrief.session().photoIndex])`);
+  calls = [];
+  expect(await chip('Different photo'), 'neither: Edit with AI offers "Different photo"');
+  expect(await waitFor(`/Neither side here is Travis Kelce/.test(document.querySelector('.fu-brief__edit-status')?.textContent || '')`, 6000), 'neither: the chip says neither side is the subject (not "swapped")');
+  expect(await evaluate(`JSON.stringify([${top}, ${bottom}, window.FrameUpBrief.session().photoIndex])`) === before, 'neither: both sides and the brief\'s photo stay');
+  expect(!calls.some(c => c?.mode === 'edit'), 'neither: no server call');
+  await waitFor(idle, 6000);
+
+  // ── A Head-to-Head switched by hand to Three-Up: Edit with AI opens the
+  // Three-Up panel picker (it used to run the brief option's Swap photo).
+  expect(await design('h2h', 'Mahomes vs Allen, one more time: Patrick Mahomes 320 YDS, 3 TD, 1 INT, 110 RTG; Josh Allen 290 YDS, 2 TD, 0 INT, 105 RTG'), 'hand-switched: ready');
+  await waitFor(`state.postType === 'stats-double-ent' && /mahomes-1/.test(${top})`, 8000);
+  await evaluate(`(switchInstagramPostType('three-up'), render(), true)`);
+  expect(await waitFor(`state.postType === 'three-up' && window.FrameUpBriefEdit.designNow()?.design.template === 'three-up'`, 6000), 'hand-switched: the design on screen is Three-Up, the brief option is still Head-to-Head');
+  await evaluate(`(window.FrameUpBrief.open(), true)`);
+  await sleep(300);
+  const handBefore = await evaluate(`JSON.stringify([window.FrameUpBrief.session().photoIndex, document.querySelector('[data-swap-menu]').hidden])`);
+  calls = [];
+  await evaluate(`(window.FrameUpBriefEdit.run('different photo'), true)`);
+  expect(await waitFor(`!document.querySelector('#three-up-fields [data-tpl4-pool-box="0"]').hidden`, 4000), 'hand-switched: the Three-Up panel 1 ES Image Pool search opens');
+  expect(await evaluate(`JSON.stringify([window.FrameUpBrief.session().photoIndex, document.querySelector('[data-swap-menu]').hidden])`) === handBefore, 'hand-switched: the brief\'s photo and Swap photo menu are untouched');
+  expect(/first empty one is open/.test(await evaluate(`document.querySelector('.fu-brief__edit-status')?.textContent || ''`)), 'hand-switched: the status says the picker is open');
+  expect(!calls.some(c => c?.mode === 'edit'), 'hand-switched: no server call');
+  await shot('hand-switched-three-up');
 
   // ── Two-Person Quote about Allen (side b): the chip swaps the bottom photo.
   expect(await design('quote-b', 'Mahomes and Allen trade words: "We just keep winning" - Patrick Mahomes; "Our time is coming" - Josh Allen'), 'quote: ready');

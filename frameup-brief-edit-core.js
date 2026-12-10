@@ -645,10 +645,11 @@
     if (PILLS.has(key)) out.push('Bigger headline');
     // The main photo, or a two-person design's subject side: the next checked
     // photo (or one search). A Stat Table / Three-Up opens its slot picker; the
-    // Multiple Tweets backdrop takes the next checked photo (audit X3).
+    // Multiple Tweets backdrop takes the next checked photo, so the chip needs
+    // another one (with one photo it would be a paid search; audit X3).
     const photoKind = core()?.photoKind ? core().photoKind(ws, design.template) : (core()?.templateOf?.(ws, design.template)?.photo ? 'one' : '');
     if (photoKind === 'one' || photoKind === 'two') out.push(photos > 1 ? 'Different photo' : 'Celebration photo');
-    else if (photoKind === 'slots' || (photoKind === 'backdrop' && photos > 0)) out.push('Different photo');
+    else if (photoKind === 'slots' || (photoKind === 'backdrop' && photos > 1)) out.push('Different photo');
     const paletted = PALETTED.has(ws) && !(ws === 'instagram' && NO_PALETTE.has(design.template));
     if (paletted && design.team) out.push('Team colours');
     if (paletted) out.push('Darker');
