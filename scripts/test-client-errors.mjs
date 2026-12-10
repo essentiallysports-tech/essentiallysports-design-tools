@@ -147,6 +147,24 @@ const flushTimers = () => new Promise(resolve => setTimeout(resolve, 2200));
   assert.ok(!errors.some(error => error.source.includes('other.example.com')), 'other sites are not watched');
 }
 {
+  // A script with a fallback (es-auth.js's Supabase SDK sources, frameup-brief.js's
+  // retry with a fresh key) is not reported when it fails; the last try is.
+  const w = fakeWindow();
+  install(w.win);
+  const tag = (src, attrs = {}) => ({ tagName: 'SCRIPT', src, dataset: { ...attrs }, getAttribute: name => (name.startsWith('data-') && attrs[name.slice(5)] != null ? attrs[name.slice(5)] : null) });
+  w.fire('error', { target: tag('https://frameup.essentiallysports.com/vendor/supabase-js-2.118.0.min.js', { fallback: 'next-source' }) });
+  w.fire('error', { target: tag('https://frameup.essentiallysports.com/frameup-brief-core.js?v=1', { fallback: 'retry' }) });
+  w.fire('error', { target: { tagName: 'SCRIPT', src: 'https://frameup.essentiallysports.com/old.js', getAttribute: name => (name === 'data-fallback' ? '' : null) } });
+  w.fire('error', { target: tag('https://frameup.essentiallysports.com/frameup-brief-core.js?v=1&r=2') });
+  await flushTimers();
+  const posts = w.requests.filter(request => request.url === '/api/client-errors');
+  const errors = posts.flatMap(post => JSON.parse(post.init.body).errors);
+  assert.deepEqual(errors.map(error => [error.kind, error.source]), [['resource', '/frameup-brief-core.js']], 'only the load with no fallback left is reported');
+  assert.equal(reporterLib.hasFallback({ dataset: { fallback: 'retry' } }), true);
+  assert.equal(reporterLib.hasFallback({ dataset: {} }), false);
+  assert.equal(reporterLib.hasFallback(null), false);
+}
+{
   const w = fakeWindow({ session: null });
   install(w.win);
   w.fire('unhandledrejection', { reason: new Error('signed out error') });

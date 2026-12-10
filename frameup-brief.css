@@ -918,6 +918,8 @@ html[data-theme="dark"] .fu-brief-dock .fu-brief__edit-input::placeholder { colo
 .fu-brief__edit-status .fu-brief__spinner { margin-top: 2px; }
 .fu-brief__edit-status[data-tone="good"] { color: var(--fb-ink); }
 .fu-brief__edit-status[data-tone="warn"] { color: var(--fb-ink); padding-left: 12px; box-shadow: inset 4px 0 0 var(--fb-warn); }
+/* Try again under an AI timeout / failure, or when Edit with AI didn't load. */
+.fu-brief__edit-retry { justify-self: start; margin-top: calc(-1 * var(--es-space-1, 4px)); }
 .fu-brief__edit-offer:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); justify-items: start; }
 .fu-brief__edit-offer-text { margin: 0; color: var(--fb-ink-2); font: 400 13px/20px var(--es-font-ui, "Roboto", sans-serif); }
 .fu-brief__edit-log:not([hidden]) { display: grid; gap: var(--es-space-2, 8px); }

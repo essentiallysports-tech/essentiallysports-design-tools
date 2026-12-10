@@ -91,6 +91,15 @@
   // in JSON ("that post has no video": a missing endpoint answers in HTML),
   // or a "not set up" / "switched off" / "budget used up" reply.
   const DELIBERATE_REASONS = new Set(['off', 'feature-off', 'switched-off', 'not-configured', 'budget', 'user-limit', 'team-limit', 'limit-unknown', 'no-video', 'private-file']);
+  // A script / stylesheet tag whose loader has a fallback (es-auth.js's
+  // Supabase SDK sources, frameup-brief.js's retry with a fresh key).
+  function hasFallback(target) {
+    try {
+      return Boolean(target?.dataset?.fallback || (typeof target?.getAttribute === 'function' && target.getAttribute('data-fallback') != null));
+    } catch (error) {
+      return false;
+    }
+  }
   function isDeliberateAnswer({ status, contentType = '', body = null } = {}) {
     if (!/json/i.test(String(contentType))) return false;
     if (status === 404) return true;
@@ -226,6 +235,9 @@
         // so is anything while offline or leaving the page).
         if (target.tagName !== 'SCRIPT' && !(target.tagName === 'LINK' && target.rel === 'stylesheet')) return;
         if (leaving || offline()) return;
+        // A tag with a fallback (data-fallback: the loader tries another
+        // source or a fresh key next) is reported only if that fails too.
+        if (hasFallback(target)) return;
         reporter.capture({ kind: 'resource', message: `${target.tagName === 'SCRIPT' ? 'Script' : 'Stylesheet'} failed to load`, source: target.src || target.href || '' });
         return;
       }
@@ -320,5 +332,5 @@
     });
   }
 
-  return { createReporter, scrub, scrubUrl, scrubStack, fingerprintOf, isDeliberateAnswer, install, ENDPOINT, MAX_BODY, PER_MINUTE, PER_PAGE };
+  return { createReporter, scrub, scrubUrl, scrubStack, fingerprintOf, isDeliberateAnswer, hasFallback, install, ENDPOINT, MAX_BODY, PER_MINUTE, PER_PAGE };
 }));

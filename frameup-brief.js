@@ -43,15 +43,36 @@
   const BASE = SRC ? SRC.replace(/frameup-brief\.js(?:[?#].*)?$/, '') : '';
   const IN_FRAME = window.top !== window;
 
+  // A child script that fails to load (a network blip) is tried once more
+  // with a fresh key. The first tag is marked data-fallback, so the error
+  // reporter (frameup-errors.js) only reports a load that stays broken.
   function load(name) {
-    return new Promise((resolve, reject) => {
+    const attempt = (src, fallback) => new Promise((resolve, reject) => {
       const tag = document.createElement('script');
-      tag.src = `${BASE}${name}?v=${VERSION}`;
+      tag.src = src;
       tag.async = false;
+      if (fallback) tag.dataset.fallback = 'retry';
       tag.onload = () => resolve();
-      tag.onerror = () => reject(new Error(`${name} did not load`));
+      tag.onerror = () => { tag.remove(); reject(new Error(`${name} did not load`)); };
       document.head.appendChild(tag);
     });
+    return attempt(`${BASE}${name}?v=${VERSION}`, true)
+      .catch(() => attempt(`${BASE}${name}?v=${VERSION}&r=${Date.now()}`, false));
+  }
+  // Each child script once: a script that already ran is not loaded again.
+  const LIBS = { 'frameup-brief-core.js': 'FrameUpBriefCore', 'frameup-brief-apply.js': 'FrameUpBriefApply' };
+  const EDIT_LIBS = { 'frameup-brief-edit-core.js': 'FrameUpBriefEditCore', 'frameup-brief-edit.js': 'FrameUpBriefEdit' };
+  const loadAll = map => Promise.all(Object.entries(map).filter(([, global]) => !window[global]).map(([name]) => load(name)));
+  // The promise is kept while it can still succeed and dropped when it
+  // fails, so the next Design click tries again (as frameup-layout-ai.js libs()).
+  let libsPromise = null;
+  let onLibs = null; // set once the page is wired (the bottom of this file)
+  function libs() {
+    if (!libsPromise) {
+      libsPromise = loadAll(LIBS).then(() => { try { onLibs?.(); } catch (error) { console.warn('[brief] could not start:', error); } });
+      libsPromise.catch(() => { libsPromise = null; });
+    }
+    return libsPromise;
   }
 
   // ─── Feature flag ─────────────────────────────────────────────────────────
@@ -69,10 +90,22 @@
 
   // Flag off: nothing loads. The renderer frame only needs the appliers.
   if (!IN_FRAME && !enabled()) return;
-  const libs = Promise.all([load('frameup-brief-core.js'), load('frameup-brief-apply.js')]);
+  libs().catch(error => console.warn('[brief] could not start:', error));
   if (IN_FRAME) return;
   // Edit with AI: only the editor page (the renderer frame never edits).
-  const editLibs = libs.then(() => Promise.all([load('frameup-brief-edit-core.js'), load('frameup-brief-edit.js')])).catch(error => console.warn('[brief] Edit with AI could not start:', error));
+  // Retried the same way; a failure shows a note with Try again in the
+  // edit box's place (paintResult).
+  let editPromise = null;
+  let editFailed = false;
+  function editLibs() {
+    if (!editPromise) {
+      editFailed = false;
+      editPromise = libs().then(() => loadAll(EDIT_LIBS));
+      editPromise.catch(error => { editPromise = null; editFailed = true; console.warn('[brief] Edit with AI could not start:', error); });
+    }
+    return editPromise;
+  }
+  editLibs().catch(() => {});
 
   const API = '/api/brief-design';
   const TOOLS = { instagram: 'social', newsletter: 'newsletter', youtube: 'youtube' };
@@ -171,9 +204,13 @@
   // (limits, switched off, nothing to design); never an internal error.
   const FRIENDLY = 'The design service had a problem. Try again in a moment.';
   const RAW = /\b(?:error|exception|undefined|null|stack|TypeError|ReferenceError|SyntaxError|at\s+\S+\s*\(|ECONN|fetch failed|Internal)\b/i;
+  // The AI itself failed (brief-design edit / rewrite): the server says why
+  // in a plain sentence, and Try again is the answer.
+  const AI_FAILED = { 'ai-timeout': 'The AI took too long, so nothing changed. Try again.', 'ai-upstream': 'The AI service didn’t answer, so nothing changed. Try again in a moment.' };
   function friendlyMessage(status, data) {
     const text = String((data && (data.notice && data.skipped ? data.notice : data.error)) || '').trim();
     if (status === 429) return text && !RAW.test(text) ? text : 'Too many designs this hour. Take a short break and try again.';
+    if (AI_FAILED[data?.reason]) return text && !RAW.test(text) && text.length <= 200 ? text : AI_FAILED[data.reason];
     if (text && !RAW.test(text) && text.length <= 200 && (status < 500 || data?.reason === 'feature-off' || data?.skipped)) return text;
     return FRIENDLY;
   }
@@ -198,6 +235,8 @@
       const error = new Error(friendlyMessage(response.status, data));
       error.status = response.status;
       error.reason = data.reason || (data.skipped ? 'free' : '');
+      // An AI timeout or upstream failure: worth one more try as it is.
+      error.retryable = data.retryable === true || Boolean(AI_FAILED[error.reason]);
       // A server failure (not a limit, not a switch, not "nothing to design")
       // falls back to designing from the brief's own words.
       error.fallback = (response.status >= 500 && !['feature-off', 'off', 'limit-unknown'].includes(error.reason) && !data.skipped) || response.status === 0;
@@ -465,7 +504,7 @@
       discard: q('[data-brief="discard"]'), countLine: q('.fu-brief__count'), hint: q('.fu-brief__hint'),
       chip: q('.fu-brief__chip'), chipImg: q('.fu-brief__chip-img'), chipText: q('.fu-brief__chip-text'),
       panel: q('.fu-brief__panel'), progress: q('.fu-brief__progress'), steps: [...panel.querySelectorAll('.fu-brief__steps li')],
-      error: q('.fu-brief__error'), errorText: q('.fu-brief__error-text'), retry: q('[data-brief="retry"]'),
+      error: q('.fu-brief__error'), errorText: q('.fu-brief__error-text'), retry: q('[data-brief="retry"]'), errorEdit: q('[data-edit="error"]'),
       result: q('.fu-brief__result'), why: q('.fu-brief__why'), opts: q('.fu-brief__opts'), notes: q('.fu-brief__notes:not(.fu-brief__notes--quiet)'),
       rewrite: q('[data-brief="rewrite"]'), menu: q('.fu-brief__menu'), swap: q('[data-brief="swap"]'), another: q('[data-brief="another"]'),
       restoreBtn: q('[data-brief="restore"]'),
@@ -836,7 +875,8 @@
         case 'attach': els.file.click(); break;
         case 'unattach': setOwnPhoto(null); els.input.focus(); break;
         case 'cancel': cancel(); break;
-        case 'retry': run(lastAsk); break;
+        case 'retry': retry(); break;
+        case 'edit-retry': retryEdit(); break;
         case 'close': closeDock(); break;
         case 'more': sentOpen = !sentOpen; paint(); break;
         case 'edit': startEdit(); break;
@@ -971,8 +1011,33 @@
     setBusy(false);
     els.errorText.textContent = error.message || 'Something went wrong. Try again.';
     els.retry.hidden = error.reason === 'free' || error.reason === 'feature-off';
+    // A script that didn't load: Try again loads it again; a second failure
+    // offers Reload. Editing the brief can't help, so that button steps aside.
+    const reload = error.reason === 'load' && loadFails > 1;
+    els.retry.textContent = reload ? 'Reload' : 'Try again';
+    els.retry.dataset.reload = String(reload);
+    els.errorEdit.hidden = error.reason === 'load';
+    if (error.reason !== 'load') retryLoad = null;
     if (!dockOpen) openDock('none');
     setView('error');
+  }
+  // A child script didn't load (after its own retry): a calm message with
+  // Try again, never a dead Design button. again() repeats what was asked.
+  const LOAD_FAILED = 'Part of FrameUp didn’t load. Check your connection and try again.';
+  let loadFails = 0;
+  let retryLoad = null;
+  function loadFailed(error, again) {
+    console.warn('[brief] could not load:', error);
+    loadFails += 1;
+    retryLoad = again;
+    if (!root?.isConnected || !els.errorText) return;
+    fail(Object.assign(new Error(LOAD_FAILED), { reason: 'load' }));
+  }
+  function retry() {
+    if (els.retry.dataset.reload === 'true') { location.reload(); return; }
+    const again = retryLoad;
+    retryLoad = null;
+    if (again) again(); else run(lastAsk);
   }
 
   // ─── Run ──────────────────────────────────────────────────────────────────
@@ -1002,7 +1067,16 @@
     sentOpen = false;
     editing = false;
     notesOpen = false;
-    await libs;
+    try {
+      await libs();
+    } catch (error) {
+      if (running !== controller) return;
+      running = null;
+      loadFailed(error, () => run(opts));
+      return;
+    }
+    if (running !== controller) return;
+    loadFails = 0;
     renderer(ws).catch(() => {});
     setBusy(true);
     if (!dockOpen) openDock('none');
@@ -1183,7 +1257,8 @@
   // design photo, use the page accent on this first design, then design.
   // Only called after a click in Newsroom. -> true when a design was made.
   async function start(opts = {}) {
-    await libs;
+    let missing = null;
+    try { await libs(); } catch (error) { missing = error; }
     for (let i = 0; i < 50 && !root?.isConnected; i++) {
       try { mount(); } catch (error) { /* the editor is still loading */ }
       if (root?.isConnected) break;
@@ -1193,6 +1268,8 @@
     const brief = String(opts.brief || '').trim().slice(0, MAX_BRIEF);
     if (brief.length < 3) return false;
     els.input.value = brief;
+    // A script didn't load: the panel says so, and Try again starts over.
+    if (missing) { loadFailed(missing, () => start(opts)); return false; }
     const photo = opts.photo;
     const proxied = photo && typeof photo.url === 'string' && /^\/api\/es-image-search\?image=https%3A%2F%2F/.test(photo.url);
     // The face box (0..1 x, y, w, h): the apply step crops around it (setPhoto focus).
@@ -1571,7 +1648,36 @@
       requestAnimationFrame(() => { try { els.notes.querySelector('.fu-brief__note--act')?.scrollIntoView({ block: 'nearest' }); } catch (error) { /* older browsers */ } });
     }
     try { window.FrameUpBriefEdit?.paint?.(); } catch (error) { /* the edit box is optional */ }
+    paintEditMissing(html);
     paintStrip();
+  }
+  // Edit with AI didn't load: a note with Try again in its place (Reload
+  // after a second failure). Once it loads, frameup-brief-edit.js builds the box.
+  let editRetries = 0;
+  function paintEditMissing(html) {
+    if (window.FrameUpBriefEdit || !editFailed || !els.editBox) return;
+    els.editBox.hidden = Boolean(html);
+    const reload = editRetries > 0;
+    els.editBox.innerHTML = `<p class="fu-brief__edit-status" data-tone="warn">Edit with AI didn’t load. Check your connection and try again.</p>
+      <button type="button" class="fu-brief__btn is-quiet fu-brief__edit-retry" data-brief="edit-retry" data-reload="${reload}">${reload ? 'Reload' : 'Try again'}</button>`;
+  }
+  async function retryEdit() {
+    const button = els.editBox.querySelector('[data-brief="edit-retry"]');
+    if (button?.dataset.reload === 'true') { location.reload(); return; }
+    if (button) { button.disabled = true; button.textContent = 'Loading…'; }
+    try {
+      await editLibs();
+      announce('Edit with AI is ready.');
+    } catch (error) {
+      editRetries += 1;
+      announce('Edit with AI still didn’t load. Reload the page to try again.');
+    }
+    if (session && view === 'result') paintResult();
+    // Focus stays on the box: the edit input, or the new Reload button.
+    requestAnimationFrame(() => {
+      if (window.FrameUpBriefEdit) window.FrameUpBriefEdit.focus?.();
+      else els.editBox.querySelector('[data-brief="edit-retry"]')?.focus({ preventScroll: true });
+    });
   }
 
   async function pick(index) {
@@ -1774,7 +1880,8 @@
     const ws = page();
     const read = window.FrameUpBriefEdit?.readCanvas?.();
     if (!EDITORS.has(ws) || !read?.option) { window.showToast?.('Edit with AI works on Design from a brief templates. Pick one of those first.', 'info'); return; }
-    await libs;
+    try { await libs(); } catch (error) { loadFailed(error, () => editCanvas()); return; }
+    loadFails = 0;
     session = {
       ws, brief: '', options: [read.option], photos: read.photos || [], photoIndex: 0, current: 0, thumbs: [], startedAt: performance.now(),
       tweets: read.tweets || [], cutouts: read.cutouts || [], subject: read.subject || '', article: null,
@@ -1900,8 +2007,13 @@
   new MutationObserver(mount).observe(document.body, { attributes: true, attributeFilter: ['data-current-page', 'data-newsletter-asset'] });
   window.addEventListener('hashchange', () => setTimeout(mount, 60));
 
-  libs.then(() => {
-    mount();
+  // Once the scripts are in (now, or after a later Design click loaded what
+  // failed the first time): mount, the export origin and ⌘K.
+  onLibs = () => {
+    onLibs = null;
+    try { mount(); } catch (error) { /* mounted again on the next page change */ }
+    // Loaded on a later try: Edit with AI (which waited for these) loads now too.
+    if (editFailed) editLibs().then(() => { if (session && view === 'result') paintResult(); }, () => {});
     try { window.FrameUpSpec?.setOrigin?.(originNow); } catch (error) { /* export origin is optional */ }
     window.FrameUpShell?.addPaletteSource?.(() => [{
       label: 'AI',
@@ -1913,7 +2025,7 @@
         run: focusBrief,
       }],
     }]);
-  }).catch(error => console.warn('[brief] could not start:', error));
+  };
 
   window.FrameUpBrief = Object.freeze({
     VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: () => openDock(), close: () => closeDock(), start,
@@ -1923,7 +2035,7 @@
       box: () => els.editBox, post, announce, applyEdit, applySlideEdit, slideScope: () => slideScope(), editCanvas, ctxFor: index => (session ? ctxFor(index) : null),
       pick: index => pick(index), busy: () => Boolean(running) || Boolean(root?.classList.contains('is-busy')), asOneStep, paint: () => paintResult(),
       refresh: () => paint(), newBrief: () => { session = null; view = 'compose'; editing = false; openDock('input'); paint(); },
-      ready: () => editLibs,
+      ready: () => editLibs(),
     }),
   });
 })();

@@ -31,7 +31,7 @@ export async function startServer({ api = null, extra = null } = {}) {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/__blank') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>blank</title>'); return; }
     const made = extra?.(url);
-    if (made) { res.writeHead(200, { 'content-type': made.type, 'cache-control': 'no-store' }); res.end(made.body); return; }
+    if (made) { res.writeHead(made.status || 200, { 'content-type': made.type, 'cache-control': 'no-store' }); res.end(made.body); return; }
     if (url.pathname.startsWith('/api/')) {
       let raw = '';
       for await (const chunk of req) raw += chunk;

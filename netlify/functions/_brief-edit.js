@@ -245,6 +245,17 @@ async function photoFor(op, design, { findPhotos, track, ms }) {
   return { photos, cost };
 }
 
+// Why an AI call failed (not a budget reply or a switched-off feature), for
+// the page's plain message: 'ai-timeout' when the model ran out of time
+// (AbortSignal.timeout, the gateway's "ran out of time"), else 'ai-upstream'
+// (the AI service answered with an error, or nothing usable).
+const TIMEOUT_WORDS = /\b(?:TimeoutError|AbortError|timeout|timed?\s*out|ran out of time|aborted)\b/i;
+function aiFailure(error) {
+  if (error?.code === 'timeout' || TIMEOUT_WORDS.test(`${error?.name || ''} ${error?.message || ''}`)) return 'ai-timeout';
+  const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
+  return attempts.length && attempts.every(a => TIMEOUT_WORDS.test(String(a?.error || ''))) ? 'ai-timeout' : 'ai-upstream';
+}
+
 // ─── Edit ──────────────────────────────────────────────────────────────────
 // kit: { aiText, checkOption, findPhotos, gatherFacts, canAi, isBudgetError }
 async function edit({ workspace, brief = '', design: rawDesign, instruction, history = [], fromCanvas = false, options = [], current = 0, kit, track = {} }) {
@@ -367,7 +378,8 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
     if (kit.isBudgetError?.(error)) return { status: 503, body: { error: "This week's AI budget is used up, so AI edits are paused until it resets. Simple ones still work: bigger headline, darker, team colours, text to the top.", reason: 'budget' } };
     if (error?.code === 'feature-off') return { status: 503, body: { error: error.message, reason: 'feature-off' } };
     console.error('brief-design edit failed:', String(error?.message || error).slice(0, 200));
-    return { status: 502, body: { error: 'The AI edit did not answer. Try again in a moment.' } };
+    const reason = aiFailure(error);
+    return { status: 502, body: { error: reason === 'ai-timeout' ? 'The AI took too long on this change, so nothing changed. Try again, or ask for a smaller change.' : 'The AI service didn’t answer, so nothing changed. Try again in a moment.', reason, retryable: true } };
   }
   const applied = result.ops;
   let reply = cut(parsed.reply, 220);
@@ -395,4 +407,4 @@ async function edit({ workspace, brief = '', design: rawDesign, instruction, his
   };
 }
 
-module.exports = { edit, ownWords, cleanDesign, systemPrompt, userPrompt, checkOp, checkSlides, photoFor, FALLBACKS, TEAMS, EDIT_LIMITS, EDIT_TOKENS, clock };
+module.exports = { edit, aiFailure, ownWords, cleanDesign, systemPrompt, userPrompt, checkOp, checkSlides, photoFor, FALLBACKS, TEAMS, EDIT_LIMITS, EDIT_TOKENS, clock };

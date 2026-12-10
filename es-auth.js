@@ -423,7 +423,9 @@
     return sources;
   }
 
-  function loadSdkFrom(src, timeoutMs) {
+  // fallback: another source follows, so the error reporter
+  // (frameup-errors.js) skips this tag's load error (data-fallback).
+  function loadSdkFrom(src, timeoutMs, fallback = false) {
     return new Promise(resolve => {
       const existingScript = typeof document.querySelector === 'function'
         ? document.querySelector(`script[src="${src}"]`)
@@ -446,6 +448,7 @@
         script.crossOrigin = 'anonymous';
         script.src = src;
         script.async = true;
+        if (fallback && typeof script.setAttribute === 'function') script.setAttribute('data-fallback', 'next-source');
       }
       if (typeof script.addEventListener === 'function') {
         script.addEventListener('load', () => complete(true));
@@ -478,7 +481,7 @@
         const isLast = index === sources.length - 1;
         // The same-origin copy gets a shorter wait so a broken deploy falls
         // through to the CDN quickly.
-        if (await loadSdkFrom(sources[index], isLast ? timeoutMs : Math.min(timeoutMs, 5000))) {
+        if (await loadSdkFrom(sources[index], isLast ? timeoutMs : Math.min(timeoutMs, 5000), !isLast)) {
           sdkSource = sources[index] === SUPABASE_SDK_URL ? 'cdn' : 'local';
           return true;
         }

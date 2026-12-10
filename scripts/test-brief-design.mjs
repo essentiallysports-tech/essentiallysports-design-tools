@@ -466,7 +466,7 @@ console.warn = quiet.warn;
   const spec = fs.readFileSync(path.join(root, 'frameup-spec.js'), 'utf8');
   ok(/setOrigin/.test(spec) && /originProvider\(\)/.test(spec) && /brand, setOrigin/.test(spec), 'spec bridge: origin hook and brand step');
   const client = fs.readFileSync(path.join(root, 'frameup-brief.js'), 'utf8');
-  ok(/load\('frameup-brief-core\.js'\)/.test(client) && /load\('frameup-brief-apply\.js'\)/.test(client) && /\?v=\$\{VERSION\}/.test(client), 'client: loads its own files with its own cache key');
+  ok(/const LIBS = \{ 'frameup-brief-core\.js': 'FrameUpBriefCore', 'frameup-brief-apply\.js': 'FrameUpBriefApply' \}/.test(client) && /\?v=\$\{VERSION\}/.test(client), 'client: loads its own files with its own cache key');
   ok(/if \(!IN_FRAME && !enabled\(\)\) return;/.test(client), 'client: flag off loads nothing');
   ok(/setOrigin\?\.\(originNow\)/.test(client) && /'brief-export'/.test(client) && /'brief-design'/.test(client), 'client: learning rows and export origin');
   const apply = fs.readFileSync(path.join(root, 'frameup-brief-apply.js'), 'utf8');

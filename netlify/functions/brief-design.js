@@ -2408,7 +2408,8 @@ async function rewrite({ workspace, brief, option, how, event, token, email }) {
   } catch (error) {
     if (isBudgetError(error)) return { status: 503, body: { error: "This week's AI budget is used up, so rewrites are paused until it resets.", reason: 'budget' } };
     console.error('brief-design rewrite failed:', String(error?.message || error).slice(0, 200));
-    return { status: 502, body: { error: 'The rewrite failed. Try again in a moment.' } };
+    const reason = EDITS.aiFailure(error);
+    return { status: 502, body: { error: reason === 'ai-timeout' ? 'The AI took too long on this rewrite. Try again.' : 'The AI service didn’t answer. Try again in a moment.', reason, retryable: true } };
   }
 }
 

@@ -402,7 +402,36 @@ const edit = (key, instruction, extra = {}) => call({ mode: 'edit', workspace: '
   reset();
   aiQueue.push(new Error('socket hang up'));
   res = await edit('cover', 'shorten the headline');
-  ok(res.status === 502 && /did not answer/.test(res.body.error), 'an AI failure is a plain message');
+  ok(res.status === 502 && /didn’t answer/.test(res.body.error), 'an AI failure is a plain message');
+  ok(res.body.reason === 'ai-upstream' && res.body.retryable === true, `an upstream AI failure says why: reason ai-upstream, retryable (${res.body.reason})`);
+  // An AI timeout (the 3 Dec grid edit: the fast call ran out of time) says so.
+  for (const [what, error] of [
+    ['AbortSignal.timeout', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })],
+    ['the gateway chain', Object.assign(new Error('The AI ran out of time.'), { code: 'timeout' })],
+    ['every model timed out', Object.assign(new Error('AI request failed: 500'), { attempts: [{ model: 'a', error: 'This operation was aborted' }, { model: 'b', error: 'timeout after 9000 ms' }] })],
+  ]) {
+    reset();
+    aiQueue.push(error);
+    res = await edit('cover', 'shorten the headline');
+    ok(res.status === 502 && res.body.reason === 'ai-timeout' && res.body.retryable === true && /took too long/.test(res.body.error) && !/TimeoutError|aborted/i.test(res.body.error), `an AI timeout (${what}) says it took too long: reason ai-timeout, plain words`);
+  }
+  eq(T.EDITS.aiFailure(Object.assign(new Error('AI request failed: 503'), { status: 503 })), 'ai-upstream', 'aiFailure: an upstream 5xx is ai-upstream');
+  eq(T.EDITS.aiFailure(Object.assign(new Error('x'), { attempts: [{ error: 'timeout' }, { error: 'AI request failed: 500' }] })), 'ai-upstream', 'aiFailure: a mix of timeout and error is ai-upstream');
+  // Rewrite (Shorter / Punchier / More formal): the same reasons.
+  const realText = T.deps.aiText;
+  try {
+    for (const [error, reason] of [[Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }), 'ai-timeout'], [new Error('socket hang up'), 'ai-upstream']]) {
+      reset();
+      T.deps.aiText = async () => { throw error; };
+      res = await call({ mode: 'rewrite', workspace: 'instagram', brief: BRIEF, how: 'shorter', option: design('cover') });
+      ok(res.status === 502 && res.body.reason === reason && res.body.retryable === true && !/TimeoutError|socket/i.test(res.body.error), `rewrite: ${reason} is a 502 with its reason and plain words (${res.status} ${res.body.reason})`);
+    }
+  } finally { T.deps.aiText = realText; }
+  // The page shows these words (not "The design service had a problem").
+  const briefJs = fs.readFileSync(path.join(root, 'frameup-brief.js'), 'utf8');
+  ok(/if \(AI_FAILED\[data\?\.reason\]\) return text && !RAW\.test\(text\)/.test(briefJs), 'page: an ai-timeout / ai-upstream reply shows the server\'s plain sentence');
+  const editJs = fs.readFileSync(path.join(root, 'frameup-brief-edit.js'), 'utf8');
+  ok(/error\.retryable === true/.test(editJs) && /data-edit="retry"/.test(editJs) && /action === 'retry' && status\.retry\) run\(status\.retry\)/.test(editJs), 'page: Edit with AI offers Try again after an AI timeout or failure');
 }
 
 // ─── 3. Eval bank: instruction -> expected patch type ──────────────────────
@@ -432,7 +461,7 @@ const edit = (key, instruction, extra = {}) => call({ mode: 'edit', workspace: '
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const briefJs = fs.readFileSync(path.join(root, 'frameup-brief.js'), 'utf8');
   ok(/frameup-brief\.js\?v=/.test(html), 'wiring: index.html loads frameup-brief.js with a cache key');
-  ok(briefJs.includes("load('frameup-brief-edit-core.js')") && briefJs.includes("load('frameup-brief-edit.js')"), 'wiring: frameup-brief.js loads the edit files with its own key');
+  ok(/const EDIT_LIBS = \{ 'frameup-brief-edit-core\.js': 'FrameUpBriefEditCore', 'frameup-brief-edit\.js': 'FrameUpBriefEdit' \}/.test(briefJs) && briefJs.includes('attempt(`${BASE}${name}?v=${VERSION}`, true)'), 'wiring: frameup-brief.js loads the edit files with its own key');
   ok(/class="fu-brief__edit"/.test(briefJs) && /fu-brief__edit-launch/.test(briefJs), 'wiring: the edit box and the strip entry');
   const editJs = fs.readFileSync(path.join(root, 'frameup-brief-edit.js'), 'utf8');
   ok(/copyCheck\(/.test(editJs), 'wiring: the page checks the copy rule before applying');

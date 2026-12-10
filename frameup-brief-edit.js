@@ -258,6 +258,7 @@
       </form>
       <div class="fu-brief__chips" role="group" aria-label="Suggested changes"></div>
       <p class="fu-brief__edit-status" role="status" aria-live="polite" hidden></p>
+      <button type="button" class="fu-brief__btn is-quiet fu-brief__edit-retry" data-edit="retry" hidden>Try again</button>
       <div class="fu-brief__edit-offer" hidden>
         <p class="fu-brief__edit-offer-text"></p>
         <button type="button" class="fu-brief__btn" data-edit="offer"></button>
@@ -269,7 +270,7 @@
       <button type="button" class="fu-brief__link fu-brief__edit-new" data-edit="new-brief" hidden>Design from a brief instead</button>`;
     els = {
       box, form: box.querySelector('form'), input: box.querySelector('textarea'), go: box.querySelector('.fu-brief__edit-go'),
-      chips: box.querySelector('.fu-brief__chips'), status: box.querySelector('.fu-brief__edit-status'),
+      chips: box.querySelector('.fu-brief__chips'), status: box.querySelector('.fu-brief__edit-status'), retry: box.querySelector('[data-edit="retry"]'),
       offer: box.querySelector('.fu-brief__edit-offer'), offerText: box.querySelector('.fu-brief__edit-offer-text'), offerBtn: box.querySelector('[data-edit="offer"]'),
       tip: box.querySelector('.fu-brief__edit-tip'),
       log: box.querySelector('.fu-brief__edit-log'), history: box.querySelector('.fu-brief__edit-history'), newBrief: box.querySelector('[data-edit="new-brief"]'),
@@ -287,6 +288,7 @@
       if (undo) { undoEntry(undo.dataset.undo); return; }
       const action = event.target.closest('[data-edit]')?.dataset.edit;
       if (action === 'offer') takeOffer();
+      if (action === 'retry' && status.retry) run(status.retry);
       if (action === 'new-brief') Brief()?.newBrief?.();
     });
   }
@@ -324,6 +326,7 @@
     els.status.hidden = !status.text || (status.tone !== 'busy' && status.tone !== 'warn' && Boolean(newest) && [newest.reply, Core().summary(newest.ops, newest.instruction)].includes(status.text));
     els.status.dataset.tone = status.tone || 'info';
     els.status.innerHTML = status.tone === 'busy' ? `<span class="fu-brief__spinner" aria-hidden="true"></span><span>${esc(status.text)}</span>` : esc(status.text);
+    els.retry.hidden = els.status.hidden || status.tone !== 'warn' || !status.retry;
     els.offer.hidden = !offer;
     if (offer) { els.offerText.textContent = offer.why || ''; els.offerBtn.textContent = offer.label; }
     els.log.hidden = !list.length;
@@ -339,7 +342,8 @@
     [els.input, els.go, ...els.box.querySelectorAll('button')].forEach(node => { node.disabled = busy || Boolean(Brief()?.busy?.() && !busy); });
     els.input.setAttribute('aria-busy', String(busy));
   }
-  const setStatus = (tone, text) => { status = { tone, text }; paint(); };
+  // retry: the instruction Try again runs again (an AI timeout or failure).
+  const setStatus = (tone, text, retry = '') => { status = { tone, text, retry }; paint(); };
   // A new design (a new brief, or the canvas): no status or offer left over from the last one.
   function syncSession(s) {
     if (s === paintedFor) return;
@@ -399,7 +403,10 @@
       clearTimeout(timer);
       busy = false;
       controller = null;
-      setStatus('warn', error.name === 'AbortError' ? 'That took too long, so nothing changed. Try again.' : (error.message || 'The AI edit failed. Try again.'));
+      // The AI timed out or failed upstream (or no answer came): the same ask
+      // can simply run again, so the message comes with Try again.
+      const again = error.name === 'AbortError' || error.retryable === true || error.status === 0;
+      setStatus('warn', error.name === 'AbortError' ? 'That took too long, so nothing changed. Try again.' : (error.message || 'The AI edit failed. Try again.'), again ? instruction : '');
       return;
     }
     clearTimeout(timer);
