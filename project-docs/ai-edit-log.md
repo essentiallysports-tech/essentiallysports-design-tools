@@ -5,7 +5,7 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 and what's still uncommitted.
 
 ## 2026-12-10 — Suhail: admin nav reviewer fixes (stale answer after a user switch, flag kept on a failed Home check) (branch suhail/admin-nav-everywhere)
-- Status: committed, not pushed (on top of the entry below; same branch, worktree .claude/worktrees/admin-nav, base origin/main 14c9b82).
+- Status: committed, not pushed (01f6762 fix + tests, 8b196df this entry; on top of the entry below; same branch, worktree .claude/worktrees/admin-nav, base origin/main 14c9b82).
 - app-shell.js `checkAdmin()`: an answer for the previous user is dropped untouched. If a different user signs in inside the tab while a check is in flight (es:auth-updated set a new adminEmail, or the tab's mirrored email moved on), the late answer no longer sets the decision, the flag or the navbar link; the shell asks again (at most 3 rounds). Before, a non-admin could briefly see the admin items after an admin's late "yes".
 - Pages with dashboard-data.js (Home, Gallery, Dashboard, Design request, Requests, ai-page/*): its `isCurrentUserAdmin()` answers "no" on a failed RPC too, so the shell now uses that "no" only to hide the items and keeps `frameup.shellAdmin.v1` (one outage on Home no longer wipes the early-show flag for every other page). Pages without dashboard-data.js still drop the flag on a real server "no", so revocation still clears it there.
 - `askServerAdmin()`: no session from the SDK (say a token refresh failed offline) while the tab still mirrors a signed-in email counts as "unknown" (nothing changes), not "no". "No" only when nobody is signed in.
