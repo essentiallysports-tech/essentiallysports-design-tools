@@ -134,6 +134,21 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   const surname = makeEditor();
   await apply(surname.ctx, kelces, { photo: KELCE, photoWho: 'Kelce', sidePhoto: { ...JASON, who: 'Kelce' } });
   eq([src(surname.ctx.state.photo), src(surname.ctx.state.entityPhoto2)], [KELCE.url, JASON.url], 'surname only: first photo on side A, the second on the free side B');
+  // Review 2026-12-10: the main photo names only the surname (no photoWho, the
+  // subject is "Kelce") and the side photo is Jason's. Jason's full name wins
+  // side A before any surname is placed; the bare "Kelce" takes the free side.
+  const mixed = makeEditor();
+  await apply(mixed.ctx, kelces, { photo: KELCE, subject: 'Kelce', sidePhoto: { ...JASON, who: 'Jason Kelce' } });
+  eq([src(mixed.ctx.state.photo), src(mixed.ctx.state.entityPhoto2)], [JASON.url, KELCE.url], 'main "Kelce" + side "Jason Kelce": Jason on his own side A, the other Kelce on B');
+  // A full-name match never falls back to the other side when its own is taken.
+  const taken = makeEditor();
+  await apply(taken.ctx, kelces, { photo: KELCE, photoWho: 'Jason Kelce', sidePhoto: { ...JASON, who: 'Jason Kelce' } });
+  eq([src(taken.ctx.state.photo), src(taken.ctx.state.entityPhoto2)], [KELCE.url, null], 'two photos of Jason: the first on his side, the second not on Travis\'s');
+  // Someone else with the surname of both sides goes on neither.
+  const DONNA = { url: 'https://photos.example/donna.jpg', title: 'Donna Kelce' };
+  const donna = makeEditor();
+  await apply(donna.ctx, kelces, { photo: DONNA, photoWho: 'Donna Kelce', subject: 'Donna Kelce' });
+  eq([src(donna.ctx.state.photo), src(donna.ctx.state.entityPhoto2)], [null, null], 'Donna Kelce (neither side) goes on neither side');
 }
 {
   // An earlier design of this brief (a Cover) left its photo in the slot: it
@@ -247,17 +262,49 @@ const apply = (ctx, option, c) => ctx.FrameUpBriefApply.applyNow(option, { works
   ok(/`900 \$\{fontSize\}px "\$\{POST_FONT_FAMILY\}"/.test(standIn), 'the initials use the ES post font (Acumin Condensed Black)');
   ok(!/#[0-9a-f]{6}/i.test(standIn.replace(/'#000000'/g, '')), 'the stand-in has no hard-coded colours beyond its ES constants and the team colour');
   ok(/const DOUBLE_ENTITY_STAND_IN = \{ field: \['#1F2126', '#101114'\], ink: '#0A7DFA', label: '#FFFFFF' \};/.test(html), 'ES colours: charcoal field, ES blue initials, white stat labels when the accent is too dark');
-  ok(/const readableAccent = \(accent, img\) => \(img \|\| contrastRatio\(accent, DOUBLE_ENTITY_STAND_IN\.field\[1\]\) >= 3 \? accent : DOUBLE_ENTITY_STAND_IN\.label\);/.test(fn('drawStatsDoubleEntPost')) && /readableAccent\(getStatsDoubleAccent\('primary'\), state\.photo\)/.test(fn('drawStatsDoubleEntPost')) && /readableAccent\(getStatsDoubleAccent\('secondary'\), state\.entityPhoto2\)/.test(fn('drawStatsDoubleEntPost')), 'Head-to-Head: a side with a photo keeps its accent; an empty side with a dark accent gets readable labels');
+  const draw = fn('drawStatsDoubleEntPost');
+  ok(/state\.photo \? getStatsDoubleAccent\('primary'\) : getStatsDoubleStandInAccent\('primary'\)/.test(draw) && /state\.entityPhoto2 \? getStatsDoubleAccent\('secondary'\) : getStatsDoubleStandInAccent\('secondary'\)/.test(draw), 'Head-to-Head: a side with a photo keeps its accent; an empty side uses the stand-in accent');
+  {
+    // The stand-in accent changes only an accent under 3:1 against the
+    // stand-in: to another colour of the same team first, white only when
+    // the team has none that reads (review 2026-12-10: white had reached
+    // about two-thirds of teams).
+    const lum = hex => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const kits = {
+      Warriors: { primary: { background: '#1D428A', foreground: '#FDB927', mist: '#FDB927' }, palette: [{ background: '#1D428A', foreground: '#FDB927', mist: '#FDB927' }, { background: '#FDB927', foreground: '#1D428A', mist: '#1D428A' }] },
+      Nets: { primary: { background: '#000000', foreground: '#FFFFFF', mist: '#FFFFFF' }, palette: [{ background: '#000000', foreground: '#000000', mist: '#000000' }] },
+      Lakers: { primary: { background: '#FDB927', foreground: '#552583', mist: '#552583' }, palette: [{ background: '#FDB927', foreground: '#552583', mist: '#552583' }] },
+    };
+    const accentCtx = {
+      state: { statsDoublePrimarySport: 'NBA', statsDoublePrimaryTeam: 'Warriors' },
+      DOUBLE_ENTITY_STAND_IN: { field: ['#1F2126', '#101114'], ink: '#0A7DFA', label: '#FFFFFF' },
+      contrastRatio: (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); },
+      getStatsDoubleTeamKeys: () => ({ sport: 'statsDoublePrimarySport', team: 'statsDoublePrimaryTeam', palette: 'statsDoublePrimaryPalette', paletteIdx: 'statsDoublePrimaryPaletteIdx' }),
+      getBrandEntry: (sport, team) => kits[team],
+      getPaletteForWorkspace: entry => entry.palette,
+      getStatsDoubleAccent: () => kits[accentCtx.state.statsDoublePrimaryTeam].palette[0].background,
+    };
+    vm.createContext(accentCtx);
+    vm.runInContext(fn('getStatsDoubleStandInAccent'), accentCtx);
+    const pick = team => { accentCtx.state.statsDoublePrimaryTeam = team; return accentCtx.getStatsDoubleStandInAccent('primary'); };
+    eq(pick('Lakers'), '#FDB927', 'stand-in accent: a gold accent that reads stays as it is');
+    eq(pick('Warriors'), '#FDB927', 'stand-in accent: the Warriors\' navy becomes their own gold, not white');
+    eq(pick('Nets'), '#FFFFFF', 'stand-in accent: the Nets\' black becomes white (their own other colour)');
+    kits.Nets.primary = { background: '#000000', foreground: '#000000', mist: '#000000' };
+    eq(pick('Nets'), '#FFFFFF', 'stand-in accent: a team with no colour that reads falls back to the label white');
+  }
   ok(/if \(isDoubleEntityStandInLoading\(\)\) return true;/.test(fn('isBrandLogoLoading')), 'export waits for a stand-in\'s team logo');
   const team = fn('getDoubleEntityStandInTeam');
   ok(/!state\[keys\.chosen\]/.test(team), 'the team stand-in needs a team picked in the side\'s select');
   ok(/state\[keys\.chosen\] = true;/.test(fn('onStatsDoubleTeamChange')), 'picking a team marks it chosen');
   ok(/state\[keys\.chosen\] = false;/.test(fn('onStatsDoubleSportChange')), 'changing the sport (team = first of the list) is not a choice');
   ok(/statsDoublePrimaryTeamChosen: false,/.test(html) && /statsDoubleSecondaryTeamChosen: false,/.test(html), 'new designs start with no team chosen');
-  // Any later key (a release merge or another branch bumps the same tag).
+  // A dated key from 2026-12-10 on that main has never shipped (a later merge
+  // may bump it again). Keeping main's key when resolving the script tag would
+  // leave browsers on the cached frameup-brief-apply.js.
   const key = (html.match(/<script src="frameup-brief\.js\?v=(\d{8}-[a-z0-9]+)"><\/script>/) || [])[1] || '';
-  const [, day = '', tag = ''] = key.match(/^(\d{8})-(.+)$/) || [];
-  ok(day > '20261204' || (day === '20261204' && !['audit1', 'split1', 'split2', 'nlyt1', 'tmpl1'].includes(tag)), `index.html: frameup-brief.js at 20261204-standin1 or later (it loads -apply at its own key; now ${key || 'missing'})`);
+  const SHIPPED = ['20261201-busy1', '20261201-qotdai1', '20261203-grid1', '20261204-audit1', '20261204-nlyt1', '20261204-split1', '20261204-split2', '20261204-tmpl1', '20261205-iq1', '20261205-merge1', '20261207-nr1', '20261208-bh1', '20261208-bh2', '20261208-bh3', '20261208-bh4', '20261208-two1', '20261210-err1', '20261210-table1', '20261210-table2', '20261210-table3'];
+  ok(key.slice(0, 8) >= '20261210' && !SHIPPED.includes(key), `index.html: frameup-brief.js at a new key from 20261210 (it loads -apply at its own key; now ${key || 'missing'})`);
 }
 
 console.log(`two side stand-in: ${passed} checks passed`);

@@ -18262,6 +18262,22 @@ function getStatsDoubleAccent(group) {
   return pair.background;
 }
 
+// The stat labels' colour on a side with no photo (the near-black stand-in):
+// the side's accent while it reads (3:1 against the stand-in); only a darker
+// accent changes, first to another colour of the same team (the Warriors'
+// gold for their navy), and to white only when the team has none that reads.
+function getStatsDoubleStandInAccent(group) {
+  const field = DOUBLE_ENTITY_STAND_IN.field[1];
+  const reads = color => /^#[0-9a-f]{6}$/i.test(color || '') && contrastRatio(color, field) >= 3;
+  const accent = getStatsDoubleAccent(group);
+  if (reads(accent)) return accent;
+  const keys = getStatsDoubleTeamKeys(group);
+  const entry = getBrandEntry(state[keys.sport], state[keys.team]);
+  const pairs = [state[keys.palette], ...(entry ? getPaletteForWorkspace(entry) : []), entry?.primary].filter(Boolean);
+  const own = pairs.flatMap(pair => [pair.background, pair.foreground, pair.mist]).find(reads);
+  return own || DOUBLE_ENTITY_STAND_IN.label;
+}
+
 function drawStatsDoubleImageMist(ctx, imageBox, scale) {
   const x = imageBox.x * scale;
   const y = imageBox.y * scale;
@@ -18305,11 +18321,10 @@ function drawStatsDoubleEntPost(ctx, W, H, scale) {
 
   // A side with no photo sits on a near-black stand-in, where a dark team
   // accent (the Nets' black, the Warriors' navy) would hide the stat labels
-  // and boxes: those draw in the stand-in's label colour. A side with a
-  // photo keeps its accent exactly as before.
-  const readableAccent = (accent, img) => (img || contrastRatio(accent, DOUBLE_ENTITY_STAND_IN.field[1]) >= 3 ? accent : DOUBLE_ENTITY_STAND_IN.label);
-  const topAccent = readableAccent(getStatsDoubleAccent('primary'), state.photo);
-  const bottomAccent = readableAccent(getStatsDoubleAccent('secondary'), state.entityPhoto2);
+  // and boxes (getStatsDoubleStandInAccent). A side with a photo keeps its
+  // accent exactly as before.
+  const topAccent = state.photo ? getStatsDoubleAccent('primary') : getStatsDoubleStandInAccent('primary');
+  const bottomAccent = state.entityPhoto2 ? getStatsDoubleAccent('secondary') : getStatsDoubleStandInAccent('secondary');
 
   // With the swipe button the ES mark sits top-left, so the top player's name
   // and stats move right of it (28px gap).

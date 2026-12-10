@@ -167,12 +167,15 @@ test('every real tag is stripped (figure, time, cite, quoted ">", attributes ove
 // ─── The page and the server read accented names alike ───────────────────
 test('the two-photo Cover matches accented names on the page as on the server', () => {
   const src = fs.readFileSync(path.join(ROOT, 'frameup-brief-apply.js'), 'utf8');
-  const def = src.match(/const last = name => [^\n]+/)[0];
+  // (2026-12-10, two-side stand-in: `last` reads the shared nameWords, which
+  // also drops a trailing Jr/Sr/II-V.)
+  const def = src.match(/const NAME_SUFFIX = [\s\S]*?const last = name => [^\n]+/)[0];
   // eslint-disable-next-line no-new-func
   const last = new Function(`${def}; return last;`)();
   assert.equal(last('Luka Dončić'), 'doncic');
   assert.equal(last('Nikola Jokić'), last('Nikola Jokic'));
   assert.notEqual(last('Luka Dončić'), last('Nikola Jokić'));
+  assert.equal(last('Marvin Harrison Jr.'), 'harrison');
 });
 
 // ─── Undo signature skips derived values ─────────────────────────────────

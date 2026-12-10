@@ -202,14 +202,26 @@
     // A stand-in (a team or topic photo, not the person) never goes on a side.
     const people = [ctx.photo && !ctx.photoTopic ? { who: ctx.photoWho || ctx.subject || '', photo: ctx.photo } : null, ctx.sidePhoto ? { who: ctx.sidePhoto.who || '', photo: ctx.sidePhoto } : null].filter(Boolean);
     const names = [f.a?.name, f.b?.name];
-    // The sides a person can go on: the full name first, then the surname
-    // (Jason vs Travis Kelce: each on his own side, not both on side a).
-    const sidesOf = who => {
-      const match = key => names.map((n, i) => (n && key(n) && key(n) === key(who) ? i : -1)).filter(i => i >= 0);
-      return [...new Set([...match(fullName), ...match(last)])];
-    };
+    // Two passes (Jason vs Travis Kelce: each on his own side). First, a
+    // person whose full name is a side's takes that side, and only that one.
+    // Then the rest go by surname to a free side. A full name that shares the
+    // surname of both sides but names neither ("Donna Kelce") is someone
+    // else and goes nowhere; a bare surname ("Kelce") takes a free side.
+    const sidesBy = (key, who) => names.map((n, i) => (n && key(n) && key(n) === key(who) ? i : -1)).filter(i => i >= 0);
     const slots = [null, null];
-    people.forEach(p => { const at = sidesOf(p.who).find(i => !slots[i]); if (at !== undefined) slots[at] = p.photo; });
+    const rest = people.filter(p => {
+      const sides = sidesBy(fullName, p.who);
+      if (!sides.length) return true;
+      const at = sides.find(i => !slots[i]);
+      if (at !== undefined) slots[at] = p.photo;
+      return false;
+    });
+    rest.forEach(p => {
+      const sides = sidesBy(last, p.who);
+      if (sides.length > 1 && nameWords(p.who).length > 1) return;
+      const at = sides.find(i => !slots[i]);
+      if (at !== undefined) slots[at] = p.photo;
+    });
     // A photo whose person is on neither side (a team, a nickname, someone
     // else) stays off the design, and a photo of this brief that an earlier
     // design left on a side it does not match comes off (audit 2026-12-04).
