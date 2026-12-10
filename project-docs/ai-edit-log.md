@@ -4,6 +4,24 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-11 — Suhail: one-pane right panel: Steps retired, the original dropdowns back (branch suhail/panel-one-pane)
+- Status: committed, not pushed.
+- Owner asked: "simplify the right side toolbar, bring back the original drop down options, no separate tabs, one pane but well designed".
+- What changed:
+  - index.html <head> sets html[data-panel="one"] and clears the old frameup.panel choice. frameup-panel-ux.js / .css (the guided Steps panel, default since 2026-11-30) are no longer loaded; the files stay in the repo.
+  - The original dropdowns are back: Post type, Newsletter asset + brand, YouTube Layout / Category (they were always in the page, hidden by Steps).
+  - New frameup-panel-one.css (desktop, 901px+; every rule scoped to html[data-panel="one"]): one scrolling pane in the order Template → Text → Photo (photo tools + ES Image Pool) → Text placement → Brand & colours; Export · settings · Copy link pinned to the bottom; hairline between sections; + / − on section headers; no tab bar. Templates without a photo (Financial Ticker, lists, Trivia) show no Photo group. Dark mode: the ES Image Pool / Headshots switch was black text on dark grey; now readable.
+  - Sections start open except Text placement and Brand (STUDIO_SECTIONS_START_CLOSED); a section the person opens or folds is remembered as before.
+  - A request to jump to Style opens the folded Brand section.
+  - Fixed while building: a folded section's hidden native <select> (absolutely placed) escaped the clip and added ~90px of empty scroll under the pane; sections are now position: relative.
+  - "Edit options" from Design from a brief focuses the first text field instead of the Steps title (frameup-brief.js).
+  - Tour steps that pointed at the Steps bar now point at the panel (tours/tours.js).
+  - Phones and tablets are unchanged: their bottom bar (Content, Media, Format, Brand, More) and sheets work as before.
+- Keys: frameup-panel-one.css 20261211-one1, frameup-brief.js 20261211-onepane1, tours/tours.js 20261211-onepane1 (20 pages).
+- Release note "A simpler right panel" (2026-12-11; re-date on the push day).
+- Tests: test-panel-ux rewritten for the one pane (the Steps helper checks kept). New scripts/check-panel-one-pane.mjs (real Chrome, 1440 / 1024 / 768 / 375, Social / YouTube / Newsletter / Financial Ticker, light and dark: no Steps, no tab bar, dropdown shown, section order, default folds, no empty scroll under the last row, Export in view, no sideways scroll). check-panel-spacing comment updated (it already handles a panel without Steps).
+- Editor template drawing / export code not touched.
+
 ## 2026-12-11 — Suhail: release of three backlog branches: two-side stand-in, swap photo, Long Quote speaker (branch suhail/release-1211)
 - Status: pushed in 13cfed1, live 2026-12-11 (owner said "push all 3"). The site serves frameup-brief.js 20261211-rel1, frameup-spec.js 20261211-quote1 and the three release notes.
 - The three branches combined in order (swap photo was already stacked on two-side stand-in; Long Quote cherry-picked on top). Conflicts were cache keys, edit-log entries and release notes only; no code conflicts.

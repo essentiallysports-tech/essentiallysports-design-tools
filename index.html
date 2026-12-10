@@ -22,14 +22,11 @@
   })();
 </script>
 <script>
-  // Editor right panel: guided Steps by default; ?panel=classic (remembered) for the long panel.
+  // Editor right panel: one scrolling pane (2026-12-11). The guided Steps panel
+  // is retired; its remembered choice (frameup.panel) is cleared once.
   (() => {
-    try {
-      const m = /[?&]panel=(steps|classic)\b/i.exec(location.search);
-      if (m) localStorage.setItem('frameup.panel', m[1].toLowerCase());
-      const mode = m ? m[1].toLowerCase() : (localStorage.getItem('frameup.panel') === 'classic' ? 'classic' : 'steps');
-      if (mode === 'steps') document.documentElement.setAttribute('data-panel-ux', 'steps');
-    } catch (e) { document.documentElement.setAttribute('data-panel-ux', 'steps'); }
+    document.documentElement.setAttribute('data-panel', 'one');
+    try { localStorage.removeItem('frameup.panel'); } catch (e) { /* storage unavailable */ }
   })();
 </script>
 <link rel="icon" href="favicon.ico" type="image/x-icon">
@@ -8065,7 +8062,7 @@ body[data-current-page="faq"] .faq-cta-art img {
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
 <link rel="stylesheet" href="frameup-posted.css?v=20261130-polish2">
 <link rel="stylesheet" href="editor-polish.css?v=20261130-bar3">
-<link rel="stylesheet" href="frameup-panel-ux.css?v=20261201-pick2">
+<link rel="stylesheet" href="frameup-panel-one.css?v=20261211-one1">
 <link rel="stylesheet" href="frameup-quick-wins.css?v=20261118-rel1">
 <link rel="stylesheet" href="frameup-editor-assist.css?v=20261119-rel3">
 <link rel="stylesheet" href="frameup-home-today.css?v=20261130-polish2">
@@ -8078,7 +8075,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
 <script src="frameup-tour.js?v=20261117-tour1"></script>
 <script src="tours/updates.js?v=20261121-notes"></script>
-<script src="tours/tours.js?v=20261201-simple1"></script>
+<script src="tours/tours.js?v=20261211-onepane1"></script>
 <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
 <script src="es-motion.js?v=20261115-ds1"></script>
 </head>
@@ -25141,19 +25138,30 @@ loadFont().then(() => render());
   }
 
   const studioDesktopTabs = window.matchMedia('(min-width: 901px)');
+  // The one-pane panel (html[data-panel="one"], set in <head>): desktop sections start open except Layout / Brand.
+  const studioOnePane = document.documentElement.dataset.panel === 'one';
   function setStudioInspectorMode(mode) {
     let nextMode = ['image', 'content', 'ai', 'style', 'all'].includes(mode) ? mode : 'content';
     // Desktop: one long settings menu (no Content / Photos / Style tabs). A request
-    // for a group scrolls to it instead of switching what is shown.
+    // for a group scrolls to it instead of switching what is shown. Phones keep
+    // their bottom bar, whose sheets filter by group.
     if (studioDesktopTabs.matches) {
       const target = nextMode === 'ai' ? '.studio-ai-section'
         : nextMode === 'image' ? '.studio-dock-section'
-        : nextMode === 'style' ? '[data-studio-tab="style"]' : null;
+        : nextMode === 'style' ? '[data-studio-tab="style"]:not([hidden])' : null;
       const wasAll = document.body.dataset.studioInspector === 'all';
       document.body.dataset.studioInspector = 'all';
       if (!wasAll) window.ESResumeCanvasImageEditMode?.();
       if (target && wasAll) {
-        setTimeout(() => document.querySelector(target)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
+        setTimeout(() => {
+          const node = document.querySelector(target);
+          // A folded section the person jumped to opens (Brand on phones).
+          if (node?.matches?.('[data-studio-accordion-section]') && !node.classList.contains('is-open')) {
+            setStudioSectionOpen(node, true);
+            rememberStudioSection(node.dataset.studioAccordionSection, true);
+          }
+          node?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }, 60);
       }
       window.ESSyncCanvasImageEditMode?.();
       return;
@@ -25199,6 +25207,8 @@ loadFont().then(() => render());
 
   // Which inspector tab each section lives in (default: Content).
   const STUDIO_SECTION_TABS = { layout: 'style', brand: 'style', images: 'image' };
+  // One-pane panel: sections start open except these (until the person opens one).
+  const STUDIO_SECTIONS_START_CLOSED = new Set(['layout', 'brand']);
 
   const studioSectionNodes = {
     content: ['quote-logo-control', '.text-card', 'infographic-fields', 'swipe-button-card'],
@@ -25673,7 +25683,8 @@ loadFont().then(() => render());
     visibleSections.forEach((section, index) => {
       const key = section.dataset.studioAccordionSection;
       const tab = section.dataset.studioTab || 'content';
-      const firstInTab = tabsShown ? !seenTabs.has(tab) : index === 0;
+      const firstInTab = tabsShown ? !seenTabs.has(tab)
+        : studioOnePane ? !STUDIO_SECTIONS_START_CLOSED.has(key) : index === 0;
       seenTabs.add(tab);
       setStudioSectionOpen(section, single || open.has(key) || (!closed.has(key) && firstInTab));
     });
@@ -26205,12 +26216,11 @@ loadFont().then(() => render());
 <script src="frameup-editor-ui.js?v=20261130-bar2"></script>
 <script src="frameup-inspector.js?v=20261128-ux2" defer></script>
 <!-- Guided right panel (Steps; desktop >= 901px). ?panel=classic brings back the long panel. -->
-<script src="frameup-panel-ux.js?v=20261130-tpl4" defer></script>
 <!-- Layout AI (LAYOUT-AI lane): the AI Layout post type, brief layouts and Team layouts (on for everyone; ?layouts=off switches them off). frameup-compose.js loads on first use. -->
 <link rel="stylesheet" href="frameup-layout-ai.css?v=20261130-layout2">
 <script src="frameup-layout-ai.js?v=20261208-bh1"></script>
 <link rel="stylesheet" href="frameup-brief.css?v=20261211-rel1">
-<script src="frameup-brief.js?v=20261211-rel1"></script>
+<script src="frameup-brief.js?v=20261211-onepane1"></script>
 <script src="newsroom-handoff.js?v=20261207-nr1"></script>
 </body>
 </html>

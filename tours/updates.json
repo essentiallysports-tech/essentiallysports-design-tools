@@ -3,6 +3,28 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-11-one-pane-panel",
+      "date": "2026-12-11",
+      "title": "A simpler right panel",
+      "commit": "a880808",
+      "items": [
+        {
+          "title": "Everything in one list",
+          "text": "The right panel is one list again, with no steps. The Post type dropdown is back at the top. Below it are Text, Photo, then Brand & colours. Click + or − to open or fold a section.",
+          "page": "index.html",
+          "route": "#instagram",
+          "target": ".app > .panel"
+        },
+        {
+          "title": "Export at the bottom",
+          "text": "Export, settings and Copy link stay at the bottom of the panel while you scroll.",
+          "page": "index.html",
+          "route": "#instagram",
+          "target": ".studio-export-section"
+        }
+      ]
+    },
+    {
       "id": "2026-12-11-long-quote-speaker",
       "date": "2026-12-11",
       "title": "Long Quotes name the speaker",

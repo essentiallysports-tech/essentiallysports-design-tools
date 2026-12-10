@@ -1,0 +1,130 @@
+/* One-pane right panel (2026-12-11).
+ * The editor's right panel is one scrolling column on desktop (901px and up):
+ *   Template (Post type / Newsletter asset dropdowns, always open)
+ *   Text → Photo → Text placement → Brand & colours (each folds with +/−)
+ *   Export · settings · Copy link pinned to the bottom.
+ * No steps, no Content / Photos / Style tabs. Phones and tablets keep their
+ * bottom bar and sheets, unchanged. Loaded after editor-polish.css;
+ * every rule is scoped to html[data-panel="one"] so removing the attribute
+ * (index.html head loader) gives back the earlier panel. */
+
+@media (min-width: 901px) {
+
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel {
+    --one-gutter: var(--panel-gutter, 16px);
+    --one-gap: var(--es-space-6, 24px);
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* The section list and the dock are unwrapped so every part can be ordered. */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel > :is(.studio-control-dock, .studio-content-sections),
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel > .studio-content-sections > .studio-accordion-list {
+    display: contents !important;
+  }
+
+  /* Sections keep their own height; the pane scrolls instead of squeezing them. */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.fi-context, .studio-primary-controls, .studio-accordion-section, .studio-dock-section, .studio-ai-section, .studio-export-section) {
+    flex-shrink: 0 !important;
+  }
+
+  /* No tab bar anywhere (desktop or phone). */
+  html[data-panel="one"][data-studio-shell="on"]:root body .studio-inspector-tabs { display: none !important; }
+
+  /* ── Order ─────────────────────────────────────────────────────────────── */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .mobile-editor-sheet-head { order: 0; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .fi-context { order: 1; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-primary-controls { order: 2; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-section { order: 3; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel [data-studio-accordion-section="images"] { order: 4; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-dock-section { order: 5; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-ai-section { order: 6; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel [data-studio-accordion-section="layout"] { order: 7; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel [data-studio-accordion-section="brand"] { order: 8; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-export-section { order: 20; }
+
+  /* ── Sections: 16px sides, a hairline between them, 24px rhythm ───────── */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.studio-primary-controls, .studio-accordion-section, .studio-dock-section, .studio-ai-section) {
+    margin: 0 var(--one-gutter) !important;
+  }
+  /* A closed section clips everything inside it, including the hidden native
+     <select> behind each styled dropdown (absolutely placed). */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-section {
+    position: relative;
+  }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-section[hidden] { display: none !important; }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-primary-controls {
+    padding: var(--es-space-4, 16px) 0 var(--one-gap) !important;
+  }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.studio-accordion-section, .studio-dock-section, .studio-ai-section) {
+    padding: var(--es-space-2, 8px) 0 !important;
+    border: 0 !important;
+    border-top: 1px solid var(--fi-line, var(--es-line)) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel :is(.studio-dock-section, .studio-ai-section) {
+    gap: var(--es-space-3, 12px) !important;
+    padding: var(--es-space-4, 16px) 0 !important;
+  }
+  /* Photo tools and the ES Image Pool read as one Photo group: no line between them. */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-ai-section {
+    border-top: 0 !important;
+    padding-top: 0 !important;
+  }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-section.is-open > .studio-accordion-collapse > .studio-accordion-body {
+    padding-bottom: var(--es-space-4, 16px) !important;
+  }
+
+  /* ── Section header: icon, small caps label, + / − on the right ─────── */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-trigger {
+    min-height: 44px !important;
+  }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-chevron {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E") !important;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E") !important;
+    transform: none !important;
+  }
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-accordion-section.is-open .studio-accordion-chevron {
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E") !important;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E") !important;
+    transform: none !important;
+  }
+
+  /* ── Export row pinned to the bottom of the pane ───────────────────────── */
+  html[data-panel="one"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-export-section {
+    position: sticky !important;
+    top: auto !important;
+    bottom: 0 !important;
+    z-index: 5;
+    margin: auto 0 0 !important;
+    padding: var(--es-space-3, 12px) var(--one-gutter) !important;
+    border-top: 1px solid var(--fi-line, var(--es-line)) !important;
+    border-bottom: 0 !important;
+    background: var(--fi-bg, var(--es-surface)) !important;
+  }
+
+  /* Templates with no photo (Financial Ticker, Headline list, Trivia…): no Photo group.
+     refreshStudioContentSections() sets body[data-photos-tab="off"] for them. */
+  html[data-panel="one"][data-studio-shell="on"]:root body[data-photos-tab="off"] .app[data-workspace] > .panel :is(.studio-dock-section, .studio-ai-section) {
+    display: none !important;
+  }
+
+  /* Dark: the ES Image Pool / Headshots switch kept its light track and dark
+     text (black on #1F2126). Track = well, active pill = panel, readable ink. */
+  html[data-panel="one"][data-theme="dark"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-ai-source {
+    background: var(--fi-well) !important;
+  }
+  html[data-panel="one"][data-theme="dark"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-ai-source-btn {
+    color: var(--fi-ink-3) !important;
+  }
+  html[data-panel="one"][data-theme="dark"][data-studio-shell="on"]:root body .app[data-workspace] > .panel .studio-ai-source-btn.is-active {
+    background: var(--fi-bg) !important;
+    color: var(--fi-ink) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-panel="one"] .panel :is(.studio-accordion-collapse, .studio-accordion-body, .studio-accordion-chevron) { transition: none !important; }
+}

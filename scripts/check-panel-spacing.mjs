@@ -25,8 +25,8 @@
 // Run:   node scripts/check-panel-spacing.mjs     (skips if Chrome isn't installed)
 // Narrow: PANEL_ONLY=1024:dark:youtube[:template]
 // Screenshots: PANEL_SHOTS=/abs/dir  (one panel shot per section per state; use with PANEL_ONLY)
-// Panel mode: the guided Steps panel is the desktop default; every step is audited on its own.
-//   PANEL_UX=classic opens index.html?panel=classic (the one long panel). Phones / tablets keep the sheets.
+// Panel mode: since 2026-12-11 the panel is one scrolling pane (frameup-panel-one.css); the
+//   whole pane is audited at once. The Steps branch below only runs if Steps is ever loaded again.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';

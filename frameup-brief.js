@@ -778,7 +778,9 @@
       }
     } catch (error) { /* classic panel: the fields are already in view */ }
     requestAnimationFrame(() => {
-      const target = document.querySelector('.pux-head__title') || document.querySelector('.panel input:not([type=hidden]), .panel textarea, .panel select');
+      const target = document.querySelector('.pux-head__title')
+        || document.querySelector('.panel .studio-accordion-section:not([hidden]) :is(input:not([type=hidden]), textarea)')
+        || document.querySelector('.panel input:not([type=hidden]), .panel textarea, .panel select');
       try { target?.focus({ preventScroll: false }); target?.scrollIntoView?.({ block: 'nearest' }); } catch (error) { /* focus is a nicety */ }
     });
     announce('The template fields are open. Design from a brief is one click away above the canvas.');

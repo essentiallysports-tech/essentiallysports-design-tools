@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Guided right panel (frameup-panel-ux.js / .css, "Steps", the desktop default;
-// ?panel=classic for the long panel): the pure helpers (mode, groups, steps per
-// template, summaries, step states, roving focus, selection -> step, template
-// quick picks) and the wiring rules: the head loader resolves the mode before
-// first paint, every CSS rule is scoped to html[data-panel-ux="steps"], and the
-// adapter never touches the canvas, export, generate or brief code.
-// Geometry per step: node scripts/check-panel-spacing.mjs (Steps is the default).
+// Editor right panel. Since 2026-12-11 the panel is one scrolling pane on every
+// screen (frameup-panel-one.css, html[data-panel="one"]): the original Post type /
+// Newsletter asset dropdowns, Text, Photo, Text placement, Brand, Export pinned at
+// the bottom; no steps, no Content / Photos / Style tabs. The guided Steps panel
+// (frameup-panel-ux.js / .css) is no longer loaded; its pure helpers are still
+// checked below so the file stays usable if it is ever brought back.
+// Geometry: node scripts/check-panel-spacing.mjs and scripts/check-panel-one-pane.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -128,18 +128,25 @@ assert.ok(/no text to type/i.test(empty.find(st => st.id === 'text').intro), 'ex
 assert.deepEqual(P.refineSteps(collage, { textFields: 2 }), collage, 'templates with text fields are unchanged');
 assert.ok(!/Nothing to type/.test(JSON.stringify(P.summaryFor('text', { total: 0 }))), 'no "Nothing to type"');
 
-// ─── wiring ──────────────────────────────────────────────────────────────
+// ─── wiring: one pane ────────────────────────────────────────────────────
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const head = html.slice(0, html.indexOf('</head>'));
-assert.ok(/<link rel="stylesheet" href="frameup-panel-ux\.css\?v=[^"]+">/.test(head), 'Steps CSS in <head> (no flash)');
-assert.ok(/setAttribute\('data-panel-ux', 'steps'\)/.test(head), 'mode resolved in <head> before first paint');
-assert.ok(/localStorage\.getItem\('frameup\.panel'\) === 'classic'/.test(head), 'classic choice remembered');
-assert.ok(/\[\?&\]panel=\(steps\|classic\)/.test(head), '?panel=steps|classic flag');
-assert.ok(/<script src="frameup-panel-ux\.js\?v=[^"]+" defer><\/script>/.test(html), 'deferred adapter');
-assert.ok(html.indexOf('frameup-panel-ux.js') > html.indexOf('frameup-inspector.js'), 'adapter after the inspector');
+assert.ok(!/frameup-panel-ux\.(css|js)/.test(html), 'the Steps panel is not loaded');
+assert.ok(!/data-panel-ux/.test(html), 'nothing sets html[data-panel-ux]');
+assert.ok(/setAttribute\('data-panel', 'one'\)/.test(head), 'one-pane mode set in <head> before first paint');
+assert.ok(/localStorage\.removeItem\('frameup\.panel'\)/.test(head), 'the old Steps / classic choice is cleared');
+assert.ok(/<link rel="stylesheet" href="frameup-panel-one\.css\?v=[^"]+">/.test(head), 'one-pane CSS in <head>');
+assert.ok(head.indexOf('frameup-panel-one.css') > head.indexOf('editor-polish.css'), 'one-pane CSS loads after editor-polish.css');
+assert.ok(/const studioOnePane = document\.documentElement\.dataset\.panel === 'one'/.test(html), 'the panel code knows the one-pane mode');
+assert.ok(/if \(studioDesktopTabs\.matches\) \{\n\s+const target = nextMode === 'ai'/.test(html), 'desktop: one long list; phones keep their bottom-bar sheets');
+assert.ok(/STUDIO_SECTIONS_START_CLOSED = new Set\(\['layout', 'brand'\]\)/.test(html), 'Text placement and Brand start folded');
+for (const id of ['instagram-post-type-select', 'newsletter-asset-select', 'newsletter-brand-select', 'youtube-variation-select', 'reels-format-select']) {
+  assert.ok(html.includes('id="' + id + '"'), 'the original dropdown is still in the page: ' + id);
+}
 
-const css = fs.readFileSync(path.join(root, 'frameup-panel-ux.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-const flat = css.replace(/@keyframes[^{]*\{[^{}]*(\{[^}]*\}[^{}]*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+const css = fs.readFileSync(path.join(root, 'frameup-panel-one.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+assert.ok(/^\s*@media \(min-width: 901px\) \{/.test(css), 'desktop only: phones and tablets keep their sheets');
+const flat = css.replace(/@media[^{]*\{/g, '');
 for (const rule of flat.split('}')) {
   const sel = rule.split('{')[0].trim();
   if (!sel) continue;
@@ -147,21 +154,21 @@ for (const rule of flat.split('}')) {
   for (const ch of sel) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ',' && !depth) { parts.push(cur); cur = ''; } else cur += ch; }
   parts.push(cur);
   for (const part of parts.map(x => x.trim()).filter(Boolean)) {
-    assert.ok(/^html\[data-(theme="dark"\]\[data-)?panel-ux="steps"\]/.test(part), 'CSS rule not scoped to Steps: ' + part);
+    assert.ok(/^html\[data-panel="one"\]/.test(part), 'CSS rule not scoped to the one-pane panel: ' + part);
   }
 }
+assert.ok(/\.studio-inspector-tabs \{ display: none !important; \}/.test(css), 'no tab bar');
+assert.ok(/\.studio-export-section \{[^}]*position: sticky !important;[^}]*bottom: 0 !important;/.test(css), 'Export pinned to the bottom');
 assert.ok(/prefers-reduced-motion: reduce/.test(css), 'reduced motion respected');
+assert.ok(!/#[0-9a-f]{3,8}\b/i.test(css), 'tokens only, no hard-coded colours');
+const order = name => Number((css.match(new RegExp(name.replace(/[[\]"=.]/g, m => '\\' + m) + ' \\{ order: (\\d+); \\}')) || [])[1]);
+assert.ok(order('.studio-primary-controls') < order('.studio-accordion-section'), 'Template first');
+assert.ok(order('.studio-accordion-section') < order('[data-studio-accordion-section="images"]'), 'Text before Photo');
+assert.ok(order('.studio-ai-section') < order('[data-studio-accordion-section="layout"]'), 'Photo before Text placement');
+assert.ok(order('[data-studio-accordion-section="layout"]') < order('[data-studio-accordion-section="brand"]'), 'Text placement before Brand');
+assert.ok(order('[data-studio-accordion-section="brand"]') < order('.studio-export-section'), 'Export last');
 
-const js = fs.readFileSync(path.join(root, 'frameup-panel-ux.js'), 'utf8');
-for (const banned of ['drawCanvas', 'render(', 'exportCanvas', 'toDataURL', 'FrameUpBrief', 'frameup-brief', 'es-generate', 'fetch(']) {
-  assert.ok(!js.includes(banned), 'adapter must not touch ' + banned);
-}
-assert.ok(!/setStudioInspectorMode|ESSetStudioInspectorMode/.test(js), 'desktop canvas modes (body[data-studio-inspector]) untouched');
-assert.ok(!/\.cloneNode\(/.test(js), 'no control is cloned');
-
-assert.ok(!/What you.ll make|pux-make/.test(js), 'no "What you\'ll make" card (the stepper already lists the steps)');
-assert.ok(!/Browse all/.test(js), 'one "See all templates" entry only');
-assert.ok(/See all templates/.test(js) && /role="tablist" aria-label="Template groups"/.test(js), 'group tabs + one See all templates entry');
-assert.ok(/:is\(#post-type-control, #newsletter-asset-card\) \{ display: none; \}/.test(fs.readFileSync(path.join(root, 'frameup-panel-ux.css'), 'utf8')), 'the dropdown is hidden in Steps (kept as the data source)');
+const tours = fs.readFileSync(path.join(root, 'tours/tours.js'), 'utf8');
+assert.ok(!/pux-stepper/.test(tours), 'the tour no longer points at the Steps bar');
 
 console.log('test-panel-ux: ok');
