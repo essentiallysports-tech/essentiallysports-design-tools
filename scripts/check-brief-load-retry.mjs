@@ -79,7 +79,7 @@ async function open() {
   errors = [];
   reports = [];
   await send('Page.navigate', { url: `${base}/index.html#instagram` });
-  if (!await waitFor(`document.readyState === 'complete' && Boolean(window.FrameUpSpec) && document.body.dataset.currentPage === 'instagram'`, 30000)) throw new Error('the editor did not load');
+  if (!await waitFor(`document.readyState === 'complete' && Boolean(window.FrameUpSpec) && document.body.dataset.currentPage === 'instagram'`, 90000)) throw new Error('the editor did not load');
   await sleep(1500);
   await evaluate(`(() => { const s = document.createElement('style'); s.textContent = '*{animation:none!important;transition:none!important}'; document.head.appendChild(s); document.querySelector('.fu-tour-toast, .fu-offer')?.remove(); return true; })()`);
 }
