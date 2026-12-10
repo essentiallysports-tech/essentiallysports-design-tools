@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
-  <link rel="stylesheet" href="nl-puzzle.css?v=20261210-nlp1">
+  <link rel="stylesheet" href="nl-puzzle.css?v=20261210-nlp2">
   <script src="theme.js?v=20261120-rel2"></script>
   <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="site-chrome.js?v=20261120-rel2"></script>
@@ -97,7 +97,12 @@
       <div class="np-grid">
         <div class="np-col np-col--input">
           <section class="np-step" aria-labelledby="np-step1">
-            <h3 class="np-step__title" id="np-step1"><span class="np-step__num" aria-hidden="true">1</span>Photo</h3>
+            <h3 class="np-step__title" id="np-step1"><span class="np-step__num" aria-hidden="true">1</span>Newsletter and photo</h3>
+            <div class="es-field">
+              <label class="es-field__label" for="np-publication">Newsletter</label>
+              <select class="es-select" id="np-publication"></select>
+              <p class="es-field__hint">Sets the colours of the puzzle to match the newsletter.</p>
+            </div>
             <div class="np-drop" id="np-drop">
               <input class="np-file" id="np-file" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif">
               <label class="es-btn es-btn--sm" for="np-file">Upload image</label>
@@ -174,7 +179,7 @@
 
   <footer class="site-footer" aria-label="Site footer"></footer>
 
-  <script src="nl-puzzle-render.js?v=20261210-nlp1"></script>
-  <script src="nl-puzzle.js?v=20261210-nlp1"></script>
+  <script src="nl-puzzle-render.js?v=20261210-nlp2"></script>
+  <script src="nl-puzzle.js?v=20261210-nlp2"></script>
 </body>
 </html>

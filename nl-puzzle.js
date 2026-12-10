@@ -7,7 +7,9 @@
   const $ = id => document.getElementById(id);
   const ES_IMAGE_HOSTS = /^(image-cdn\.essentiallysports\.com|www\.essentiallysports\.com|www\.staging\.essentiallysports\.com)$/i;
 
+  const PUB_KEY = 'frameup.nlPuzzle.publication';
   const state = {
+    publication: savedPublication(),
     image: null,
     credit: '',
     crop: { zoom: 1, cx: 0.5, cy: 0.5 },
@@ -19,6 +21,13 @@
   };
   const els = {};
 
+  function savedPublication() {
+    try {
+      const id = localStorage.getItem(PUB_KEY);
+      if (R.PUBLICATIONS.some(p => p.id === id)) return id;
+    } catch { /* storage blocked */ }
+    return R.DEFAULT_PUBLICATION;
+  }
   function newSeed() { return (Math.random() * 4294967296) >>> 0; }
   function el(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
@@ -178,8 +187,9 @@
     ctx.stroke();
     const cell = s / R.GRID;
     const hx = x + (state.hidden % R.GRID) * cell; const hy = y + Math.floor(state.hidden / R.GRID) * cell;
-    ctx.fillStyle = 'rgba(1,58,18,0.78)'; ctx.fillRect(hx + 1, hy + 1, cell - 2, cell - 2);
-    ctx.fillStyle = R.COLORS.mark; ctx.font = `700 ${Math.round(cell * 0.6)}px Roboto, Arial, sans-serif`;
+    const colors = R.paletteFor(state.publication);
+    ctx.globalAlpha = 0.82; ctx.fillStyle = colors.markFill; ctx.fillRect(hx + 1, hy + 1, cell - 2, cell - 2); ctx.globalAlpha = 1;
+    ctx.fillStyle = colors.mark; ctx.font = `700 ${Math.round(cell * 0.6)}px Roboto, Arial, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', hx + cell / 2, hy + cell / 2 + 1);
   }
   function pickerPoint(event) {
@@ -252,7 +262,7 @@
     let blob = null;
     try { blob = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92)); } catch { blob = null; }
     if (!blob) { notice('This image cannot be saved because of where it came from. Download the photo and upload it instead.', 'bad'); return; }
-    const name = `${R.fileName(state.headline)}.${format === 'png' ? 'png' : 'jpg'}`;
+    const name = `${R.fileName(state.headline, state.publication)}.${format === 'png' ? 'png' : 'jpg'}`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = name;
@@ -262,12 +272,13 @@
     try {
       const thumb = document.createElement('canvas'); thumb.width = 336; thumb.height = 176;
       thumb.getContext('2d').drawImage(canvas, 0, 0, 336, 176);
-      window.FrameUpTrack?.exported?.({ tool: 'nl-puzzle', format: format === 'png' ? 'png' : 'jpg', label: name, dest: 'download', width: R.WIDTH, height: R.HEIGHT, bytes: blob.size, count: 1, meta: { answers: state.options.length, blur: state.blur, zoom: Number(state.crop.zoom) }, thumb: thumb.toDataURL('image/jpeg', 0.7) });
+      window.FrameUpTrack?.exported?.({ tool: 'nl-puzzle', format: format === 'png' ? 'png' : 'jpg', label: name, dest: 'download', width: R.WIDTH, height: R.HEIGHT, bytes: blob.size, count: 1, meta: { publication: state.publication, answers: state.options.length, blur: state.blur, zoom: Number(state.crop.zoom) }, thumb: thumb.toDataURL('image/jpeg', 0.7) });
     } catch { /* tracking is optional */ }
   }
 
   function boot() {
     Object.assign(els, {
+      publication: $('np-publication'),
       view: $('np-view'), notice: $('np-notice'), announce: $('np-announce'),
       file: $('np-file'), drop: $('np-drop'), searchForm: $('np-search-form'), search: $('np-search'), results: $('np-results'), searchStatus: $('np-search-status'),
       linkForm: $('np-link-form'), link: $('np-link'),
@@ -275,6 +286,14 @@
       zoom: $('np-zoom'), zoomOut: $('np-zoom-out'), blur: $('np-blur'), blurOut: $('np-blur-out'), shuffle: $('np-shuffle'),
       headline: $('np-headline'), options: $('np-options'), add: $('np-add'), count: $('np-count'),
       canvas: $('np-canvas'), missing: $('np-missing'), dlJpg: $('np-dl-jpg'), dlPng: $('np-dl-png'), credit: $('np-credit'),
+    });
+    R.PUBLICATIONS.forEach(p => els.publication.append(el('option', { value: p.id, text: p.label })));
+    els.publication.value = state.publication;
+    els.publication.addEventListener('change', () => {
+      state.publication = els.publication.value;
+      try { localStorage.setItem(PUB_KEY, state.publication); } catch { /* storage blocked */ }
+      sync();
+      announce(`Colours set for ${R.paletteFor(state.publication).label}.`);
     });
     els.file.addEventListener('change', () => { useFile(els.file.files?.[0]); els.file.value = ''; });
     ['dragenter', 'dragover'].forEach(type => els.drop.addEventListener(type, event => { event.preventDefault(); els.drop.dataset.over = 'true'; }));

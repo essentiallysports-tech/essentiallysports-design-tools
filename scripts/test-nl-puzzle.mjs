@@ -114,6 +114,68 @@ await test('fileName: short, safe slug', () => {
   assert.ok(R.fileName('x'.repeat(200)).length <= 'nl-puzzle-'.length + 48);
 });
 
+// The array literal `const NAME = [ ... ];` from index.html, evaluated.
+// `from` starts the evaluated code earlier, for constants the array uses.
+function indexArray(name, from) {
+  const html = read('index.html');
+  const start = html.indexOf(`const ${name} = [`);
+  assert.ok(start >= 0, `${name} in index.html`);
+  const end = html.indexOf('\n];', start);
+  const head = from ? html.indexOf(from) : start;
+  assert.ok(head >= 0 && head <= start, `${from} before ${name}`);
+  return new Function(`${html.slice(head, end + 3)}\nreturn ${name};`)();
+}
+
+await test('publications: same colours as the Newsletter editor (index.html NEWSLETTER_BRANDS)', () => {
+  const brands = indexArray('NEWSLETTER_BRANDS');
+  const ours = R.PUBLICATIONS.map(p => p.id);
+  for (const b of brands) {
+    if (b.tagStyle === 'outline') { assert.ok(!ours.includes(b.id), `${b.id} (Tag FI only) is left out`); continue; }
+    const p = R.PUBLICATIONS.find(x => x.id === b.id);
+    assert.ok(p, `${b.label} (${b.id}) is in the NL Puzzle list`);
+    assert.equal(p.label, b.label, `${b.id} label`);
+    assert.equal(p.background, b.background, `${b.id} background`);
+    assert.equal(p.foreground, b.foreground, `${b.id} foreground`);
+    for (const k of ['primary', 'onPrimary', 'secondary', 'onSecondary']) assert.equal(p.fi?.[k], b.fi?.[k], `${b.id} fi.${k}`);
+  }
+  assert.equal(R.PUBLICATIONS.length, brands.filter(b => b.tagStyle !== 'outline').length, 'no extra publications');
+});
+
+await test('publications: paper and border from the Trivia widget where it has one', () => {
+  for (const t of indexArray('TRIVIA_BRANDS', 'const GOLF_TRIVIA_DEFAULTS = {')) {
+    const ours = R.TRIVIA_PAPER[t.id];
+    assert.ok(ours, `${t.id} trivia paper`);
+    assert.equal(ours.paper, t.background, `${t.id} paper`);
+    assert.equal(ours.line, t.border, `${t.id} border`);
+  }
+});
+
+await test('palettes: the "?" tile stands out on the paper and its "?" reads on it, for every newsletter', () => {
+  for (const p of R.PUBLICATIONS) {
+    const c = R.paletteFor(p.id);
+    assert.ok(R.contrast(c.markFill, c.paper) >= 3, `${p.id}: tile ${c.markFill} on paper ${c.paper} = ${R.contrast(c.markFill, c.paper).toFixed(2)}`);
+    assert.ok(R.contrast(c.mark, c.markFill) >= 3, `${p.id}: "?" ${c.mark} on ${c.markFill} = ${R.contrast(c.mark, c.markFill).toFixed(2)}`);
+    assert.ok(R.contrast(c.ink, c.paper) >= 7, `${p.id}: text on paper`);
+    for (const k of ['paper', 'tileEmpty', 'markFill', 'mark', 'pillLine']) assert.match(c[k], /^#[0-9A-F]{6}$/i, `${p.id}.${k}`);
+  }
+});
+
+await test('palettes: Essentially Golf keeps the approved look; unknown ids fall back to it', () => {
+  const golf = R.paletteFor('essentially-golf');
+  for (const k of Object.keys(R.COLORS)) assert.equal(golf[k], R.COLORS[k], k);
+  assert.equal(R.paletteFor('nope').id, 'essentially-golf');
+  assert.equal(R.paletteFor(undefined).id, R.DEFAULT_PUBLICATION);
+  assert.equal(R.paletteFor('steelers-huddle').markFill, '#000000');
+  assert.equal(R.paletteFor('steelers-huddle').mark, '#F0AE00');
+  assert.equal(R.paletteFor('essentially-cfb').markFill, '#6D2020');
+  assert.equal(R.paletteFor('chiefs-huddle').markFill, '#E31836');
+});
+
+await test('fileName: carries the newsletter id', () => {
+  assert.equal(R.fileName('Who is it?', 'essentially-dunk'), 'nl-puzzle-essentially-dunk-who-is-it');
+  assert.equal(R.fileName('Who is it?', 'made-up'), 'nl-puzzle-who-is-it');
+});
+
 await test('page: nav entry under Newsletter, page id, scripts loaded, no innerHTML', () => {
   const shell = read('app-shell.js');
   assert.match(shell, /id: 'newsletter'[^\n]*\n\s*\{ id: 'nl-puzzle', label: 'NL Puzzle'[^}]*href: 'nl-puzzle\.html'/);

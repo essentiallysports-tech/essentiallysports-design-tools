@@ -5,6 +5,7 @@
 //   - Download stays off until photo, question and every answer are filled
 //   - Image Pool search -> pick -> preview draws tiles, "?" centre is green
 //   - crop click hides another tile; Shuffle changes the order
+//   - Newsletter dropdown: every newsletter, Golf by default, colours follow it, remembered
 //   - JPG and PNG download at exactly 1344x704, tracked as exported
 //   - UI scan at 1440/1024/768/375, light and dark
 // Run: node scripts/check-nl-puzzle-ui.mjs   (NLP_SHOTS=<dir> saves screenshots)
@@ -179,9 +180,38 @@ try {
     expect(await waitFor(`window.__downloads.some(d => d.name.endsWith('.${fmt}'))`), `download: ${fmt} saved`);
     const info = await evaluate(`(async () => { const d = window.__downloads.find(d => d.name.endsWith('.${fmt}')); const bmp = await createImageBitmap(d.blob); return { name: d.name, type: d.blob.type, w: bmp.width, h: bmp.height }; })()`);
     expect(info.w === 1344 && info.h === 704 && info.type === mime, `download: ${fmt} is 1344x704 ${mime} (${JSON.stringify(info)})`);
-    expect(info.name === `nl-puzzle-which-golfer-recently-said-global-schedule-doesn.${fmt}`, `download: file name (${info.name})`);
+    expect(info.name === `nl-puzzle-essentially-golf-which-golfer-recently-said-global-schedule-doesn.${fmt}`, `download: file name (${info.name})`);
   }
   expect(await evaluate(`window.__tracked.length === 2 && window.__tracked.every(t => t.tool === 'nl-puzzle' && t.width === 1344 && t.dest === 'download')`), 'download: both tracked as exported');
+
+  // ── Newsletter dropdown.
+  expect(await evaluate(`document.getElementById('np-publication').options.length === NLPuzzleRender.PUBLICATIONS.length && document.getElementById('np-publication').value === 'essentially-golf'`), 'newsletter: every newsletter listed, Essentially Golf by default');
+  await evaluate(`(() => { const s = document.getElementById('np-publication'); s.value = 'steelers-huddle'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(300);
+  const q2 = await evaluate(`[...document.getElementById('np-canvas').getContext('2d').getImageData(${8 + 220 + 14 + 20}, ${8 + 220 + 14 + 20}, 1, 1).data]`);
+  expect(q2[0] < 20 && q2[1] < 20 && q2[2] < 20, `newsletter: Steelers Huddle makes the "?" tile black (${q2})`);
+  expect(await evaluate(`localStorage.getItem('frameup.nlPuzzle.publication') === 'steelers-huddle'`), 'newsletter: the choice is remembered');
+  await click('#np-dl-jpg');
+  expect(await waitFor(`window.__downloads.some(d => d.name.startsWith('nl-puzzle-steelers-huddle-'))`), 'newsletter: the file name carries the newsletter');
+  expect(await evaluate(`window.__tracked.at(-1)?.meta?.publication === 'steelers-huddle'`), 'newsletter: tracked with the newsletter');
+  if (SHOTS) {
+    // Every newsletter's puzzle on one sheet, for a look.
+    const sheet = await evaluate(`(async () => {
+      const pubs = NLPuzzleRender.PUBLICATIONS; const cols = 4; const w = 672, h = 352, pad = 16, lab = 28;
+      const rows = Math.ceil(pubs.length / cols);
+      const c = document.createElement('canvas'); c.width = cols * (w + pad) + pad; c.height = rows * (h + lab + pad) + pad;
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      const one = document.createElement('canvas'); one.width = NLPuzzleRender.WIDTH; one.height = NLPuzzleRender.HEIGHT;
+      pubs.forEach((p, i) => {
+        NLPuzzleRender.drawPuzzle(one.getContext('2d'), { ...FrameUpNLPuzzle.state, publication: p.id });
+        const cx = pad + (i % cols) * (w + pad), cy = pad + Math.floor(i / cols) * (h + lab + pad);
+        x.fillStyle = '#111'; x.font = '700 18px Roboto'; x.fillText(p.label, cx, cy + 20);
+        x.drawImage(one, cx, cy + lab, w, h);
+      });
+      return c.toDataURL('image/png').split(',')[1];
+    })()`);
+    fs.writeFileSync(path.join(SHOTS, 'publications.png'), Buffer.from(sheet, 'base64'));
+  }
 
   // Save the final image for a look.
   if (SHOTS) {
