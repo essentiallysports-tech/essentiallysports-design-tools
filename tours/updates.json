@@ -13,14 +13,14 @@
           "text": "Click Ask FrameUp above the canvas. Paste a story or headline and it makes the post. Then ask for changes in plain words, like \"shorter headline\" or \"Lakers colours\".",
           "page": "index.html",
           "route": "#instagram",
-          "target": ".fu-brief__launch"
+          "target": [".fu-brief__launch", ".canvas-stack"]
         },
         {
           "title": "Undo any change",
           "text": "Each change shows in the chat with its own Undo. It uses the ES templates and rules, and never posts or exports for you.",
           "page": "index.html",
           "route": "#instagram",
-          "target": ".fu-brief__launch"
+          "target": [".fu-brief__launch", ".canvas-stack"]
         }
       ]
     },

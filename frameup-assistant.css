@@ -5,7 +5,7 @@
  * so light and dark follow it. Loaded after frameup-brief.css. */
 
 html[data-assistant="on"] .fu-brief-dock :is(.fu-brief__composer, .fu-brief__sent, .fu-brief__edit),
-html[data-assistant="on"] .fu-brief .fu-brief__edit-launch { display: none !important; }
+html[data-assistant="on"] .fu-brief .fu-brief__edit-launch { display: none; }
 
 /* Header: title, "Powered by Claude", New chat, Close */
 .fu-brief-dock .fua__titles { flex: 1 1 auto; min-width: 0; display: grid; }
@@ -183,5 +183,5 @@ html[data-assistant="on"] .fu-brief .fu-brief__edit-launch { display: none !impo
 .fu-brief-dock.is-sheet .fua__model { height: 44px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .fu-brief-dock .fua * { transition: none !important; animation: none !important; }
+  .fu-brief-dock .fua * { transition: none; animation: none; }
 }
