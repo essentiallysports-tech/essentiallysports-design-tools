@@ -137,6 +137,9 @@
     "api/brief-design.js": {
       "maxDuration": 60
     },
+    "api/assistant.js": {
+      "maxDuration": 60
+    },
     "api/es-generate-image.js": {
       "maxDuration": 60
     },

@@ -368,6 +368,8 @@
   let sentOpen = false;
 
   const firstLine = text => String(text || '').split('\n').find(line => line.trim()) || '';
+  // FrameUp Assistant is on (frameup-assistant.js sets the attribute; ?assistant=off keeps today's brief box).
+  const assistantOn = () => document.documentElement.dataset.assistant === 'on';
   const count = n => Number(n || 0).toLocaleString('en-US');
 
   function build() {
@@ -674,6 +676,14 @@
       cta = dockOpen ? 'Hide' : session.fromCanvas ? 'Edit with AI' : slideCount ? 'Slides' : session.options.length < 2 ? 'Edit with AI' : 'Alternatives';
       label = session.fromCanvas ? `Edit with AI: ${option.label} is on the canvas` : `Design from a brief: ${option.label} is on the canvas, ${slideCount ? `${slideCount} slides` : `option ${session.current + 1} of ${session.options.length}`}`;
     }
+    // FrameUp Assistant (frameup-assistant.js, html[data-assistant="on"]): the
+    // strip opens the chat; the brief composer and Edit with AI live in it.
+    const ask = assistantOn();
+    if (ask && !running && view !== 'error') {
+      if (view === 'compose' || !option) { text = '<span class="fu-brief__launch-placeholder">Ask FrameUp to design or change this post…</span>'; icon = ICON.spark; }
+      cta = dockOpen ? 'Hide' : 'Ask';
+      label = view === 'result' && option ? `FrameUp Assistant: ${option.label} is on the canvas` : 'Ask FrameUp';
+    }
     els.launchIcon.innerHTML = icon;
     els.launchText.innerHTML = text;
     els.launchState.textContent = state;
@@ -681,10 +691,10 @@
     els.launchCta.textContent = cta;
     els.launchCta.classList.toggle('is-primary', !dockOpen && !running && view === 'compose');
     els.launch.setAttribute('aria-expanded', String(dockOpen));
-    els.launch.setAttribute('aria-label', `${label}. ${dockOpen ? 'Hide' : 'Show'} the brief panel`);
-    els.launch.title = dockOpen ? 'Hide the brief panel' : 'Open the brief panel';
+    els.launch.setAttribute('aria-label', `${label}. ${dockOpen ? 'Hide' : 'Show'} the ${ask ? 'assistant' : 'brief panel'}`);
+    els.launch.title = dockOpen ? `Hide the ${ask ? 'assistant' : 'brief panel'}` : `Open the ${ask ? 'assistant' : 'brief panel'}`;
     // "Edit with AI" for a design not made from a brief here.
-    const canEdit = !running && !session && view === 'compose' && Boolean(window.FrameUpBriefEdit?.canEditCanvas?.());
+    const canEdit = !ask && !running && !session && view === 'compose' && Boolean(window.FrameUpBriefEdit?.canEditCanvas?.());
     els.editLaunch.hidden = !canEdit;
     root.classList.toggle('has-edit', canEdit);
   }
@@ -748,6 +758,7 @@
     if (view === 'result' && session) { paintSlides(); captureSoon(); }
     if (focus === 'none') return;
     requestAnimationFrame(() => {
+      if (assistantOn() && (focus === 'input' || focus === 'auto')) { window.FrameUpAssistant?.focus?.(); return; }
       if (focus === 'input' || (!els.form.hidden && (focus === 'auto'))) { els.input.focus({ preventScroll: true }); return; }
       if (was && focus === 'auto') return;
       const visible = node => node && node.offsetParent !== null;
@@ -2159,8 +2170,8 @@
     window.FrameUpShell?.addPaletteSource?.(() => [{
       label: 'AI',
       items: [{
-        label: 'Design from brief',
-        hint: 'Describe it, get a design',
+        label: assistantOn() ? 'Ask FrameUp' : 'Design from brief',
+        hint: assistantOn() ? 'Chat to design or change a post' : 'Describe it, get a design',
         icon: ICON.spark,
         keywords: 'brief ai design describe write make generate prompt',
         run: focusBrief,
@@ -2169,7 +2180,8 @@
   };
 
   window.FrameUpBrief = Object.freeze({
-    VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: () => openDock(), close: () => closeDock(), start,
+    VERSION, STEPS, noteList, paletteFor, focus: focusBrief, open: (focus = 'auto') => openDock(focus), close: () => closeDock(), start,
+    dock: () => dock, isOpen: () => dockOpen, running: () => Boolean(running), view: () => view, mount: () => mount(),
     session: () => session, applied: () => applied, origin: originNow, enabled,
     // Edit with AI (frameup-brief-edit.js).
     edit: Object.freeze({

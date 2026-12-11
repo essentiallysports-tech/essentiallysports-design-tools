@@ -10,7 +10,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 const ROOT = process.env.QA_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg } = await import(ROOT + '/scripts/_qa-chrome.mjs');
+const { findChrome, startServer, startChrome, sleep, FAKE_SESSION, BRIEF_BOX, figureSvg } = await import(ROOT + '/scripts/_qa-chrome.mjs');
 const SHOTS = process.env.QA_SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'brief-undo-'));
 fs.mkdirSync(SHOTS, { recursive: true });
 const CHROME = findChrome();
@@ -50,6 +50,7 @@ try {
   await send('Page.navigate', { url: `${base}/__blank` });
   await waitFor(`location.pathname === '/__blank'`);
   await evaluate(FAKE_SESSION);
+  await evaluate(BRIEF_BOX);
   await evaluate(`(() => { let h = 0x811c9dc5; for (const ch of 'qa@essentiallysports.com') { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } for (const k of ['frameup.tours.v1:u' + h.toString(36), 'frameup.tours.v1:device']) localStorage.setItem(k, JSON.stringify({ welcome: 'never' })); return true; })()`);
   await send('Page.navigate', { url: `${base}/index.html#instagram` });
   if (!await waitFor(`document.readyState === 'complete' && Boolean(window.FrameUpSpec) && Boolean(window.FrameUpAutosave) && document.body.dataset.currentPage === 'instagram'`, 30000)) throw new Error('editor did not load');

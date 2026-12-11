@@ -4,6 +4,20 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-11 — Suhail: FrameUp Assistant, a Claude chat in place of the brief composer (branch suhail/frameup-assistant)
+- Status: committed, not pushed.
+- Owner asked: remove Design from the Brief bar; people use "their own Claude" with the FrameUp look and context, other models through the Vercel gateway. A "Sign in with Claude" button needs Anthropic's prior approval (Agent SDK docs), so the owner chose option 1: Claude through our Vercel AI Gateway, FrameUp sign-in as today, team budget.
+- What changed:
+  - Server: netlify/functions/assistant.js (+ api/assistant.js, vercel.json 60s). One chat turn: verifyEsUser, aiSpendGate (feature frameup-assistant), hourly limit, free mode -> { mode: 'free' }. System = the FrameUp context pack (new FEATURE_SECTIONS entry) + _assistant-prompt.js rules; 7 tools. Sonnet 5.5 by default (effort low), Opus 5.5 when picked (medium); a failed model falls back to the other once. Tool rounds capped at 6 per person message (then tool_choice none). Refusals answered in words.
+  - _ai-gateway.js: aiToolTurn() keeps every content block (text, tool_use, thinking) for a tool loop; cache hints on the pack, the tool list and the newest message; one usage row per call at its real cost. FEATURE_ROUTES: frameup-assistant (fast tier, direct).
+  - Page: frameup-assistant.js / .css, loaded after frameup-brief.js. The chat lives in the brief dock (title "FrameUp Assistant · Powered by Claude"), message box pinned at the bottom, model picker, starters, New chat, Stop, per-action Undo. Tools run on the existing pipelines: design_from_brief = FrameUpBrief.start, edit_design = FrameUpBriefEdit.run ($0 local edits first), try_another_option, undo_last_change, set_post_type, read_canvas, check_design. Free mode / no gateway: the words go to the brief or Edit with AI rules. History per editor in sessionStorage.
+  - frameup-brief.js: the strip says "Ask FrameUp…" / Ask, the separate Edit with AI button goes, ⌘K says Ask FrameUp; exports dock/isOpen/running/view. The composer, "Your brief" and the Edit with AI box are hidden by CSS only; run(), Newsroom hand-off (start), Layout AI and /api/brief-design are unchanged.
+  - Off switch: ?assistant=off (kept in localStorage; ?assistant=on undoes it) gives today's brief box. Browser checks that type into the composer now set it (scripts/_qa-chrome.mjs BRIEF_BOX).
+  - _frameup-context.js: the Social Media editor line mentions the assistant. Release note 2026-12-11-frameup-assistant (re-date to the push day). Keys: frameup-brief.js, frameup-assistant.css/.js 20261211-assist1.
+- Cost (flag): 1 to 7 model calls per person message on Sonnet (about $0.01-0.04 with caching, estimate, not measured), plus the brief's own $0.05-0.19 when it designs, and Edit with AI's call for edits that are not local. Owner check: CLAUDE.md says caps of $20/person and $45/team a week, _ai-gateway.js POLICY has $50 and $300; not changed here.
+- Tests: test-assistant (server, mocked gateway: loop, cap, refusal, fallback, caps, bad input, usage rows) ok; check-assistant (browser, fake transport) 60 passed; test-brief-edit 253; test-tour 19; test-frameup-context; test-ai-routing; test-vercel-api-adapters; inline-syntax ok.
+- Not verified: no real model call (owner to smoke-test with keys in .env.local); the gateway's support for tools + cache hints on /messages is assumed from the Anthropic API shape (a 400 retries without hints); streaming and other gateway models are phase 2.
+
 ## 2026-12-11 — Suhail: one-pane right panel: Steps retired, the original dropdowns back (branch suhail/panel-one-pane)
 - Status: pushed in e6b000f, live 2026-12-11 (site serves frameup-panel-one.css 20261211-one1).
 - Owner asked: "simplify the right side toolbar, bring back the original drop down options, no separate tabs, one pane but well designed".

@@ -92,6 +92,9 @@ export async function startChrome(chromePath, { width = 1440, height = 1000, arg
 
 // The page's own sign-in gate reads this; every API is stubbed, so it is never sent anywhere real.
 export const FAKE_SESSION = `(() => { const b64=o=>btoa(JSON.stringify(o)).replace(/=+$/,'').replace(/\\+/g,'-').replace(/\\//g,'_'); const exp=Math.floor(Date.now()/1000)+86400; const at=b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub:'00000000-0000-0000-0000-000000000001',email:'qa@essentiallysports.com',exp,role:'authenticated',aud:'authenticated'})+'.sig'; localStorage.setItem('sb-xtdusejokbhtjlmijdca-auth-token', JSON.stringify({access_token:at,refresh_token:'x',expires_at:exp,expires_in:86400,token_type:'bearer',user:{id:'00000000-0000-0000-0000-000000000001',email:'qa@essentiallysports.com',aud:'authenticated',role:'authenticated'}})); localStorage.setItem('frameup-tour-offer-dismissed','1'); return true; })()`;
+// The brief box as it was before FrameUp Assistant (frameup-assistant.js): checks
+// that type into the brief composer or use the strip's Edit with AI run with it.
+export const BRIEF_BOX = `(() => { localStorage.setItem('frameup.assistant','off'); return true; })()`;
 
 // A plain sports figure, drawn as SVG (no photo rights involved). pose: 'stand'
 // (full body, narrow), 'bust' (head and shoulders, wide), 'swing' (one arm

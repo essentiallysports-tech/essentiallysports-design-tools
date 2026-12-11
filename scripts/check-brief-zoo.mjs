@@ -422,7 +422,7 @@ async function runLive() {
   console.log(`brief zoo LIVE: ${cases.length} brief(s) -> ${url || '(set EVAL_URL)'}; judge: Opus vision via the AI Gateway${process.env.AI_GATEWAY_API_KEY ? '' : ' (set AI_GATEWAY_API_KEY)'}.`);
   console.log(`estimate: ~$${(cases.length * 0.14).toFixed(2)}-${(cases.length * 0.27).toFixed(2)} (design ~$0.12-0.25 + judge ~$0.02 per brief).`);
   if (!ARGS.yes || !url) { console.log('dry run: nothing sent (add --yes and EVAL_URL to run).'); return null; }
-  const { findChrome, startServer, startChrome, sleep, FAKE_SESSION } = await import('./_qa-chrome.mjs');
+  const { findChrome, startServer, startChrome, sleep, FAKE_SESSION, BRIEF_BOX } = await import('./_qa-chrome.mjs');
   const { aiCall } = require(path.join(fnDir, '_ai-call.js'));
   const CHROME = findChrome();
   let current = null;
@@ -440,6 +440,7 @@ async function runLive() {
       const { send, evaluate: ev } = chrome;
       await send('Page.navigate', { url: `${base}/__blank` }); await sleep(150);
       await ev(FAKE_SESSION);
+      await ev(BRIEF_BOX);
       await ev("sessionStorage.setItem('frameup.autosave.skipRestore','1'); sessionStorage.setItem('frameup.tours.offered','1'); true");
       await send('Page.navigate', { url: `${base}/index.html#instagram` });
       for (let t = 0; t < 40000; t += 250) { if (await ev('Boolean(window.FrameUpEditorUI?.ready && window.FrameUpBriefApply && window.FrameUpLayoutAI)').catch(() => false)) break; await sleep(250); }

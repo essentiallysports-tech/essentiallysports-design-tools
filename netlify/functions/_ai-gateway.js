@@ -340,6 +340,8 @@ const FEATURE_ROUTES = Object.freeze([
   { feature: 'brief-design-layout', tier: 'reason', timeoutMs: 38000, why: 'Designs a new layout (scene spec) for the brief\'s data; one repair turn' },
   { feature: 'brief-design-layout-edit', tier: 'reason', timeoutMs: 34000, why: 'Edit with AI on an AI layout: a new arrangement on Opus; small edits pin the fast tier' },
   { feature: 'brief-design-layout-critic', tier: 'vision', timeoutMs: 28000, why: 'Judges the rendered new layouts (images) and suggests one improvement round' },
+  // FrameUp Assistant (assistant.js): the editor chat; calls aiToolTurn itself (tool use), Sonnet unless the person picks Opus
+  { feature: 'frameup-assistant', tier: 'fast', direct: true, timeoutMs: 45000, why: 'FrameUp Assistant chat in the editor: plans and calls the brief and Edit with AI tools' },
   { feature: 'brief-design-edit', tier: 'reason', timeoutMs: 18000, latencyMs: 14000, why: 'Edit with AI on a brief design: structural edits on reason, small ones pass tier fast' },
   // Generate + brief: the read of the ask, the web fact check, the critic
   { feature: 'design-research', tier: 'search', timeoutMs: 40000, why: 'Web fact check (current lists, season numbers, quotes)' },
@@ -1044,6 +1046,72 @@ async function anthropicCall({ model, system, messages, effort, maxTokens, timeo
   };
 }
 
+// One turn of a tool-using Claude conversation (FrameUp Assistant). Unlike
+// anthropicCall it keeps every content block (text, tool_use, thinking), so the
+// caller can run the tools and send the whole reply back unchanged next turn
+// (thinking blocks must go back as they came). Prompt caching: the system
+// blocks carry their own hints (the context pack); the tool list and the
+// newest message get one each, so a long chat re-reads its history at 10%.
+// A 400 with the hints on is retried once without them. Every attempt is
+// logged (track) at its real cost; a refusal is returned, not thrown, so the
+// chat can say so. Anthropic models only.
+function withCacheHints(tools, messages) {
+  const hinted = (tools || []).map((tool, i, all) => (i === all.length - 1 ? { ...tool, cache_control: { type: 'ephemeral' } } : tool));
+  const last = messages[messages.length - 1];
+  if (!last) return { tools: hinted, messages };
+  const blocks = Array.isArray(last.content) ? last.content : [{ type: 'text', text: String(last.content || '') }];
+  if (!blocks.length) return { tools: hinted, messages };
+  const tail = { ...blocks[blocks.length - 1], cache_control: { type: 'ephemeral' } };
+  return { tools: hinted, messages: [...messages.slice(0, -1), { ...last, content: [...blocks.slice(0, -1), tail] }] };
+}
+async function aiToolTurn({ model, system, messages, tools = [], toolChoice = { type: 'auto' }, effort = 'low', maxTokens = 4000, timeoutMs = 45000, track } = {}) {
+  if (!process.env.AI_GATEWAY_API_KEY) throw new Error('AI_GATEWAY_API_KEY is not set.');
+  if (!String(model || '').startsWith('anthropic/')) throw new Error('aiToolTurn runs Claude models only.');
+  if (trackDisabled(track)) throw featureOffError(track.feature || track.task);
+  assertAiMode();
+  const t0 = Date.now();
+  const send = cache => {
+    const hinted = cache ? withCacheHints(tools, messages) : { tools, messages };
+    return fetch(`${GATEWAY}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': process.env.AI_GATEWAY_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        output_config: { effort },
+        system: cache ? system : (Array.isArray(system) ? stripCache(system) : system),
+        ...(hinted.tools.length ? { tools: hinted.tools, tool_choice: toolChoice } : {}),
+        messages: hinted.messages,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  };
+  let data = null;
+  try {
+    let response = await send(true);
+    if (response.status === 400) {
+      warnEvent('cache-hint-rejected', { model, feature: track?.feature || '' });
+      response = await send(false);
+    }
+    data = await response.json().catch(() => null);
+    if (!response.ok) throw gatewayError(response.status, data?.error?.message, `AI request failed: ${response.status}`);
+  } catch (error) {
+    await logUsage(track, { model, ok: false, input_tokens: 0, output_tokens: 0, cost_usd: 0, duration_ms: Date.now() - t0, error: String(error.message || error).slice(0, 200) });
+    throw error;
+  }
+  const u = data?.usage || {};
+  const usage = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 };
+  const cost = costUsd(model, usage);
+  const stopReason = String(data?.stop_reason || '');
+  await logUsage(track, {
+    model, ok: stopReason !== 'refusal',
+    input_tokens: usage.input, output_tokens: usage.output, cache_read_tokens: usage.cacheRead, cache_write_tokens: usage.cacheWrite,
+    cost_usd: Number(cost.toFixed(6)), duration_ms: Date.now() - t0,
+    ...(stopReason === 'refusal' ? { error: 'refusal' } : {}),
+  });
+  return { content: Array.isArray(data?.content) ? data.content : [], stopReason, model, cost, usage, ms: Date.now() - t0 };
+}
+
 // Callers write messages in the Anthropic shape. When a route sends one to an
 // OpenAI model (critic tier, or a vision override), image and text blocks are
 // turned into chat-completions parts; plain strings pass through untouched.
@@ -1441,7 +1509,7 @@ module.exports = {
   withAiMode, annotateFree, freeModeGate, enterFreeMode, inFreeMode, freeModeReason, freeModeError, freeModeNotice, freeModeInfo,
   isGatewayBudgetReply, markGatewayBudget, gatewayBudgetRecent, FREE_REASONS, FREE_NOTES,
   _resetFreeMode() { gatewayBudgetAt = 0; },
-  gatewayConfigured, aiText, aiImage, aiImageEdit, aiWebResearch, costUsd, audioCostUsd, isBudgetError, logBackupCall, logUsage,
+  gatewayConfigured, aiText, aiToolTurn, aiImage, aiImageEdit, aiWebResearch, costUsd, audioCostUsd, isBudgetError, logBackupCall, logUsage,
   userOverHourlyLimit, userOverWeeklyLimit, teamOverWeeklyLimit, weeklyLimitMessage, teamLimitMessage, weekStartUtc,
   aiSpendGate, aiGuardConfig, featureDisabled, trackDisabled, featureOffMessage, featureOffError, modelFor, economyMode, failClosed, teamWeeklyLimitUsd, warnEvent,
   aiTranscribe, transcriptionPlan, transcriptionWords, TRANSCRIPTION_MODEL,

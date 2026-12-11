@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg } from './_qa-chrome.mjs';
+import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, BRIEF_BOX, figureSvg } from './_qa-chrome.mjs';
 
 const CHROME = findChrome();
 if (!CHROME) { console.log('brief photo slots: skipped (no Chrome found; set CHROME_PATH)'); process.exit(0); }
@@ -130,6 +130,7 @@ try {
   await send('Page.navigate', { url: `${base}/__blank` });
   await waitFor(`location.pathname === '/__blank'`);
   await evaluate(FAKE_SESSION);
+  await evaluate(BRIEF_BOX);
   await evaluate(`(() => { let h = 0x811c9dc5; for (const ch of 'qa@essentiallysports.com') { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } for (const k of ['frameup.tours.v1:u' + h.toString(36), 'frameup.tours.v1:device']) localStorage.setItem(k, JSON.stringify({ welcome: 'never' })); return true; })()`);
   await send('Page.navigate', { url: `${base}/index.html#instagram` });
   if (!await waitFor(`document.readyState === 'complete' && Boolean(window.FrameUpSpec) && document.body.dataset.currentPage === 'instagram'`, 30000)) throw new Error('the editor did not load');

@@ -57,6 +57,7 @@ const WORKSPACE_LABELS = Object.freeze({ instagram: 'Social Media', newsletter: 
 const FEATURE_SECTIONS = Object.freeze({
   generate: ['product', 'tools', 'templates', 'brand', 'voice', 'sports', 'photos', 'ai'],
   'brief-design': ['product', 'tools', 'templates', 'brand', 'voice', 'sports', 'photos', 'ai'],
+  'frameup-assistant': ['product', 'tools', 'templates', 'brand', 'voice', 'sports', 'photos', 'ai'],
   'design-research': ['product', 'templates', 'voice', 'sports', 'ai'],
   trend: ['product', 'templates', 'voice', 'sports', 'ai'],
   'video-ads': ['product', 'videoAds', 'voice', 'sports', 'photos', 'ai'],
@@ -67,7 +68,7 @@ const FEATURE_SECTIONS = Object.freeze({
 });
 const DEFAULT_SECTIONS = ['product', 'tools', 'voice', 'ai'];
 // Generate only writes Social Media; the brief box writes all three editors.
-const FEATURE_WORKSPACE = Object.freeze({ generate: 'instagram', trend: 'instagram', 'design-research': null, 'brief-design': null });
+const FEATURE_WORKSPACE = Object.freeze({ generate: 'instagram', trend: 'instagram', 'design-research': null, 'brief-design': null, 'frameup-assistant': null });
 
 // ─── Hand-written: the sidebar tools (checked against app-shell.js NAV) ─────
 const TOOLS = Object.freeze([
@@ -77,7 +78,7 @@ const TOOLS = Object.freeze([
   { id: 'reel-maker', label: 'Reels Studio', group: 'AI Studio', what: 'Turn a script, trend or brief into a 9:16 ES "breakdown" reel: chapters, data modules, verified clips and photos, voiceover and captions.' },
   { id: 'newsroom', label: 'Newsroom', group: 'AI Studio', what: 'Admins: the ES newspaper feed ranked for each ES fan page, with facts, coverage, verified photos and a caption kit; Design this post opens the Social Media editor. Nothing posts from here.' },
   { id: 'hero-fi', label: 'Hero FI', group: 'AI Studio', what: 'Admins: the ES homepage black and white feature image. Pick 1-4 people with ES Image Pool photos; one AI restyle each picks the kept team colours and the cut-out; faces stay the original photo. Four free layouts, desktop and mobile JPGs.' },
-  { id: 'instagram', label: 'Social Media', group: 'Create', what: 'The Social Media editor: 1080x1350 ES post templates (Cover, Quote, Stats, Rankings ...). Design from a brief fills them from a short brief.' },
+  { id: 'instagram', label: 'Social Media', group: 'Create', what: 'The Social Media editor: 1080x1350 ES post templates (Cover, Quote, Stats, Rankings ...). FrameUp Assistant, the chat over the canvas (Ask FrameUp), designs and changes them from a brief.' },
   { id: 'youtube', label: 'YouTube', group: 'Create', what: 'The YouTube thumbnail editor (1280x720): photo or cut-out players with headline pills.' },
   { id: 'newsletter', label: 'Newsletter', group: 'Create', what: 'The Newsletter editor: feature images, section headers, headline lists, ticker, trivia for the ES newsletters.' },
   { id: 'nl-puzzle', label: 'NL Puzzle', group: 'Create', what: 'The newsletter guess-who puzzle (1344x704 JPG/PNG): a photo cut into 9 shuffled tiles with one hidden behind a green question mark, plus the question and 3 or 4 answers. Made in the browser, no AI.' },

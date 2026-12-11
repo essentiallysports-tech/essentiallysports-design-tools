@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, figureSvg, ROOT } from './_qa-chrome.mjs';
+import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, BRIEF_BOX, figureSvg, ROOT } from './_qa-chrome.mjs';
 
 const require = createRequire(import.meta.url);
 const CHROME = findChrome();
@@ -72,6 +72,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, dev
 await send('Page.navigate', { url: `${base}/__blank` });
 await sleep(200);
 await ev(FAKE_SESSION);
+await ev(BRIEF_BOX);
 await ev(`(() => { const email='qa@essentiallysports.com'; let h=0x811c9dc5; for (const ch of email) { h^=ch.codePointAt(0); h=Math.imul(h,0x01000193)>>>0; } const never=JSON.stringify({welcome:'never'}); localStorage.setItem('frameup.tours.v1:u'+h.toString(36), never); localStorage.setItem('frameup.tours.v1:device', never); sessionStorage.setItem('frameup.tours.offered','1'); sessionStorage.setItem('frameup.tours.versionChecked','1'); localStorage.removeItem('frameup.teamLayouts.v1'); return true; })()`);
 
 const fails = [];
