@@ -5,7 +5,7 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 and what's still uncommitted.
 
 ## 2026-12-11 — Suhail: one-pane right panel: Steps retired, the original dropdowns back (branch suhail/panel-one-pane)
-- Status: committed, not pushed.
+- Status: pushed in e6b000f, live 2026-12-11 (site serves frameup-panel-one.css 20261211-one1).
 - Owner asked: "simplify the right side toolbar, bring back the original drop down options, no separate tabs, one pane but well designed".
 - What changed:
   - index.html <head> sets html[data-panel="one"] and clears the old frameup.panel choice. frameup-panel-ux.js / .css (the guided Steps panel, default since 2026-11-30) are no longer loaded; the files stay in the repo.
