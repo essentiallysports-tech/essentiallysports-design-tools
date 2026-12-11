@@ -1,5 +1,5 @@
 // FrameUp NL Ad Mockups page (nl-ad.html). Drawn in the browser by
-// nl-ad-render.js. No network calls, no AI, no cost.
+// nl-ad-render.js. No AI, no cost. (nl-ad-email.js adds the beehiiv preview.)
 (function () {
   'use strict';
   const R = window.NLAdRender;
@@ -15,6 +15,7 @@
     cta: '',
   };
   const els = {};
+  const listeners = new Set();
 
   function savedPublication() {
     try {
@@ -70,13 +71,17 @@
   }
 
   let raf = 0;
-  function sync() {
+  function missingFields() {
     const missing = [];
     if (!state.label.trim()) missing.push('the section name');
     if (!state.title.trim()) missing.push('the ad title');
     if (!state.image) missing.push('the partner image');
     if (!state.body.trim()) missing.push('the ad copy');
     if (!state.cta.trim()) missing.push('the button text');
+    return missing;
+  }
+  function sync() {
+    const missing = missingFields();
     els.missing.textContent = missing.length ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to download.` : '';
     els.dlPng.disabled = els.dlJpg.disabled = missing.length > 0;
     els.view.dataset.state = state.image ? 'ready' : 'empty';
@@ -89,6 +94,7 @@
     if (canvas.width !== size.width || canvas.height !== size.height) { canvas.width = size.width; canvas.height = size.height; }
     canvas.style.aspectRatio = `${size.width} / ${size.height}`;
     R.drawAd(ctx, state, { placeholders: true });
+    listeners.forEach(fn => { try { fn(); } catch (error) { console.warn(error); } });
   }
 
   async function download(format) {
@@ -156,7 +162,7 @@
     if (document.fonts?.load) Promise.all([document.fonts.load('700 20px Roboto'), document.fonts.load('400 20px Roboto'), document.fonts.load('700 37px "Acumin Post"'), document.fonts.ready]).then(sync, () => {});
   }
 
-  window.FrameUpNLAd = { state, sync };
+  window.FrameUpNLAd = { state, sync, missingFields, canvas: () => els.canvas, onDraw: fn => listeners.add(fn), announce: text => announce(text) };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();

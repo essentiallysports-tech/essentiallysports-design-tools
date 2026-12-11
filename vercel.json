@@ -226,6 +226,9 @@
     },
     "api/supabase-usage.js": {
       "maxDuration": 60
+    },
+    "api/nl-ad-newsletter.js": {
+      "maxDuration": 30
     }
   },
   "crons": [

@@ -3,6 +3,24 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-12-nl-ad-in-newsletter",
+      "date": "2026-12-12",
+      "title": "NL Ad Mockups: see the ad inside a real issue",
+      "items": [
+        {
+          "title": "See it in the newsletter",
+          "text": "NL Ad Mockups now puts the ad into a recent Lite or Destination issue from beehiiv, in place of that issue's ad. Pick the issue and where the ad goes, and add the partner's logo for the top of the email.",
+          "page": "nl-ad.html",
+          "target": "#na-email-section"
+        },
+        {
+          "title": "Download the email",
+          "text": "Save the ad with the email around it (PNG) or the full email (JPG) to send to the partner.",
+          "page": "nl-ad.html"
+        }
+      ]
+    },
+    {
       "id": "2026-12-11-nl-ad-mockups",
       "date": "2026-12-11",
       "title": "NL Ad Mockups: show partners their ad in the newsletter",

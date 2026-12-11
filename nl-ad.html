@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
   <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
   <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
-  <link rel="stylesheet" href="nl-ad.css?v=20261211-nlad2">
+  <link rel="stylesheet" href="nl-ad.css?v=20261212-nlad3">
   <script src="theme.js?v=20261120-rel2"></script>
   <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
   <script src="site-chrome.js?v=20261120-rel2"></script>
@@ -152,6 +152,47 @@
           </section>
         </div>
       </div>
+
+      <section class="na-step na-email" id="na-email-section" aria-labelledby="na-step4">
+        <h3 class="na-step__title" id="na-step4"><span class="na-step__num" aria-hidden="true">4</span>See it in the newsletter</h3>
+        <p class="es-field__hint na-email__lede">Puts the mockup into a recent issue of the newsletter from beehiiv, in place of that issue's ad.</p>
+        <div class="na-email__controls">
+          <div class="es-field">
+            <span class="es-field__label" id="na-edition-label">Edition</span>
+            <div class="es-segmented" role="radiogroup" aria-labelledby="na-edition-label">
+              <button class="es-segmented__item" type="button" role="radio" aria-checked="true" data-edition="lite">Lite</button>
+              <button class="es-segmented__item" type="button" role="radio" aria-checked="false" data-edition="destination" tabindex="-1">Destination</button>
+            </div>
+          </div>
+          <div class="es-field">
+            <label class="es-field__label" for="na-issue">Issue</label>
+            <select class="es-select" id="na-issue" disabled><option value="">Loading…</option></select>
+          </div>
+          <div class="es-field">
+            <label class="es-field__label" for="na-slot">Ad goes</label>
+            <select class="es-select" id="na-slot" disabled></select>
+          </div>
+          <div class="es-field">
+            <span class="es-field__label" id="na-logo-label">Partner logo</span>
+            <div class="na-drop na-drop--logo" id="na-logo-drop" aria-labelledby="na-logo-label">
+              <input class="na-file" id="na-logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml">
+              <label class="es-btn es-btn--sm" for="na-logo-file">Upload logo</label>
+              <button class="es-btn es-btn--sm es-btn--ghost" type="button" id="na-logo-clear" hidden>Remove</button>
+              <span class="na-drop__hint" id="na-logo-hint">Shown under “In partnership with” at the top of the email.</span>
+            </div>
+          </div>
+        </div>
+        <p class="es-field__hint na-email__status" id="na-email-status" aria-live="polite"></p>
+        <div class="na-email__stage" id="na-email-stage" hidden>
+          <iframe class="na-email__frame" id="na-email" title="Newsletter issue with the partner's ad" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+        </div>
+        <div class="na-downloads">
+          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-ad" disabled>Download ad area</button>
+          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-full" disabled>Download full email</button>
+          <span class="es-field__hint" id="na-email-dl-hint"></span>
+        </div>
+        <p class="es-field__hint">Ad area: PNG of the ad with a little of the email around it. Full email: JPG. Both 2x, made in your browser.</p>
+      </section>
       <p class="es-sr-only" id="na-announce" aria-live="polite"></p>
     </section>
   </main>
@@ -160,6 +201,7 @@
 
   <script src="nl-puzzle-render.js?v=20261210-nlp2"></script>
   <script src="nl-ad-render.js?v=20261211-nlad2"></script>
-  <script src="nl-ad.js?v=20261211-nlad2"></script>
+  <script src="nl-ad.js?v=20261212-nlad3"></script>
+  <script src="nl-ad-email.js?v=20261212-nlad3"></script>
 </body>
 </html>
