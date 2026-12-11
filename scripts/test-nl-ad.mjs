@@ -90,6 +90,21 @@ await test('colours: every newsletter has a readable label, link and accent', ()
   assert.equal(A.PUBLICATIONS, P.PUBLICATIONS, 'one newsletter list, shared with NL Puzzle');
 });
 
+await test('section label: the same spec as the Newsletter Section Header in index.html', () => {
+  const html = read('index.html');
+  const fn = html.slice(html.indexOf('function drawNewsletterSectionHeader('), html.indexOf('function drawNewsletterSectionHeaderOption2('));
+  const num = re => Number((fn.match(re) || [])[1]);
+  assert.equal(A.LABEL.h, num(/const blockH = (\d+) \* scale/), 'block height');
+  assert.equal(A.LABEL.padX, num(/const padLeft = (\d+) \* scale/), 'padding');
+  assert.equal(A.LABEL.size, num(/const fontSize = (\d+) \* scale/), 'font size');
+  assert.equal(A.LABEL.baseline, num(/const baselineY = blockY \+ (\d+) \* scale/), 'baseline');
+  assert.equal(A.LABEL.minW, num(/const figmaBlockW = (\d+) \* scale/), 'minimum width');
+  assert.match(fn, /ctx\.font = `700 \$\{fontSize\}px "\$\{POST_FONT_FAMILY\}"/);
+  assert.match(html, /const POST_FONT_FAMILY = 'Acumin Post';/);
+  assert.match(A.FONTS.label, /^700 37px "Acumin Post"/);
+  assert.match(read('nl-ad.css'), /@font-face \{ font-family: 'Acumin Post'; src: url\('fonts\/acumin-post-legacy\.otf'\)/);
+});
+
 await test('fileName: newsletter + title', () => {
   assert.equal(A.fileName('Most Powerful Crypto Miners!', 'essentially-golf'), 'nl-ad-essentially-golf-most-powerful-crypto-miners');
   assert.equal(A.fileName('', 'x'), 'nl-ad');

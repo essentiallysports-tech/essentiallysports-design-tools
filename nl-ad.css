@@ -1,6 +1,8 @@
 /* FrameUp NL Ad Mockups (nl-ad.html). Same page system as NL Puzzle
    (nl-puzzle.css): tokens only; light and dark come from the tokens. The
    mockup itself (canvas) keeps the newsletter's own colours in both themes. */
+/* The section label uses the ES header font, as the Newsletter Section Header does. */
+@font-face { font-family: 'Acumin Post'; src: url('fonts/acumin-post-legacy.otf') format('opentype'); font-weight: 700; font-style: normal; font-display: block; }
 .na-view { font-family: var(--es-font-ui); display: grid; gap: var(--es-space-6); padding-block: var(--es-space-8); }
 .na-head__kicker { margin: 0 0 var(--es-space-1); color: var(--es-ink-3); font-family: var(--es-font-ui); font-size: var(--es-type-kicker-size); }
 .na-head__title { margin: 0; color: var(--es-ink); font-family: var(--es-type-page-title-family); font-size: var(--es-type-page-title-size); font-weight: var(--es-type-page-title-weight); line-height: var(--es-type-page-title-line); letter-spacing: var(--es-type-page-title-tracking); }

@@ -23,9 +23,12 @@
   const INNER = WIDTH - 2 * PAD;
   const CARD_RADIUS = 12;
   const IMAGE_RADIUS = 8;
-  const LABEL = { top: 23, h: 41, padX: 9, size: 32 };
+  // The section label is FrameUp's Newsletter Section Header (index.html
+  // drawNewsletterSectionHeader): Acumin Post 700 37 px, 42 px block, 6 px
+  // padding, baseline 33 px down, at least 93 px wide.
+  const LABEL = { top: 23, h: 42, padX: 6, size: 37, baseline: 33, minW: 93 };
   // firstBaseline: from the label's bottom; gapToImage: last title baseline -> image top.
-  const TITLE = { size: 22, line: 30, firstBaseline: 43, gapToImage: 24 };
+  const TITLE = { size: 22, line: 30, firstBaseline: 42, gapToImage: 24 };
   // firstBaseline: from the image's bottom; paraGap: extra space between paragraphs.
   const BODY = { size: 22, line: 34, paraGap: 20, firstBaseline: 40.5 };
   // after: last body baseline -> CTA baseline; underline under text + arrow + tail.
@@ -34,7 +37,7 @@
   const INK = { title: '#111111', body: '#1F1F1F', card: '#FFFFFF', placeholder: '#A0A0A0', imageEmpty: '#EEEEEE' };
   const GOLF_BORDER = '#D3D9C2'; // the master design's card edge
   const FONT = '"Roboto", "Helvetica Neue", Arial, sans-serif';
-  const FONT_COND = '"Roboto Condensed", "Roboto", Arial Narrow, sans-serif';
+  const FONT_HEADER = '"Acumin Post", "Roboto Condensed", sans-serif';
 
   const PUBLICATIONS = brands.PUBLICATIONS;
   const DEFAULT_PUBLICATION = brands.DEFAULT_PUBLICATION;
@@ -115,7 +118,7 @@
     const label = String(state.label || '').trim().toUpperCase();
     const title = String(state.title || '').trim();
     const cta = String(state.cta || '').trim();
-    const labelBox = { x: PAD, y: LABEL.top, w: Math.ceil(measure(label, 'label')) + 2 * LABEL.padX, h: LABEL.h, text: label };
+    const labelBox = { x: PAD, y: LABEL.top, w: Math.min(INNER, Math.max(LABEL.minW, Math.ceil(measure(label, 'label')) + 2 * LABEL.padX)), h: LABEL.h, text: label };
     const titleLines = wrapRuns(t => measure(t, 'title'), [{ text: title, bold: true }], INNER);
     let base = labelBox.y + labelBox.h + TITLE.firstBaseline;
     const titleBaselines = titleLines.map((_, i) => base + i * TITLE.line);
@@ -147,7 +150,7 @@
   }
 
   const FONTS = {
-    label: `700 ${LABEL.size}px ${FONT_COND}`,
+    label: `700 ${LABEL.size}px ${FONT_HEADER}`,
     title: `700 ${TITLE.size}px ${FONT}`,
     body: `400 ${BODY.size}px ${FONT}`,
     bodyBold: `700 ${BODY.size}px ${FONT}`,
@@ -198,7 +201,7 @@
     ctx.font = FONTS.label;
     ctx.fillStyle = muted('label') ? colors.placeholder : colors.labelText;
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(lay.label.text, lay.label.x + LABEL.padX, lay.label.y + lay.label.h / 2 + LABEL.size * 0.355);
+    ctx.fillText(lay.label.text, lay.label.x + LABEL.padX, lay.label.y + LABEL.baseline);
 
     // Title.
     ctx.textBaseline = 'alphabetic';

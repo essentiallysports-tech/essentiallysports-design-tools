@@ -93,6 +93,7 @@
 
   async function download(format) {
     if (els.dlPng.disabled) return;
+    try { await Promise.race([document.fonts?.load?.('700 37px "Acumin Post"'), new Promise(r => setTimeout(r, 3000))]); } catch { /* draw with what is loaded */ }
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     const size = R.sizeFor(ctx, state);
@@ -152,7 +153,7 @@
     els.dlPng.addEventListener('click', () => download('png'));
     els.dlJpg.addEventListener('click', () => download('jpg'));
     sync();
-    if (document.fonts?.load) Promise.all([document.fonts.load('700 20px Roboto'), document.fonts.load('400 20px Roboto'), document.fonts.load('700 30px "Roboto Condensed"'), document.fonts.ready]).then(sync, () => {});
+    if (document.fonts?.load) Promise.all([document.fonts.load('700 20px Roboto'), document.fonts.load('400 20px Roboto'), document.fonts.load('700 37px "Acumin Post"'), document.fonts.ready]).then(sync, () => {});
   }
 
   window.FrameUpNLAd = { state, sync };

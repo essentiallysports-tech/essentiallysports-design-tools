@@ -4,6 +4,11 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-11 — Manish (Claude, NL Ad Mockups: section label = the Newsletter Section Header font) (branch manish/nl-ad-header-font, on 2aa7a05, committed, NOT pushed)
+- The label was Roboto Condensed 32 (eyeballed). It now follows FrameUp's Newsletter Section Header (index.html drawNewsletterSectionHeader): Acumin Post 700 37 px, 42 px block, 6 px padding, baseline 33 px down, min 93 px wide. The owner's master design measures the same (box 143x41, text 128x26 inset 8, = Acumin 37), so this was a font mistake, not a design change; ours now 142x42, text 127x26 inset 8. Title baseline unchanged (107).
+- nl-ad.css declares the Acumin Post @font-face (as video-ads.css does); the page loads it before drawing and waits for it (max 3 s) before a download.
+- Test: test-nl-ad adds a drift guard that reads the Section Header numbers and font from index.html. check-nl-ad-ui: 0 failures, 0 UI issues. Cache keys nl-ad*.js/css ?v=20261211-nlad2.
+
 ## 2026-12-11 — Manish (Claude, NL Ad Mockups: partner ad mockup in the newsletter Ad Section) (branch manish/nl-ad-mockups, pushed in 6b9fa25, live 2026-12-11)
 - New page `nl-ad.html` (+ `nl-ad.js`, `nl-ad.css`, `nl-ad-render.js`), open to everyone. Sidebar: Create > **NL Ad Mockups**, right under NL Puzzle (`app-shell.js`: nav item `nl-ad`, Lucide `megaphone` icon, PAGE_IDS; `_frameup-context.js` TOOLS entry).
 - Source: the master Ad Section from the NEWSLETTER frame of ES Design Team Files (Figma was not reachable from this session; built from the owner's 640 px Essentially Golf export and pixel-measured: label 143x41 Roboto Condensed 32, title 22 bold, image 600 wide r8, body 22/34 with 20 between paragraphs, CTA 19 bold + arrow + 1.5 px underline, card edge #D3D9C2). Every text line of the rebuilt Golf mockup lands within 1 px of the reference.
