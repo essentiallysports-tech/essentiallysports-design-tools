@@ -1,0 +1,46 @@
+/* FrameUp NL Ad Mockups (nl-ad.html). Same page system as NL Puzzle
+   (nl-puzzle.css): tokens only; light and dark come from the tokens. The
+   mockup itself (canvas) keeps the newsletter's own colours in both themes. */
+.na-view { font-family: var(--es-font-ui); display: grid; gap: var(--es-space-6); padding-block: var(--es-space-8); }
+.na-head__kicker { margin: 0 0 var(--es-space-1); color: var(--es-ink-3); font-family: var(--es-font-ui); font-size: var(--es-type-kicker-size); }
+.na-head__title { margin: 0; color: var(--es-ink); font-family: var(--es-type-page-title-family); font-size: var(--es-type-page-title-size); font-weight: var(--es-type-page-title-weight); line-height: var(--es-type-page-title-line); letter-spacing: var(--es-type-page-title-tracking); }
+.na-head__lede { max-width: var(--es-type-lede-measure); margin: var(--es-space-2) 0 0; color: var(--es-ink-2); font-size: var(--es-type-lede-size); line-height: var(--es-type-lede-line); }
+.na-notice[hidden] { display: none; }
+.na-notice[data-tone="warn"] { color: var(--es-ink); }
+.na-notice[data-tone="bad"] { color: var(--es-bad); }
+
+.na-grid { display: grid; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr); gap: var(--es-space-6); align-items: start; }
+.na-col { display: grid; gap: var(--es-space-6); min-width: 0; }
+/* Not sticky: the mockup can be taller than the screen, and the downloads sit under it. */
+.na-step { display: grid; gap: var(--es-space-4); min-width: 0; padding: var(--es-card-pad-md); border-radius: var(--es-radius-card); background: var(--es-surface); box-shadow: var(--es-hairline); }
+.na-step__title { display: flex; align-items: center; gap: var(--es-space-2); margin: 0; color: var(--es-ink); font-family: var(--es-type-section-family); font-size: var(--es-type-section-size-sm); font-weight: 700; }
+.na-step__num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--es-brand-soft); color: var(--es-brand-text); font-family: var(--es-font-ui); font-size: 14px; font-weight: 700; }
+#na-label { text-transform: uppercase; }
+
+.na-drop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--es-space-3); padding: var(--es-space-4); border: 1px dashed var(--es-line-2); border-radius: var(--es-radius-control); background: var(--es-sunk); }
+.na-drop[data-over="true"] { border-color: var(--es-brand-fill); background: var(--es-brand-soft); }
+.na-drop__hint { min-width: 0; color: var(--es-ink-2); font-size: var(--es-type-helper-size); overflow-wrap: anywhere; }
+.na-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.na-drop:has(.na-file:focus-visible) label { box-shadow: var(--es-focus-halo); }
+
+.na-body-head { display: flex; align-items: center; justify-content: space-between; gap: var(--es-space-2); }
+.na-body-head .es-field__label { margin: 0; }
+.na-bold b { font-weight: 800; }
+.na-textarea { min-height: 200px; padding-block: var(--es-space-2); resize: vertical; font-family: var(--es-font-ui); line-height: 1.5; }
+
+.na-stage { display: grid; justify-items: center; padding: var(--es-space-4); border-radius: var(--es-radius-control); background: var(--es-sunk); }
+.na-canvas { display: block; width: 100%; max-width: 640px; height: auto; }
+.na-missing:empty { display: none; }
+.na-downloads { display: flex; flex-wrap: wrap; gap: var(--es-space-2); align-items: center; }
+
+/* Dark: the same role remap as NL Puzzle / Hero FI. */
+html[data-theme="dark"] .na-view { --es-ink: var(--es-white); --es-ink-2: var(--es-slate-100); --es-ink-3: var(--es-slate-200); --es-bg: var(--es-slate-800); --es-line: var(--es-slate-700); --es-line-2: var(--es-slate-600); --es-sunk: var(--es-slate-700); --es-surface: var(--es-slate-800); --es-brand-text: var(--es-blue-300); --es-brand-tint: color-mix(in srgb, var(--es-blue-300) 55%, transparent); --es-brand-soft: color-mix(in srgb, var(--es-blue-300) 16%, transparent); --es-warn: var(--es-warn-on-dark); --es-good: var(--es-good-on-dark); --es-bad: var(--es-bad-on-dark); --es-hairline: inset 0 0 0 1px var(--es-slate-700); }
+
+@media (max-width: 1100px) {
+  .na-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .na-view { padding-block: var(--es-space-4); }
+  .na-head__title { font-size: var(--es-type-page-title-size-sm); }
+  .na-stage { padding: var(--es-space-2); }
+}

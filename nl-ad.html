@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NL Ad Mockups | FrameUp</title>
+  <meta name="description" content="FrameUp NL Ad Mockups: show a partner how their ad looks in an ES newsletter.">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="preload" href="/vendor/supabase-js-2.118.0.min.js" as="script" integrity="sha384-UagCvVPT5XXA0Hx+nJYUAGBFseHT9zBgpJMSebsAxl9lciTwbT+39j5VfRjdP5Tp" crossorigin="anonymous">
+  <script src="frameup-errors.js?v=20261210-err1"></script>
+  <script src="es-auth-config.js?v=20260707-auth4"></script>
+  <script src="es-auth.js?v=20261210-err2"></script>
+  <script src="frameup-track.js?v=20261130-scale1"></script>
+  <script>
+    window.ESAuth?.requireAuth(`nl-ad.html${window.location.search}${window.location.hash}`);
+  </script>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://image-cdn.essentiallysports.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;family=Roboto+Condensed:wght@700;800&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="theme.css?v=20261130-esselect">
+  <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
+  <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
+  <link rel="stylesheet" href="design-tokens.css?v=20261130-polish2">
+  <link rel="stylesheet" href="es-ui.css?v=20261201-busy2">
+  <link rel="stylesheet" href="es-motion.css?v=20261115-btn1">
+  <link rel="stylesheet" href="ai-studio.css?v=20261130-polish2">
+  <link rel="stylesheet" href="nl-ad.css?v=20261211-nlad1">
+  <script src="theme.js?v=20261120-rel2"></script>
+  <script src="site-mobile-chrome.js?v=20261113-uipass1"></script>
+  <script src="site-chrome.js?v=20261120-rel2"></script>
+  <script src="frameup-ai-mode.js?v=20261129-aicore1"></script>
+  <script src="app-shell.js?v=20261211-nlad1"></script>
+  <script src="frameup-update-check.js?v=20261201-busy2"></script>
+  <link rel="stylesheet" href="frameup-tour.css?v=20261130-polish2">
+  <script src="frameup-tour.js?v=20261117-tour1"></script>
+  <script src="tours/updates.js?v=20261121-notes"></script>
+  <script src="tours/tours.js?v=20261211-onepane1"></script>
+  <script src="tours/tour-launcher.js?v=20261128-ux2"></script>
+  <script src="es-motion.js?v=20261115-ds1"></script>
+</head>
+<body class="na-body">
+  <nav class="navbar">
+    <a class="navbar-logo" href="index.html" aria-label="EssentiallySports home">
+      <img src="brand-logo-blue.svg" alt="EssentiallySports">
+    </a>
+    <div class="navbar-menu">
+      <div class="nav-dropdown">
+        <a class="nav-trigger has-chevron" href="index.html#intro" aria-haspopup="true" aria-expanded="false">Resources</a>
+        <div class="nav-dropdown-menu" role="menu" aria-label="Resources">
+          <a href="index.html#logo-guidelines" data-route="logo-guidelines" role="menuitem">Logo Guidelines</a>
+          <a href="index.html#social-guidelines" data-route="social-guidelines" role="menuitem">Social Media Guidelines</a>
+          <a href="index.html#video-guidelines" data-route="video-guidelines" role="menuitem">Video Guidelines</a>
+        </div>
+      </div>
+      <div class="nav-dropdown">
+        <a class="nav-trigger has-chevron" href="index.html#frames" data-route="frames" aria-haspopup="true" aria-expanded="false">Design Tools</a>
+        <div class="nav-dropdown-menu" role="menu" aria-label="Design workspaces">
+          <a href="index.html#frames" data-route="frames" role="menuitem">Home</a>
+          <a href="index.html#instagram" data-route="instagram" role="menuitem">Social Media</a>
+          <a href="index.html#youtube" data-route="youtube" role="menuitem">YouTube</a>
+          <a href="index.html#newsletter" data-route="newsletter" role="menuitem">Newsletter</a>
+          <a href="reels.html" role="menuitem">Reel Captions</a>
+        </div>
+      </div>
+      <a href="design-request.html">Design Request</a>
+      <a href="generate.html">Generate</a>
+      <a href="gallery.html">Gallery</a>
+      <a href="image-pool.html">ES Image Pool</a>
+      <a href="dashboard.html" data-admin-only hidden aria-hidden="true">Dashboard</a>
+      <a href="index.html#faq" data-route="faq">FAQ</a>
+      <a href="tool-feedback.html">Tool Feedback</a>
+    </div>
+    <div class="navbar-right">
+      <div class="profile-menu" id="profile-menu"></div>
+      <a class="navbar-icon-btn" href="https://www.facebook.com/essentiallysports" title="Facebook" aria-label="Facebook"><img src="social-icons/nav-facebook.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://twitter.com/es_sportsnews" title="X" aria-label="X"><img src="social-icons/nav-x.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.linkedin.com/company/essentiallysports" title="LinkedIn" aria-label="LinkedIn"><img src="social-icons/nav-linkedin.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.instagram.com/essentiallysports" title="Instagram" aria-label="Instagram"><img src="social-icons/nav-instagram.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://www.youtube.com/essentiallysports" title="YouTube" aria-label="YouTube"><img src="social-icons/nav-youtube.svg" alt=""></a>
+      <a class="navbar-icon-btn" href="https://news.google.com/publications/CAAqBwgKMJqW_gwwkoGBAw" title="Google News" aria-label="Google News"><img src="social-icons/nav-google-news.svg" alt=""></a>
+    </div>
+  </nav>
+
+  <main class="na-page ais-page" id="main">
+    <h1 class="es-sr-only" id="na-title">NL Ad Mockups</h1>
+    <section class="ais-wrap ais-work na-view" id="na-view" aria-labelledby="na-title" data-state="loading">
+      <header class="na-head">
+        <p class="na-head__kicker">Create</p>
+        <h2 class="na-head__title">NL Ad Mockups</h2>
+        <p class="na-head__lede">Show a partner how their ad looks in an ES newsletter. Add their image and copy, pick the newsletter, and download the mockup.</p>
+      </header>
+      <div class="es-callout na-notice" id="na-notice" role="status" hidden></div>
+
+      <div class="na-grid">
+        <div class="na-col na-col--input">
+          <section class="na-step" aria-labelledby="na-step1">
+            <h3 class="na-step__title" id="na-step1"><span class="na-step__num" aria-hidden="true">1</span>Newsletter</h3>
+            <div class="es-field">
+              <label class="es-field__label" for="na-publication">Newsletter</label>
+              <select class="es-select" id="na-publication"></select>
+              <p class="es-field__hint">Sets the section and link colours to match the newsletter.</p>
+            </div>
+            <div class="es-field">
+              <label class="es-field__label" for="na-label">Section name</label>
+              <input class="es-input" id="na-label" type="text" maxlength="24" autocomplete="off" value="PAIRINGS">
+            </div>
+          </section>
+
+          <section class="na-step" aria-labelledby="na-step2">
+            <h3 class="na-step__title" id="na-step2"><span class="na-step__num" aria-hidden="true">2</span>Ad</h3>
+            <div class="es-field">
+              <label class="es-field__label" for="na-ad-title">Ad title</label>
+              <input class="es-input" id="na-ad-title" type="text" maxlength="120" autocomplete="off" placeholder="Most Powerful Crypto Miners Just Released!">
+            </div>
+            <div class="es-field">
+              <span class="es-field__label" id="na-image-label">Partner image</span>
+              <div class="na-drop" id="na-drop" aria-labelledby="na-image-label">
+                <input class="na-file" id="na-file" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif">
+                <label class="es-btn es-btn--sm" for="na-file">Upload image</label>
+                <span class="na-drop__hint" id="na-drop-hint">or drop or paste the partner's image here</span>
+              </div>
+              <p class="es-field__hint">Shown whole, at its own shape, across the full width.</p>
+            </div>
+            <div class="es-field">
+              <div class="na-body-head">
+                <label class="es-field__label" for="na-copy">Ad copy</label>
+                <button class="es-btn es-btn--sm na-bold" type="button" id="na-bold" aria-describedby="na-copy-hint"><b>B</b> Bold</button>
+              </div>
+              <textarea class="es-input na-textarea" id="na-copy" rows="10" placeholder="A new generation of cryptocurrency mining hardware has entered the market."></textarea>
+              <p class="es-field__hint" id="na-copy-hint">One paragraph per line. Select words and press Bold (or Ctrl+B) to make them bold links. Bold words show as **words** here.</p>
+            </div>
+            <div class="es-field">
+              <label class="es-field__label" for="na-cta">Button text</label>
+              <input class="es-input" id="na-cta" type="text" maxlength="60" autocomplete="off" placeholder="Check Out The New Way To Mine">
+            </div>
+          </section>
+        </div>
+
+        <div class="na-col na-col--output">
+          <section class="na-step na-preview" aria-labelledby="na-step3">
+            <h3 class="na-step__title" id="na-step3"><span class="na-step__num" aria-hidden="true">3</span>Preview and download</h3>
+            <div class="na-stage"><canvas class="na-canvas" id="na-canvas" role="img" aria-label="Ad mockup preview"></canvas></div>
+            <p class="es-field__hint na-missing" id="na-missing" aria-live="polite"></p>
+            <div class="na-downloads">
+              <button class="es-btn es-btn--primary" type="button" id="na-dl-png" disabled>Download PNG</button>
+              <button class="es-btn es-btn--sm" type="button" id="na-dl-jpg" disabled>JPG</button>
+            </div>
+            <p class="es-field__hint">640 px wide newsletter section, saved at 2x (1280 px). Made in your browser.</p>
+          </section>
+        </div>
+      </div>
+      <p class="es-sr-only" id="na-announce" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <footer class="site-footer" aria-label="Site footer"></footer>
+
+  <script src="nl-puzzle-render.js?v=20261210-nlp2"></script>
+  <script src="nl-ad-render.js?v=20261211-nlad1"></script>
+  <script src="nl-ad.js?v=20261211-nlad1"></script>
+</body>
+</html>

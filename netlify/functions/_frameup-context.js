@@ -82,6 +82,7 @@ const TOOLS = Object.freeze([
   { id: 'youtube', label: 'YouTube', group: 'Create', what: 'The YouTube thumbnail editor (1280x720): photo or cut-out players with headline pills.' },
   { id: 'newsletter', label: 'Newsletter', group: 'Create', what: 'The Newsletter editor: feature images, section headers, headline lists, ticker, trivia for the ES newsletters.' },
   { id: 'nl-puzzle', label: 'NL Puzzle', group: 'Create', what: 'The newsletter guess-who puzzle (1344x704 JPG/PNG): a photo cut into 9 shuffled tiles with one hidden behind a green question mark, plus the question and 3 or 4 answers. Made in the browser, no AI.' },
+  { id: 'nl-ad', label: 'NL Ad Mockups', group: 'Create', what: "A partner ad mockup in an ES newsletter's Ad Section (640 px, PNG/JPG at 2x): section label in the newsletter colour, ad title, the partner's image, the ad copy with chosen words in bold, and the CTA link. Made in the browser, no AI." },
   { id: 'reels', label: 'Reel Captions', group: 'Create', what: 'Captions and cover frames on an uploaded reel (automatic transcription, ES caption styles).' },
   { id: 'merch', label: 'Merch Designs', group: 'Merch Designs', what: 'Turn a line, quote or story into ES fan merch designs and put them on the Fourthwall shop, hidden until someone publishes.' },
   { id: 'request', label: 'Design Request', group: 'Work', what: 'Send the design team one clear brief with context, copy, deadline and references (paused: Design Requests are being sunset).' },

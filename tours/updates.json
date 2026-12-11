@@ -3,6 +3,23 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-11-nl-ad-mockups",
+      "date": "2026-12-11",
+      "title": "NL Ad Mockups: show partners their ad in the newsletter",
+      "items": [
+        {
+          "title": "NL Ad Mockups",
+          "text": "A new tool under Create, below NL Puzzle. Add the partner's ad title, image, copy and button text, pick the newsletter, and download a mockup of the Ad Section in that newsletter's colours.",
+          "page": "nl-ad.html"
+        },
+        {
+          "title": "Bold words",
+          "text": "Select words in the ad copy and press Bold (or Ctrl+B) to show them as bold links.",
+          "page": "nl-ad.html"
+        }
+      ]
+    },
+    {
       "id": "2026-12-11-frameup-assistant",
       "date": "2026-12-11",
       "title": "Ask FrameUp: a chat that designs for you",
@@ -13,14 +30,20 @@
           "text": "Click Ask FrameUp above the canvas. Paste a story or headline and it makes the post. Then ask for changes in plain words, like \"shorter headline\" or \"Lakers colours\".",
           "page": "index.html",
           "route": "#instagram",
-          "target": [".fu-brief__launch", ".canvas-stack"]
+          "target": [
+            ".fu-brief__launch",
+            ".canvas-stack"
+          ]
         },
         {
           "title": "Undo any change",
           "text": "Each change shows in the chat with its own Undo. It uses the ES templates and rules, and never posts or exports for you.",
           "page": "index.html",
           "route": "#instagram",
-          "target": [".fu-brief__launch", ".canvas-stack"]
+          "target": [
+            ".fu-brief__launch",
+            ".canvas-stack"
+          ]
         }
       ]
     },
