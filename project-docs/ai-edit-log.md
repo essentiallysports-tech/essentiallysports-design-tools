@@ -5,7 +5,8 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 and what's still uncommitted.
 
 ## 2026-12-11 — Suhail: FrameUp Assistant, a Claude chat in place of the brief composer (branch suhail/frameup-assistant)
-- Status: committed, not pushed.
+- Status: pushed in 009a627, live 2026-12-11 (site serves frameup-assistant.js 20261211-assist1; /api/assistant answers 401 without a sign-in).
+- Suite (Windows, SUITE_LOGS set: mktemp -t needs X's in Git Bash): the 15 other failures also fail on untouched main 7af3fc3 (test-ai-image-query-builder, test-canvas-action-dock, test-gen-iq, test-image-controls-contextual, test-reel-media, test-reels-live-qa, check-auth-errors-ui, check-brief-zoo, check-design-lint for frameup-brief.css / frameup-panel-one.css / index.html, check-editor-ui bracket overlaps, check-generate-eval, check-reels-ui, check-social-templates-4, check-two-side-standin, check-ux-audit). check-editor-ui shows a different extra empty-band / clipped-label each run (flaky). check-brief-undo now loads _qa-chrome by file URL (it could not start on Windows).
 - Owner asked: remove Design from the Brief bar; people use "their own Claude" with the FrameUp look and context, other models through the Vercel gateway. A "Sign in with Claude" button needs Anthropic's prior approval (Agent SDK docs), so the owner chose option 1: Claude through our Vercel AI Gateway, FrameUp sign-in as today, team budget.
 - What changed:
   - Server: netlify/functions/assistant.js (+ api/assistant.js, vercel.json 60s). One chat turn: verifyEsUser, aiSpendGate (feature frameup-assistant), hourly limit, free mode -> { mode: 'free' }. System = the FrameUp context pack (new FEATURE_SECTIONS entry) + _assistant-prompt.js rules; 7 tools. Sonnet 5.5 by default (effort low), Opus 5.5 when picked (medium); a failed model falls back to the other once. Tool rounds capped at 6 per person message (then tool_choice none). Refusals answered in words.
