@@ -8,9 +8,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = process.env.QA_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { findChrome, startServer, startChrome, sleep, FAKE_SESSION, BRIEF_BOX, figureSvg } = await import(ROOT + '/scripts/_qa-chrome.mjs');
+const { findChrome, startServer, startChrome, sleep, FAKE_SESSION, BRIEF_BOX, figureSvg } = await import(pathToFileURL(path.join(ROOT, 'scripts/_qa-chrome.mjs')).href);
 const SHOTS = process.env.QA_SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'brief-undo-'));
 fs.mkdirSync(SHOTS, { recursive: true });
 const CHROME = findChrome();
