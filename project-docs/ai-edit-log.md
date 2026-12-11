@@ -4,7 +4,7 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
-## 2026-12-11 — Manish (Claude, NL Ad Mockups: partner ad mockup in the newsletter Ad Section) (branch manish/nl-ad-mockups, on 7019658, committed, NOT pushed)
+## 2026-12-11 — Manish (Claude, NL Ad Mockups: partner ad mockup in the newsletter Ad Section) (branch manish/nl-ad-mockups, pushed in 6b9fa25, live 2026-12-11)
 - New page `nl-ad.html` (+ `nl-ad.js`, `nl-ad.css`, `nl-ad-render.js`), open to everyone. Sidebar: Create > **NL Ad Mockups**, right under NL Puzzle (`app-shell.js`: nav item `nl-ad`, Lucide `megaphone` icon, PAGE_IDS; `_frameup-context.js` TOOLS entry).
 - Source: the master Ad Section from the NEWSLETTER frame of ES Design Team Files (Figma was not reachable from this session; built from the owner's 640 px Essentially Golf export and pixel-measured: label 143x41 Roboto Condensed 32, title 22 bold, image 600 wide r8, body 22/34 with 20 between paragraphs, CTA 19 bold + arrow + 1.5 px underline, card edge #D3D9C2). Every text line of the rebuilt Golf mockup lands within 1 px of the reference.
 - Per newsletter (same 20 as NL Puzzle; `nl-ad-render.js` reuses `NLPuzzleRender.PUBLICATIONS`, so nl-ad.html loads nl-puzzle-render.js first): label = background/foreground pair; CTA text = first brand colour with >= 4.5 on white; arrow + underline = brand background when >= 3 on white, else the CTA colour; card edge = 20% tint of the CTA colour (Golf: the measured #D3D9C2). Default Essentially Golf; last pick remembered (frameup.nlAd.publication, falls back to the NL Puzzle pick).
