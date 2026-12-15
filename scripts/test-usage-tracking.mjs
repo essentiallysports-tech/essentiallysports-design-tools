@@ -513,8 +513,8 @@ const TAKES = [
   ['fi-studio.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'hero-fi'/, 'Hero FI D / M / newsletter JPEG and D+M ZIP'],
   ['fi-studio.js', /track\?\.\('copy', \{ tool: 'hero-fi', action: 'credits'/, 'Hero FI photo credits copy (text, not an export)'],
   ['nl-puzzle.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'nl-puzzle', format: format === 'png'/, 'NL Puzzle JPG / PNG download'],
-  ['nl-ad.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'nl-ad', format: format === 'jpg'/, 'NL Ad Mockups PNG / JPG download'],
-  ['nl-ad-email.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'nl-ad', format, label: name/, 'NL Ad Mockups in the newsletter: ad area PNG / full email JPG'],
+  ['nl-ad.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'nl-ad', format, label: name/, 'NL Ad Mockups PNG / JPG / PDF download'],
+  ['nl-ad-email.js', /FrameUpTrack\?\.exported\?\.\(\{ tool: 'nl-ad', format, label: name/, 'NL Ad Mockups in the newsletter: ad area PNG / PDF, full email JPG / PDF'],
 ];
 
 await test('every inventoried take action calls FrameUpTrack.track', () => {
@@ -548,8 +548,8 @@ const EXPORT_POINTS = {
   'design-system.html': [1, 'UI Library token copy (copy, not an export)'],
   'fi-studio.js': [2, 'Hero FI JPEG / ZIP download (save() -> exported) and photo credits text copy (logged as copy)'],
   'nl-puzzle.js': [1, 'NL Puzzle JPG / PNG download (download() -> exported)'],
-  'nl-ad.js': [1, 'NL Ad Mockups PNG / JPG download (download() -> exported)'],
-  'nl-ad-email.js': [1, 'NL Ad Mockups in a beehiiv issue: ad area PNG / full email JPG (download() -> exported)'],
+  'nl-ad.js': [1, 'NL Ad Mockups PNG / JPG / PDF download (download() -> exported)'],
+  'nl-ad-email.js': [1, 'NL Ad Mockups in a beehiiv issue: ad area PNG / PDF, full email JPG / PDF (download() -> exported)'],
   'login.html': [1, 'copies sign-in diagnostics for support (not an export)'],
 };
 

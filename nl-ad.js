@@ -83,7 +83,7 @@
   function sync() {
     const missing = missingFields();
     els.missing.textContent = missing.length ? `Add ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} to download.` : '';
-    els.dlPng.disabled = els.dlJpg.disabled = missing.length > 0;
+    els.dlPng.disabled = els.dlJpg.disabled = els.dlPdf.disabled = missing.length > 0;
     els.view.dataset.state = state.image ? 'ready' : 'empty';
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); });
   }
@@ -105,11 +105,14 @@
     const size = R.sizeFor(ctx, state);
     canvas.width = size.width; canvas.height = size.height;
     R.drawAd(ctx, state);
-    const type = format === 'jpg' ? 'image/jpeg' : 'image/png';
     let blob = null;
-    try { blob = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92)); } catch { blob = null; }
+    try {
+      blob = format === 'pdf'
+        ? await window.NLAdPdf.fromCanvas(canvas, { cssWidth: size.width / 2, title: state.title.trim() })
+        : await new Promise(resolve => canvas.toBlob(resolve, format === 'jpg' ? 'image/jpeg' : 'image/png', 0.92));
+    } catch { blob = null; }
     if (!blob) { notice('The mockup could not be saved. Try again, or use another image.', 'bad'); return; }
-    const name = `${R.fileName(state.title, state.publication)}.${format === 'jpg' ? 'jpg' : 'png'}`;
+    const name = `${R.fileName(state.title, state.publication)}.${format}`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = name;
@@ -120,7 +123,7 @@
       const thumb = document.createElement('canvas');
       thumb.width = 160; thumb.height = Math.round(160 * size.height / size.width);
       thumb.getContext('2d').drawImage(canvas, 0, 0, thumb.width, thumb.height);
-      window.FrameUpTrack?.exported?.({ tool: 'nl-ad', format: format === 'jpg' ? 'jpg' : 'png', label: name, dest: 'download', width: size.width, height: size.height, bytes: blob.size, count: 1, meta: { publication: state.publication, boldWords: (state.body.match(/\*\*(.+?)\*\*/g) || []).length }, thumb: thumb.toDataURL('image/jpeg', 0.7) });
+      window.FrameUpTrack?.exported?.({ tool: 'nl-ad', format, label: name, dest: 'download', width: size.width, height: size.height, bytes: blob.size, count: 1, meta: { publication: state.publication, boldWords: (state.body.match(/\*\*(.+?)\*\*/g) || []).length }, thumb: thumb.toDataURL('image/jpeg', 0.7) });
     } catch { /* tracking is optional */ }
   }
 
@@ -130,7 +133,7 @@
       publication: $('na-publication'), label: $('na-label'), title: $('na-ad-title'),
       file: $('na-file'), drop: $('na-drop'), dropHint: $('na-drop-hint'),
       copy: $('na-copy'), bold: $('na-bold'), cta: $('na-cta'),
-      canvas: $('na-canvas'), missing: $('na-missing'), dlPng: $('na-dl-png'), dlJpg: $('na-dl-jpg'),
+      canvas: $('na-canvas'), missing: $('na-missing'), dlPng: $('na-dl-png'), dlJpg: $('na-dl-jpg'), dlPdf: $('na-dl-pdf'),
     });
     R.PUBLICATIONS.forEach(p => els.publication.append(el('option', { value: p.id, text: p.label })));
     els.publication.value = state.publication;
@@ -158,6 +161,7 @@
     });
     els.dlPng.addEventListener('click', () => download('png'));
     els.dlJpg.addEventListener('click', () => download('jpg'));
+    els.dlPdf.addEventListener('click', () => download('pdf'));
     sync();
     if (document.fonts?.load) Promise.all([document.fonts.load('700 20px Roboto'), document.fonts.load('400 20px Roboto'), document.fonts.load('700 37px "Acumin Post"'), document.fonts.ready]).then(sync, () => {});
   }

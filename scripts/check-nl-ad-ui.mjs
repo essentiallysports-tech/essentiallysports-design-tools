@@ -90,6 +90,8 @@ const click = sel => evaluate(`(() => { const e = document.querySelector(${JSON.
 const type = (sel, text) => evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
 const frame = () => sleep(120);
 
+// The picture inside a downloaded file (a PDF holds one JPEG).
+const PDF_IMAGE = `const picture = async blob => { if (blob.type !== 'application/pdf') return blob; const b = new Uint8Array(await blob.arrayBuffer()); let i = 0; while (!(b[i] === 0xFF && b[i + 1] === 0xD8 && b[i + 2] === 0xFF)) i++; return new Blob([b.slice(i)], { type: 'image/jpeg' }); };`;
 let exitCode = 0;
 try {
   await send('Page.enable');
@@ -148,14 +150,14 @@ try {
   }
   await sweep('ready');
 
-  for (const [btn, fmt, mime] of [['#na-dl-png', 'png', 'image/png'], ['#na-dl-jpg', 'jpg', 'image/jpeg']]) {
+  for (const [btn, fmt, mime] of [['#na-dl-png', 'png', 'image/png'], ['#na-dl-jpg', 'jpg', 'image/jpeg'], ['#na-dl-pdf', 'pdf', 'application/pdf']]) {
     await click(btn);
     expect(await waitFor(`window.__downloads.some(d => d.name.endsWith('.${fmt}'))`), `download: ${fmt} saved`);
-    const info = await evaluate(`(async () => { const d = window.__downloads.find(d => d.name.endsWith('.${fmt}')); const bmp = await createImageBitmap(d.blob); return { name: d.name, type: d.blob.type, w: bmp.width, h: bmp.height }; })()`);
+    const info = await evaluate(`(async () => { const d = window.__downloads.find(d => d.name.endsWith('.${fmt}')); ${PDF_IMAGE} const bmp = await createImageBitmap(await picture(d.blob)); return { name: d.name, type: d.blob.type, w: bmp.width, h: bmp.height }; })()`);
     expect(info.w === 1280 && info.h > 1400 && info.type === mime, `download: ${fmt} is 1280 px wide ${mime} (${JSON.stringify(info)})`);
     expect(info.name === `nl-ad-essentially-golf-most-powerful-crypto-miners-just-released.${fmt}`, `download: file name (${info.name})`);
   }
-  expect(await evaluate(`window.__tracked.length === 2 && window.__tracked.every(t => t.tool === 'nl-ad' && t.width === 1280 && t.dest === 'download' && t.meta.boldWords === 2)`), 'download: both tracked as exported');
+  expect(await evaluate(`window.__tracked.length === 3 && window.__tracked.every(t => t.tool === 'nl-ad' && t.width === 1280 && t.dest === 'download' && t.meta.boldWords === 2)`), 'download: all tracked as exported');
 
   // ── Newsletter dropdown.
   await evaluate(`(() => { const s = document.getElementById('na-publication'); s.value = 'steelers-huddle'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);

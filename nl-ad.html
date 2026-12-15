@@ -147,6 +147,7 @@
             <div class="na-downloads">
               <button class="es-btn es-btn--primary" type="button" id="na-dl-png" disabled>Download PNG</button>
               <button class="es-btn es-btn--sm" type="button" id="na-dl-jpg" disabled>JPG</button>
+              <button class="es-btn es-btn--sm" type="button" id="na-dl-pdf" disabled>PDF</button>
             </div>
             <p class="es-field__hint">640 px wide newsletter section, saved at 2x (1280 px). Made in your browser.</p>
           </section>
@@ -186,12 +187,14 @@
         <div class="na-email__stage" id="na-email-stage" hidden>
           <iframe class="na-email__frame" id="na-email" title="Newsletter issue with the partner's ad" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
         </div>
-        <div class="na-downloads">
-          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-ad" disabled>Download ad area</button>
-          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-full" disabled>Download full email</button>
+        <div class="na-downloads" role="group" aria-label="Download the newsletter">
+          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-ad" disabled>Ad area PNG</button>
+          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-ad-pdf" disabled>Ad area PDF</button>
+          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-full" disabled>Full email JPG</button>
+          <button class="es-btn es-btn--sm" type="button" id="na-email-dl-full-pdf" disabled>Full email PDF</button>
           <span class="es-field__hint" id="na-email-dl-hint"></span>
         </div>
-        <p class="es-field__hint">Ad area: PNG of the ad with a little of the email around it. Full email: JPG. Both 2x, made in your browser.</p>
+        <p class="es-field__hint">Ad area is the ad with a little of the email around it. PDFs are one long page. All 2x, made in your browser.</p>
       </section>
       <p class="es-sr-only" id="na-announce" aria-live="polite"></p>
     </section>
@@ -199,9 +202,10 @@
 
   <footer class="site-footer" aria-label="Site footer"></footer>
 
+  <script src="nl-ad-pdf.js?v=20261215-nlad4"></script>
   <script src="nl-puzzle-render.js?v=20261210-nlp2"></script>
   <script src="nl-ad-render.js?v=20261211-nlad2"></script>
-  <script src="nl-ad.js?v=20261212-nlad3"></script>
-  <script src="nl-ad-email.js?v=20261212-nlad3"></script>
+  <script src="nl-ad.js?v=20261215-nlad4"></script>
+  <script src="nl-ad-email.js?v=20261215-nlad4"></script>
 </body>
 </html>

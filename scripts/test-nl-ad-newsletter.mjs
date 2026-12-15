@@ -140,4 +140,20 @@ await test('Vercel adapter and function config', async () => {
   assert.equal(res.code, 401);
 });
 
+await test('PDF: one page the size of the picture, JPEG untouched, offsets right', () => {
+  const pdf = require('../nl-ad-pdf.js');
+  const jpeg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0, 1, 2, 250, 0xFF, 0xD9]);
+  const bytes = Buffer.from(pdf.fromJpeg(jpeg, { width: 1360, height: 11290, cssWidth: 680, title: 'Nelly’s (Big) Feat' }));
+  const text = bytes.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4') && text.endsWith('%%EOF\n'));
+  assert.match(text, /MediaBox \[0 0 510\.00 4233\.75\]/);
+  assert.ok(bytes.includes(Buffer.from(jpeg)), 'JPEG bytes kept');
+  const xref = Number(text.match(/startxref\n(\d+)/)[1]);
+  assert.equal(text.slice(xref, xref + 4), 'xref');
+  [...text.slice(xref).matchAll(/^(\d{10}) 00000 n/gm)].forEach((m, i) => assert.ok(text.slice(Number(m[1])).startsWith(`${i + 1} 0 obj`), `object ${i + 1}`));
+  assert.match(text, /Title <FEFF004E0065006C006C00792019/);
+  assert.match(Buffer.from(pdf.fromJpeg(jpeg, { width: 100, height: 100000 })).toString('latin1'), /MediaBox \[0 0 14\.40 14400\.00\]/);
+  assert.throws(() => pdf.fromJpeg(new Uint8Array([1, 2, 3, 4]), { width: 1, height: 1 }));
+});
+
 console.log(`nl ad newsletter: ${passed} passed${process.exitCode ? ', some failed' : ''}`);

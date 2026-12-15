@@ -6,10 +6,13 @@
 //   - the ad section (a "Pairings" header) is replaced by the mockup; the rest stays
 //   - "In partnership with" logo -> the uploaded partner logo
 //   - Destination picks the Destination issue; Ad goes -> another place
-//   - Download ad area (PNG) and full email (JPG), 2x, tracked
+//   - Ad area (PNG, PDF) and full email (JPG, PDF), 2x, tracked
+//   - photos the CDN serves without a CORS header to the preview still export;
+//     one that can't be read is reported
 //   - UI scan at 1440/1024/768/375, light and dark
 // Run: node scripts/check-nl-ad-email-ui.mjs   (NLAD_SHOTS=<dir> saves screenshots;
-//   NLAD_PUB=<newsletter id> with NLAD_LIVE=1 picks the newsletter)
+//   NLAD_PUB=<newsletter id> with NLAD_LIVE=1 picks the newsletter,
+//   NLAD_ISSUE=<edition number> the issue)
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -29,6 +32,7 @@ const svg = (w, h, fill, text) => 'data:image/svg+xml;base64,' + Buffer.from(`<s
 const header = (file, text) => `<tr><td style="padding:12px 10px 4px"><img src="/__hdr/${encodeURIComponent(text)}/${file}?t=1" alt="" width="300" style="display:block;width:300px"/></td></tr>`;
 const para = text => `<tr><td style="padding:6px 10px;font:16px/1.5 Arial;color:#2D2D2D">${text}</td></tr>`;
 const photo = (fill = '#9AA') => `<tr><td style="padding:6px 10px"><img src="${svg(1200, 630, fill, '')}" alt="" width="620" style="display:block;width:100%"/></td></tr>`;
+const CDN_PHOTO = 'https://media.beehiiv.com/cdn-cgi/image/fit=scale-down,format=auto,width=1280/uploads/asset/file/story.jpg?t=1';
 function email(kind) {
   const masthead = kind === 'destination' ? 'THE MONDAY BRIEF' : 'ESSENTIALLY GOLF';
   return `<!doctype html><html><head><meta charset="utf-8"><style>body{background:#FBF4EA}</style></head><body>
@@ -38,7 +42,7 @@ function email(kind) {
 <tr><td align="center"><img src="${svg(800, 160, '#222', 'OLD LOGO')}" alt="" width="200" style="width:200px"/></td></tr>
 <tr><td><img src="${svg(1280, 400, '#0B7A0B', masthead)}" alt="" width="640" style="display:block;width:100%"/></td></tr>
 ${para('Edition #' + (kind === 'destination' ? '367' : '599') + ' · Hey golf fans, here is today.')}
-${header('Highlight_of_the_Day.png', 'HIGHLIGHT')}${photo()}${para('A story about golf.')}
+${header('Highlight_of_the_Day.png', 'HIGHLIGHT')}<tr><td style="padding:6px 10px"><img src="${CDN_PHOTO}" alt="" width="620" style="display:block;width:100%"/></td></tr>${para('A story about golf.')}
 ${header('Your_Voice.png', 'YOUR VOICE')}${para('Do you want more events? Yes / No')}
 <tr><td style="padding:10px"><table role="none" width="100%" style="border:1px solid #ccc;border-radius:8px"><tbody>
 ${header('Pairings.png', 'PAIRINGS')}<tr><td style="padding:6px 10px"><h3 style="font:700 20px Arial">OLD PARTNER AD TITLE</h3></td></tr>${photo('#C33')}${para('Old partner copy that should be gone.')}
@@ -64,6 +68,10 @@ if (LIVE) {
 }
 const calls = [];
 async function api(req, url) {
+  if (LIVE && url.pathname === '/api/es-image-search') {
+    const r = await createRequire(import.meta.url)('../netlify/functions/es-image-search.js').handler({ httpMethod: 'GET', headers: {}, queryStringParameters: { image: url.searchParams.get('image') } });
+    return { status: r.statusCode, type: r.headers['Content-Type'], body: r.isBase64Encoded ? Buffer.from(r.body, 'base64') : r.body };
+  }
   if (url.pathname !== '/api/nl-ad-newsletter') return null;
   const publication = url.searchParams.get('publication');
   const issue = url.searchParams.get('issue');
@@ -96,6 +104,18 @@ browser.on(m => {
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push('console.error: ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' ').split('\n')[0].slice(0, 200));
 });
 const BLOCKED = ['*://*.supabase.co/*', '*://www.essentiallysports.com/*', '*vercel*', '*google-analytics*', '*googletagmanager*'];
+// Mocked beehiiv CDN: like the real one, the URL the preview used has no CORS
+// header afterwards; the export's own URL does. cdnDown: no readable copy at all.
+let cdnDown = false;
+const cdnAsked = [];
+const MAGENTA = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"><rect width="1200" height="630" fill="#FF00FF"/></svg>').toString('base64');
+if (!LIVE) browser.on(m => {
+  if (m.method !== 'Fetch.requestPaused') return;
+  const { url } = m.params.request;
+  cdnAsked.push(url);
+  const readable = /[?&]fu=/.test(url) && !cdnDown;
+  send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 200, body: MAGENTA, responseHeaders: [{ name: 'Content-Type', value: 'image/svg+xml' }, ...(readable ? [{ name: 'Access-Control-Allow-Origin', value: '*' }] : [])] });
+});
 const failures = [];
 const expect = (ok, what) => { if (!ok) failures.push(what); };
 const waitFor = async (expr, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await evaluate(expr).catch(() => false)) return true; await sleep(150); } return false; };
@@ -135,12 +155,15 @@ async function sweep(stateName) {
 const type = (sel, text) => evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
 const inFrame = expr => evaluate(`(() => { const doc = document.getElementById('na-email').contentDocument; return (${expr}); })()`);
 
+// The picture inside a downloaded file (a PDF holds one JPEG).
+const PDF_IMAGE = `const picture = async blob => { if (blob.type !== 'application/pdf') return blob; const b = new Uint8Array(await blob.arrayBuffer()); let i = 0; while (!(b[i] === 0xFF && b[i + 1] === 0xD8 && b[i + 2] === 0xFF)) i++; return new Blob([b.slice(i)], { type: 'image/jpeg' }); };`;
 let exitCode = 0;
 try {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Network.enable');
   await send('Network.setBlockedURLs', { urls: BLOCKED });
+  if (!LIVE) await send('Fetch.enable', { patterns: [{ urlPattern: 'https://media.beehiiv.com/*' }] });
   await send('Page.navigate', { url: `${base}/__blank` });
   await waitFor(`location.pathname === '/__blank'`);
   await evaluate(FAKE_SESSION);
@@ -169,6 +192,12 @@ try {
     expect(await inFrame(`doc.querySelectorAll('[data-na-ad]').length === 1`), `live: the mockup is in the issue (${lite.slot})`);
   }
 
+  if (LIVE && process.env.NLAD_ISSUE) {
+    const id = await evaluate(`FrameUpNLAdEmail.view.issues.find(i => i.number === ${Number(process.env.NLAD_ISSUE)})?.id || ''`);
+    await evaluate(`FrameUpNLAdEmail.loadIssue(${JSON.stringify(id)}).then(() => true)`);
+    expect(id && await evaluate(`FrameUpNLAdEmail.view.ready && FrameUpNLAdEmail.view.issueId === ${JSON.stringify(id)}`), `live: issue ${process.env.NLAD_ISSUE} opens`);
+  }
+
   // Fill the ad: the mockup in the email follows the editor.
   await type('#na-ad-title', 'Most Powerful Crypto Miners Just Released!');
   await type('#na-copy', 'A new generation of **mining hardware** has entered the market.\nDiscover the new machines today.');
@@ -184,19 +213,35 @@ try {
   if (SHOTS) await shot('email-frame-lite.png', '#na-email-stage');
   await sweep('lite');
 
+  // A photo that can't be read: saved, said, and tried again next time.
+  if (!LIVE) {
+    cdnDown = true;
+    await evaluate(`document.getElementById('na-email-dl-full').click(); true`);
+    expect(await waitFor(`/one image in the newsletter didn't load/.test(document.getElementById('na-email-status').textContent)`), 'photo not readable: the page says so');
+    cdnDown = false;
+    errors.splice(0, errors.length, ...errors.filter(e => !/CORS/.test(e)));
+    await waitFor(`!document.getElementById('na-email-dl-full').disabled`);
+    await evaluate(`window.__downloads.length = 0; window.__tracked.length = 0; true`);
+  }
+
   // Downloads.
-  for (const [btn, fmt, mime, kind] of [['#na-email-dl-ad', 'png', 'image/png', 'ad-area'], ['#na-email-dl-full', 'jpg', 'image/jpeg', 'email']]) {
+  for (const [btn, fmt, mime, kind] of [['#na-email-dl-ad', 'png', 'image/png', 'ad-area'], ['#na-email-dl-ad-pdf', 'pdf', 'application/pdf', 'ad-area'], ['#na-email-dl-full', 'jpg', 'image/jpeg', 'email'], ['#na-email-dl-full-pdf', 'pdf', 'application/pdf', 'email']]) {
+    await waitFor(`!document.querySelector(${JSON.stringify(btn)}).disabled`);
     await evaluate(`document.querySelector(${JSON.stringify(btn)}).click(); true`);
     expect(await waitFor(`window.__downloads.some(d => d.name.endsWith('-${kind}.${fmt}'))`, 30000), `download: ${kind} ${fmt} saved`);
-    const info = await evaluate(`(async () => { const d = window.__downloads.find(d => d.name.endsWith('-${kind}.${fmt}')); const bmp = await createImageBitmap(d.blob); const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d'); x.drawImage(bmp, 0, 0); let ink = 0; const data = x.getImageData(0, 0, c.width, Math.min(c.height, 3000)).data; for (let i = 0; i < data.length; i += 4 * 97) if (data[i] < 200) ink++; return { name: d.name, type: d.blob.type, w: bmp.width, h: bmp.height, ink }; })()`);
+    const info = await evaluate(`(async () => { const d = window.__downloads.find(d => d.name.endsWith('-${kind}.${fmt}')); ${PDF_IMAGE} const bmp = await createImageBitmap(await picture(d.blob)); const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d'); x.drawImage(bmp, 0, 0); let ink = 0, photo = 0; const data = x.getImageData(0, 0, c.width, Math.min(c.height, 3000)).data; for (let i = 0; i < data.length; i += 4 * 97) { if (data[i] < 200) ink++; if (data[i] > 230 && data[i + 1] < 40 && data[i + 2] > 230) photo++; } return { name: d.name, type: d.blob.type, w: bmp.width, h: bmp.height, ink, photo }; })()`);
     expect(info && info.w === 1360 && info.type === mime && info.ink > 50, `download: ${kind} is 1360 px wide ${mime} with content (${JSON.stringify(info)})`);
+    if (!LIVE && kind === 'email') expect(info?.photo > 500, `download: the story photo is in the full email ${fmt} (${JSON.stringify(info)})`);
     if (SHOTS && info) {
       const b64 = await evaluate(`(async () => { const d = window.__downloads.find(d => d.name.endsWith('-${kind}.${fmt}')); return await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(d.blob); }); })()`);
       fs.writeFileSync(path.join(SHOTS, `download-${kind}.${fmt}`), Buffer.from(b64, 'base64'));
     }
   }
-  if (LIVE) console.log('  export assets:', JSON.stringify(await evaluate('FrameUpNLAdEmail.view.lastSnapshot')));
-  expect(await evaluate(`window.__tracked.length === 2 && window.__tracked.every(t => t.tool === 'nl-ad' && t.meta.partnerLogo === true && /newsletter-/.test(t.meta.view))`), 'download: both tracked as exported nl-ad');
+  const snap = await evaluate('FrameUpNLAdEmail.view.lastSnapshot');
+  if (LIVE) console.log('  export assets:', JSON.stringify(snap));
+  else expect(snap.blank.length === 0, `download: no blank images (${JSON.stringify(snap.blank)})`);
+  if (!LIVE) expect(cdnAsked.some(u => /anim=false/.test(u) && /fu=export/.test(u)), 'download: asks the CDN for its own still copy');
+  expect(await evaluate(`window.__tracked.length === 4 && window.__tracked.every(t => t.tool === 'nl-ad' && t.meta.partnerLogo === true && /newsletter-/.test(t.meta.view))`), 'download: all tracked as exported nl-ad');
 
   // Destination.
   const hasDest = await evaluate(`FrameUpNLAdEmail.view.issues.some(i => i.edition === 'destination')`);

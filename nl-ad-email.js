@@ -327,7 +327,7 @@
   function setDownloads() {
     const missing = AD()?.missingFields?.() || [];
     const off = !view.ready || missing.length > 0;
-    els.dlAd.disabled = els.dlFull.disabled = off;
+    els.downloads.forEach(b => { b.disabled = off; });
     els.dlHint.textContent = view.ready && missing.length ? 'Fill in the ad above to download.' : '';
   }
 
@@ -336,30 +336,40 @@
   function blobToDataUrl(blob) {
     return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
   }
+  // Where to read an image from so the browser lets us use it, best first.
+  // The preview loads beehiiv images without CORS, and beehiiv's CDN then keeps
+  // a copy without the CORS header under that URL, which can't be read. So the
+  // export asks for its own URL (fu=…), which is only ever asked for with CORS.
+  // anim=false: the first frame of a GIF, not the whole (up to 10 MB) file.
+  function exportUrls(src) {
+    let u;
+    try { u = new URL(src, location.href); } catch { return [src]; }
+    const own = (url, mark) => { const x = new URL(url); x.searchParams.set('fu', mark); return x.href; };
+    const retry = Date.now().toString(36);
+    if (u.hostname === 'media.beehiiv.com') {
+      const still = u.href.replace('/cdn-cgi/image/', '/cdn-cgi/image/anim=false,');
+      return [own(still, 'export'), own(still, retry), own(u.href, retry)];
+    }
+    if (u.hostname === 'beehiiv-images-production.s3.amazonaws.com') {
+      const cdn = own(`https://media.beehiiv.com/cdn-cgi/image/anim=false,quality=90${u.pathname}`, 'export');
+      return /\.gif$/i.test(u.pathname) ? [cdn, u.href] : [u.href, cdn];
+    }
+    // The ES image CDN sends no CORS header: read it through FrameUp.
+    if (/(^|\.)essentiallysports\.com$/.test(u.hostname)) return [`/api/es-image-search?image=${encodeURIComponent(u.href)}`, u.href];
+    return [u.href];
+  }
   function toDataUrl(src) {
     if (!src || src.startsWith('data:')) return Promise.resolve(src || BLANK);
     if (!dataUrlCache.has(src)) {
       dataUrlCache.set(src, (async () => {
-        // no-store: the frame already loaded these without CORS, and a cached copy
-        // without the CORS header would fail here.
-        const tries = [src];
-        try {
-          const u = new URL(src);
-          if (u.hostname === 'beehiiv-images-production.s3.amazonaws.com') tries.push(`https://media.beehiiv.com/cdn-cgi/image/quality=90${u.pathname}`);
-        } catch { /* not a URL */ }
-        for (const url of tries) {
+        for (const url of exportUrls(src)) {
           try {
-            const r = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store' });
-            if (r.ok) return await blobToDataUrl(await r.blob());
+            const r = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+            const blob = r.ok ? await r.blob() : null;
+            if (blob?.size && !/json|html/.test(blob.type)) return await blobToDataUrl(blob);
           } catch { /* next */ }
         }
-        try {
-          const host = new URL(src).hostname;
-          if (/(^|\.)essentiallysports\.com$/.test(host)) {
-            const r = await fetch(`/api/es-image-search?image=${encodeURIComponent(src)}`);
-            if (r.ok) return await blobToDataUrl(await r.blob());
-          }
-        } catch { /* blank */ }
+        dataUrlCache.delete(src); // try again on the next download
         return BLANK;
       })());
     }
@@ -377,25 +387,25 @@
       const ad = adRect ? { top: adRect.top + doc.defaultView.scrollY, bottom: adRect.bottom + doc.defaultView.scrollY } : null;
       const clone = doc.documentElement.cloneNode(true);
       clone.querySelectorAll('script, link, iframe').forEach(n => n.remove());
+      const used = new Map(); // this download's images -> what they became
+      const read = async src => { const data = await toDataUrl(src); if (src && !src.startsWith('data:')) used.set(src, data); return data; };
       const imgs = [...clone.querySelectorAll('img')];
       await Promise.all(imgs.map(async img => {
         img.removeAttribute('srcset');
         img.removeAttribute('loading');
-        img.setAttribute('src', await toDataUrl(img.getAttribute('src') || ''));
+        img.setAttribute('src', await read(img.getAttribute('src') || ''));
       }));
       // CSS url()s (backgrounds, and the email's web fonts in <style>): inline them,
       // or the image falls back to other fonts and the layout shifts.
       const inlineCss = async css => {
         const urls = [...new Set([...css.matchAll(/url\((['"]?)([^'")]+)\1\)/g)].map(m => m[2]).filter(u => !u.startsWith('data:')))];
         let out = css;
-        for (const u of urls) { let abs = u; try { abs = new URL(u, location.href).href; } catch { /* keep */ } out = out.split(u).join(await toDataUrl(abs)); }
+        for (const u of urls) { let abs = u; try { abs = new URL(u, location.href).href; } catch { /* keep */ } out = out.split(u).join(await read(abs)); }
         return out;
       };
       await Promise.all([...clone.querySelectorAll('[style*="url("]')].map(async node => node.setAttribute('style', await inlineCss(node.getAttribute('style')))));
       await Promise.all([...clone.querySelectorAll('style')].map(async node => { if (/url\(/.test(node.textContent)) node.textContent = await inlineCss(node.textContent); }));
-      const keys = [...dataUrlCache.keys()];
-      const sources = await Promise.all([...dataUrlCache.values()]);
-      view.lastSnapshot = { assets: sources.length, blank: keys.filter((_, i) => sources[i] === BLANK) };
+      view.lastSnapshot = { assets: used.size, blank: [...used.keys()].filter(src => used.get(src) === BLANK) };
       const body = clone.querySelector('body');
       if (body) body.style.cssText += ';margin:0;width:' + EXPORT_WIDTH + 'px;';
       const xml = new XMLSerializer().serializeToString(clone);
@@ -420,11 +430,10 @@
     }
   }
   function slug(text) { return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); }
-  async function download(kind) {
-    if (els.dlAd.disabled) return;
-    const btn = kind === 'ad' ? els.dlAd : els.dlFull;
+  async function download(btn, kind, format) {
+    if (btn.disabled) return;
     const label = btn.textContent;
-    btn.disabled = true;
+    els.downloads.forEach(b => { b.disabled = true; });
     btn.textContent = 'Saving…';
     try {
       const shot = await snapshot();
@@ -437,13 +446,15 @@
         out.height = Math.round((bottom - top) * shot.scale);
         out.getContext('2d').drawImage(shot.canvas, 0, Math.round(top * shot.scale), out.width, out.height, 0, 0, out.width, out.height);
       }
-      const format = kind === 'ad' ? 'png' : 'jpg';
-      const type = format === 'png' ? 'image/png' : 'image/jpeg';
-      let blob = null;
-      try { blob = await new Promise(resolve => out.toBlob(resolve, type, 0.9)); } catch { blob = null; }
-      if (!blob) { status('The newsletter image could not be saved. Try again.', 'bad'); return; }
       const R = window.NLAdRender;
       const state = AD().state;
+      let blob = null;
+      try {
+        blob = format === 'pdf'
+          ? await window.NLAdPdf.fromCanvas(out, { cssWidth: EXPORT_WIDTH, title: state.title.trim() })
+          : await new Promise(resolve => out.toBlob(resolve, format === 'png' ? 'image/png' : 'image/jpeg', 0.9));
+      } catch { blob = null; }
+      if (!blob) { status('The newsletter could not be saved. Try again.', 'bad'); return; }
       const issue = (view.issues || []).find(i => i.id === view.issueId);
       const name = `${R.fileName(state.title, state.publication)}-in-${issue?.edition || view.edition}-${slug(issue?.title)}-${kind === 'ad' ? 'ad-area' : 'email'}.${format}`.replace(/-+/g, '-');
       const url = URL.createObjectURL(blob);
@@ -452,6 +463,9 @@
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
       AD().announce?.(`Downloaded ${name}.`);
+      const lost = view.lastSnapshot.blank.length;
+      if (lost) { view.lostImages = true; status(`Downloaded, but ${lost === 1 ? 'one image' : `${lost} images`} in the newsletter didn't load and ${lost === 1 ? 'is' : 'are'} blank. Download again to retry.`, 'warn'); }
+      else if (view.lostImages) { view.lostImages = false; status('Downloaded with every image.'); }
       try {
         const thumb = document.createElement('canvas');
         thumb.width = 160; thumb.height = Math.max(1, Math.round(160 * out.height / out.width));
@@ -459,7 +473,7 @@
         window.FrameUpTrack?.exported?.({ tool: 'nl-ad', format, label: name, dest: 'download', width: out.width, height: out.height, bytes: blob.size, count: 1, meta: { publication: state.publication, view: kind === 'ad' ? 'newsletter-ad-area' : 'newsletter-email', edition: issue?.edition || view.edition, partnerLogo: Boolean(view.logo) }, thumb: thumb.toDataURL('image/jpeg', 0.7) });
       } catch { /* tracking is optional */ }
     } catch (error) {
-      status('The newsletter image could not be saved. Try again.', 'bad');
+      status('The newsletter could not be saved. Try again.', 'bad');
     } finally {
       btn.textContent = label;
       setDownloads();
@@ -508,7 +522,12 @@
       section: $('na-email-section'), status: $('na-email-status'), stage: $('na-email-stage'), frame: $('na-email'),
       issue: $('na-issue'), slot: $('na-slot'), editionBtns: [...document.querySelectorAll('[data-edition]')],
       logoFile: $('na-logo-file'), logoDrop: $('na-logo-drop'), logoHint: $('na-logo-hint'), logoClear: $('na-logo-clear'),
-      dlAd: $('na-email-dl-ad'), dlFull: $('na-email-dl-full'), dlHint: $('na-email-dl-hint'),
+      dlHint: $('na-email-dl-hint'),
+    });
+    els.downloads = [['na-email-dl-ad', 'ad', 'png'], ['na-email-dl-ad-pdf', 'ad', 'pdf'], ['na-email-dl-full', 'full', 'jpg'], ['na-email-dl-full-pdf', 'full', 'pdf']].map(([id, kind, format]) => {
+      const btn = $(id);
+      btn.addEventListener('click', () => download(btn, kind, format));
+      return btn;
     });
     els.editionBtns.forEach(b => b.addEventListener('click', () => setEdition(b.dataset.edition)));
     els.section.querySelector('[role="radiogroup"]').addEventListener('keydown', event => {
@@ -526,8 +545,6 @@
     ['dragleave', 'drop'].forEach(type => els.logoDrop.addEventListener(type, () => { delete els.logoDrop.dataset.over; }));
     els.logoDrop.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); useLogo(event.dataTransfer?.files?.[0]); });
     els.logoClear.addEventListener('click', clearLogo);
-    els.dlAd.addEventListener('click', () => download('ad'));
-    els.dlFull.addEventListener('click', () => download('full'));
     document.getElementById('na-publication')?.addEventListener('change', () => { if (view.started) loadIssues(); });
     AD().onDraw(() => { refreshAd(); });
     setDownloads();
@@ -538,7 +555,7 @@
     } else start();
   }
 
-  window.FrameUpNLAdEmail = { view, sectionName, start, setEdition, loadIssue, snapshot };
+  window.FrameUpNLAdEmail = { view, sectionName, start, setEdition, loadIssue, snapshot, exportUrls };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();

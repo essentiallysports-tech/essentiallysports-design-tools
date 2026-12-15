@@ -42,7 +42,7 @@ export async function startServer({ api = null, extra = null } = {}) {
       out = out || { status: 200, body: { ok: true } };
       if (out.delay) await sleep(out.delay);
       res.writeHead(out.status || 200, { 'content-type': out.type || 'application/json' });
-      res.end(typeof out.body === 'string' ? out.body : JSON.stringify(out.body));
+      res.end(typeof out.body === 'string' || Buffer.isBuffer(out.body) ? out.body : JSON.stringify(out.body));
       return;
     }
     const file = path.join(ROOT, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
