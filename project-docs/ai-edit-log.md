@@ -4,14 +4,14 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
-## 2026-12-15 — Manish (Claude, NL Ad Mockups: PDF downloads; newsletter photos no longer blank in the full email) (branch manish/nl-ad-pdf-full-email, committed, not pushed)
+## 2026-12-15 — Manish (Claude, NL Ad Mockups: PDF downloads; newsletter photos no longer blank in the full email) (branch manish/nl-ad-pdf-full-email, pushed in b3698a4, live 2026-12-15)
 - Owner reported: "Download full email" showed only the ad image, the newsletter's own photos were blank; and asked for PDF export.
 - Cause: the preview loads media.beehiiv.com images without CORS; beehiiv's CDN then caches that URL without Access-Control-Allow-Origin (Vary: accept only), so the export's CORS fetch of the same URL was blocked and fell back to a blank. Images already cached with the header worked, which is why it was on and off. image-cdn.essentiallysports.com never sends the header.
 - Fix (nl-ad-email.js exportUrls): the export reads beehiiv images from its own URL (fu=export, anim=false so a GIF is one still frame), then a fresh one; ES CDN images go through the existing /api/es-image-search proxy. Failures are not cached, and the page says how many images are blank.
 - PDF: new nl-ad-pdf.js (no library; one JPEG on one page the size of the picture). Step 3: PDF next to PNG / JPG. Step 4: Ad area PNG / PDF, Full email JPG / PDF (buttons renamed). The PDF is a picture: text in it can't be selected and links don't click. Tracked as exported 'nl-ad' format pdf.
 - Cost: no AI, no new server function.
 - Tests: check-nl-ad-email-ui (mock CDN behaves like beehiiv's: fails without the fix; unreadable photo is reported; 4 downloads), check-nl-ad-ui (PDF), test-nl-ad-newsletter (PDF structure), test-nl-ad, test-usage-tracking. UI scan 1440/1024/768/375 light + dark: 0 issues. NLAD_LIVE=1 (new NLAD_ISSUE=<edition number>): Golf #593, #368 (GIF), #600 (ES CDN photos) and Dunk, 0 blank images. _qa-chrome.mjs: api stubs may return a Buffer.
-- Unverified: the live site (not pushed). Images from other hosts (seen: one i.ytimg.com, one gstatic thumbnail) may still be blank; the page then says so.
+- Live: the page and its three scripts match the commit; /api/nl-ad-newsletter answers 401 without a sign-in. Unverified: a signed-in download on the live site. Full suite on Windows: 16 failures outside the known list, the same 16 fail on clean bacb260 (pushed with the owner's OK). Images from other hosts (seen: one i.ytimg.com, one gstatic thumbnail) may still be blank; the page then says so.
 - Cache keys: nl-ad.js, nl-ad-email.js, nl-ad-pdf.js ?v=20261215-nlad4. Release note 2026-12-15-nl-ad-pdf.
 
 ## 2026-12-12 — Manish (Claude, NL Ad Mockups: see the ad inside a real beehiiv issue) (branch manish/nl-ad-beehiiv-preview, pushed in e0cfbcb, live 2026-12-12)
