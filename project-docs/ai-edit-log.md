@@ -4,6 +4,12 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-16 — Manish (Claude, NL Puzzle: zoom up to 5x) (branch manish/nl-puzzle-updates)
+- Status: in progress, not pushed.
+- Owner asked: Zoom slider max 3x -> 5x. nl-puzzle-render.js MAX_ZOOM and the slider in nl-puzzle.html; a test keeps the two equal. Small photos look softer at high zoom (the crop is upscaled).
+- Tests: test-nl-puzzle, test-nl-ad, test-tour, check-nl-puzzle-ui (adds the slider at 5x; UI scan 1440/1024/768/375 light + dark).
+- Cache key: nl-puzzle-render.js ?v=20261216-nlp3 on nl-puzzle.html and nl-ad.html. Release note 2026-12-16-nl-puzzle-zoom.
+
 ## 2026-12-15 — Manish (Claude, NL Ad Mockups: PDF downloads; newsletter photos no longer blank in the full email) (branch manish/nl-ad-pdf-full-email, pushed in b3698a4, live 2026-12-15)
 - Owner reported: "Download full email" showed only the ad image, the newsletter's own photos were blank; and asked for PDF export.
 - Cause: the preview loads media.beehiiv.com images without CORS; beehiiv's CDN then caches that URL without Access-Control-Allow-Origin (Vary: accept only), so the export's CORS fetch of the same URL was blocked and fell back to a blank. Images already cached with the header worked, which is why it was on and off. image-cdn.essentiallysports.com never sends the header.

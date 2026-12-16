@@ -3,6 +3,19 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-16-nl-puzzle-zoom",
+      "date": "2026-12-16",
+      "title": "NL Puzzle: zoom up to 5x",
+      "items": [
+        {
+          "title": "Zoom in closer",
+          "text": "The Zoom slider in NL Puzzle now goes up to 5x instead of 3x, so you can crop tight on a face in a wide photo.",
+          "page": "nl-puzzle.html",
+          "target": "#np-zoom"
+        }
+      ]
+    },
+    {
       "id": "2026-12-15-nl-ad-pdf",
       "date": "2026-12-15",
       "title": "NL Ad Mockups: PDF downloads, every photo in the email",

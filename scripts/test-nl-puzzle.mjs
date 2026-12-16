@@ -45,11 +45,14 @@ await test('planTiles: a bad hidden index falls back to the centre piece', () =>
   for (const bad of [-1, 9, 2.5, undefined, null, 'x']) assert.ok(!R.planTiles(7, bad).includes(4));
 });
 
-await test('clampCrop: square, inside the photo, zoom 1..3', () => {
+await test('the zoom slider goes as far as the renderer allows', () => {
+  assert.match(read('nl-puzzle.html'), new RegExp(`id="np-zoom"[^>]*max="${R.MAX_ZOOM}"`));
+});
+await test('clampCrop: square, inside the photo, zoom 1..5', () => {
   const a = R.clampCrop(1600, 900, {});
   assert.equal(a.side, 900); assert.equal(a.y, 0); assert.equal(a.x, 350);
   const b = R.clampCrop(1600, 900, { zoom: 9, cx: 0, cy: 1 });
-  assert.equal(b.zoom, 3); assert.equal(b.side, 300); assert.equal(b.x, 0); assert.equal(b.y, 600);
+  assert.equal(b.zoom, 5); assert.equal(b.side, 180); assert.equal(b.x, 0); assert.equal(b.y, 720);
   const c = R.clampCrop(800, 1200, { zoom: 0.2, cx: 2, cy: -1 });
   assert.equal(c.zoom, 1); assert.equal(c.x, 0); assert.equal(c.y, 0); assert.equal(c.side, 800);
 });

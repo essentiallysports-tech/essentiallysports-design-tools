@@ -173,6 +173,11 @@ try {
   await type('#np-option-2', 'David Frost');
   await frame();
   expect(await evaluate(`!document.getElementById('np-dl-jpg').disabled && !document.getElementById('np-missing').textContent`), 'download: on once everything is filled');
+  // ── Zoom goes to 5x.
+  await type('#np-zoom', '5'); await frame();
+  expect(await evaluate(`document.getElementById('np-zoom').value === '5' && document.getElementById('np-zoom-out').textContent === '5.0x' && window.FrameUpNLPuzzle.state.crop.zoom === 5`), 'zoom: the slider reaches 5x');
+  await shot('zoom-5x.png');
+  await type('#np-zoom', '1'); await frame();
   await sweep('ready');
 
   for (const [btn, fmt, mime] of [['#np-dl-jpg', 'jpg', 'image/jpeg'], ['#np-dl-png', 'png', 'image/png']]) {

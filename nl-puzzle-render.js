@@ -24,7 +24,7 @@
   const TEXT_RIGHT = WIDTH - 8;
   const MIN_OPTIONS = 3;
   const MAX_OPTIONS = 4;
-  const MAX_ZOOM = 3;
+  const MAX_ZOOM = 5;
   const MAX_BLUR = 10;
   const DEFAULT_BLUR = 3;
   const Q_SLOT = 4;       // the "?" sits in the centre slot
