@@ -4,8 +4,8 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
-## 2026-12-16 — Manish (Claude, NL Puzzle: zoom up to 5x) (branch manish/nl-puzzle-updates)
-- Status: in progress, not pushed.
+## 2026-12-16 — Manish (Claude, NL Puzzle: zoom up to 5x) (branch manish/nl-puzzle-updates, pushed in 6b4b59b, live 2026-12-16)
+- Live: page and nl-puzzle-render.js match the commit (slider max 5, MAX_ZOOM 5). Unverified: a signed-in click-through on the live site. Full suite on Windows (run in two parts): 25 files fail, and the same 25 fail with the same first errors on clean 3a75a7a, so none come from this change.
 - Owner asked: Zoom slider max 3x -> 5x. nl-puzzle-render.js MAX_ZOOM and the slider in nl-puzzle.html; a test keeps the two equal. Small photos look softer at high zoom (the crop is upscaled).
 - Tests: test-nl-puzzle, test-nl-ad, test-tour, check-nl-puzzle-ui (adds the slider at 5x; UI scan 1440/1024/768/375 light + dark).
 - Cache key: nl-puzzle-render.js ?v=20261216-nlp3 on nl-puzzle.html and nl-ad.html. Release note 2026-12-16-nl-puzzle-zoom.
