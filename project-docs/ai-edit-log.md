@@ -5,7 +5,7 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 and what's still uncommitted.
 
 ## 2026-12-19 — Suhail (Claude, Newsletter Photo Collage: image block whose boxes follow the number of photos) (branch suhail/nl-photo-collage)
-- Status: pushing (see below).
+- Status: pushed in 735410a, 9b2237e, f3e11f0; live on frameup.essentiallysports.com (2026-12-19).
 - Owner asked: add the Figma collage (ES Design Team Files node 3298:6959) to the Newsletter tab, in every newsletter brand's colours, with box sizes that change with the number of photos.
 - Template (infographic-templates.js `photo-collage`, label "Photo Collage", new menu group "Image blocks"): 600 x 186 like the Figma frame, export 2x = 1200 x 372 JPEG. 10 photo slots, 5.172 px gaps (Figma), each photo drawn with blend 'lighten' over the brand colour so dark areas take the tint (as in Figma, mix-blend-lighten on #213D5C). Layout (`ES_INFOGRAPHIC_LAYOUTS.photoCollage(n)`): 1-4 photos one row; 5-10 two rows, top row takes the odd one (5 = 3+2, 7 = 4+3, 10 = 5+5); every box fills its share of the strip. Only slots with a photo are placed, in slot order; with none, all 10 show the sample photos.
 - Engine (index.html, NEWSLETTER INFOGRAPHICS): optional `template.relayout(api)` hook run before each draw and canvas hit test (api.hasPhoto(layer)); `layer.hidden` layers are not drawn or clickable; photo `blend` sets the canvas composite mode; new theme token `theme.collage` = brand ink lifted toward the brand colour until luminance 0.045 (Figma #213D5C), so every brand gets the same strength of tint (ES #033A7C, Golf #004706, Dunk #243A70, CFB #6D2020; Steelers stays black, so no tint).
