@@ -82,10 +82,39 @@ ok(/if \(layer\.hidden\) return;/.test(html), 'hidden layers are not drawn');
 ok(/getEditableInfographicPhotos\(template\)\.filter\(layer => !layer\.hidden\)/.test(html), 'hidden slots are not clickable');
 ok(/if \(layer\.blend\) ctx\.globalCompositeOperation = layer\.blend;/.test(html), 'photo blend mode');
 ok(/collage: infographicCollageColor\(ink, primary\)/.test(html), 'theme.collage token');
-ok(/infographic-templates\.js\?v=20261219-nlcol1/.test(html), 'cache key bumped');
+ok(/infographic-templates\.js\?v=20261219-nlcol2/.test(html), 'cache key bumped');
+ok(/studio-inspector\.css\?v=20261219-nlcol2/.test(html), 'panel stylesheet key bumped');
+
+// ── Add photos (several at once) ─────────────────────────────────────────────
+eq(template.multiPhoto, true, 'template asks for the Add photos button');
+ok(/if \(template\.multiPhoto\) container\.appendChild\(buildInfographicMultiPhotoField\(template\)\)/.test(html), 'panel shows Add photos');
+ok(/fileInput\.multiple = true;/.test(html), 'file picker takes several files');
+ok(/\.ig-multi-photo-btn/.test(read('studio-inspector.css')), 'Add photos is styled');
+// fillInfographicEmptySlots: empty slots in order, extra files left out.
+{
+  const photos = {};
+  const adjust = {};
+  const synced = [];
+  const fake = {
+    getEditableInfographicPhotos: () => slots,
+    getInfographicPhoto: (_t, layer) => photos[layer.id] || null,
+    getInfographicStore: () => ({ photos }),
+    getInfographicAdjust: (_t, layer) => (adjust[layer.id] = adjust[layer.id] || { zoom: 2, dx: 5, dy: 5 }),
+    infographicFieldSyncers: new Proxy({}, { get: (_o, key) => () => synced.push(key) }),
+  };
+  vm.runInNewContext(`${fnSrc('fillInfographicEmptySlots')}; this.fill = fillInfographicEmptySlots;`, fake);
+  photos.photo2 = { img: 'x' };
+  const files = Array.from({ length: 12 }, (_, i) => ({ img: `f${i}` }));
+  eq(fake.fill(template, files.slice(0, 3)), 3, '3 files fill 3 slots');
+  eq(['photo1', 'photo3', 'photo4'].map(id => photos[id].img), ['f0', 'f1', 'f2'], 'skips the filled Photo 2, keeps order');
+  eq(adjust.photo1, { zoom: 1, dx: 0, dy: 0 }, 'new photo starts centred');
+  ok(synced.includes('photo-collage:photo1'), 'slot thumbnail refreshed');
+  eq(fake.fill(template, files), 6, 'only the 6 empty slots are filled');
+  eq(fake.fill(template, files), 0, 'all full: nothing added');
+}
 
 // ── theme.collage for every brand ────────────────────────────────────────────
-const fnSrc = name => {
+function fnSrc(name) {
   const start = html.indexOf(`function ${name}(`);
   let depth = 0;
   for (let i = html.indexOf('{', start); i < html.length; i++) {
@@ -93,7 +122,7 @@ const fnSrc = name => {
     if (html[i] === '}' && --depth === 0) return html.slice(start, i + 1);
   }
   throw new Error(name);
-};
+}
 const lum = html.match(/const INFOGRAPHIC_COLLAGE_LUMINANCE = ([\d.]+);/);
 ok(lum, 'collage luminance constant');
 const ctx = {};

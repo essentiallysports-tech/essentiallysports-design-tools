@@ -652,6 +652,8 @@
       background: 'theme.collage',
       layers: collageSlots,
       relayout: relayoutPhotoCollage,
+      // Panel: "Add photos" picks several at once and fills the empty boxes.
+      multiPhoto: true,
     },
   ];
 })();

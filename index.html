@@ -8051,7 +8051,7 @@ body[data-current-page="faq"] .faq-cta-art img {
   }
 </style>
 <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
-<link rel="stylesheet" href="studio-inspector.css?v=20261201-qotd2">
+<link rel="stylesheet" href="studio-inspector.css?v=20261219-nlcol2">
 <link rel="stylesheet" href="theme.css?v=20261130-esselect">
 <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
 <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
@@ -10113,7 +10113,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261219-nlcol1"></script>
+<script src="infographic-templates.js?v=20261219-nlcol2"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -21494,6 +21494,69 @@ function getInfographicPhotoSrc(template, layer) {
 
 // One photo slot: thumbnail (click to replace), Replace, Reset, and position
 // sliders tucked behind "Adjust" (dragging on the canvas does the same).
+// multiPhoto templates (Photo Collage): "Add photos" takes several files at
+// once and fills the empty slots in order. Files past the last slot are left
+// out and the page says how many were added.
+function fillInfographicEmptySlots(template, images) {
+  const empty = getEditableInfographicPhotos(template).filter(layer => !getInfographicPhoto(template, layer)?.img);
+  const placed = empty.slice(0, images.length);
+  placed.forEach((layer, i) => {
+    getInfographicStore(template).photos[layer.id] = images[i];
+    Object.assign(getInfographicAdjust(template, layer), { zoom: 1, dx: 0, dy: 0 });
+    infographicFieldSyncers[`${template.id}:${layer.id}`]?.();
+  });
+  return placed.length;
+}
+
+function buildInfographicMultiPhotoField(template) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ig-multi-photo';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ig-reset ig-multi-photo-btn';
+  button.innerHTML = `${INFOGRAPHIC_ICONS.upload}<span>Add photos</span>`;
+  const max = getEditableInfographicPhotos(template).length;
+  const hint = document.createElement('p');
+  hint.className = 'ig-multi-photo-hint';
+  hint.textContent = `Pick up to ${max} at once. They fill the empty boxes in order, and the layout fits the number of photos.`;
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/*';
+  fileInput.multiple = true;
+  fileInput.hidden = true;
+  fileInput.setAttribute('aria-label', 'Add photos');
+  button.addEventListener('click', () => {
+    fileInput.value = '';
+    fileInput.click();
+  });
+  fileInput.addEventListener('change', async () => {
+    const files = [...(fileInput.files || [])].filter(file => /^image\//.test(file.type));
+    if (!files.length) return;
+    const loaded = await Promise.all(files.map(file => new Promise(resolve => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => resolve({ img, url });
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+      img.src = url;
+    })));
+    const images = loaded.filter(Boolean);
+    const added = fillInfographicEmptySlots(template, images);
+    images.slice(added).forEach(image => URL.revokeObjectURL(image.url));
+    syncInfographicPanel();
+    render();
+    const unreadable = files.length - images.length;
+    if (!added) showToast(`All ${max} boxes have a photo. Replace one below, or reset it to make room.`, 'error');
+    else if (added < images.length || unreadable) {
+      const notes = [];
+      if (added < images.length) notes.push(`${images.length - added} didn't fit (${max} max)`);
+      if (unreadable) notes.push(`${unreadable} couldn't be opened`);
+      showToast(`Added ${added} photo${added === 1 ? '' : 's'}. ${notes.join(', ')}.`);
+    }
+  });
+  wrap.append(button, hint, fileInput);
+  return wrap;
+}
+
 function buildInfographicPhotoField(template, layer) {
   const wrap = document.createElement('div');
   wrap.className = 'ig-photo';
@@ -21723,6 +21786,7 @@ function renderInfographicFields() {
   renderedInfographicFieldsFor = template.id;
   container.innerHTML = '';
   infographicPanelSyncers = [];
+  if (template.multiPhoto) container.appendChild(buildInfographicMultiPhotoField(template));
 
   const items = [];
   const seenText = new Set();

@@ -163,6 +163,17 @@ textarea.ig-input { padding: 10px 12px; resize: vertical; }
   font-weight: 500;
 }
 .ig-reset svg { width: var(--es-icon-sm); height: var(--es-icon-sm); }
+/* Photo Collage: "Add photos" (several at once) above the photo slots. */
+.ig-multi-photo { display: grid; gap: 8px; margin-bottom: 8px; }
+.ig-reset.ig-multi-photo-btn {
+  justify-self: stretch;
+  height: 40px;
+  border-color: var(--es-line-2);
+  background: var(--es-bg);
+  color: var(--es-ink);
+  font-weight: 600;
+}
+.ig-multi-photo-hint { margin: 0; color: var(--es-ink-3); font: 400 12px/1.4 var(--es-font-ui); }
 
 /* ─── Desktop inspector ─────────────────────────────────────────────── */
 @media (min-width: 901px) {

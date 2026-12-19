@@ -99,6 +99,8 @@ dark areas take the brand colour. Its `relayout(api)` hook runs before every
 draw: only slots with a photo (`api.hasPhoto(layer)`) are placed, in order, by
 `ES_INFOGRAPHIC_LAYOUTS.photoCollage(n)` (1-4 one row; 5-10 two rows, top row
 takes the odd one); the rest get `hidden`. With no photos, all 10 samples show.
+`multiPhoto: true` adds an "Add photos" button above the slots: several files
+at once fill the empty slots in order.
 `theme.collage` is the brand ink lifted toward the brand colour until it is as
 bright as the Figma #213D5C. Test: `scripts/test-nl-photo-collage.mjs`.
 
