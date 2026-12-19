@@ -3,6 +3,32 @@
   "about": "FrameUp release notes, newest first. One file feeds the What's new panel (app-shell.js) and the What's new tour (tours/updates.js). Add entries with: node scripts/add-release-note.mjs. Item fields: title, text, page (file, optional), route (hash, optional), target (CSS selector, optional). templates: [workspace, dropdown value] pairs tagged New for 30 days. commit: HEAD when the note was written (the CLI reads commits after it).",
   "entries": [
     {
+      "id": "2026-12-19-nl-photo-collage",
+      "date": "2026-12-19",
+      "title": "Photo Collage newsletter block",
+      "items": [
+        {
+          "title": "Photo Collage",
+          "text": "A 600 x 186 newsletter block in Newsletter, under Image blocks. Add 1 to 10 photos and the boxes resize to fit: up to 4 sit in one row, 5 or more split into two rows. The background follows the newsletter brand.",
+          "page": "index.html",
+          "route": "#newsletter"
+        },
+        {
+          "title": "Add several photos at once",
+          "text": "Use Add photos to pick several photos in one go. They fill the empty boxes in order.",
+          "page": "index.html",
+          "route": "#newsletter"
+        }
+      ],
+      "templates": [
+        [
+          "newsletter",
+          "ig-photo-collage"
+        ]
+      ],
+      "commit": "9b2237e"
+    },
+    {
       "id": "2026-12-16-nl-puzzle-zoom",
       "date": "2026-12-16",
       "title": "NL Puzzle: zoom up to 5x",

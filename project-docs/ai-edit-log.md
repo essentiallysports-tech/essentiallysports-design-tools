@@ -5,13 +5,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 and what's still uncommitted.
 
 ## 2026-12-19 — Suhail (Claude, Newsletter Photo Collage: image block whose boxes follow the number of photos) (branch suhail/nl-photo-collage)
-- Status: committed, not pushed.
+- Status: pushing (see below).
 - Owner asked: add the Figma collage (ES Design Team Files node 3298:6959) to the Newsletter tab, in every newsletter brand's colours, with box sizes that change with the number of photos.
 - Template (infographic-templates.js `photo-collage`, label "Photo Collage", new menu group "Image blocks"): 600 x 186 like the Figma frame, export 2x = 1200 x 372 JPEG. 10 photo slots, 5.172 px gaps (Figma), each photo drawn with blend 'lighten' over the brand colour so dark areas take the tint (as in Figma, mix-blend-lighten on #213D5C). Layout (`ES_INFOGRAPHIC_LAYOUTS.photoCollage(n)`): 1-4 photos one row; 5-10 two rows, top row takes the odd one (5 = 3+2, 7 = 4+3, 10 = 5+5); every box fills its share of the strip. Only slots with a photo are placed, in slot order; with none, all 10 show the sample photos.
 - Engine (index.html, NEWSLETTER INFOGRAPHICS): optional `template.relayout(api)` hook run before each draw and canvas hit test (api.hasPhoto(layer)); `layer.hidden` layers are not drawn or clickable; photo `blend` sets the canvas composite mode; new theme token `theme.collage` = brand ink lifted toward the brand colour until luminance 0.045 (Figma #213D5C), so every brand gets the same strength of tint (ES #033A7C, Golf #004706, Dunk #243A70, CFB #6D2020; Steelers stays black, so no tint).
 - Tests: new test-nl-photo-collage (140: template, every count 1-10 fills the strip with the design gap, relayout, wiring, theme.collage); test-nl-quote accepts the new cache key. Suite subset `nl` 9/9 ok. test-dashboard-newsletter, test-newsletter-archive-page-fi, test-social-templates-4, test-stat-templates fail on untouched origin/main too (Windows). UI: 1440 / 1024 / 375, light + dark, no horizontal scroll; 3, 7, 10 photos checked on screen.
 - Add photos (owner asked): `multiPhoto: true` templates get an "Add photos" button above the slots (file picker takes several files); the photos fill the empty slots in order (fillInfographicEmptySlots, each starts centred); files past the last slot are left out with a short message; all full = a message to replace or reset one. Styles in studio-inspector.css (.ig-multi-photo). Checked in the browser: 4 files fill slots 4-7 after 3 restored photos, canvas 4 + 3.
-- Cache keys: infographic-templates.js and studio-inspector.css ?v=20261219-nlcol2. Release note: to add on the push day.
+- Cache keys: infographic-templates.js and studio-inspector.css ?v=20261219-nlcol2. Release note 2026-12-19-nl-photo-collage (tags Photo Collage New in Newsletter).
 - Not changed: the canvas "Upload Image" button does not fill a collage slot (same as the existing Three Panel Collage FI); photos go in through Add photos or each slot's Replace.
 
 ## 2026-12-16 — Manish (Claude, NL Puzzle: zoom up to 5x) (branch manish/nl-puzzle-updates, pushed in 6b4b59b, live 2026-12-16)
