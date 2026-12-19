@@ -90,6 +90,18 @@ reads at 3:1, else black. Text layers with `panelOnly: true` are fields only; a
 quote 52 → 32 px for 1-3 lines and never clips (it keeps shrinking instead of
 adding "…"). Tests: `scripts/test-nl-quote.mjs`, `scripts/check-nl-quote.mjs`.
 
+## Image blocks (Photo Collage)
+
+`menu: 'images'` lists a template under **Newsletter asset > Image blocks**.
+Photo Collage (Figma node 3298:6959) is a 600 × 186 strip (export 2×) of up to
+10 photos on `theme.collage`, each photo drawn with `blend: 'lighten'` so its
+dark areas take the brand colour. Its `relayout(api)` hook runs before every
+draw: only slots with a photo (`api.hasPhoto(layer)`) are placed, in order, by
+`ES_INFOGRAPHIC_LAYOUTS.photoCollage(n)` (1-4 one row; 5-10 two rows, top row
+takes the odd one); the rest get `hidden`. With no photos, all 10 samples show.
+`theme.collage` is the brand ink lifted toward the brand colour until it is as
+bright as the Figma #213D5C. Test: `scripts/test-nl-photo-collage.mjs`.
+
 ## Brands
 
 Every infographic FI follows the **Newsletter Brand** picker (shown on all FIs).

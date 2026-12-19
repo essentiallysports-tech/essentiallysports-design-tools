@@ -8436,6 +8436,7 @@ body[data-current-page="faq"] .faq-cta-art img {
           </optgroup>
           <optgroup label="Infographic FIs" id="newsletter-infographic-group"></optgroup>
           <optgroup label="Text blocks" id="newsletter-blocks-group"></optgroup>
+          <optgroup label="Image blocks" id="newsletter-images-group"></optgroup>
           <optgroup label="Section headers">
             <option value="section-header">Section Header (Left)</option>
             <option value="section-header-2">Section Header (Centred)</option>
@@ -10112,7 +10113,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261204-nlyt1"></script>
+<script src="infographic-templates.js?v=20261219-nlcol1"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -20716,7 +20717,9 @@ function registerInfographicTemplates() {
       const option = document.createElement('option');
       option.value = assetType;
       option.textContent = template.draft ? `${template.label} (draft)` : template.label;
-      const group = template.menu === 'blocks' ? 'newsletter-blocks-group' : 'newsletter-infographic-group';
+      const group = template.menu === 'blocks' ? 'newsletter-blocks-group'
+        : template.menu === 'images' ? 'newsletter-images-group'
+        : 'newsletter-infographic-group';
       (document.getElementById(group) || select).appendChild(option);
     }
   });
@@ -21084,6 +21087,24 @@ function hexLuminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+// Photo Collage background ('theme.collage'): photos are blended with
+// "lighten", so this colour shows through their dark areas. The Figma design
+// uses #213D5C (luminance about 0.045); every brand gets its ink lifted toward
+// its brand colour until it is that bright (never past the brand colour), so
+// the tint is just as strong for each newsletter.
+const INFOGRAPHIC_COLLAGE_LUMINANCE = 0.045;
+function infographicCollageColor(ink, primary) {
+  if (hexLuminance(ink) >= INFOGRAPHIC_COLLAGE_LUMINANCE) return ink.toUpperCase();
+  if (hexLuminance(primary) <= INFOGRAPHIC_COLLAGE_LUMINANCE) return (hexLuminance(primary) > hexLuminance(ink) ? primary : ink).toUpperCase();
+  let lo = 0;
+  let hi = 1;
+  for (let step = 0; step < 20; step++) {
+    const mid = (lo + hi) / 2;
+    if (hexLuminance(mixHex(ink, primary, mid)) < INFOGRAPHIC_COLLAGE_LUMINANCE) lo = mid; else hi = mid;
+  }
+  return mixHex(ink, primary, hi);
+}
+
 let infographicThemeCache = { key: '', theme: null };
 function getInfographicTheme() {
   const brand = getNewsletterBrand(state.newsletterBrand);
@@ -21099,7 +21120,7 @@ function getInfographicTheme() {
   const strong = (1.05 / (hexLuminance(primary) + 0.05)) >= 3 ? primary : ink;
   const secondary = fi.secondary || ink;
   const onSecondary = fi.onSecondary || (hexLuminance(secondary) > 0.45 ? '#111418' : '#FFFFFF');
-  const theme = { ...INFOGRAPHIC_NEUTRALS, primary, onPrimary, ink, strong, secondary, onSecondary, accent: brand.accent || primary };
+  const theme = { ...INFOGRAPHIC_NEUTRALS, primary, onPrimary, ink, strong, secondary, onSecondary, accent: brand.accent || primary, collage: infographicCollageColor(ink, primary) };
   infographicThemeCache = { key: brand.id, theme };
   return theme;
 }
@@ -21275,6 +21296,8 @@ function paintInfographicPhoto(ctx, template, layer, scale, clipToShape) {
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  // blend: 'lighten' lets the background colour show through dark areas.
+  if (layer.blend) ctx.globalCompositeOperation = layer.blend;
   if (clipToShape) {
     infographicShapePath(ctx, layer, scale);
     ctx.clip();
@@ -21328,6 +21351,13 @@ function paintInfographicPhoto(ctx, template, layer, scale, clipToShape) {
   ctx.restore();
 }
 
+// Templates whose boxes depend on what was added (Photo Collage) place their
+// layers here before each draw; a layer set hidden is not drawn or clickable.
+function relayoutInfographic(template) {
+  if (typeof template?.relayout !== 'function') return;
+  template.relayout({ hasPhoto: layer => Boolean(getInfographicPhoto(template, layer)?.img) });
+}
+
 function drawInfographic(ctx, W, H, scale) {
   const template = getInfographicTemplate();
   ctx.clearRect(0, 0, W, H);
@@ -21336,8 +21366,10 @@ function drawInfographic(ctx, W, H, scale) {
   ensureInfographicImages(template);
   ctx.fillStyle = resolveInfographicColor(template.background) || '#FFFFFF';
   ctx.fillRect(0, 0, W, H);
+  relayoutInfographic(template);
   infographicFlowExtents = new Map();
   template.layers.forEach(layer => {
+    if (layer.hidden) return;
     infographicFlowDx = infographicFlowShift(layer, scale);
     if (infographicFlowDx) {
       ctx.save();
@@ -21402,7 +21434,8 @@ let infographicProbe = null;
 function findInfographicPhotoAt(template, x, y) {
   infographicProbe = infographicProbe || document.createElement('canvas').getContext('2d');
   const probe = infographicProbe;
-  const photos = getEditableInfographicPhotos(template);
+  relayoutInfographic(template);
+  const photos = getEditableInfographicPhotos(template).filter(layer => !layer.hidden);
   for (let index = photos.length - 1; index >= 0; index--) {
     infographicShapePath(probe, photos[index], 1);
     if (probe.isPointInPath(x, y)) return photos[index];

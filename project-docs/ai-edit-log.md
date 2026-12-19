@@ -4,6 +4,15 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-19 — Suhail (Claude, Newsletter Photo Collage: image block whose boxes follow the number of photos) (branch suhail/nl-photo-collage)
+- Status: committed, not pushed.
+- Owner asked: add the Figma collage (ES Design Team Files node 3298:6959) to the Newsletter tab, in every newsletter brand's colours, with box sizes that change with the number of photos.
+- Template (infographic-templates.js `photo-collage`, label "Photo Collage", new menu group "Image blocks"): 600 x 186 like the Figma frame, export 2x = 1200 x 372 JPEG. 10 photo slots, 5.172 px gaps (Figma), each photo drawn with blend 'lighten' over the brand colour so dark areas take the tint (as in Figma, mix-blend-lighten on #213D5C). Layout (`ES_INFOGRAPHIC_LAYOUTS.photoCollage(n)`): 1-4 photos one row; 5-10 two rows, top row takes the odd one (5 = 3+2, 7 = 4+3, 10 = 5+5); every box fills its share of the strip. Only slots with a photo are placed, in slot order; with none, all 10 show the sample photos.
+- Engine (index.html, NEWSLETTER INFOGRAPHICS): optional `template.relayout(api)` hook run before each draw and canvas hit test (api.hasPhoto(layer)); `layer.hidden` layers are not drawn or clickable; photo `blend` sets the canvas composite mode; new theme token `theme.collage` = brand ink lifted toward the brand colour until luminance 0.045 (Figma #213D5C), so every brand gets the same strength of tint (ES #033A7C, Golf #004706, Dunk #243A70, CFB #6D2020; Steelers stays black, so no tint).
+- Tests: new test-nl-photo-collage (140: template, every count 1-10 fills the strip with the design gap, relayout, wiring, theme.collage); test-nl-quote accepts the new cache key. Suite subset `nl` 9/9 ok. test-dashboard-newsletter, test-newsletter-archive-page-fi, test-social-templates-4, test-stat-templates fail on untouched origin/main too (Windows). UI: 1440 / 1024 / 375, light + dark, no horizontal scroll; 3, 7, 10 photos checked on screen.
+- Cache key: infographic-templates.js ?v=20261219-nlcol1. Release note: to add on the push day.
+- Not changed: the canvas "Upload Image" button does not fill a collage slot (same as the existing Three Panel Collage FI); photos go in through each slot's Replace.
+
 ## 2026-12-16 — Manish (Claude, NL Puzzle: zoom up to 5x) (branch manish/nl-puzzle-updates, pushed in 6b4b59b, live 2026-12-16)
 - Live: page and nl-puzzle-render.js match the commit (slider max 5, MAX_ZOOM 5). Unverified: a signed-in click-through on the live site. Full suite on Windows (run in two parts): 25 files fail, and the same 25 fail with the same first errors on clean 3a75a7a, so none come from this change.
 - Owner asked: Zoom slider max 3x -> 5x. nl-puzzle-render.js MAX_ZOOM and the slider in nl-puzzle.html; a test keeps the two equal. Small photos look softer at high zoom (the crop is upscaled).

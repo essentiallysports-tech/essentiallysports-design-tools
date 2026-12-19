@@ -379,7 +379,47 @@
     ctx.restore();
   };
 
-  window.ES_INFOGRAPHIC_LAYOUTS = Object.freeze({ quoteOfTheDay: layoutQuoteOfTheDay, quoteOfTheDaySpec: QOTD });
+  // ── Photo Collage (Figma ES Design Team Files, node 3298:6959): a 600-wide
+  // email strip of photos on the brand's dark colour. Each photo is blended
+  // with "lighten", so its dark areas take the brand tint. The boxes follow
+  // the number of photos added: 1-4 sit in one row, 5-10 in two rows (the top
+  // row takes the odd one), every box filling its share of the strip. With
+  // no photos added, all 10 slots show the sample photos (the Figma layout).
+  const COLLAGE = { W: 600, H: 186, gap: 5.172, max: 10 };
+  const layoutPhotoCollage = (count, spec = COLLAGE) => {
+    const n = Math.max(0, Math.min(spec.max, Math.floor(count) || 0));
+    if (!n) return [];
+    const rows = n <= 4 ? [n] : [Math.ceil(n / 2), Math.floor(n / 2)];
+    const rowH = (spec.H - spec.gap * (rows.length - 1)) / rows.length;
+    const boxes = [];
+    rows.forEach((cols, r) => {
+      const cellW = (spec.W - spec.gap * (cols - 1)) / cols;
+      for (let c = 0; c < cols; c++) {
+        boxes.push({ x: c * (cellW + spec.gap), y: r * (rowH + spec.gap), w: cellW, h: rowH });
+      }
+    });
+    return boxes;
+  };
+  const collageSlots = Array.from({ length: COLLAGE.max }, (_, i) => ({
+    type: 'photo', id: `photo${i + 1}`, label: `Photo ${i + 1}`, blend: 'lighten', x: 0, y: 0, w: 1, h: 1,
+  }));
+  const collageSample = (box, i) => person(i % 2 ? PEOPLE.b : PEOPLE.a, box, 0.5, 0.3, 1.1);
+  // Called by the editor before every draw: places the slots that have a photo
+  // (in slot order) and hides the rest.
+  function relayoutPhotoCollage(api) {
+    const filled = collageSlots.filter(slot => api.hasPhoto(slot));
+    const shown = filled.length ? filled : collageSlots;
+    const boxes = layoutPhotoCollage(shown.length);
+    collageSlots.forEach(slot => { slot.hidden = !shown.includes(slot); });
+    shown.forEach((slot, i) => {
+      Object.assign(slot, boxes[i]);
+      slot.placeholder = collageSample(boxes[i], i);
+    });
+  }
+  collageSlots.forEach((slot, i) => { slot.placeholder = collageSample(layoutPhotoCollage(COLLAGE.max)[i], i); });
+  relayoutPhotoCollage({ hasPhoto: () => false });
+
+  window.ES_INFOGRAPHIC_LAYOUTS = Object.freeze({ quoteOfTheDay: layoutQuoteOfTheDay, quoteOfTheDaySpec: QOTD, photoCollage: layoutPhotoCollage, photoCollageSpec: COLLAGE });
 
   window.ES_INFOGRAPHIC_TEMPLATES = [
     {
@@ -601,6 +641,17 @@
         { type: 'photo', id: 'logo2', label: 'Bottom logo', x: 355.76, y: 336.94, w: 248.77, h: 248.77, shape: 'circle', fill: '#FFFFFF', fit: 'contain', fitPadding: 40, placeholder: { src: DIR + 'logo-let.webp', x: 384.72, y: 347.46, w: 188.39, h: 231.35, anchor: 'fill' } },
         { type: 'rect', x: 355.76 + LINE_PX / 2, y: 336.94 + LINE_PX / 2, w: 248.77 - LINE_PX, h: 248.77 - LINE_PX, shape: 'circle', stroke: '#FFFFFF', strokeWidth: LINE_PX },
       ],
+    },
+    {
+      id: 'photo-collage',
+      label: 'Photo Collage',
+      menu: 'images',
+      width: COLLAGE.W,
+      height: COLLAGE.H,
+      exportScale: 2,
+      background: 'theme.collage',
+      layers: collageSlots,
+      relayout: relayoutPhotoCollage,
     },
   ];
 })();
