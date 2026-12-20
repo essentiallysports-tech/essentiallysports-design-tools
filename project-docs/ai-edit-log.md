@@ -5,7 +5,7 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 and what's still uncommitted.
 
 ## 2026-12-20 — Suhail (Claude, Photo Collage: softer brand tint) (branch suhail/nl-photo-collage)
-- Status: committed, not pushed.
+- Status: pushed in ce27523; live on frameup.essentiallysports.com (2026-12-20).
 - Owner asked: the colour effect on the collage photos is too strong; tone it down so it looks natural.
 - index.html paintInfographicPhoto: new optional `layer.blendStrength` (0-1). Below 1 it draws the blended photo, then the plain photo over it at (1 - strength). infographic-templates.js: collage slots use `COLLAGE.tint` = 0.5 (half the Figma lighten tint). Other templates have no blendStrength, so they draw exactly as before.
 - Cache key: infographic-templates.js ?v=20261220-nlcol3 (index.html). Release note: none planned (small visual tweak to a block released yesterday); add one on push if wanted.
