@@ -33,6 +33,8 @@ ok(!template.draft, 'not a draft');
 const slots = template.layers.filter(l => l.type === 'photo');
 eq(slots.length, 10, '10 photo slots');
 ok(slots.every(s => s.blend === 'lighten' && s.id && !s.main), 'every slot: lighten blend, own id, not main');
+ok(slots.every(s => s.blendStrength === 0.5), 'every slot: tint at half strength');
+ok(/layer\.blendStrength < 1/.test(html) && /globalAlpha \*= 1 - layer\.blendStrength/.test(html), 'blendStrength softens the blend');
 ok(slots.every(s => !s.fill), 'no slot fill (it would wash out under lighten)');
 eq(typeof template.relayout, 'function', 'relayout hook');
 
@@ -82,7 +84,7 @@ ok(/if \(layer\.hidden\) return;/.test(html), 'hidden layers are not drawn');
 ok(/getEditableInfographicPhotos\(template\)\.filter\(layer => !layer\.hidden\)/.test(html), 'hidden slots are not clickable');
 ok(/if \(layer\.blend\) ctx\.globalCompositeOperation = layer\.blend;/.test(html), 'photo blend mode');
 ok(/collage: infographicCollageColor\(ink, primary\)/.test(html), 'theme.collage token');
-ok(/infographic-templates\.js\?v=20261219-nlcol2/.test(html), 'cache key bumped');
+ok(/infographic-templates\.js\?v=20261220-nlcol3/.test(html), 'cache key bumped');
 ok(/studio-inspector\.css\?v=20261219-nlcol2/.test(html), 'panel stylesheet key bumped');
 
 // ── Add photos (several at once) ─────────────────────────────────────────────

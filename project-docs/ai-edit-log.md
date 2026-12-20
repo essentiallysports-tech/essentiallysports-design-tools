@@ -4,6 +4,13 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-20 — Suhail (Claude, Photo Collage: softer brand tint) (branch suhail/nl-photo-collage)
+- Status: committed, not pushed.
+- Owner asked: the colour effect on the collage photos is too strong; tone it down so it looks natural.
+- index.html paintInfographicPhoto: new optional `layer.blendStrength` (0-1). Below 1 it draws the blended photo, then the plain photo over it at (1 - strength). infographic-templates.js: collage slots use `COLLAGE.tint` = 0.5 (half the Figma lighten tint). Other templates have no blendStrength, so they draw exactly as before.
+- Cache key: infographic-templates.js ?v=20261220-nlcol3 (index.html). Release note: none planned (small visual tweak to a block released yesterday); add one on push if wanted.
+- Tests: test-nl-photo-collage 153 passed (2 new: half-strength slots, softening wiring); test-nl-quote 269; inline-syntax ok. Checked on screen: before/after at full vs half tint (ES), Golf brand.
+
 ## 2026-12-19 — Suhail (Claude, Newsletter Photo Collage: image block whose boxes follow the number of photos) (branch suhail/nl-photo-collage)
 - Status: pushed in 735410a, 9b2237e, f3e11f0; live on frameup.essentiallysports.com (2026-12-19).
 - Owner asked: add the Figma collage (ES Design Team Files node 3298:6959) to the Newsletter tab, in every newsletter brand's colours, with box sizes that change with the number of photos.

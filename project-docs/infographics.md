@@ -94,7 +94,8 @@ adding "…"). Tests: `scripts/test-nl-quote.mjs`, `scripts/check-nl-quote.mjs`.
 
 `menu: 'images'` lists a template under **Newsletter asset > Image blocks**.
 Photo Collage (Figma node 3298:6959) is a 600 × 186 strip (export 2×) of up to
-10 photos on `theme.collage`, each photo drawn with `blend: 'lighten'` so its
+10 photos on `theme.collage`, each photo drawn with `blend: 'lighten'` at `blendStrength: 0.5` (half the
+Figma tint, so faces keep their colour) so its
 dark areas take the brand colour. Its `relayout(api)` hook runs before every
 draw: only slots with a photo (`api.hasPhoto(layer)`) are placed, in order, by
 `ES_INFOGRAPHIC_LAYOUTS.photoCollage(n)` (1-4 one row; 5-10 two rows, top row

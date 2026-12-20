@@ -385,7 +385,7 @@
   // the number of photos added: 1-4 sit in one row, 5-10 in two rows (the top
   // row takes the odd one), every box filling its share of the strip. With
   // no photos added, all 10 slots show the sample photos (the Figma layout).
-  const COLLAGE = { W: 600, H: 186, gap: 5.172, max: 10 };
+  const COLLAGE = { W: 600, H: 186, gap: 5.172, max: 10, tint: 0.5 };
   const layoutPhotoCollage = (count, spec = COLLAGE) => {
     const n = Math.max(0, Math.min(spec.max, Math.floor(count) || 0));
     if (!n) return [];
@@ -401,7 +401,7 @@
     return boxes;
   };
   const collageSlots = Array.from({ length: COLLAGE.max }, (_, i) => ({
-    type: 'photo', id: `photo${i + 1}`, label: `Photo ${i + 1}`, blend: 'lighten', x: 0, y: 0, w: 1, h: 1,
+    type: 'photo', id: `photo${i + 1}`, label: `Photo ${i + 1}`, blend: 'lighten', blendStrength: COLLAGE.tint, x: 0, y: 0, w: 1, h: 1,
   }));
   const collageSample = (box, i) => person(i % 2 ? PEOPLE.b : PEOPLE.a, box, 0.5, 0.3, 1.1);
   // Called by the editor before every draw: places the slots that have a photo

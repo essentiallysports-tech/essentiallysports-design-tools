@@ -10113,7 +10113,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261219-nlcol2"></script>
+<script src="infographic-templates.js?v=20261220-nlcol3"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -21289,6 +21289,16 @@ function drawInfographicPhoto(ctx, template, layer, scale) {
 }
 
 function paintInfographicPhoto(ctx, template, layer, scale, clipToShape) {
+  // blendStrength (0-1) softens a blend: the blended photo first, then the
+  // plain photo over it at (1 - strength), so the tint shows only partly.
+  if (layer.blend && layer.blendStrength != null && layer.blendStrength < 1) {
+    paintInfographicPhoto(ctx, template, { ...layer, blendStrength: 1 }, scale, clipToShape);
+    ctx.save();
+    ctx.globalAlpha *= 1 - layer.blendStrength;
+    paintInfographicPhoto(ctx, template, { ...layer, blend: null, blendStrength: 1 }, scale, clipToShape);
+    ctx.restore();
+    return;
+  }
   const uploaded = layer.main ? state.photo : getInfographicPhoto(template, layer)?.img;
   const placeholder = !uploaded && layer.placeholder
     ? (layer.placeholder.recolor ? getRecoloredInfographicImage(layer.placeholder.src, layer.placeholder.recolor) : getReadyInfographicImage(layer.placeholder.src))
