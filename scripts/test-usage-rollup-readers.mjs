@@ -540,7 +540,7 @@ await test('weekly caps and the AI spend card still read raw rows only', () => {
 await test('cache keys: every changed dashboard script is on 20261201-rollup1', () => {
   const dash = read('dashboard.html');
   // frameup-newsletter-stats.js moved on (Tennis Special Theme label, 2026-12-22).
-  const key = file => file === 'frameup-newsletter-stats.js' ? '(?:20261201-rollup1|20261222-tennis1)' : '20261201-rollup1';
+  const key = file => file === 'frameup-newsletter-stats.js' ? '(?:20261201-rollup1|20261222-tennis2)' : '20261201-rollup1';
   ['frameup-usage.js', 'frameup-usage-view.js', 'frameup-exports-view.js', 'frameup-newsletter-stats.js', 'frameup-newsletter-view.js', 'frameup-impact-view.js'].forEach(file => {
     assert.match(dash, new RegExp(`<script src="${file.replace('.', '\\.')}\\?v=${key(file)}"></script>`), file);
     const pages = fs.readdirSync(ROOT).filter(name => name.endsWith('.html') && read(name).includes(`${file}?v=`));

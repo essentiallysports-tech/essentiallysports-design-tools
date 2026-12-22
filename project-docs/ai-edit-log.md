@@ -4,6 +4,9 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-22 — Suhail (Claude, Newsletter: rename to "Breakpoint Special Theme") (worktree ds-branches/nl-tennis, pushed to main)
+- Owner ask: the theme added in 244656e is now labelled "Breakpoint Special Theme" (index.html NEWSLETTER_BRANDS and frameup-newsletter-stats.js BRANDS). The id stays `tennis-special` so saved designs and usage rows keep working. dashboard.html stats key 20261222-tennis2; test-usage-rollup-readers accepts it.
+
 ## 2026-12-22 — Suhail (Claude, Newsletter: Tennis Special Theme for Header Option 1 and 2) (worktree ds-branches/nl-tennis, branch nl-tennis-theme, pushed to main)
 - Owner ask: add the ES design team's tennis palette (Figma: navy block #103C60, gold text #E8C462; "AROUND THE TOUR", "HEADLINE OF THE DAY", "TRENDING", "2026 FAN AWARDS", "HEADLINER") as "Tennis Special Theme" under both Section Header options.
 - index.html NEWSLETTER_BRANDS: new `tennis-special` (label "Tennis Special Theme", background #103C60, foreground #E8C462, assets ['section-header', 'section-header-2']), so it shows in the Newsletter Brand picker only for Header Option 1 and 2. Both draw functions already take block = brand.background, text = brand.foreground (Option 2's side rules use the block colour). The swatch list for colour pickers picks up #103C60 automatically.
