@@ -79,6 +79,7 @@
     'lucky-dog-on-track': 'Lucky Dog On Track',
     'she-got-game': 'Essentially W',
     'essentially-w-ncaa': 'Essentially W NCAA',
+    'tennis-special': 'Tennis Special Theme',
     'break-point': 'Break Point',
     'buckeye-daily': 'Buckeye Daily',
     'steelers-huddle': 'Steelers Huddle',

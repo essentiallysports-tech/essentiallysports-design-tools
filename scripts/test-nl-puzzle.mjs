@@ -129,11 +129,14 @@ function indexArray(name, from) {
   return new Function(`${html.slice(head, end + 3)}\nreturn ${name};`)();
 }
 
+// A theme limited to the Section Header options (e.g. Tennis Special Theme) is not a publication.
+const headerOnly = b => Array.isArray(b.assets) && b.assets.length > 0 && b.assets.every(a => /^section-header/.test(a));
 await test('publications: same colours as the Newsletter editor (index.html NEWSLETTER_BRANDS)', () => {
   const brands = indexArray('NEWSLETTER_BRANDS');
   const ours = R.PUBLICATIONS.map(p => p.id);
   for (const b of brands) {
     if (b.tagStyle === 'outline') { assert.ok(!ours.includes(b.id), `${b.id} (Tag FI only) is left out`); continue; }
+    if (headerOnly(b)) { assert.ok(!ours.includes(b.id), `${b.id} (Section Header only) is left out`); continue; }
     const p = R.PUBLICATIONS.find(x => x.id === b.id);
     assert.ok(p, `${b.label} (${b.id}) is in the NL Puzzle list`);
     assert.equal(p.label, b.label, `${b.id} label`);
@@ -141,7 +144,7 @@ await test('publications: same colours as the Newsletter editor (index.html NEWS
     assert.equal(p.foreground, b.foreground, `${b.id} foreground`);
     for (const k of ['primary', 'onPrimary', 'secondary', 'onSecondary']) assert.equal(p.fi?.[k], b.fi?.[k], `${b.id} fi.${k}`);
   }
-  assert.equal(R.PUBLICATIONS.length, brands.filter(b => b.tagStyle !== 'outline').length, 'no extra publications');
+  assert.equal(R.PUBLICATIONS.length, brands.filter(b => b.tagStyle !== 'outline' && !headerOnly(b)).length, 'no extra publications');
 });
 
 await test('publications: paper and border from the Trivia widget where it has one', () => {

@@ -4,6 +4,14 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-22 — Suhail (Claude, Newsletter: Tennis Special Theme for Header Option 1 and 2) (worktree ds-branches/nl-tennis, branch nl-tennis-theme, pushed to main)
+- Owner ask: add the ES design team's tennis palette (Figma: navy block #103C60, gold text #E8C462; "AROUND THE TOUR", "HEADLINE OF THE DAY", "TRENDING", "2026 FAN AWARDS", "HEADLINER") as "Tennis Special Theme" under both Section Header options.
+- index.html NEWSLETTER_BRANDS: new `tennis-special` (label "Tennis Special Theme", background #103C60, foreground #E8C462, assets ['section-header', 'section-header-2']), so it shows in the Newsletter Brand picker only for Header Option 1 and 2. Both draw functions already take block = brand.background, text = brand.foreground (Option 2's side rules use the block colour). The swatch list for colour pickers picks up #103C60 automatically.
+- frameup-newsletter-stats.js BRANDS: tennis-special label for the dashboard Newsletter tab (dashboard.html key 20261222-tennis1; test-usage-rollup-readers accepts it for this one script).
+- test-nl-puzzle: a theme limited to the Section Header options is not an NL Puzzle publication (like the Tag-FI-only outline brand).
+- Checked headless in the real editor: both options list the theme, render navy rgb(16,60,96) with gold rgb(232,196,98) text; Feature Image does not list it. Tests: test-newsletter-header-options, test-dashboard-newsletter, test-usage-rollup-readers 43, test-nl-puzzle, test-nl-quote 272, test-reload-banner 36, test-qotd-brief 177, test-social-template-audit 41.
+- Note: `node` was not on the shell PATH this session; tests ran with ~/Movies/edit-project/bin/node-v22.24.0-darwin-arm64/bin/node.
+
 ## 2026-12-20 — Suhail (Claude, Photo Collage: softer brand tint) (branch suhail/nl-photo-collage)
 - Status: pushed in ce27523; live on frameup.essentiallysports.com (2026-12-20).
 - Owner asked: the colour effect on the collage photos is too strong; tone it down so it looks natural.
