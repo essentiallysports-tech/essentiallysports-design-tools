@@ -21,7 +21,7 @@
   'use strict';
   const PROMPT_VERSION = 'nl-cutout-2';
   const MAX_SIDE = 1600;
-  const FI_RENDER_SRC = 'fi-render.js?v=20261224-nlcut3';
+  const FI_RENDER_SRC = 'fi-render.js?v=20261224-nlcut4';
   const REPLY_TIMEOUT_MS = 70000;
   // Uploads with a long side under SEND_MIN_SIDE go to the AI at SEND_SIDE.
   const SEND_MIN_SIDE = 1200;

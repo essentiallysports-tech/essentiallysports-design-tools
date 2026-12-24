@@ -302,6 +302,30 @@ await check('shape: the wide search finds a guide the model zoomed 1.4x and shif
   assert.ok(Math.abs(nl.reg.s - k) < 0.05, JSON.stringify(nl.reg));
 });
 
+await check('shape: a guide zoomed 1.3x (usual search 0.6-0.75, below the newsletter minScore) still gets the wide search and lines up', () => {
+  // The usual search scores this ~0.6: above ALIGN_MIN, below 0.75. The wide
+  // search must run against the newsletter's own minScore, not ALIGN_MIN.
+  const g = queenGpt;
+  const zoomed = F.makeImage(g.width, g.height);
+  zoomed.data.fill(0);
+  const k = 1.3; const cx = g.width / 2; const cy = g.height / 2;
+  for (let y = 0; y < g.height; y++) for (let x = 0; x < g.width; x++) {
+    const sx = Math.round(cx + (x - cx) / k); const sy = Math.round(cy + (y - cy) / k);
+    if (sx < 0 || sy < 0 || sx >= g.width || sy >= g.height) continue;
+    zoomed.data.set(g.data.subarray((sy * g.width + sx) * 4, (sy * g.width + sx) * 4 + 4), (y * g.width + x) * 4);
+  }
+  const usual = F.prepareSubject({ src: queenSrc, ai: zoomed, ...NL, wide: false });
+  assert.ok(usual.score >= F.ALIGN_MIN && usual.score < 0.75, `usual search lands between ALIGN_MIN and 0.75 (${usual.score})`);
+  assert.equal(usual.aligned, false);
+  const nl = F.prepareSubject({ src: queenSrc, ai: zoomed, ...NL });
+  assert.equal(nl.aligned, true, `wide search finds it (${nl.score})`);
+  assert.equal(nl.wide, true);
+  assert.ok(Math.abs(nl.reg.s - k) < 0.05, JSON.stringify(nl.reg));
+  // Hero FI (default minScore = ALIGN_MIN, wide off) is unchanged.
+  const hero = F.prepareSubject({ src: queenSrc, ai: zoomed });
+  assert.equal(hero.wide, undefined);
+});
+
 // ─── Part B: /api/fi-restyle op 'cutout' ────────────────────────────────
 process.env.SUPABASE_URL = 'https://db.example.supabase.co';
 process.env.SUPABASE_PUBLISHABLE_KEY = 'pk-test';
@@ -634,13 +658,13 @@ await check('template: the Scorecard photo slot offers the cut-out (on by defaul
 
 await check('page: nl-cutout.js loaded with a fresh key; Hero FI page takes the new fi-render.js key', () => {
   const html = readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(html, /<script src="nl-cutout\.js\?v=20261224-nlcut3"><\/script>/);
+  assert.match(html, /<script src="nl-cutout\.js\?v=20261224-nlcut4"><\/script>/);
   assert.match(html, /infographic-templates\.js\?v=20261224-nlcut2/);
-  assert.match(html, /studio-inspector\.css\?v=20261224-nlcut1/);
+  assert.match(html, /studio-inspector\.css\?v=20261224-nlask1/);
   const fi = readFileSync(path.join(root, 'fi-studio.html'), 'utf8');
-  assert.match(fi, /fi-render\.js\?v=20261224-nlcut3/);
+  assert.match(fi, /fi-render\.js\?v=20261224-nlcut4/);
   const tool = readFileSync(path.join(root, 'nl-cutout.js'), 'utf8');
-  assert.match(tool, /fi-render\.js\?v=20261224-nlcut3/, 'the lazy fi-render load uses the same key');
+  assert.match(tool, /fi-render\.js\?v=20261224-nlcut4/, 'the lazy fi-render load uses the same key');
   assert.match(tool, /mode: 'original'/, 'original pixels only');
   assert.match(tool, /op: 'cutout'/);
   assert.match(tool, /thin: true/);

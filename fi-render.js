@@ -486,8 +486,10 @@
   // line-up, for a guide the model zoomed or shifted (a GPT image asked for
   // a size whose shape differs from the photo crops and zooms it). Hero FI
   // leaves it off, so its output does not change. The result then carries
-  // wide: true.
-  function register(src, ai, aiAlpha, { wide = false } = {}) {
+  // wide: true. minScore (default ALIGN_MIN) is the score below which the
+  // wider search runs: the newsletter passes its own 0.75, so a guide that
+  // the usual search lines up at 0.6-0.75 still gets the wider search.
+  function register(src, ai, aiAlpha, { wide = false, minScore = ALIGN_MIN } = {}) {
     const run = (W, sRange, sStep, dRange, dStep, start) => {
       const hs = Math.max(8, Math.round(W * src.height / src.width));
       const ha = Math.max(8, Math.round(W * ai.height / ai.width));
@@ -535,7 +537,7 @@
     };
     const coarse = run(96, 0.2, 0.025, 14, 2, { s: 1, dx: 0, dy: 0 });
     const fine = run(240, 0.03, 0.006, 4, 1, coarse);
-    if (wide && fine.score < ALIGN_MIN) {
+    if (wide && fine.score < minScore) {
       const far = run(64, 0.725, 0.05, 22, 2, { s: 1.275, dx: 0, dy: 0 });
       const mid = run(128, 0.06, 0.012, 6, 1, far);
       const best = run(240, 0.015, 0.004, 3, 1, mid);
@@ -759,7 +761,7 @@
       // own silhouette; a flat grey one (Gemini) is flood-filled.
       const seeThrough = hasTransparency(ai);
       const first = seeThrough ? alphaSilhouette(ai) : aiSilhouette(ai);
-      reg = register(src, ai, first.alpha, { wide });
+      reg = register(src, ai, first.alpha, { wide, minScore });
       const sil = !seeThrough && first.holes ? aiSilhouette(ai, { holeCheck }) : first;
       out.guide = seeThrough ? 'alpha' : 'grey';
       out.aiAlpha = sil.alpha;

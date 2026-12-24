@@ -418,6 +418,11 @@ html[data-theme="dark"] :is(.ig-chip, .ig-icon-btn) {
   color: var(--theme-dark-text, #FFFFFF);
 }
 html[data-theme="dark"] .ig-card[open] { border-color: var(--theme-dark-border-strong, #3B4049); }
+/* Cut out + ES black & white box: the light card showed light text on white in dark. */
+html[data-theme="dark"] .ig-cutout { background: var(--dk-surface); border-color: var(--dk-line); }
+html[data-theme="dark"] :is(.ig-cutout-toggle, .ig-cutout-check) { color: var(--dk-ink); }
+html[data-theme="dark"] .ig-cutout-status { color: var(--dk-ink-3); }
+html[data-theme="dark"] .ig-cutout-status.is-error { color: var(--es-bad-on-dark); }
 html[data-theme="dark"] :is(.ig-card-head:hover, .ig-adjust, .ig-card-thumb, .ig-photo-thumb, .ig-chip:hover, .ig-icon-btn:hover, .ig-reset:hover) {
   background: var(--theme-dark-surface-hover, #3B4049);
 }

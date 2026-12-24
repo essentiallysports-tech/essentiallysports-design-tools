@@ -352,6 +352,36 @@ const misfit = await ev(`(async () => {
 const misfitCall = cutoutCalls.find(c => String(c.body?.imageUrl || '').includes('queen-misfit'));
 ok(misfitCall && Math.abs(misfitCall.body.aspect - 1.5) < 0.01, `the photo's shape is sent, so the server asks the model for that size (${JSON.stringify(misfitCall?.body)})`);
 ok(!misfit.cut && misfit.hasPhoto && /could not trace the players/.test(misfit.status) && /plain photo is kept/.test(misfit.status) && !misfit.retry, `a guide that does not fit: plain photo kept, a clear message, no Try again (same saved guide) (${JSON.stringify(misfit)})`);
-await shot('cutout-panel-1440.png');
+// The final failure message in the panel, 1440 and 375, light and dark: it
+// wraps inside the panel, shows whole, and Try again stays hidden. The
+// Newsletter editor has no "Ask FrameUp" strip over the canvas.
+for (const theme of ['light', 'dark']) {
+  await ev(`window.FrameUpTheme?.apply('${theme}')`);
+  for (const [w, h] of [[1440, 900], [375, 812]]) {
+    await size(w, h);
+    await sleep(500);
+    if (w <= 900) { await ev(`[...document.querySelectorAll('button,a')].filter(b => b.textContent.trim() === 'Content' && b.getClientRects().length && b.getAttribute('aria-expanded') !== 'true').at(-1)?.click()`); await sleep(500); }
+    const m = await ev(`(() => {
+      const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+      box.scrollIntoView({ block: 'center' });
+      const st = box.querySelector('.ig-cutout-status');
+      const f = document.getElementById('infographic-fields').getBoundingClientRect();
+      const r = st.getBoundingClientRect(); const cs = getComputedStyle(st);
+      const rgb = c => (c.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+      const lum = c => { const v = rgb(c).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+      const ratio = (a, b) => { const [h, l] = [lum(a), lum(b)].sort((x, y) => y - x); return Math.round((h + 0.05) / (l + 0.05) * 10) / 10; };
+      const bg = getComputedStyle(box).backgroundColor;
+      const contrast = Math.min(ratio(cs.color, bg), ratio(getComputedStyle(box.querySelector('.ig-cutout-toggle')).color, bg));
+      return { contrast, colors: [cs.color, bg], red: (([r, g]) => r - g > 60)(rgb(cs.color)), text: st.textContent, wraps: r.height > parseFloat(cs.lineHeight || '16') * 1.5, inside: r.left >= f.left - 1 && r.right <= f.right + 1, clipped: st.scrollWidth > st.clientWidth + 1 || st.scrollHeight > st.clientHeight + 1, visible: r.width > 0 && r.height > 0, retry: !box.querySelector('.ig-cutout-retry').hidden, page: document.documentElement.scrollWidth - innerWidth, ask: Boolean(document.querySelector('.fu-brief')) };
+    })()`);
+    ok(m.visible && m.inside && !m.clipped && m.page <= 0 && /could not trace the players/.test(m.text) && /Another photo, ideally a larger one, usually works\./.test(m.text), `${theme} ${w}: the failure message wraps inside the panel, shown whole (${JSON.stringify(m)})`);
+    ok(m.contrast >= 4.5 && m.red, `${theme} ${w}: the cut-out box text reads on its background, the failure in red (contrast ${m.contrast}, ${JSON.stringify(m.colors)})`);
+    ok(!m.retry && !m.ask, `${theme} ${w}: no Try again, no Ask FrameUp strip (${JSON.stringify({ retry: m.retry, ask: m.ask })})`);
+    await sleep(150);
+    await shot(`cutout-panel-${theme}-${w}.png`);
+  }
+}
+await size(1440, 900);
+await ev(`window.FrameUpTheme?.apply('light')`);
 ok(!errors.length, `no page errors (${errors.slice(0, 3)})`);
 done();

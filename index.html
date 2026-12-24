@@ -8051,7 +8051,7 @@ body[data-current-page="faq"] .faq-cta-art img {
   }
 </style>
 <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
-<link rel="stylesheet" href="studio-inspector.css?v=20261224-nlcut1">
+<link rel="stylesheet" href="studio-inspector.css?v=20261224-nlask1">
 <link rel="stylesheet" href="theme.css?v=20261130-esselect">
 <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
 <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
@@ -10115,7 +10115,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
 <script src="infographic-templates.js?v=20261224-nlcut2"></script>
-<script src="nl-cutout.js?v=20261224-nlcut3"></script>
+<script src="nl-cutout.js?v=20261224-nlcut4"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -21598,7 +21598,8 @@ function buildInfographicCutoutBlock(template, layer) {
   go.className = 'ig-chip ig-cutout-go';
   go.textContent = 'Cut out';
   rights.append(creditLabel, credit, checkLabel, go);
-  const status = document.createElement('p');
+  // A div, not a p: the global dark rule greys every panel p (!important), which hid the red failure.
+  const status = document.createElement('div');
   status.className = 'ig-cutout-status';
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
