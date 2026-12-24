@@ -21,8 +21,13 @@
   'use strict';
   const PROMPT_VERSION = 'nl-cutout-2';
   const MAX_SIDE = 1600;
-  const FI_RENDER_SRC = 'fi-render.js?v=20261224-nlcut2';
+  const FI_RENDER_SRC = 'fi-render.js?v=20261224-nlcut3';
   const REPLY_TIMEOUT_MS = 70000;
+  // Uploads with a long side under SEND_MIN_SIDE go to the AI at SEND_SIDE.
+  const SEND_MIN_SIDE = 1200;
+  const SEND_SIDE = 1600;
+  // Line-up score the cut-out trusts (fi-render.js prepareSubject minScore).
+  const MIN_SCORE = 0.75;
 
   let fiReady = null;
   function loadFiRender() {
@@ -66,6 +71,17 @@
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
     return { canvas, image: { width: w, height: h, data: ctx.getImageData(0, 0, w, h).data } };
+  }
+
+  function enlarge(canvas, side) {
+    const scale = side / Math.max(canvas.width, canvas.height);
+    const out = document.createElement('canvas');
+    out.width = Math.round(canvas.width * scale);
+    out.height = Math.round(canvas.height * scale);
+    const ctx = out.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    return out;
   }
 
   function loadImage(src) {
@@ -157,26 +173,63 @@
     const src = photo.image;
     const aspect = Math.round((src.width / src.height) * 1000) / 1000;
     let dataUrl = '';
-    if (!esUrl) dataUrl = photo.canvas.toDataURL('image/jpeg', 0.9);
-    const key = `${PROMPT_VERSION}|${esUrl || await sha256(dataUrl)}|${aspect >= 1.2 ? 'l' : aspect <= 0.833 ? 'p' : 's'}`;
-    let aiUrl = await cacheGet(key);
+    let sendUrl = '';
+    if (!esUrl) {
+      dataUrl = photo.canvas.toDataURL('image/jpeg', 0.9);
+      // A small upload is sent enlarged (long side 1600): asked to draw it
+      // much bigger than it is, the model redrew the pose (2026-12-24: a
+      // 529 x 854 photo lined up at 0.72 with an arm cut; the same photo
+      // sent at 991 x 1600 lined up at 0.89). The saved guide stays keyed by
+      // the photo itself.
+      sendUrl = Math.max(src.width, src.height) < SEND_MIN_SIDE ? enlarge(photo.canvas, SEND_SIDE).toDataURL('image/jpeg', 0.9) : dataUrl;
+    }
+    // The server asks the model for a size of the photo's own shape, so the
+    // saved guide is per photo and shape. Guides saved before that (key by
+    // landscape / portrait / square) are tried first: they cost nothing and
+    // are used when they line up.
+    const id = esUrl || await sha256(dataUrl);
+    const key = `${PROMPT_VERSION}|${id}|a${aspect.toFixed(3)}`;
+    const oldKey = `${PROMPT_VERSION}|${id}|${aspect >= 1.2 ? 'l' : aspect <= 0.833 ? 'p' : 's'}`;
+    const lineUp = async url => {
+      const ai = pixels(await loadImage(url), MAX_SIDE).image;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // thin: facemask bars stay whole; wide: a guide the model zoomed or
+      // shifted is still found (a guide saved before sizes followed the
+      // photo's shape).
+      // minScore / mono: see prepareSubject in fi-render.js.
+      return { ai, prep: F.prepareSubject({ src, ai, thin: true, wide: true, minScore: MIN_SCORE, mono: true }) };
+    };
     let meta = { cached: true, costUsd: 0, model: '' };
+    let aiUrl = await cacheGet(key);
+    let lined = null;
+    if (!aiUrl) {
+      const old = await cacheGet(oldKey);
+      if (old) {
+        onStatus('lining-up');
+        const tried = await lineUp(old).catch(() => null);
+        if (tried?.prep.alpha) { aiUrl = old; lined = tried; }
+      }
+    }
     if (!aiUrl) {
       onStatus('running');
       const body = esUrl
         ? { op: 'cutout', imageUrl: esUrl, aspect }
-        : { op: 'cutout', imageDataUrl: dataUrl, credit: String(upload.credit).trim().slice(0, 160), rightsConfirmed: true, aspect };
+        : { op: 'cutout', imageDataUrl: sendUrl, credit: String(upload.credit).trim().slice(0, 160), rightsConfirmed: true, aspect };
       const reply = await askServer(body);
       aiUrl = reply.image;
       cachePut(key, aiUrl);
       meta = { cached: Boolean(reply.cached), costUsd: Number(reply.costUsd) || 0, model: reply.model || '' };
     }
     onStatus('lining-up');
-    const ai = pixels(await loadImage(aiUrl), MAX_SIDE).image;
-    await new Promise(resolve => setTimeout(resolve, 0));
-    // thin: facemask bars stay whole; firmKeep: a half-kept decal is solid.
-    const prep = F.prepareSubject({ src, ai, thin: true });
-    if (!prep.alpha) throw fail('The AI cut-out did not line up with this photo, so the plain photo is kept. Try another photo.', 'align');
+    if (!lined) lined = await lineUp(aiUrl);
+    const { ai, prep } = lined;
+    if (!prep.alpha) {
+      // Genuine failure: the model redrew the scene (players moved or added),
+      // so its outline does not fit any part of the photo. Using it would show
+      // background or cut players in half. Try again would get the same saved
+      // guide, so the page does not offer it.
+      throw fail('The AI could not trace the players in this photo cleanly, so the plain photo is kept. Another photo, ideally a larger one, usually works.', 'align');
+    }
     if (prep.keep) F.firmKeep(src, prep.keep, prep.alpha);
     const rendered = F.renderSubject({ src, ai, prepared: prep, mode: 'original', preset: 'es' });
     // Blurred foreground bodies at the photo's edge, specks and small holes.
@@ -191,6 +244,7 @@
     const url = URL.createObjectURL(blob);
     const out = await loadImage(url);
     const notes = rendered.notes.slice();
+    if (prep.mono) notes.push('This photo is black and white, so the players stay black and white (no team colour).');
     if (tidy.soft > 0) notes.push('A blurred player at the edge of the photo was left out.');
     if (placed.dropped) notes.push('A player mostly hidden behind the score card was left out.');
     if (placed.upscale) notes.push('This photo is small for the slot, so the players may look soft. A larger photo looks sharper.');
@@ -198,5 +252,5 @@
     return { img: out, url, ...meta, notes, placed: { box: placed.box, cut: placed.cut, extended: placed.extended, fade: placed.fade, wide: placed.wide, dropped: placed.dropped } };
   }
 
-  window.FrameUpNlCutout = Object.freeze({ PROMPT_VERSION, make, esSourceUrl, loadFiRender });
+  window.FrameUpNlCutout = Object.freeze({ PROMPT_VERSION, MIN_SCORE, make, esSourceUrl, loadFiRender });
 })();

@@ -40,6 +40,9 @@ function fixturePng(name) {
 const QUEEN_PHOTO = fixturePng('queen-src');
 const QUEEN_GUIDE = `data:image/png;base64,${fixturePng('queen-gpt').toString('base64')}`;
 const ES_QUEEN = 'https://image-cdn.essentiallysports.com/wp-content/uploads/queen-test.jpg';
+// A real GPT guide that does not fit any part of the Queen photo (another
+// photo's guide, recomposed by the model): a genuine line-up failure.
+const MISFIT_GUIDE = `data:image/png;base64,${fixturePng('wide-gpt-1536x1024').toString('base64')}`;
 const cutoutCalls = [];
 const cutoutReply = () => ({ status: 200, body: { ok: true, image: QUEEN_GUIDE, model: 'openai/gpt-image-2.6-sunburst', costUsd: 0.0434, cached: false, promptVersion: 'nl-cutout-2' } });
 const api = (req, url, body) => {
@@ -47,6 +50,7 @@ const api = (req, url, body) => {
   if (url.pathname === '/api/fi-restyle') {
     cutoutCalls.push({ body, auth: req.headers.authorization || '' });
     if (String(body?.imageUrl || '').includes('queen-big')) return { status: 502, body: { error: "This photo's cut-out came back too large to send, so the plain photo is kept. A smaller or tighter photo works.", reason: 'too-large' } };
+    if (String(body?.imageUrl || '').includes('queen-misfit')) return { status: 200, body: { ok: true, image: MISFIT_GUIDE, model: 'openai/gpt-image-2.6-sunburst', costUsd: 0.0434, cached: false, promptVersion: 'nl-cutout-2' } };
     if (String(body?.imageUrl || '').includes('queen-other')) return { status: 503, body: { error: "This week's AI budget is used up, so cut-outs are paused until it resets. The plain photo is kept.", reason: 'budget' } };
     return { ...cutoutReply(), delay: 150 };
   }
@@ -334,6 +338,20 @@ const big = await ev(`(async () => {
   return { status: box.querySelector('.ig-cutout-status').textContent, retry: !box.querySelector('.ig-cutout-retry').hidden };
 })()`);
 ok(/too large/.test(big.status) && !big.retry, `a cut-out too large to send is a final answer: no Try again that would pay again (${JSON.stringify(big)})`);
+const misfit = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  const url = 'https://image-cdn.essentiallysports.com/wp-content/uploads/queen-misfit.jpg';
+  await applySelectedAiImageFromEsStorage({ title: 'Misfit', sourceUrl: url, proxyUrl: '/api/es-image-search?image=' + encodeURIComponent(url) });
+  await window.__settle();
+  const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+  for (let i = 0; i < 200 && !box.querySelector('.ig-cutout-status').classList.contains('is-error'); i++) await wait(50);
+  const entry = getInfographicPhoto(T, L);
+  return { cut: Boolean(entry?.cut), hasPhoto: Boolean(entry?.img), status: box.querySelector('.ig-cutout-status').textContent, retry: !box.querySelector('.ig-cutout-retry').hidden };
+})()`);
+const misfitCall = cutoutCalls.find(c => String(c.body?.imageUrl || '').includes('queen-misfit'));
+ok(misfitCall && Math.abs(misfitCall.body.aspect - 1.5) < 0.01, `the photo's shape is sent, so the server asks the model for that size (${JSON.stringify(misfitCall?.body)})`);
+ok(!misfit.cut && misfit.hasPhoto && /could not trace the players/.test(misfit.status) && /plain photo is kept/.test(misfit.status) && !misfit.retry, `a guide that does not fit: plain photo kept, a clear message, no Try again (same saved guide) (${JSON.stringify(misfit)})`);
 await shot('cutout-panel-1440.png');
 ok(!errors.length, `no page errors (${errors.slice(0, 3)})`);
 done();

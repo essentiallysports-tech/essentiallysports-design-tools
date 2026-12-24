@@ -481,7 +481,13 @@
   // (both measured at the same analysis width). Normalised cross-correlation
   // of luminance over the AI's subject pixels; coarse search, then a fine one.
   // Returns { s, dx, dy, score } with dx/dy as shares of the width.
-  function register(src, ai, aiAlpha) {
+  // wide: true (newsletter cut-out) searches again over a much wider range
+  // (s 0.55-2, shift +-35% of the width) when the usual search finds no
+  // line-up, for a guide the model zoomed or shifted (a GPT image asked for
+  // a size whose shape differs from the photo crops and zooms it). Hero FI
+  // leaves it off, so its output does not change. The result then carries
+  // wide: true.
+  function register(src, ai, aiAlpha, { wide = false } = {}) {
     const run = (W, sRange, sStep, dRange, dStep, start) => {
       const hs = Math.max(8, Math.round(W * src.height / src.width));
       const ha = Math.max(8, Math.round(W * ai.height / ai.width));
@@ -529,6 +535,12 @@
     };
     const coarse = run(96, 0.2, 0.025, 14, 2, { s: 1, dx: 0, dy: 0 });
     const fine = run(240, 0.03, 0.006, 4, 1, coarse);
+    if (wide && fine.score < ALIGN_MIN) {
+      const far = run(64, 0.725, 0.05, 22, 2, { s: 1.275, dx: 0, dy: 0 });
+      const mid = run(128, 0.06, 0.012, 6, 1, far);
+      const best = run(240, 0.015, 0.004, 3, 1, mid);
+      if (best.score > fine.score) return { ...best, score: Math.max(-1, Math.min(1, best.score)), wide: true };
+    }
     return { ...fine, score: Math.max(-1, Math.min(1, fine.score)) };
   }
 
@@ -713,7 +725,16 @@
   // thin: true (newsletter cut-out) keeps thin parts of the AI silhouette
   // (facemask bars, laces) that the 3 px erode would break into specks;
   // Hero FI leaves it off, so its output does not change.
-  function prepareSubject({ src, ai = null, mask = null, thin = false }) {
+  // Newsletter cut-out only (Hero FI leaves these off, so its output does
+  // not change):
+  //   wide: register() searches a wider range when the usual line-up fails.
+  //   minScore: the line-up score to trust. The newsletter asks 0.75: in the
+  //     2026-12-24 probe good GPT guides scored 0.77-0.96, and a guide whose
+  //     pose the model had redrawn scored 0.72 and cut an arm in half.
+  //   mono: on a black-and-white or sepia photo the AI's kit colours are
+  //     invented, so nothing keeps colour and the residue cut (AI colour over
+  //     a grey photo patch) is skipped; it would punch holes in the players.
+  function prepareSubject({ src, ai = null, mask = null, thin = false, wide = false, minScore = ALIGN_MIN, mono = false }) {
     const w = src.width; const h = src.height;
     const out = { aligned: false, score: null, keep: null, alpha: null, aiAlpha: null, keepShare: 0, reg: null, cutout: mask ? 'model' : 'none' };
     if (ai) {
@@ -738,14 +759,15 @@
       // own silhouette; a flat grey one (Gemini) is flood-filled.
       const seeThrough = hasTransparency(ai);
       const first = seeThrough ? alphaSilhouette(ai) : aiSilhouette(ai);
-      reg = register(src, ai, first.alpha);
+      reg = register(src, ai, first.alpha, { wide });
       const sil = !seeThrough && first.holes ? aiSilhouette(ai, { holeCheck }) : first;
       out.guide = seeThrough ? 'alpha' : 'grey';
       out.aiAlpha = sil.alpha;
       out.reg = reg;
       out.score = Math.round(reg.score * 1000) / 1000;
       const sane = sil.removedShare > 0.05 && sil.removedShare < 0.97;
-      out.aligned = sane && reg.score >= ALIGN_MIN;
+      out.aligned = sane && reg.score >= minScore;
+      if (reg.wide) out.wide = true;
       if (out.aligned) {
         const keep = keepFromAi(src, ai, reg);
         // Silhouette in photo coordinates (used when no model cut-out).
@@ -773,7 +795,11 @@
         // Residue: where the AI drew kit colour but the photo has a grey,
         // textured patch (someone in front of the person, a crowd), the AI
         // invented that part of the person. It comes out of the cut-out.
-        const residue = residueMask(src, keep, out.alpha);
+        if (mono && !mask && monoPhoto(src, ai, out.alpha, sil.alpha)) {
+          out.mono = true;
+          keep.fill(0);
+        }
+        const residue = out.mono ? { share: 0, mask: null } : residueMask(src, keep, out.alpha);
         out.residueShare = residue.share;
         if (residue.share > 0) {
           // Closed and widened a little (bits of the patch the test missed
@@ -796,6 +822,25 @@
     if (!out.alpha) out.alpha = mask || null;
     if (!out.alpha) out.cutout = 'none';
     return out;
+  }
+
+  // Is the photo black-and-white (or sepia) where the AI drew colour? Mean
+  // chroma inside the cut-out: photo under 20 and the AI's at least 1.6x it
+  // (2026-12-24: a sepia 49ers photo 14.9 vs AI 33.3; colour photos 27-110,
+  // always above their AI guide).
+  function monoPhoto(src, ai, alpha, aiAlpha) {
+    const chroma = (img, mask) => {
+      const d = img.data; let sum = 0; let n = 0;
+      const step = Math.max(1, Math.floor(mask.length / 60000));
+      for (let p = 0; p < mask.length; p += step) {
+        if (mask[p] < 128) continue;
+        sum += chromaOf(d[p * 4], d[p * 4 + 1], d[p * 4 + 2]); n++;
+      }
+      return n ? sum / n : 0;
+    };
+    const photo = chroma(src, alpha);
+    const guide = chroma(ai, aiAlpha);
+    return photo < 20 && guide >= photo * 1.6;
   }
 
   // Zero every alpha piece (alpha >= 128, 4-connected) smaller than `share`
@@ -1738,7 +1783,7 @@
     TARGETS, PAPER, FADES, GRADES, VARIANTS, LAYOUTS, ALIGN_MIN,
     makeImage, rng, resize, lumaArray, boxBlur, grain, fadeAt, fade, curve, gradeLuma,
     aiSilhouette, register, mapper, shapeMask, keepFromAi, residueMask, defringe, hueKeepFallback, gradeWithKeep, applyMask,
-    alignScore, prepareSubject, renderSubject, kitColour, hasTransparency, alphaSilhouette, placeCutout, tidyCutout, firmKeep, pieces, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
+    alignScore, prepareSubject, renderSubject, monoPhoto, kitColour, hasTransparency, alphaSilhouette, placeCutout, tidyCutout, firmKeep, pieces, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
     fadeColour, teamColour, kitMerges, deltaE, rgbLab, rgbHsl, hslRgb, hexRgb, drawBackdrop, HARD_SCALE, MAX_SCALE_KIND, bleedEdges, teamPlan, TEAM, PAPERS, FADE_TILT, BLACK_POINT, paperAt, overlay, composeFI,
     fileName, estimateUsd,
   });

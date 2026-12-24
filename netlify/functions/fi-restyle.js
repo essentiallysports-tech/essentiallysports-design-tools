@@ -119,14 +119,32 @@ function cutoutPrompt() {
   ].join(' ');
 }
 
-// GPT image sizes: the one nearest the photo's shape (a matching shape keeps
-// the framing).
+// GPT image size for the cut-out: the photo's own shape. A GPT image edit
+// draws the photo into the size it is asked for; when that shape differs from
+// the photo, it crops, zooms or redraws the scene (2026-12-24: a 2.4:1 photo
+// asked at 1536x1024 came back recomposed, players moved and helmets added,
+// line-up 0.45; the same photo at 1920x800 kept the framing, s = 1, 0.92).
+// So: the standard size when the photo is that shape (within 1%), else the
+// size of the photo's shape (sides in steps of 16, about 1536 x 1024 pixels,
+// shape kept within 3:1, sides at most 3840; the Gateway takes any such size,
+// and the price stays about the same).
+const CUTOUT_AREA = 1536 * 1024;
+const CUTOUT_STANDARD = [[1536, 1024], [1024, 1024], [1024, 1536]];
 function cutoutSize(aspect) {
-  const a = Number(aspect);
+  let a = Number(aspect);
   if (!Number.isFinite(a) || a <= 0) return '1536x1024';
-  if (a >= 1.2) return '1536x1024';
-  if (a <= 1 / 1.2) return '1024x1536';
-  return '1024x1024';
+  for (const [w, h] of CUTOUT_STANDARD) if (Math.abs(Math.log(a * h / w)) < 0.01) return `${w}x${h}`;
+  a = Math.min(3, Math.max(1 / 3, a));
+  let best = null;
+  for (let h = 256; h <= 3840; h += 16) {
+    const w = Math.round((h * a) / 16) * 16;
+    if (w < 256 || w > 3840) continue;
+    const area = w * h;
+    if (area < 0.85 * CUTOUT_AREA || area > 1.05 * CUTOUT_AREA) continue;
+    const miss = Math.abs(Math.log(w / h / a)) + 0.02 * Math.abs(Math.log(area / CUTOUT_AREA));
+    if (!best || miss < best.miss) best = { w, h, miss };
+  }
+  return best ? `${best.w}x${best.h}` : '1536x1024';
 }
 
 function cutoutAccess(env = process.env) {
@@ -497,7 +515,7 @@ async function handleCutout(body, track, { deadline = Date.now() + TIMING.budget
   const hit = cacheGet(key);
   if (hit) {
     if (hit.image.length > MAX_RESULT_BASE64) return tooLarge();
-    return json(200, { ok: true, image: hit.image, model: hit.model, costUsd: 0, cached: true, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+    return json(200, { ok: true, image: hit.image, model: hit.model, costUsd: 0, cached: true, size, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
   }
   if (!underLimit(email)) return json(429, { error: 'That is a lot of photo cut-outs this hour. Try again later.', reason: 'limit' });
   const left = deadline - Date.now() - TIMING.marginMs;
@@ -518,7 +536,7 @@ async function handleCutout(body, track, { deadline = Date.now() + TIMING.budget
   }
   cachePut(key, { image, model: result.model });
   if (image.length > MAX_RESULT_BASE64) return tooLarge();
-  return json(200, { ok: true, image, model: result.model, costUsd: result.cost, ms: result.ms, cached: false, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+  return json(200, { ok: true, image, model: result.model, costUsd: result.cost, ms: result.ms, cached: false, size, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
 }
 
 async function handleRestyle(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
@@ -620,6 +638,6 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 exports._test = {
-  FI_ACCESS, FI_MODELS, PROMPT_VERSION, CUTOUT, CUTOUT_DISCLOSURE, cutoutPrompt, cutoutSize, cutoutAccess, readPhoto, handleCutout, shrinkPng, MAX_RESULT_BASE64, SHRINK_FROM_BASE64, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
+  FI_ACCESS, FI_MODELS, PROMPT_VERSION, CUTOUT, CUTOUT_DISCLOSURE, cutoutPrompt, cutoutSize, CUTOUT_AREA, cutoutAccess, readPhoto, handleCutout, shrinkPng, MAX_RESULT_BASE64, SHRINK_FROM_BASE64, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
   fetchEsPhoto, cacheKey, cacheGet, cachePut, cache, isAdmin, guessSubjects, cleanSubjects, parseJsonList, esArticleUrl, articleHeadline, subjectsPrompt,
 };

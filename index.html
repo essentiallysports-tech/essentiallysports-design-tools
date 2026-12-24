@@ -10115,7 +10115,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
 <script src="infographic-templates.js?v=20261224-nlcut2"></script>
-<script src="nl-cutout.js?v=20261224-nlcut2"></script>
+<script src="nl-cutout.js?v=20261224-nlcut3"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -21635,8 +21635,9 @@ function buildInfographicCutoutBlock(template, layer) {
     status.textContent = entry ? cut.message : '';
     status.hidden = !status.textContent;
     status.classList.toggle('is-error', cut.phase === 'error');
-    // 'too-large' is a final answer for this photo (Try again would fail the same way).
-    retry.hidden = !(cut.on && cut.phase === 'error' && entry && !entry.cut && cut.reason !== 'too-large');
+    // 'too-large' and 'align' are final answers for this photo (Try again
+    // would get the same saved result and fail the same way).
+    retry.hidden = !(cut.on && cut.phase === 'error' && entry && !entry.cut && cut.reason !== 'too-large' && cut.reason !== 'align');
   };
   sync();
   return { box, sync };

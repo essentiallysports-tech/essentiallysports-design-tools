@@ -233,6 +233,75 @@ await check('Hero FI (grey Gemini guide) path is unchanged: a fixture still line
   assert.equal(prep.aligned, true);
 });
 
+// Photo shapes (2026-12-24 production report: "The AI cut-out did not line
+// up with this photo"). Real GPT Image 2.6 Sunburst outputs of licensed ES
+// photos, 240 px wide. A GPT image edit draws the photo into the size it is
+// asked for; a photo of another shape came back recomposed.
+const NL = { thin: true, wide: true, minScore: 0.75, mono: true };
+
+await check('shape: a 2.4:1 photo asked at 1536x1024 came back recomposed (no line-up, even with the wide search); asked at its own shape (1920x800) it lines up 1:1', () => {
+  const src = fixture('wide-src');
+  const wrong = F.prepareSubject({ src, ai: fixture('wide-gpt-1536x1024'), ...NL });
+  assert.equal(wrong.aligned, false, `recomposed guide is refused (score ${wrong.score})`);
+  assert.equal(wrong.alpha, null, 'no cut-out from a guide that does not fit the photo');
+  assert.ok(wrong.score < 0.6, `${wrong.score}`);
+  const right = F.prepareSubject({ src, ai: fixture('wide-gpt'), ...NL });
+  assert.equal(right.aligned, true);
+  assert.ok(right.score >= 0.85, `${right.score}`);
+  assert.ok(Math.abs(right.reg.s - 1) < 0.02 && Math.abs(right.reg.dx) < 0.01 && Math.abs(right.reg.dy) < 0.01, JSON.stringify(right.reg));
+});
+
+await check('shape: a small portrait upload sent enlarged lines up; sent at its own small size the model redrew the pose and the newsletter refuses it (Hero FI threshold would not)', () => {
+  const src = fixture('portrait-src');
+  const good = F.prepareSubject({ src, ai: fixture('portrait-gpt'), ...NL });
+  assert.equal(good.aligned, true, `${good.score}`);
+  assert.ok(good.score >= 0.8 && Math.abs(good.reg.s - 1) < 0.03, JSON.stringify(good.reg));
+  const redrawn = fixture('portrait-gpt-small-input');
+  const strict = F.prepareSubject({ src, ai: redrawn, ...NL });
+  assert.equal(strict.aligned, false, `redrawn pose refused (score ${strict.score})`);
+  assert.ok(strict.score > 0.6 && strict.score < 0.75, `${strict.score}`);
+  assert.equal(F.prepareSubject({ src, ai: redrawn }).aligned, true, 'Hero FI defaults (min 0.6) are unchanged');
+});
+
+await check('shape: a sepia photo (square) is cut out whole and stays black and white; the AI-invented colour does not punch holes', () => {
+  const src = fixture('sepia-src');
+  const ai = fixture('sepia-gpt');
+  const nl = F.prepareSubject({ src, ai, ...NL });
+  assert.equal(nl.aligned, true);
+  assert.equal(nl.mono, true);
+  assert.equal(nl.residueShare, 0);
+  assert.equal(nl.keepShare, 0, 'no kept colour');
+  const hero = F.prepareSubject({ src, ai });
+  assert.ok(hero.residueShare > 0.01, `Hero FI defaults unchanged (residue ${hero.residueShare})`);
+  assert.ok(!hero.mono);
+  let nlIn = 0; let heroIn = 0;
+  for (let p = 0; p < nl.alpha.length; p++) { if (nl.alpha[p] > 128) nlIn++; if (hero.alpha[p] > 128) heroIn++; }
+  assert.ok(nlIn > heroIn * 1.04, `the players stay whole (${nlIn} vs ${heroIn})`);
+  for (const name of ['queen', 'wide', 'portrait']) {
+    const p = F.prepareSubject({ src: fixture(`${name}-src`), ai: fixture(`${name}-gpt`), ...NL });
+    assert.ok(!p.mono, `${name}: a colour photo keeps its kit colour`);
+  }
+});
+
+await check('shape: the wide search finds a guide the model zoomed 1.4x and shifted (saved before sizes followed the photo); Hero FI does not search wide', () => {
+  // The real Queen guide, zoomed 1.4x about a point left of centre, same size.
+  const g = queenGpt;
+  const zoomed = F.makeImage(g.width, g.height);
+  zoomed.data.fill(0);
+  const k = 1.4; const cx = g.width * 0.42; const cy = g.height * 0.5;
+  for (let y = 0; y < g.height; y++) for (let x = 0; x < g.width; x++) {
+    const sx = Math.round(cx + (x - cx) / k); const sy = Math.round(cy + (y - cy) / k);
+    if (sx < 0 || sy < 0 || sx >= g.width || sy >= g.height) continue;
+    zoomed.data.set(g.data.subarray((sy * g.width + sx) * 4, (sy * g.width + sx) * 4 + 4), (y * g.width + x) * 4);
+  }
+  const hero = F.prepareSubject({ src: queenSrc, ai: zoomed });
+  assert.equal(hero.aligned, false, `usual search misses it (${hero.score})`);
+  const nl = F.prepareSubject({ src: queenSrc, ai: zoomed, ...NL });
+  assert.equal(nl.aligned, true, `wide search finds it (${nl.score})`);
+  assert.equal(nl.wide, true);
+  assert.ok(Math.abs(nl.reg.s - k) < 0.05, JSON.stringify(nl.reg));
+});
+
 // ─── Part B: /api/fi-restyle op 'cutout' ────────────────────────────────
 process.env.SUPABASE_URL = 'https://db.example.supabase.co';
 process.env.SUPABASE_PUBLISHABLE_KEY = 'pk-test';
@@ -333,9 +402,32 @@ await check('cut-out: one GPT image edit, see-through PNG, high input fidelity, 
   assert.match(body.prompt, /helmet shells/);
   assert.match(body.prompt, /blurred or out of focus/, 'v2: blurred people are left out');
   assert.equal(T.CUTOUT.promptVersion, 'nl-cutout-2');
-  assert.equal(T.cutoutSize(0.66), '1024x1536');
+  assert.equal(T.cutoutSize(0.667), '1024x1536');
   assert.equal(T.cutoutSize(1), '1024x1024');
+  assert.equal(T.cutoutSize(1.5), '1536x1024');
   assert.equal(T.cutoutSize('x'), '1536x1024');
+});
+
+await check('cut-out size: the photo\'s own shape (sides in steps of 16, about 1536 x 1024 pixels, within 3:1)', async () => {
+  assert.equal(T.cutoutSize(2.4), '1920x800', 'the size that kept a 2.4:1 photo 1:1');
+  assert.equal(T.cutoutSize(1.333), '1472x1104');
+  assert.equal(T.cutoutSize(0.619), '992x1600');
+  for (const a of [0.4, 0.5625, 0.619, 0.75, 0.9, 1.1, 1.25, 1.333, 1.676, 1.778, 2, 2.15, 2.4, 2.9]) {
+    const [w, h] = T.cutoutSize(a).split('x').map(Number);
+    assert.ok(w % 16 === 0 && h % 16 === 0 && w <= 3840 && h <= 3840, `${a}: ${w}x${h}`);
+    assert.ok(Math.abs(Math.log(w / h / a)) < 0.006, `${a}: shape ${w / h}`);
+    assert.ok(w * h >= 0.85 * T.CUTOUT_AREA && w * h <= 1.05 * T.CUTOUT_AREA, `${a}: area ${w * h}`);
+  }
+  assert.equal(T.cutoutSize(5), '2160x720', 'wider than 3:1 is held at 3:1');
+  assert.equal(T.cutoutSize(0.1), '720x2160');
+  fresh();
+  const res = await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 2.4 } });
+  assert.equal(gatewayCalls[0].body.size, '1920x800', 'the Gateway is asked for the photo\'s shape');
+  assert.equal(res.json.size, '1920x800');
+  const again = await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 2.4 } });
+  assert.equal(again.json.cached, true);
+  assert.equal(again.json.size, '1920x800');
+  assert.equal(gatewayCalls.length, 1, 'paid once');
 });
 
 await check('cut-out cost: the Gateway cost from providerMetadata, logged as fi-cutout (counts in the weekly caps)', async () => {
@@ -542,13 +634,13 @@ await check('template: the Scorecard photo slot offers the cut-out (on by defaul
 
 await check('page: nl-cutout.js loaded with a fresh key; Hero FI page takes the new fi-render.js key', () => {
   const html = readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(html, /<script src="nl-cutout\.js\?v=20261224-nlcut2"><\/script>/);
+  assert.match(html, /<script src="nl-cutout\.js\?v=20261224-nlcut3"><\/script>/);
   assert.match(html, /infographic-templates\.js\?v=20261224-nlcut2/);
   assert.match(html, /studio-inspector\.css\?v=20261224-nlcut1/);
   const fi = readFileSync(path.join(root, 'fi-studio.html'), 'utf8');
-  assert.match(fi, /fi-render\.js\?v=20261224-nlcut2/);
+  assert.match(fi, /fi-render\.js\?v=20261224-nlcut3/);
   const tool = readFileSync(path.join(root, 'nl-cutout.js'), 'utf8');
-  assert.match(tool, /fi-render\.js\?v=20261224-nlcut2/, 'the lazy fi-render load uses the same key');
+  assert.match(tool, /fi-render\.js\?v=20261224-nlcut3/, 'the lazy fi-render load uses the same key');
   assert.match(tool, /mode: 'original'/, 'original pixels only');
   assert.match(tool, /op: 'cutout'/);
   assert.match(tool, /thin: true/);
@@ -556,6 +648,17 @@ await check('page: nl-cutout.js loaded with a fresh key; Hero FI page takes the 
   assert.match(tool, /cover: slot\.cover/);
   assert.match(html, /cover: layer\.cutoutCover/);
   assert.match(html, /cut\.reason !== 'too-large'/, 'no Try again for a too-large cut-out');
+  assert.match(html, /cut\.reason !== 'align'/, 'no Try again when the guide does not fit (the same saved guide would come back)');
+  // Photo shapes: newsletter line-up options, enlarged small uploads, a
+  // per-shape guide key that still finds guides saved before.
+  assert.match(tool, /wide: true, minScore: MIN_SCORE, mono: true/);
+  assert.match(tool, /const MIN_SCORE = 0\.75;/);
+  assert.match(tool, /imageDataUrl: sendUrl/, 'uploads go enlarged when small');
+  assert.match(tool, /enlarge\(photo\.canvas, SEND_SIDE\)/);
+  assert.match(tool, /\|a\$\{aspect\.toFixed\(3\)\}`/, 'saved guide per photo shape');
+  assert.match(tool, /const oldKey = /, 'guides saved before are still tried (no second charge when they fit)');
+  assert.doesNotMatch(tool, /did not line up with this photo/, 'the old message is gone');
+  assert.match(tool, /could not trace the players in this photo cleanly/);
   assert.match(html, /function newInfographicCutoutPhoto[\s\S]{0,400}credit: '', rights: false/, 'a new photo clears the credit and rights');
   assert.doesNotMatch(tool, /mode: 'ai'/);
   // The panel: switch, rights for uploads, a status line, retry; plain photo kept.
