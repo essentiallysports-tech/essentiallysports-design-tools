@@ -1,5 +1,8 @@
 // FrameUp Assistant (POST /api/assistant): one turn of the editor chat.
 //
+// UNUSED since 2026-12-24: the page side (frameup-assistant.js, the "Ask FrameUp"
+// bar) was removed at the owner's ask; nothing in FrameUp calls this any more.
+// Kept (with scripts/test-assistant.mjs) so the chat can be restored from git.
 // The page (frameup-assistant.js) keeps the conversation and sends it whole
 // each turn: { messages, model, workspace }. This function asks Claude (through
 // the Vercel AI Gateway, aiToolTurn) for the next reply and returns its

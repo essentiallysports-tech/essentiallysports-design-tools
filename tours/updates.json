@@ -95,34 +95,6 @@
       ]
     },
     {
-      "id": "2026-12-11-frameup-assistant",
-      "date": "2026-12-11",
-      "title": "Ask FrameUp: a chat that designs for you",
-      "commit": "",
-      "items": [
-        {
-          "title": "Chat to design",
-          "text": "Click Ask FrameUp above the canvas. Paste a story or headline and it makes the post. Then ask for changes in plain words, like \"shorter headline\" or \"Lakers colours\".",
-          "page": "index.html",
-          "route": "#instagram",
-          "target": [
-            ".fu-brief__launch",
-            ".canvas-stack"
-          ]
-        },
-        {
-          "title": "Undo any change",
-          "text": "Each change shows in the chat with its own Undo. It uses the ES templates and rules, and never posts or exports for you.",
-          "page": "index.html",
-          "route": "#instagram",
-          "target": [
-            ".fu-brief__launch",
-            ".canvas-stack"
-          ]
-        }
-      ]
-    },
-    {
       "id": "2026-12-11-one-pane-panel",
       "date": "2026-12-11",
       "title": "A simpler right panel",

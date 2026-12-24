@@ -17,10 +17,11 @@
 //           Swap photo, Edit by hand), Edit with AI, then the brief on one
 //           line. Export is the editor's own row, never repeated here. A doc
 //           with several posts gets a post picker.
-//   Where   a 48 px strip at the top of the canvas column (same height in every
-//           state, so the canvas never moves) opens a docked panel that never
+//   Where   ⌘K "Design from brief" opens a docked panel that never
 //           covers the design: over the settings column on desktop, a bottom
 //           sheet on phones and tablets (canvas scaled to fit above it).
+//           The 48 px strip at the top of the canvas column that also opened
+//           it is off since 2026-12-24 (?briefstrip=on brings it back).
 //   Learn   a usage row when a brief design opens ('brief-design') and when it
 //           is exported ('brief-export', kept or changed); the server folds
 //           the team's acceptance per template into the matcher.
@@ -354,7 +355,8 @@
   const COUNT_FROM = MAX_BRIEF - 1200;
   const HINT = 'Paste copy, a stat line, a Google Doc or an article or X link.';
   const PHONE = window.matchMedia('(max-width: 900px)');
-  let root = null; // the strip
+  let root = null; // the strip (built even when it is off, kept out of the page)
+  let mounted = false; // in an editor that has the brief (with or without the strip)
   let dock = null; // the panel
   let els = {};
   let ownPhoto = null;
@@ -368,8 +370,20 @@
   let sentOpen = false;
 
   const firstLine = text => String(text || '').split('\n').find(line => line.trim()) || '';
-  // FrameUp Assistant is on (frameup-assistant.js sets the attribute; ?assistant=off keeps today's brief box).
-  const assistantOn = () => document.documentElement.dataset.assistant === 'on';
+  // The strip over the canvas is off (owner, 2026-12-24: remove the "Ask"
+  // bar). The brief opens from ⌘K "Design from brief" into the same docked
+  // panel, and the canvas starts at the top of its column. ?briefstrip=on
+  // (kept in localStorage 'frameup.brief.strip'; ?briefstrip=off undoes it)
+  // brings the strip back for one browser (the browser checks use it).
+  const STRIP_KEY = 'frameup.brief.strip';
+  function stripOn() {
+    try {
+      const param = new URLSearchParams(location.search).get('briefstrip');
+      if (param === 'off' || param === 'on') localStorage.setItem(STRIP_KEY, param);
+      return localStorage.getItem(STRIP_KEY) === 'on';
+    } catch (error) { return false; }
+  }
+  const STRIP = stripOn();
   const count = n => Number(n || 0).toLocaleString('en-US');
 
   function build() {
@@ -591,8 +605,9 @@
   let fitTimer = null;
   function fitCanvas() {
     const wrap = document.querySelector('.canvas-wrap');
-    const stack = root?.parentElement?.classList.contains('canvas-stack') ? root.parentElement : null;
-    const want = wrap && PHONE.matches && dockOpen && dock && !dock.hidden && root?.isConnected;
+    const strip = root?.isConnected ? root : null;
+    const stack = strip ? (strip.parentElement?.classList.contains('canvas-stack') ? strip.parentElement : null) : document.querySelector('.canvas-stack');
+    const want = wrap && PHONE.matches && dockOpen && dock && !dock.hidden && (strip || stack);
     if (!want) {
       if (fitted) {
         if (wrap) { wrap.style.transform = ''; wrap.style.transformOrigin = ''; }
@@ -607,14 +622,16 @@
     const sheetTop = dock.getBoundingClientRect().top;
     // The strip and the canvas move up together under the top bar first
     // (a short canvas, like YouTube's, sits lower in the column)…
-    let stripRect = root.getBoundingClientRect();
-    if (stack && stripRect.top > headerBottom + 8) {
-      stack.style.transform = `translateY(${Math.round(headerBottom + 8 - stripRect.top)}px)`;
-      stripRect = root.getBoundingClientRect();
+    // (No strip: the canvas column's own top.)
+    const anchor = strip || stack;
+    let anchorRect = anchor.getBoundingClientRect();
+    if (stack && anchorRect.top > headerBottom + 8) {
+      stack.style.transform = `translateY(${Math.round(headerBottom + 8 - anchorRect.top)}px)`;
+      anchorRect = anchor.getBoundingClientRect();
       fitted = true;
     }
     // …then the canvas is scaled to the space left above the sheet.
-    const top = stripRect.bottom;
+    const top = strip ? anchorRect.bottom : anchorRect.top;
     const rect = wrap.getBoundingClientRect();
     if (rect.height <= 0) return;
     if (rect.top >= top && rect.bottom <= sheetTop - 8) return;
@@ -676,14 +693,6 @@
       cta = dockOpen ? 'Hide' : session.fromCanvas ? 'Edit with AI' : slideCount ? 'Slides' : session.options.length < 2 ? 'Edit with AI' : 'Alternatives';
       label = session.fromCanvas ? `Edit with AI: ${option.label} is on the canvas` : `Design from a brief: ${option.label} is on the canvas, ${slideCount ? `${slideCount} slides` : `option ${session.current + 1} of ${session.options.length}`}`;
     }
-    // FrameUp Assistant (frameup-assistant.js, html[data-assistant="on"]): the
-    // strip opens the chat; the brief composer and Edit with AI live in it.
-    const ask = assistantOn();
-    if (ask && !running && view !== 'error') {
-      if (view === 'compose' || !option) { text = '<span class="fu-brief__launch-placeholder">Ask FrameUp to design or change this post…</span>'; icon = ICON.spark; }
-      cta = dockOpen ? 'Hide' : 'Ask';
-      label = view === 'result' && option ? `FrameUp Assistant: ${option.label} is on the canvas` : 'Ask FrameUp';
-    }
     els.launchIcon.innerHTML = icon;
     els.launchText.innerHTML = text;
     els.launchState.textContent = state;
@@ -691,10 +700,10 @@
     els.launchCta.textContent = cta;
     els.launchCta.classList.toggle('is-primary', !dockOpen && !running && view === 'compose');
     els.launch.setAttribute('aria-expanded', String(dockOpen));
-    els.launch.setAttribute('aria-label', `${label}. ${dockOpen ? 'Hide' : 'Show'} the ${ask ? 'assistant' : 'brief panel'}`);
-    els.launch.title = dockOpen ? `Hide the ${ask ? 'assistant' : 'brief panel'}` : `Open the ${ask ? 'assistant' : 'brief panel'}`;
+    els.launch.setAttribute('aria-label', `${label}. ${dockOpen ? 'Hide' : 'Show'} the brief panel`);
+    els.launch.title = dockOpen ? 'Hide the brief panel' : 'Open the brief panel';
     // "Edit with AI" for a design not made from a brief here.
-    const canEdit = !ask && !running && !session && view === 'compose' && Boolean(window.FrameUpBriefEdit?.canEditCanvas?.());
+    const canEdit = !running && !session && view === 'compose' && Boolean(window.FrameUpBriefEdit?.canEditCanvas?.());
     els.editLaunch.hidden = !canEdit;
     root.classList.toggle('has-edit', canEdit);
   }
@@ -758,7 +767,6 @@
     if (view === 'result' && session) { paintSlides(); captureSoon(); }
     if (focus === 'none') return;
     requestAnimationFrame(() => {
-      if (assistantOn() && (focus === 'input' || focus === 'auto')) { window.FrameUpAssistant?.focus?.(); return; }
       if (focus === 'input' || (!els.form.hidden && (focus === 'auto'))) { els.input.focus({ preventScroll: true }); return; }
       if (was && focus === 'auto') return;
       const visible = node => node && node.offsetParent !== null;
@@ -1052,7 +1060,7 @@
     console.warn('[brief] could not load:', error);
     loadFails += 1;
     retryLoad = again;
-    if (!root?.isConnected || !els.errorText) return;
+    if (!mounted || !els.errorText) return;
     fail(Object.assign(new Error(LOAD_FAILED), { reason: 'load' }));
   }
   function retry() {
@@ -1281,12 +1289,12 @@
   async function start(opts = {}) {
     let missing = null;
     try { await libs(); } catch (error) { missing = error; }
-    for (let i = 0; i < 50 && !root?.isConnected; i++) {
+    for (let i = 0; i < 50 && !mounted; i++) {
       try { mount(); } catch (error) { /* the editor is still loading */ }
-      if (root?.isConnected) break;
+      if (mounted) break;
       await new Promise(resolve => setTimeout(resolve, 200));
     }
-    if (!root?.isConnected || !els.input) return false;
+    if (!mounted || !els.input) return false;
     const brief = String(opts.brief || '').trim().slice(0, MAX_BRIEF);
     if (brief.length < 3) return false;
     els.input.value = brief;
@@ -2063,17 +2071,23 @@
     const stack = widgetMode ? pane.parentElement : document.querySelector('.canvas-stack');
     const want = available(ws) && stack;
     if (!want) {
+      mounted = false;
       if (root?.isConnected) { root.remove(); refit(); }
       if (dockOpen) closeDock({ restoreFocus: false });
       return;
     }
     if (!root) root = build();
     if (!dock.isConnected) document.body.appendChild(dock);
+    // Strip off: it stays built (its state drives the panel) but out of the
+    // page; its status line (screen readers) lives in the body instead.
+    if (!STRIP && els.live && els.live.parentElement !== document.body) document.body.appendChild(els.live);
+    if (!STRIP && root.isConnected) { root.remove(); refit(); }
     const before = widgetMode ? pane : stack.firstElementChild;
-    if (root.parentElement !== stack || (widgetMode && root.nextElementSibling !== pane)) {
+    if (STRIP && (root.parentElement !== stack || (widgetMode && root.nextElementSibling !== pane))) {
       stack.insertBefore(root, before);
       refit();
     }
+    mounted = true;
     root.classList.toggle('is-widget', Boolean(widgetMode));
     root.dataset.workspace = ws;
     if (session && session.ws !== ws) {
@@ -2170,8 +2184,8 @@
     window.FrameUpShell?.addPaletteSource?.(() => [{
       label: 'AI',
       items: [{
-        label: assistantOn() ? 'Ask FrameUp' : 'Design from brief',
-        hint: assistantOn() ? 'Chat to design or change a post' : 'Describe it, get a design',
+        label: 'Design from brief',
+        hint: 'Describe it, get a design',
         icon: ICON.spark,
         keywords: 'brief ai design describe write make generate prompt',
         run: focusBrief,

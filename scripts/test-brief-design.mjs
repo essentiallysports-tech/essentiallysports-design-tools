@@ -468,6 +468,14 @@ console.warn = quiet.warn;
   const client = fs.readFileSync(path.join(root, 'frameup-brief.js'), 'utf8');
   ok(/const LIBS = \{ 'frameup-brief-core\.js': 'FrameUpBriefCore', 'frameup-brief-apply\.js': 'FrameUpBriefApply' \}/.test(client) && /\?v=\$\{VERSION\}/.test(client), 'client: loads its own files with its own cache key');
   ok(/if \(!IN_FRAME && !enabled\(\)\) return;/.test(client), 'client: flag off loads nothing');
+  // The "Ask" bar is gone (owner, 2026-12-24): no FrameUp Assistant on the page, and the strip over the canvas is off unless ?briefstrip=on.
+  ok(!/frameup-assistant|\/api\/assistant/.test(html) && !fs.existsSync(path.join(root, 'frameup-assistant.js')) && !fs.existsSync(path.join(root, 'frameup-assistant.css')), 'index.html: no FrameUp Assistant script or styles');
+  ok(!/Ask FrameUp|assistantOn|FrameUpAssistant|dataset\.assistant/.test(client), 'client: no Ask FrameUp launcher, label or palette item');
+  ok(/const STRIP_KEY = 'frameup\.brief\.strip';/.test(client) && /return localStorage\.getItem\(STRIP_KEY\) === 'on';/.test(client) && /catch \(error\) \{ return false; \}/.test(client), 'client: the strip is off unless frameup.brief.strip = on');
+  ok(/if \(STRIP && \(root\.parentElement !== stack/.test(client) && /if \(!STRIP && root\.isConnected\) \{ root\.remove\(\); refit\(\); \}/.test(client), 'client: strip off never goes into the canvas column');
+  ok(/label: 'Design from brief',/.test(client), 'client: ⌘K still opens Design from brief');
+  const notes = JSON.parse(fs.readFileSync(path.join(root, 'tours/updates.json'), 'utf8'));
+  ok(!notes.entries.some(e => e.id === '2026-12-11-frameup-assistant' || (e.items || []).some(i => [].concat(i.target || []).some(t => /fu-brief__launch/.test(t)))), "What's new: nothing points at the removed bar");
   ok(/setOrigin\?\.\(originNow\)/.test(client) && /'brief-export'/.test(client) && /'brief-design'/.test(client), 'client: learning rows and export origin');
   const apply = fs.readFileSync(path.join(root, 'frameup-brief-apply.js'), 'utf8');
   ok(!/\beval\(/.test(apply), 'appliers: no eval');

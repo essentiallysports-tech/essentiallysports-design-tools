@@ -77,7 +77,7 @@ try {
   // ── Fresh entry, matching id.
   calls.length = 0;
   await open(`?nr=${story.id}`, payload);
-  expect(await waitFor(`Boolean(document.querySelector('.fu-brief__result')) && !document.querySelector('.fu-brief__result').hidden && !document.querySelector('.fu-brief').classList.contains('is-busy')`, 20000), 'fresh: the design arrives');
+  expect(await waitFor(`Boolean(document.querySelector('.fu-brief__result')) && !document.querySelector('.fu-brief__result').hidden && !window.FrameUpBrief?.running?.()`, 20000), 'fresh: the design arrives');
   expect(calls.length === 1 && calls[0].brief === payload.brief && calls[0].ownPhoto === true && calls[0].mode === 'design' && calls[0].workspace === 'instagram', `fresh: one request with the payload brief and ownPhoto (${calls.length})`);
   expect(await evaluate(`state.pillPalette && state.pillPalette.background === '#FF7A1A' && state.pillPalette.foreground === '#000000'`), 'fresh: the page accent is the pill colour, with a readable ink');
   expect(await evaluate(`/es-image-search/.test(window.FrameUpBrief.session()?.photos?.[0]?.url || '')`), 'fresh: the ES photo is the design photo');

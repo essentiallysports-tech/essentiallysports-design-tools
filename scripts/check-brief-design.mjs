@@ -293,6 +293,22 @@ try {
   const shiftOff = await evaluate('window.__canvasShift || 0');
   expect(await evaluate(`!document.querySelector('.fu-brief') && !window.FrameUpBriefCore`), 'flag off: no brief box and no extra scripts');
 
+  // ── Default for people (2026-12-24): no bar over the canvas, no FrameUp
+  // Assistant; ⌘K "Design from brief" opens the same panel.
+  await open('instagram', '?briefstrip=off');
+  expect(await waitFor('Boolean(window.FrameUpBrief) && Boolean(window.FrameUpBriefCore)', 8000), 'no strip: the brief still loads');
+  expect(await evaluate(`!document.querySelector('.fu-brief') && !document.querySelector('.fu-brief__launch') && !/Ask FrameUp/.test(document.body.innerText) && !window.FrameUpAssistant && !document.documentElement.dataset.assistant && ![...document.querySelectorAll('script[src], link[href]')].some(n => /frameup-assistant/.test(n.src || n.href))`), 'no strip: no bar, no Ask FrameUp, no assistant files');
+  expect(await evaluate(`(() => { const s = document.querySelector('.canvas-stack'); const first = s?.firstElementChild; const r = first?.getBoundingClientRect(); return Boolean(s) && !first?.classList.contains('fu-brief') && r && r.height > 0 && Math.abs(r.top - s.getBoundingClientRect().top) <= 1; })()`), 'no strip: the canvas starts at the top of its column (no gap)');
+  await evaluate(`window.FrameUpShell.openPalette(), true`);
+  await sleep(200);
+  await evaluate(`(() => { const i = document.querySelector('.es-palette input'); i.value = 'brief'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(200);
+  expect(await evaluate(`(() => { const items = [...document.querySelectorAll('.es-palette .es-menu__item')]; return items.some(i => /Design from brief/.test(i.textContent)) && !items.some(i => /Ask FrameUp/.test(i.textContent)); })()`), 'no strip: ⌘K lists "Design from brief", not "Ask FrameUp"');
+  await evaluate(`(() => { const item = [...document.querySelectorAll('.es-palette .es-menu__item')].find(i => /Design from brief/.test(i.textContent)); item?.click(); return true; })()`);
+  expect(await waitFor(`!document.getElementById('fu-brief-dock').hidden && document.activeElement?.id === 'fu-brief-input'`, 4000), 'no strip: ⌘K opens the brief panel with the box focused');
+  await evaluate(`(document.querySelector('.fu-brief-dock [data-brief="close"]').click(), true)`);
+  expect(await waitFor(`document.getElementById('fu-brief-dock').hidden`, 3000), 'no strip: the panel closes from its own X');
+
   // ── Idle.
   await open('instagram');
   expect(await waitFor(`Boolean(document.querySelector('.canvas-stack > .fu-brief:first-child'))`, 8000), 'idle: the brief box sits at the top of the canvas column');
