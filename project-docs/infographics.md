@@ -105,6 +105,20 @@ at once fill the empty slots in order.
 `theme.collage` is the brand ink lifted toward the brand colour until it is as
 bright as the Figma #213D5C. Test: `scripts/test-nl-photo-collage.mjs`.
 
+## Scorecards (NFL Scorecard)
+
+`menu: 'scorecards'` lists a template under **Newsletter asset > Scorecards**.
+NFL Scorecard (owner reference, 1425 x 663) has four things to change: left
+team, right team, the two scores and the photo. A `team` layer is a grid of
+every logo of a `league` in `logo-library-data.js` (NFL: 32); one click sets the
+logo, city, nickname and colours. The higher score is the winner: its colour
+tints the backdrop and card and underlines its score, and its logo sits faint
+behind the photo. A see-through PNG stands whole on the bottom edge
+(`fit: 'auto'`); any other photo covers the frame. `takesUpload: true` lets
+Upload Image and ES Image Pool under the canvas fill that slot. Type is Roboto /
+Roboto Condensed, as in the reference. Another league = one more entry with its
+own `league`. Check: `scripts/check-nl-scorecard.mjs`.
+
 ## Brands
 
 Every infographic FI follows the **Newsletter Brand** picker (shown on all FIs).

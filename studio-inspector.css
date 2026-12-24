@@ -105,6 +105,31 @@ textarea.ig-input { padding: 10px 12px; resize: vertical; }
 .ig-cell { display: grid; gap: 4px; min-width: 0; }
 .ig-cell .ig-input { text-align: center; padding: 0 6px; }
 
+/* Team grid (NFL Scorecard): every logo on a tile that stays light in dark
+   mode, so dark logos always read. */
+.ig-label .ig-team-name { color: inherit; font-weight: 700; }
+.ig-teams { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.ig-team {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--es-line);
+  border-radius: var(--es-radius-control);
+  background: var(--es-white);
+  cursor: pointer;
+  transition: border-color var(--es-dur) var(--es-ease), box-shadow var(--es-dur) var(--es-ease);
+}
+.ig-team img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ig-team:hover { border-color: var(--es-brand); }
+.ig-team.is-active { border-color: var(--es-brand); box-shadow: 0 0 0 1px var(--es-brand); }
+.ig-team:focus-visible { outline: var(--es-focus-outline); outline-offset: var(--es-focus-offset); }
+@media (max-width: 900px) {
+  .ig-teams { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+}
+
 .ig-photo { display: grid; gap: 10px; }
 .ig-photo-row { display: flex; align-items: center; gap: 10px; }
 .ig-photo-thumb {

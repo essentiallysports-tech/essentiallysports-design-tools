@@ -29,6 +29,7 @@
 // groups: order of the panel's sections. Two or more named groups become collapsible
 // cards; short fields of one kind (maxLength ≤ 24, e.g. "Stat 1/2/3") sit side by side.
 // draft: true = localhost only.
+// Scorecards: menu: 'scorecards' lists the template under "Scorecards".
 // Text blocks (not FIs, own size): menu: 'blocks' lists the template under
 // "Text blocks" instead of "Infographic FIs"; brandPicker: false hides the
 // Newsletter Brand picker (the template picks its own colours).
@@ -36,8 +37,15 @@
 //                                  es-guidelines.js + every Newsletter brand colour),
 //                                  text white or black by contrast
 //   text panelOnly: true           a field only: drawn by the template's custom layer
-//   custom                         { draw(ctx, api) }: the template lays itself out;
-//                                  api = { scale, text(id), swatch(id), font(spec, size), color(token) }
+//   team   team choice (panel only) { id, label, league: 'nfl', default: 'nfl-jax' }: a grid of
+//                                  every team logo in that league (logo-library.js); one click
+//                                  sets the logo, city, name and colours
+//   custom                         { draw(ctx, api), fonts }: the template lays itself out;
+//                                  api = { scale, text(id), swatch(id), team(id), image(src),
+//                                  trim(img), font(spec, size), color(token) }
+//                                  fonts: [{ family, weight }] it draws with, loaded first
+//   photo  takesUpload: true       Upload Image / ES Image Pool under the canvas fill this slot
+//   photo  fit: 'auto'             see-through cut-outs stand whole on the bottom edge; other photos cover
 (function defineInfographicTemplates() {
   const DIR = 'assets/infographics/';
   // Collage lines and logo rings: white, 6 px in the exported image.
@@ -129,6 +137,164 @@
   const pillStep = h => h - h * (5.15 / 34) + 2 * (h / 122);
   const FRAMEUP_PILL = framePill(34, GREEN);
   const FRAMEUP_PILL_STEP = pillStep(34);
+
+  // ── Scorecard (owner reference 2026-12-24, 1425 x 663) ─────────────────
+  // Everything but the two teams, the scores and the photo is automatic: the
+  // higher score is the winner, and the winner's colour tints the backdrop and
+  // underlines its score, with its logo faint behind the photo.
+  const SCORE = {
+    W: 1425, H: 663,
+    card: { x: 152, y: 435, w: 1121, h: 177, r: 28 },
+    circleY: 521, circleR: 61, leftX: 258, rightX: 1161, logo: 88,
+    nameLeftX: 433, nameRightX: 981, nameGap: 16, scoreGap: 22,
+    cityBase: 507, nameBase: 556, scoreBase: 561.5, barY: 579.5, barH: 4.5,
+    ghost: { cx: 578, cy: 274, w: 622, h: 474, alpha: 0.2 },
+    fadeTop: 440, fadeAlpha: 0.53,
+    ink: '#11141E', city: '#565C67',
+  };
+  const SCORE_FONT = {
+    city: { family: 'Roboto', weight: 400 },
+    name: { family: RC, weight: 700 },
+    score: { family: RC, weight: 700 },
+  };
+  // The ES brand kit's Jaguars teal, as in the reference.
+  const SCORE_COLORS = { 'nfl-jax': '#006778' };
+  const SCORE_CARDS = { 'nfl-jax': '#EEF9FF' };
+  const rgbOf = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  // A pale tint of the team colour. The colour is brightened first, so dark
+  // teams tint the paper clean (teal -> light blue in the reference), not grey.
+  // Never past full brightness, which would shift the hue (gold -> lemon).
+  const tint = (hex, lift, amount) => {
+    const c = rgbOf(hex);
+    const k = Math.min(lift, 255 / Math.max(...c, 1));
+    return `rgb(${c.map(v => Math.round(255 + (v * k - 255) * amount)).join(',')})`;
+  };
+  // A team's most colourful brand colour: black or silver first colours
+  // (Steelers, Texans) give way to the second one (gold, red).
+  const scoreAccent = team => {
+    if (!team) return '#0A7DFA';
+    if (SCORE_COLORS[team.id]) return SCORE_COLORS[team.id];
+    const vivid = hex => { const c = rgbOf(hex); return Math.max(...c) - Math.min(...c) >= 30; };
+    return team.colors.find(vivid) || team.colors[0];
+  };
+  // -1 = left team wins, 1 = right team wins, 0 = level or not two numbers.
+  const scoreWinner = (a, b) => {
+    const [x, y] = [a, b].map(v => (/^\d+$/.test(String(v).trim()) ? Number(v) : NaN));
+    return x > y ? -1 : y > x ? 1 : 0;
+  };
+  const scoreState = api => {
+    const scores = [api.text('score1').trim(), api.text('score2').trim()];
+    const teams = [api.team('team1'), api.team('team2')];
+    const winner = scoreWinner(...scores);
+    const lead = winner > 0 ? teams[1] : teams[0];
+    return { scores, teams, winner, lead, accent: scoreAccent(lead) };
+  };
+  const drawTrimmed = (ctx, api, img, cx, cy, w, h) => {
+    const b = api.trim(img);
+    const k = Math.min(w / b.w, h / b.h);
+    ctx.drawImage(img, b.x, b.y, b.w, b.h, cx - b.w * k / 2, cy - b.h * k / 2, b.w * k, b.h * k);
+  };
+  const drawScoreBackdrop = (ctx, api) => {
+    const { lead, accent } = scoreState(api);
+    ctx.save();
+    ctx.scale(api.scale, api.scale);
+    const sky = ctx.createLinearGradient(0, 100, 0, SCORE.fadeTop);
+    sky.addColorStop(0, '#F4F4F4');
+    sky.addColorStop(1, tint(accent, 1.4, 0.13));
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, SCORE.W, SCORE.H);
+    const logo = lead && api.image(lead.src);
+    if (logo) {
+      ctx.globalAlpha = SCORE.ghost.alpha;
+      drawTrimmed(ctx, api, logo, SCORE.ghost.cx, SCORE.ghost.cy, SCORE.ghost.w, SCORE.ghost.h);
+    }
+    ctx.restore();
+  };
+  const drawScoreCard = (ctx, api) => {
+    const { scores, teams, winner, lead, accent } = scoreState(api);
+    const S = SCORE;
+    ctx.save();
+    ctx.scale(api.scale, api.scale);
+    const fade = ctx.createLinearGradient(0, S.fadeTop, 0, S.H);
+    fade.addColorStop(0, 'rgba(0,0,0,0)');
+    fade.addColorStop(1, `rgba(0,0,0,${S.fadeAlpha})`);
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, S.fadeTop, S.W, S.H - S.fadeTop);
+
+    const { x, y, w, h, r } = S.card;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    ctx.fillStyle = SCORE_CARDS[lead?.id] || tint(accent, 1.9, 0.067);
+    ctx.fill();
+
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    // Tracking as in the reference (em); older browsers draw it untracked.
+    const setFont = (spec, px, tracking) => {
+      ctx.font = api.font(spec, px);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = `${tracking * px}px`;
+    };
+    ctx.fillStyle = S.ink;
+    // Score, centred as one line; it only shrinks for three-digit scores.
+    let size = 122;
+    const parts = [scores[0], '-', scores[1]];
+    const measure = () => { setFont(SCORE_FONT.score, size, -0.04); return parts.map(p => ctx.measureText(p).width); };
+    let widths = measure();
+    const dashPad = 6;
+    const total = () => widths[0] + widths[1] + widths[2] + dashPad * 2;
+    while (total() > 330 && size > 70) { size -= 2; widths = measure(); }
+    const scoreLeft = S.W / 2 - total() / 2;
+    const xs = [scoreLeft, scoreLeft + widths[0] + dashPad, scoreLeft + widths[0] + widths[1] + dashPad * 2];
+    const scoreRight = scoreLeft + total();
+    parts.forEach((part, i) => ctx.fillText(part, xs[i], S.scoreBase));
+    if (winner) {
+      const i = winner < 0 ? 0 : 2;
+      ctx.fillStyle = accent;
+      ctx.fillRect(xs[i], S.barY, widths[i], S.barH);
+    }
+
+    // Names share one size, so a long name never looks smaller than its rival.
+    const areas = [
+      [S.leftX + S.circleR + S.nameGap, scoreLeft - S.scoreGap],
+      [scoreRight + S.scoreGap, S.rightX - S.circleR - S.nameGap],
+    ];
+    const names = teams.map(team => (team ? team.name.toUpperCase() : ''));
+    let nameSize = 52;
+    const nameWidths = () => { setFont(SCORE_FONT.name, nameSize, -0.02); return names.map(n => ctx.measureText(n).width); };
+    let nw = nameWidths();
+    while (nameSize > 28 && nw.some((v, i) => v > areas[i][1] - areas[i][0])) { nameSize -= 0.5; nw = nameWidths(); }
+    const layout = { size, nameSize, names, winner, accent, score: [scoreLeft, scoreRight], blocks: [] };
+    teams.forEach((team, i) => {
+      if (!team) return;
+      const circleX = i ? S.rightX : S.leftX;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(circleX, S.circleY, S.circleR, 0, Math.PI * 2);
+      ctx.fill();
+      const logo = api.image(team.src);
+      if (logo) drawTrimmed(ctx, api, logo, circleX, S.circleY, S.logo, S.logo);
+      const [from, to] = areas[i];
+      let citySize = 24;
+      setFont(SCORE_FONT.city, citySize, -0.01);
+      while (citySize > 16 && ctx.measureText(team.city).width > to - from) { citySize -= 0.5; setFont(SCORE_FONT.city, citySize, -0.01); }
+      const cw = ctx.measureText(team.city).width;
+      const half = Math.max(nw[i], cw) / 2;
+      const cx = Math.min(to - half, Math.max(from + half, i ? S.nameRightX : S.nameLeftX));
+      ctx.fillStyle = S.city;
+      ctx.fillText(team.city, cx - cw / 2, S.cityBase);
+      setFont(SCORE_FONT.name, nameSize, -0.02);
+      ctx.fillStyle = S.ink;
+      ctx.fillText(names[i], cx - nw[i] / 2, S.nameBase);
+      layout.blocks.push({ left: cx - half, right: cx + half, from, to });
+    });
+    ctx.restore();
+    api.lastLayout = layout;
+  };
 
   // Player Season Stats: three photo cards with a FrameUp name pill and three stats.
   const seasonCard = (n, x, photo, name, stats) => {
@@ -654,6 +820,25 @@
       relayout: relayoutPhotoCollage,
       // Panel: "Add photos" picks several at once and fills the empty boxes.
       multiPhoto: true,
+    },
+    {
+      id: 'nfl-scorecard',
+      label: 'NFL Scorecard',
+      menu: 'scorecards',
+      width: SCORE.W,
+      height: SCORE.H,
+      exportScale: 1,
+      brandPicker: false,
+      background: '#F4F4F4',
+      layers: [
+        { type: 'team', id: 'team1', label: 'Left team', league: 'nfl', default: 'nfl-jax' },
+        { type: 'team', id: 'team2', label: 'Right team', league: 'nfl', default: 'nfl-pit' },
+        { type: 'text', id: 'score1', label: 'Score 1', labelFrom: 'team1', panelOnly: true, default: '27', maxLength: 3, inputMode: 'numeric', font: { ...SCORE_FONT.score, size: 122 } },
+        { type: 'text', id: 'score2', label: 'Score 2', labelFrom: 'team2', panelOnly: true, default: '9', maxLength: 3, inputMode: 'numeric', font: { ...SCORE_FONT.score, size: 122 } },
+        { type: 'custom', draw: drawScoreBackdrop, fonts: [SCORE_FONT.city, SCORE_FONT.name] },
+        { type: 'photo', id: 'photo', label: 'Photo', takesUpload: true, x: 0, y: 0, w: SCORE.W, h: SCORE.H, fit: 'auto', placeholder: { src: DIR + 'sample-nfl-scorecard.webp', x: 0, y: 0, w: SCORE.W, h: SCORE.H, anchor: 'fill' } },
+        { type: 'custom', draw: drawScoreCard },
+      ],
     },
   ];
 })();

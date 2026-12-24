@@ -8051,7 +8051,7 @@ body[data-current-page="faq"] .faq-cta-art img {
   }
 </style>
 <link rel="stylesheet" href="site-mobile-chrome.css?v=20261130-polish1">
-<link rel="stylesheet" href="studio-inspector.css?v=20261219-nlcol2">
+<link rel="stylesheet" href="studio-inspector.css?v=20261224-nflsc1">
 <link rel="stylesheet" href="theme.css?v=20261130-esselect">
 <link rel="stylesheet" href="site-chrome.css?v=20261130-polish1">
 <link rel="stylesheet" href="cta-hover.css?v=20261115-btn1">
@@ -8435,6 +8435,7 @@ body[data-current-page="faq"] .faq-cta-art img {
             <option value="archive-page-fi">Archive Page FI</option>
           </optgroup>
           <optgroup label="Infographic FIs" id="newsletter-infographic-group"></optgroup>
+          <optgroup label="Scorecards" id="newsletter-scorecards-group"></optgroup>
           <optgroup label="Text blocks" id="newsletter-blocks-group"></optgroup>
           <optgroup label="Image blocks" id="newsletter-images-group"></optgroup>
           <optgroup label="Section headers">
@@ -10113,7 +10114,7 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261220-nlcol3"></script>
+<script src="infographic-templates.js?v=20261224-nflsc1"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -20683,7 +20684,7 @@ function ensureInfographicFonts(template) {
   if (!template || infographicFontsReady.has(template.id) || !document.fonts?.load) return;
   infographicFontsReady.add(template.id);
   const loads = template.layers
-    .filter(layer => layer.type === 'text')
+    .flatMap(layer => (layer.type === 'text' ? [layer] : (layer.fonts || []).map(font => ({ font }))))
     .map(layer => document.fonts.load(infographicFont(layer, 40)).catch(() => null));
   Promise.all(loads).then(() => {
     if (getInfographicTemplate() === template) render();
@@ -20722,6 +20723,7 @@ function registerInfographicTemplates() {
       option.textContent = template.draft ? `${template.label} (draft)` : template.label;
       const group = template.menu === 'blocks' ? 'newsletter-blocks-group'
         : template.menu === 'images' ? 'newsletter-images-group'
+        : template.menu === 'scorecards' ? 'newsletter-scorecards-group'
         : 'newsletter-infographic-group';
       (document.getElementById(group) || select).appendChild(option);
     }
@@ -20741,7 +20743,8 @@ function isInfographicStillLoading() {
   });
   if (recolorPending) return true;
   return template.layers.some(layer => {
-    const src = layer.type === 'image' ? layer.src : layer.type === 'photo' ? layer.placeholder?.src : '';
+    const src = layer.type === 'image' ? layer.src : layer.type === 'photo' ? layer.placeholder?.src
+      : layer.type === 'team' ? getInfographicTeam(template, layer.id)?.src : '';
     const img = src && infographicStaticImages.get(src);
     return Boolean(img && !img.complete);
   });
@@ -20751,6 +20754,7 @@ function ensureInfographicImages(template) {
   template.layers.forEach(layer => {
     if (layer.type === 'image') loadInfographicStaticImage(layer.src);
     if (layer.type === 'photo' && layer.placeholder) loadInfographicStaticImage(layer.placeholder.src);
+    if (layer.type === 'team') loadInfographicStaticImage(getInfographicTeam(template, layer.id)?.src);
   });
 }
 
@@ -20844,6 +20848,85 @@ function getInfographicSwatch(template, id) {
   const options = getInfographicSwatchOptions(layer);
   const chosen = getInfographicValues(template)[id] ?? layer.default;
   return options.find(option => option.key === chosen) || options[0] || null;
+}
+
+// Team-choice fields: { type: 'team', id, label, league: 'nfl', default: 'nfl-jax' }.
+// Every team of that league in the shared logo library (logo-library.js), with
+// its city and nickname split. Stored like text, so Undo and autosave cover it.
+const infographicTeamOptions = new Map();
+function getInfographicTeamOptions(league) {
+  const library = window.FrameUpLogos;
+  if (!library) return [];
+  if (!infographicTeamOptions.has(league)) {
+    const teams = (window.FrameUpLogoData || []).filter(entry => entry.l === league).map(entry => ({
+      id: entry.id,
+      full: entry.n,
+      name: entry.m,
+      city: entry.n.endsWith(` ${entry.m}`) ? entry.n.slice(0, -(entry.m.length + 1)) : '',
+      colors: entry.c,
+      src: library.srcFor(library.get(entry.id)),
+    }));
+    infographicTeamOptions.set(league, teams);
+  }
+  return infographicTeamOptions.get(league);
+}
+
+function getInfographicTeam(template, id) {
+  const layer = template.layers.find(item => item.type === 'team' && item.id === id);
+  if (!layer) return null;
+  const options = getInfographicTeamOptions(layer.league);
+  const chosen = getInfographicValues(template)[id] ?? layer.default;
+  return options.find(team => team.id === chosen) || options.find(team => team.id === layer.default) || null;
+}
+
+// The drawn part of a logo (its file has uneven see-through margins), so every
+// logo fills its circle the same way.
+const infographicTrimBoxes = new WeakMap();
+function getInfographicTrimBox(img) {
+  if (infographicTrimBoxes.has(img)) return infographicTrimBoxes.get(img);
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  let box = { x: 0, y: 0, w, h };
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = w;
+    probe.height = h;
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+    pctx.drawImage(img, 0, 0);
+    const { data } = pctx.getImageData(0, 0, w, h);
+    let [x0, y0, x1, y1] = [w, h, -1, -1];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (data[(y * w + x) * 4 + 3] < 16) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    if (x1 >= x0) box = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  } catch (error) { /* unreadable pixels: use the whole file */ }
+  infographicTrimBoxes.set(img, box);
+  return box;
+}
+
+// Is the photo a cut-out (a real share of it see-through)?
+const infographicCutouts = new WeakMap();
+function isInfographicCutout(img) {
+  if (!infographicCutouts.has(img)) {
+    let clear = 0;
+    try {
+      const probe = document.createElement('canvas');
+      probe.width = 48;
+      probe.height = 48;
+      const pctx = probe.getContext('2d', { willReadFrequently: true });
+      pctx.drawImage(img, 0, 0, 48, 48);
+      const { data } = pctx.getImageData(0, 0, 48, 48);
+      for (let i = 3; i < data.length; i += 4) if (data[i] < 32) clear += 1;
+    } catch (error) { clear = 0; }
+    infographicCutouts.set(img, clear > 48 * 48 * 0.03);
+  }
+  return infographicCutouts.get(img);
 }
 
 function getInfographicText(template, layer) {
@@ -21337,12 +21420,14 @@ function paintInfographicPhoto(ctx, template, layer, scale, clipToShape) {
     if (uploaded) {
       // fitPadding (design px) keeps a contained logo clear of the slot's edge.
       const pad = layer.fit === 'contain' ? (layer.fitPadding || 0) * scale * 2 : 0;
-      const fit = layer.fit === 'contain'
+      // fit: 'auto' shows a whole cut-out standing on the bottom edge; any other photo covers.
+      const cutout = layer.fit === 'auto' && isInfographicCutout(uploaded);
+      const fit = layer.fit === 'contain' || cutout
         ? Math.min((bw - pad) / uploaded.naturalWidth, (bh - pad) / uploaded.naturalHeight)
         : Math.max(bw / uploaded.naturalWidth, bh / uploaded.naturalHeight);
       const dw = uploaded.naturalWidth * fit;
       const dh = uploaded.naturalHeight * fit;
-      ctx.drawImage(uploaded, cx - dw / 2, cy - dh / 2, dw, dh);
+      ctx.drawImage(uploaded, cx - dw / 2, cutout ? by + bh - dh : cy - dh / 2, dw, dh);
     } else {
       // Placeholder keeps the crop from the design: its box, rotation and anchor.
       const p = layer.placeholder;
@@ -21371,10 +21456,24 @@ function relayoutInfographic(template) {
   template.relayout({ hasPhoto: layer => Boolean(getInfographicPhoto(template, layer)?.img) });
 }
 
+// Upload Image and ES Image Pool under the canvas set the design's main photo.
+// A template with one ordinary photo slot (takesUpload) moves it into that slot.
+function adoptInfographicUpload(template) {
+  const layer = state.photo ? template.layers.find(item => item.type === 'photo' && item.takesUpload) : null;
+  if (!layer) return;
+  getInfographicStore(template).photos[layer.id] = { img: state.photo, url: state.photo.currentSrc || state.photo.src };
+  Object.assign(getInfographicAdjust(template, layer), { zoom: 1, dx: 0, dy: 0 });
+  state.photo = null;
+  state.photoName = null;
+  saveMediaContext();
+  infographicFieldSyncers[`${template.id}:${layer.id}`]?.();
+}
+
 function drawInfographic(ctx, W, H, scale) {
   const template = getInfographicTemplate();
   ctx.clearRect(0, 0, W, H);
   if (!template) return;
+  adoptInfographicUpload(template);
   ensureInfographicFonts(template);
   ensureInfographicImages(template);
   ctx.fillStyle = resolveInfographicColor(template.background) || '#FFFFFF';
@@ -21432,6 +21531,9 @@ function getInfographicCustomApi(template, scale) {
       return layer ? getInfographicText(template, layer) : '';
     },
     swatch: id => getInfographicSwatch(template, id),
+    team: id => getInfographicTeam(template, id),
+    image: src => getReadyInfographicImage(src),
+    trim: getInfographicTrimBox,
     font: (spec, size) => infographicFont({ font: spec }, size),
     color: resolveInfographicColor,
     set lastLayout(layout) { infographicCustomLayouts[template.id] = layout; },
@@ -21704,6 +21806,7 @@ function buildInfographicTextInput(template, layer) {
   input.spellcheck = sample.trim().length > 3 && /[a-z]{3,}/i.test(sample) && !/^[A-Z0-9\s.,%°+\-–:/#]+$/.test(sample);
   if (layer.maxLength) input.maxLength = layer.maxLength;
   if (multiline) input.rows = Math.min(4, layer.maxLines);
+  if (layer.inputMode) input.inputMode = layer.inputMode;
   input.addEventListener('input', () => {
     setInfographicText(template, layer.id, input.value);
     render();
@@ -21760,7 +21863,8 @@ function buildInfographicCells(template, layers, groupName = '') {
     const input = buildInfographicTextInput(template, layer);
     const syncName = () => {
       const source = layer.labelFrom && template.layers.find(entry => entry.type === 'text' && entry.id === layer.labelFrom);
-      name.textContent = (source ? getInfographicText(template, source).replace(/\n/g, ' ').trim() : '') || fallbackName(layer);
+      const team = layer.labelFrom ? getInfographicTeam(template, layer.labelFrom) : null;
+      name.textContent = team?.name || (source ? getInfographicText(template, source).replace(/\n/g, ' ').trim() : '') || fallbackName(layer);
     };
     infographicPanelSyncers.push(syncName);
     syncName();
@@ -21806,6 +21910,10 @@ function renderInfographicFields() {
   template.layers.forEach(layer => {
     if (layer.type === 'swatches' && layer.id) {
       items.push({ layer, kind: 'swatch', group: layer.group || '' });
+      return;
+    }
+    if (layer.type === 'team' && layer.id) {
+      items.push({ layer, kind: 'team', group: layer.group || '' });
       return;
     }
     const isText = layer.type === 'text' && layer.id;
@@ -21889,6 +21997,8 @@ function renderInfographicFields() {
         ? buildInfographicTextField(template, item.layer)
         : item.kind === 'swatch'
           ? buildInfographicSwatchField(template, item.layer)
+          : item.kind === 'team'
+          ? buildInfographicTeamField(template, item.layer)
           : buildInfographicPhotoField(template, item.layer));
       i += 1;
     }
@@ -21981,6 +22091,73 @@ function buildInfographicSwatchField(template, layer) {
   };
   infographicPanelSyncers.push(sync);
   field.append(label, row, chosenName);
+  sync();
+  return field;
+}
+
+// Every team logo of a league in a grid (NFL: 32). One click sets the logo,
+// city, name and colours; arrow keys move through the grid.
+function buildInfographicTeamField(template, layer) {
+  const field = document.createElement('div');
+  field.className = 'ig-field ig-team-field';
+  const label = document.createElement('span');
+  label.className = 'ig-label';
+  label.id = `infographic-${template.id}-${layer.id}-label`;
+  label.append(`${layer.label || 'Team'}: `);
+  const chosen = document.createElement('strong');
+  chosen.className = 'ig-team-name';
+  label.appendChild(chosen);
+  const grid = document.createElement('div');
+  grid.className = 'ig-teams';
+  grid.setAttribute('role', 'radiogroup');
+  grid.setAttribute('aria-label', layer.label || 'Team');
+  const options = getInfographicTeamOptions(layer.league);
+  const pick = team => {
+    setInfographicText(template, layer.id, team.id);
+    render();
+    syncInfographicPanel();
+  };
+  const buttons = options.map(team => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ig-team';
+    button.dataset.team = team.id;
+    button.title = team.full;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-label', team.full);
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.src = team.src;
+    button.appendChild(img);
+    button.addEventListener('click', () => pick(team));
+    grid.appendChild(button);
+    return button;
+  });
+  grid.addEventListener('keydown', event => {
+    const from = buttons.indexOf(document.activeElement);
+    if (from < 0) return;
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key];
+    if (!step) return;
+    const to = from + step;
+    event.preventDefault();
+    if (!buttons[to]) return;
+    pick(options[to]);
+    buttons[to].focus();
+  });
+  const sync = () => {
+    const current = getInfographicTeam(template, layer.id);
+    chosen.textContent = current?.full || '';
+    buttons.forEach((button, index) => {
+      const on = options[index].id === current?.id;
+      button.classList.toggle('is-active', on);
+      button.setAttribute('aria-checked', on ? 'true' : 'false');
+      button.tabIndex = on ? 0 : -1;
+    });
+  };
+  infographicPanelSyncers.push(sync);
+  field.append(label, grid);
   sync();
   return field;
 }

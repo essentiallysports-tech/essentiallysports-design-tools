@@ -4,6 +4,17 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-24 — (add your name) (Claude, Newsletter: NFL Scorecard) (branch local/nl-nfl-scorecard)
+- Status: local only, not committed, not pushed (owner asked for local only).
+- Owner ask: an NFL scorecard in Newsletter, same design as the supplied 1425 x 663 reference, with all 32 team logos and names, easy to change logos, scores and image.
+- New template `nfl-scorecard` (infographic-templates.js), menu group "Scorecards", 1425 x 663 JPEG. Panel: two grids of 32 logos (logo-library-data.js), two scores, photo. City, nickname, colours, winner underline, tint and the faint logo are automatic.
+- Engine (index.html): `team` layer type and grid field, `fit: 'auto'` (cut-outs stand whole, photos cover), `takesUpload` (Upload Image / ES Image Pool fill the slot), custom layer `fonts` and api.team / image / trim.
+- Type is Roboto / Roboto Condensed as in the reference, not Acumin (owner's design). No ES mark, as in the reference.
+- Sample photo assets/infographics/sample-nfl-scorecard.webp is cut out of the owner's reference (the part behind the card is filled in). Check its photo rights before pushing.
+- Tests: new check-nl-scorecard (32 checks: 32 teams both sides, scores, uploads, undo, export, 1440/1024/768/375 light + dark). 19 other newsletter image templates export identical pixels before and after. test-nl-photo-collage and test-nl-quote accept the new cache key. Related tests pass; check-design-lint fails the same on the base commit. Full suite not run.
+- Cache keys: infographic-templates.js, studio-inspector.css ?v=20261224-nflsc1. Release note: add one when this ships.
+- Unverified: a signed-in session and ES Image Pool search with the real API.
+
 ## 2026-12-22 — Suhail (Claude, Newsletter: rename to "Breakpoint Special Theme") (worktree ds-branches/nl-tennis, pushed to main)
 - Owner ask: the theme added in 244656e is now labelled "Breakpoint Special Theme" (index.html NEWSLETTER_BRANDS and frameup-newsletter-stats.js BRANDS). The id stays `tennis-special` so saved designs and usage rows keep working. dashboard.html stats key 20261222-tennis2; test-usage-rollup-readers accepts it.
 
