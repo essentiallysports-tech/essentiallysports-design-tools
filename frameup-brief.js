@@ -368,11 +368,13 @@
   let editing = false; // the composer is open again over a sent brief
   let sentBrief = '';
   let sentOpen = false;
+  let opener = null; // what had focus before the panel opened (strip off: focus goes back there)
 
   const firstLine = text => String(text || '').split('\n').find(line => line.trim()) || '';
   // The strip over the canvas is off (owner, 2026-12-24: remove the "Ask"
-  // bar). The brief opens from ⌘K "Design from brief" into the same docked
-  // panel, and the canvas starts at the top of its column. ?briefstrip=on
+  // bar). The brief opens from ⌘K "Design from brief" (phones: the More
+  // sheet) into the same docked panel, and the canvas starts at the top of
+  // its column. ?briefstrip=on
   // (kept in localStorage 'frameup.brief.strip'; ?briefstrip=off undoes it)
   // brings the strip back for one browser (the browser checks use it).
   const STRIP_KEY = 'frameup.brief.strip';
@@ -616,6 +618,13 @@
       }
       return;
     }
+    // The editor's own canvas move (0.3 s) still running, e.g. just after the
+    // More sheet shut: measure once it has landed, not halfway.
+    const moving = [wrap, stack].flatMap(node => node?.getAnimations?.() || []).filter(a => a.playState === 'running');
+    if (moving.length) {
+      Promise.all(moving.map(a => a.finished.catch(() => {}))).then(() => { if (dockOpen) fitCanvas(); });
+      return;
+    }
     wrap.style.transform = '';
     if (stack) stack.style.transform = '';
     const headerBottom = document.querySelector('.mobile-editor-topbar')?.getBoundingClientRect().bottom || 56;
@@ -759,6 +768,8 @@
     if (!dock) return;
     if (!dock.isConnected) document.body.appendChild(dock);
     const was = dockOpen;
+    const from = document.activeElement;
+    if (!was && from && from !== document.body && !dock.contains(from)) opener = from;
     dockOpen = true;
     place();
     paint();
@@ -780,7 +791,18 @@
     dockOpen = false;
     closeMenu();
     paint();
-    if (restoreFocus && hadFocus && root?.isConnected) els.launch.focus({ preventScroll: true });
+    if (!restoreFocus || !hadFocus) return;
+    if (root?.isConnected) { els.launch.focus({ preventScroll: true }); return; }
+    // Strip off: back to what opened the panel (⌘K came from there), else the
+    // phone's More button (its sheet is shut by now), else the canvas column.
+    const shown = node => node?.isConnected && node.getClientRects().length > 0 && !node.closest('[hidden], [inert]');
+    const back = [opener, PHONE.matches && document.querySelector('[data-mobile-editor-trigger="more"]')].find(shown);
+    opener = null;
+    if (back) { back.focus({ preventScroll: true }); return; }
+    const column = document.querySelector('.canvas-stack') || document.querySelector('.canvas-wrap');
+    if (!column) return;
+    if (!column.hasAttribute('tabindex')) column.setAttribute('tabindex', '-1');
+    column.focus({ preventScroll: true });
   }
   // "Edit options": the template's own fields in the editor column (the
   // brief panel covers them). Text step first, where the rows and words are.
@@ -802,7 +824,9 @@
         || document.querySelector('.panel input:not([type=hidden]), .panel textarea, .panel select');
       try { target?.focus({ preventScroll: false }); target?.scrollIntoView?.({ block: 'nearest' }); } catch (error) { /* focus is a nicety */ }
     });
-    announce('The template fields are open. Design from a brief is one click away above the canvas.');
+    announce(STRIP ? 'The template fields are open. Design from a brief is one click away above the canvas.'
+      : PHONE.matches ? 'The template fields are open. Design from brief is under More.'
+        : 'The template fields are open. Design from brief is in the ⌘K menu.');
   }
   // Kept for the earlier name (⌘K / Escape paths call it).
   function closePanel() { closeDock(); }
@@ -2072,6 +2096,7 @@
     const want = available(ws) && stack;
     if (!want) {
       mounted = false;
+      syncMobileEntry();
       if (root?.isConnected) { root.remove(); refit(); }
       if (dockOpen) closeDock({ restoreFocus: false });
       return;
@@ -2088,6 +2113,7 @@
       refit();
     }
     mounted = true;
+    syncMobileEntry();
     root.classList.toggle('is-widget', Boolean(widgetMode));
     root.dataset.workspace = ws;
     if (session && session.ws !== ws) {
@@ -2098,6 +2124,39 @@
       closeMenu();
     }
     paint();
+  }
+
+  // Phones and tablets (no ⌘K there): with the strip off, "Design from brief"
+  // sits first in the editor's More sheet and opens the same panel.
+  function syncMobileEntry() {
+    const more = document.querySelector('[data-mobile-editor-more-actions]');
+    let button = document.querySelector('[data-brief-mobile]');
+    if (STRIP || !more) { button?.remove(); return; }
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.briefMobile = 'open';
+      button.setAttribute('aria-controls', 'fu-brief-dock');
+      button.innerHTML = `${ICON.spark}<span><strong>Design from brief</strong><small>Describe it, get a design</small></span>`;
+      button.addEventListener('click', () => {
+        // Shut the More sheet first (an open editor sheet closes the panel).
+        // Closing it resets the canvas 180 ms later, so fit it again after.
+        if (document.body.classList.contains('is-mobile-sheet-open')) document.querySelector('[data-mobile-editor-close]')?.click();
+        focusBrief();
+        scheduleFit();
+      });
+    }
+    // First in the sheet, above the Layers list (added later), so it shows
+    // without scrolling.
+    if (more.firstElementChild !== button) more.prepend(button);
+    if (!more.dataset.briefWatch) {
+      more.dataset.briefWatch = '1';
+      new MutationObserver(() => {
+        const entry = more.querySelector(':scope > [data-brief-mobile]');
+        if (entry && more.firstElementChild !== entry) more.prepend(entry);
+      }).observe(more, { childList: true });
+    }
+    button.hidden = !mounted;
   }
 
   function focusBrief() {

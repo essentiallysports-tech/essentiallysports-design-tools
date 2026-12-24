@@ -4,6 +4,16 @@ Running handoff log for edits made to this site by any AI assistant (Claude or o
 **Read this file first** before making changes, so you know what's in progress, what's finished,
 and what's still uncommitted.
 
+## 2026-12-24 — Suhail (Claude, Editor: remove-ask review fixes) (worktree ds-branches/remove-ask, branch remove-ask-bar)
+- Status: committed locally on remove-ask-bar (second commit), NOT pushed.
+- Phones / tablets (<= 900 px) had no way into Design from brief / Edit with AI once the strip was off (⌘K and its button are desktop only). Now, with the strip off, frameup-brief.js puts "Design from brief — Describe it, get a design" first in the editor's More sheet (above the Layers list, same card style; hidden where the brief is not available). Tapping it shuts the More sheet and opens the same panel, box focused. The panel's canvas fit now waits for the editor's own 0.3 s canvas move to land (it measured mid-move after the More sheet shut and left the canvas low).
+- Screen readers: the "template fields are open" line names the entry that exists (strip on: above the canvas; phone: under More; desktop: the ⌘K menu).
+- Focus: openDock remembers what had focus; with no strip, closing the panel returns focus there, else to the phone's More button, else the canvas column (was dropped to <body>).
+- Not changed: the Design button's notch in the box border on phones (already in the earlier renders, before this change).
+- Cache key: frameup-brief.js ?v=20261224-noask2.
+- Tests: test-brief-design +3 static (185). check-brief-design: focus kept after closing (1440), and at 375 for Social and Newsletter: More lists a visible "Design from brief" first, a tap opens the panel focused with the sheet shut, the canvas sits under the top bar above the panel, closing returns focus to More (tapped, not FrameUpBrief.focus()).
+- Renders: /private/tmp/claude-501/s/681535004612/scratchpad/remove-ask/fix/ (instagram + newsletter, 375, light + dark, More sheet and panel).
+
 ## 2026-12-24 — Suhail (Claude, Editor: remove the "Ask FrameUp" bar) (worktree ds-branches/remove-ask, branch remove-ask-bar)
 - Status: committed locally on remove-ask-bar, NOT pushed.
 - Owner ask (verbatim): "lets remove the ASK AI one" (screenshot: the bar over the canvas, sparkle icon, "Ask FrameUp to design or change this post…", blue Ask).

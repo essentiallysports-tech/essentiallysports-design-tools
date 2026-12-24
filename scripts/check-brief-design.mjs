@@ -308,6 +308,25 @@ try {
   expect(await waitFor(`!document.getElementById('fu-brief-dock').hidden && document.activeElement?.id === 'fu-brief-input'`, 4000), 'no strip: ⌘K opens the brief panel with the box focused');
   await evaluate(`(document.querySelector('.fu-brief-dock [data-brief="close"]').click(), true)`);
   expect(await waitFor(`document.getElementById('fu-brief-dock').hidden`, 3000), 'no strip: the panel closes from its own X');
+  expect(await evaluate(`document.activeElement && document.activeElement !== document.body && !document.getElementById('fu-brief-dock').contains(document.activeElement)`), 'no strip: closing the panel keeps keyboard focus in the page (not <body>)');
+  // Phones and tablets have no ⌘K: "Design from brief" is first in the More
+  // sheet, opened by tapping (not FrameUpBrief.focus()), in both editors.
+  for (const ws of ['instagram', 'newsletter']) {
+    await setSize(375);
+    await open(ws, '?briefstrip=off');
+    await waitFor('Boolean(window.FrameUpBrief) && Boolean(document.querySelector(\'[data-mobile-editor-trigger="more"]\'))', 8000);
+    await sleep(300);
+    await evaluate(`(document.querySelector('[data-mobile-editor-trigger="more"]').click(), true)`);
+expect(await waitFor(`(() => { const b = document.querySelector('[data-brief-mobile]'); const r = b?.getBoundingClientRect(); return Boolean(r && r.width > 0 && r.height >= 44 && r.bottom <= innerHeight && /Design from brief/.test(b.textContent)); })()`, 4000), `no strip 375 ${ws}: More lists a visible "Design from brief"`);
+    expect(await evaluate(`document.querySelector('[data-mobile-editor-more-actions] > button')?.dataset.briefMobile === 'open'`), `no strip 375 ${ws}: "Design from brief" is first in More`);
+    await evaluate(`(document.querySelector('[data-brief-mobile]').click(), true)`);
+    expect(await waitFor(`!document.getElementById('fu-brief-dock').hidden && !document.body.classList.contains('is-mobile-sheet-open') && document.activeElement?.id === 'fu-brief-input'`, 4000), `no strip 375 ${ws}: tapping it opens the brief panel, box focused, More sheet shut`);
+    await sleep(600);
+    expect(await evaluate(`(() => { const c = document.getElementById('preview')?.getBoundingClientRect(); const top = document.querySelector('.mobile-editor-topbar')?.getBoundingClientRect().bottom || 56; const d = document.getElementById('fu-brief-dock').getBoundingClientRect(); return Boolean(c && c.top >= top - 1 && c.top <= top + 40 && c.bottom <= d.top); })()`), `no strip 375 ${ws}: the canvas sits under the top bar, above the panel`);
+    await evaluate(`(document.querySelector('.fu-brief-dock [data-brief="close"]').focus(), document.querySelector('.fu-brief-dock [data-brief="close"]').click(), true)`);
+    expect(await waitFor(`document.getElementById('fu-brief-dock').hidden && document.activeElement?.dataset?.mobileEditorTrigger === 'more'`, 3000), `no strip 375 ${ws}: closing returns focus to More`);
+  }
+  await setSize(1440);
 
   // ── Idle.
   await open('instagram');
