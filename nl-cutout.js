@@ -7,8 +7,11 @@
 // The result is a see-through PNG of the slot's size; the template's
 // fit: 'auto' draws it 1:1.
 //
-//   FrameUpNlCutout.make({ img, slot: { width, height }, upload, onStatus })
+//   FrameUpNlCutout.make({ img, slot: { width, height, cover }, upload, onStatus })
 //     img     the photo in the slot (an <img>, ES Image Pool or an upload)
+//     cover   the card over the slot ({ x, y, w, h }, slot px), optional: the
+//             people are centred on it, and a second person mostly behind it
+//             is dropped
 //     upload  null for ES Image Pool photos, else { credit, rightsConfirmed }
 //   -> { img, url, costUsd, cached, model, notes }   throws Error (.reason)
 //
@@ -16,9 +19,9 @@
 // Hero FI's store), so the same photo is never paid for twice.
 (function () {
   'use strict';
-  const PROMPT_VERSION = 'nl-cutout-1';
+  const PROMPT_VERSION = 'nl-cutout-2';
   const MAX_SIDE = 1600;
-  const FI_RENDER_SRC = 'fi-render.js?v=20261224-nlcut1';
+  const FI_RENDER_SRC = 'fi-render.js?v=20261224-nlcut2';
   const REPLY_TIMEOUT_MS = 70000;
 
   let fiReady = null;
@@ -171,10 +174,14 @@
     onStatus('lining-up');
     const ai = pixels(await loadImage(aiUrl), MAX_SIDE).image;
     await new Promise(resolve => setTimeout(resolve, 0));
-    const prep = F.prepareSubject({ src, ai });
+    // thin: facemask bars stay whole; firmKeep: a half-kept decal is solid.
+    const prep = F.prepareSubject({ src, ai, thin: true });
     if (!prep.alpha) throw fail('The AI cut-out did not line up with this photo, so the plain photo is kept. Try another photo.', 'align');
+    if (prep.keep) F.firmKeep(src, prep.keep, prep.alpha);
     const rendered = F.renderSubject({ src, ai, prepared: prep, mode: 'original', preset: 'es' });
-    const placed = F.placeCutout(rendered.img, { width: slot.width, height: slot.height });
+    // Blurred foreground bodies at the photo's edge, specks and small holes.
+    const tidy = F.tidyCutout(rendered.img, { src });
+    const placed = F.placeCutout(tidy.img, { width: slot.width, height: slot.height, cover: slot.cover || null });
     if (!placed) throw fail('No players were found in this photo, so the plain photo is kept.', 'empty');
     const canvas = document.createElement('canvas');
     canvas.width = slot.width; canvas.height = slot.height;
@@ -184,8 +191,11 @@
     const url = URL.createObjectURL(blob);
     const out = await loadImage(url);
     const notes = rendered.notes.slice();
+    if (tidy.soft > 0) notes.push('A blurred player at the edge of the photo was left out.');
+    if (placed.dropped) notes.push('A player mostly hidden behind the score card was left out.');
     if (placed.upscale) notes.push('This photo is small for the slot, so the players may look soft. A larger photo looks sharper.');
-    return { img: out, url, ...meta, notes, placed: { box: placed.box, cut: placed.cut, extended: placed.extended } };
+    if (placed.wide) notes.push('The players fill almost the whole width; this works better with a tighter photo of one to three players.');
+    return { img: out, url, ...meta, notes, placed: { box: placed.box, cut: placed.cut, extended: placed.extended, fade: placed.fade, wide: placed.wide, dropped: placed.dropped } };
   }
 
   window.FrameUpNlCutout = Object.freeze({ PROMPT_VERSION, make, esSourceUrl, loadFiRender });

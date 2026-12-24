@@ -27,6 +27,7 @@
 // frameup_ai_usage (feature fi-restyle / fi-subjects) with its real cost.
 // Never logs request bodies or keys.
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { verifyEsUser, authConfig } = require('./_supabase-auth.js');
 const {
   gatewayConfigured, aiImageEdit, aiText, isBudgetError, userOverHourlyLimit,
@@ -57,7 +58,10 @@ const PROMPT_VERSION = 'fi-bw-2';
 // has a grey background, and the page keeps the plain photo on failure.
 const CUTOUT = Object.freeze({
   model: process.env.AI_NL_CUTOUT_MODEL || 'openai/gpt-image-2.6-sunburst',
-  promptVersion: 'nl-cutout-1',
+  // nl-cutout-2: also leaves out blurred people and small edge-cut parts.
+  // (output_format 'webp' was tried on 2026-12-24: the Gateway still sends
+  // PNG, so big replies are shrunk here instead, see shrinkPng.)
+  promptVersion: 'nl-cutout-2',
   // true = every ES person (Newsletter is open to all); false = off.
   access: true,
   timeoutMs: 50000,
@@ -108,6 +112,7 @@ function cutoutPrompt() {
   return [
     'Edit this exact photo. Keep the same people, poses, framing, crop, camera angle and image proportions exactly; do not move, zoom, reframe, extend or redraw the composition, and keep every face, hair and feature unchanged.',
     'Cut out the main players in the foreground and make everything else fully transparent: the crowd, stadium, field, signs and any blurred people in the background.',
+    'Leave out anyone who is blurred or out of focus, even close to the camera, and any small part of a person cut off by the photo\'s edge; keep the sharp, in-focus players whole.',
     'Restyle the players as an editorial sports feature image: convert skin, faces, hair, helmet shells and any white, black or grey clothing to high-contrast black-and-white.',
     'Keep the team colours on the jerseys, numbers, trim, logos, helmet decals and patches in their original full saturated colour.',
     'No shadow, no outline, no glow, no text, no added logos.',
@@ -392,6 +397,97 @@ async function readPhoto(body) {
   return { photo };
 }
 
+// ─── Big cut-outs: a smaller PNG ────────────────────────────────────────
+// A see-through GPT PNG of a big group can pass the reply limit (a 1536 x
+// 1024 group came back at 2.9 MB = 3.9 MB as base64). The page only reads
+// the guide's alpha, its colour (kit or not) and its brightness (line-up),
+// so over SHRINK_FROM_BASE64 the server re-encodes it: clear pixels get a
+// zero colour and colour keeps 6 bits per channel (invisible to the line-up
+// and the kit mask), which deflates far better. RGBA 8-bit, non-interlaced
+// only (what GPT image sends); anything else is left as it is (null).
+const SHRINK_FROM_BASE64 = 3 * 1024 * 1024;
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+function crc32(buf) {
+  let c = -1;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+function pngChunk(type, data) {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+}
+const paeth = (a, b, c) => {
+  const p = a + b - c; const pa = Math.abs(p - a); const pb = Math.abs(p - b); const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+};
+function shrinkPng(buf) {
+  try {
+    if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504E47) return null;
+    let at = 8; let ihdr = null; const idat = [];
+    while (at + 8 <= buf.length) {
+      const len = buf.readUInt32BE(at); const type = buf.toString('latin1', at + 4, at + 8);
+      const data = buf.subarray(at + 8, at + 8 + len);
+      if (type === 'IHDR') ihdr = data;
+      else if (type === 'IDAT') idat.push(data);
+      else if (type === 'IEND') break;
+      at += 12 + len;
+    }
+    if (!ihdr || ihdr[8] !== 8 || ihdr[9] !== 6 || ihdr[12] !== 0) return null;
+    const w = ihdr.readUInt32BE(0); const h = ihdr.readUInt32BE(4);
+    const raw = zlib.inflateSync(Buffer.concat(idat));
+    const stride = w * 4;
+    if (raw.length !== h * (stride + 1)) return null;
+    const px = Buffer.alloc(h * stride);
+    for (let y = 0; y < h; y++) {
+      const f = raw[y * (stride + 1)]; const row = y * stride; const from = y * (stride + 1) + 1;
+      for (let i = 0; i < stride; i++) {
+        const a = i >= 4 ? px[row + i - 4] : 0; const b = y ? px[row - stride + i] : 0; const c = y && i >= 4 ? px[row - stride + i - 4] : 0;
+        const v = raw[from + i];
+        px[row + i] = (f === 0 ? v : f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : f === 4 ? v + paeth(a, b, c) : NaN) & 0xFF;
+        if (f > 4) return null;
+      }
+    }
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] === 0) { px[i] = 0; px[i + 1] = 0; px[i + 2] = 0; } else { px[i] &= 0xFC; px[i + 1] &= 0xFC; px[i + 2] &= 0xFC; }
+    }
+    // Each row with the filter of the smallest sum (the usual heuristic).
+    const out = Buffer.alloc(h * (stride + 1));
+    const trial = Buffer.alloc(stride);
+    for (let y = 0; y < h; y++) {
+      const row = y * stride; let best = Infinity;
+      for (let f = 0; f <= 4; f++) {
+        let sum = 0;
+        for (let i = 0; i < stride; i++) {
+          const a = i >= 4 ? px[row + i - 4] : 0; const b = y ? px[row - stride + i] : 0; const c = y && i >= 4 ? px[row - stride + i - 4] : 0;
+          const v = (px[row + i] - (f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : paeth(a, b, c))) & 0xFF;
+          trial[i] = v; sum += v < 128 ? v : 256 - v;
+        }
+        if (sum < best) { best = sum; out[y * (stride + 1)] = f; trial.copy(out, y * (stride + 1) + 1); }
+      }
+    }
+    const png = Buffer.concat([buf.subarray(0, 8), pngChunk('IHDR', ihdr), pngChunk('IDAT', zlib.deflateSync(out, { level: 9 })), pngChunk('IEND', Buffer.alloc(0))]);
+    return png.length < buf.length ? png : null;
+  } catch {
+    return null;
+  }
+}
+
+function tooLarge() {
+  return json(502, { error: 'This photo\'s cut-out came back too large to send, so the plain photo is kept. A smaller or tighter photo works.', reason: 'too-large' });
+}
+
 async function handleCutout(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
   const read = await readPhoto(body);
   if (read.reply) return read.reply;
@@ -399,7 +495,10 @@ async function handleCutout(body, track, { deadline = Date.now() + TIMING.budget
   const size = cutoutSize(body.aspect);
   const key = cacheKey(photo.bytes, '', 'cutout', size);
   const hit = cacheGet(key);
-  if (hit) return json(200, { ok: true, image: hit.image, model: hit.model, costUsd: 0, cached: true, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+  if (hit) {
+    if (hit.image.length > MAX_RESULT_BASE64) return tooLarge();
+    return json(200, { ok: true, image: hit.image, model: hit.model, costUsd: 0, cached: true, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+  }
   if (!underLimit(email)) return json(429, { error: 'That is a lot of photo cut-outs this hour. Try again later.', reason: 'limit' });
   const left = deadline - Date.now() - TIMING.marginMs;
   if (left < TIMING.minStartMs) throw new Error('No time left for the cut-out.');
@@ -409,9 +508,17 @@ async function handleCutout(body, track, { deadline = Date.now() + TIMING.budget
     model: CUTOUT.model, size, quality: 'medium', background: 'transparent', outputFormat: 'png', inputFidelity: 'high',
     timeoutMs: Math.min(CUTOUT.timeoutMs, left), track,
   });
-  if (result.dataUrl.length > MAX_RESULT_BASE64) throw new Error('The cut-out came back too large.');
-  cachePut(key, { image: result.dataUrl, model: result.model });
-  return json(200, { ok: true, image: result.dataUrl, model: result.model, costUsd: result.cost, ms: result.ms, cached: false, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+  // Paid for: cached before any size check, and a result too big to send
+  // back is a final answer (reason 'too-large'), so Try again never pays
+  // for the same photo again.
+  let image = result.dataUrl;
+  if (image.length > SHRINK_FROM_BASE64) {
+    const small = shrinkPng(Buffer.from(image.slice(image.indexOf(',') + 1), 'base64'));
+    if (small) image = `data:image/png;base64,${small.toString('base64')}`;
+  }
+  cachePut(key, { image, model: result.model });
+  if (image.length > MAX_RESULT_BASE64) return tooLarge();
+  return json(200, { ok: true, image, model: result.model, costUsd: result.cost, ms: result.ms, cached: false, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
 }
 
 async function handleRestyle(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
@@ -513,6 +620,6 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 exports._test = {
-  FI_ACCESS, FI_MODELS, PROMPT_VERSION, CUTOUT, CUTOUT_DISCLOSURE, cutoutPrompt, cutoutSize, cutoutAccess, readPhoto, handleCutout, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
+  FI_ACCESS, FI_MODELS, PROMPT_VERSION, CUTOUT, CUTOUT_DISCLOSURE, cutoutPrompt, cutoutSize, cutoutAccess, readPhoto, handleCutout, shrinkPng, MAX_RESULT_BASE64, SHRINK_FROM_BASE64, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
   fetchEsPhoto, cacheKey, cacheGet, cachePut, cache, isAdmin, guessSubjects, cleanSubjects, parseJsonList, esArticleUrl, articleHeadline, subjectsPrompt,
 };

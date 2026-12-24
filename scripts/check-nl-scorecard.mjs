@@ -41,11 +41,12 @@ const QUEEN_PHOTO = fixturePng('queen-src');
 const QUEEN_GUIDE = `data:image/png;base64,${fixturePng('queen-gpt').toString('base64')}`;
 const ES_QUEEN = 'https://image-cdn.essentiallysports.com/wp-content/uploads/queen-test.jpg';
 const cutoutCalls = [];
-const cutoutReply = () => ({ status: 200, body: { ok: true, image: QUEEN_GUIDE, model: 'openai/gpt-image-2.6-sunburst', costUsd: 0.0434, cached: false, promptVersion: 'nl-cutout-1' } });
+const cutoutReply = () => ({ status: 200, body: { ok: true, image: QUEEN_GUIDE, model: 'openai/gpt-image-2.6-sunburst', costUsd: 0.0434, cached: false, promptVersion: 'nl-cutout-2' } });
 const api = (req, url, body) => {
   if (url.pathname === '/api/es-image-search' && url.searchParams.get('image')) return { status: 200, type: 'image/png', body: QUEEN_PHOTO };
   if (url.pathname === '/api/fi-restyle') {
     cutoutCalls.push({ body, auth: req.headers.authorization || '' });
+    if (String(body?.imageUrl || '').includes('queen-big')) return { status: 502, body: { error: "This photo's cut-out came back too large to send, so the plain photo is kept. A smaller or tighter photo works.", reason: 'too-large' } };
     if (String(body?.imageUrl || '').includes('queen-other')) return { status: 503, body: { error: "This week's AI budget is used up, so cut-outs are paused until it resets. The plain photo is kept.", reason: 'budget' } };
     return { ...cutoutReply(), delay: 150 };
   }
@@ -293,6 +294,23 @@ ok(/credit first/.test(upload.noCredit), `Cut out without a credit says so (${up
 const sent = cutoutCalls.at(-1)?.body || {};
 ok(upload.cut && sent.rightsConfirmed === true && sent.credit === 'Imago / QA' && /^data:image\/jpeg;base64,/.test(sent.imageDataUrl || '') && !sent.imageUrl, `the upload is sent with its credit and rights (${JSON.stringify({ credit: sent.credit, rights: sent.rightsConfirmed })})`);
 
+// The credit and rights belong to that one photo (as in Hero FI): the next
+// upload into the slot asks again, with no AI call on the old confirmation.
+const callsBefore = cutoutCalls.length;
+const second = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  const c = document.createElement('canvas'); c.width = 320; c.height = 200;
+  const g = c.getContext('2d'); g.fillStyle = '#345'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#c33'; g.fillRect(120, 40, 80, 160);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  const dt = new DataTransfer(); dt.items.add(new File([blob], 'second.jpg', { type: 'image/jpeg' }));
+  const input = document.querySelector('.ig-photo[data-ig-layer="photo"] input[type=file]'); input.files = dt.files; input.dispatchEvent(new Event('change'));
+  await wait(600); await window.__settle();
+  const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+  return { rightsShown: !box.querySelector('.ig-cutout-rights').hidden, credit: box.querySelector('.ig-cutout-rights input[type=text]').value, checked: box.querySelector('.ig-cutout-rights input[type=checkbox]').checked, cut: Boolean(getInfographicPhoto(T, L)?.cut) };
+})()`);
+ok(second.rightsShown && !second.credit && !second.checked && !second.cut && cutoutCalls.length === callsBefore, `a second upload asks for its own credit + rights, no AI call on the first one's (${JSON.stringify(second)}, calls ${cutoutCalls.length - callsBefore})`);
+
 const failed = await ev(`(async () => {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
@@ -305,6 +323,17 @@ const failed = await ev(`(async () => {
   return { cut: Boolean(entry?.cut), hasPhoto: Boolean(entry?.img), status: box.querySelector('.ig-cutout-status').textContent, retry: !box.querySelector('.ig-cutout-retry').hidden };
 })()`);
 ok(!failed.cut && failed.hasPhoto && /plain photo is kept/.test(failed.status) && failed.retry, `a failed cut-out keeps the plain photo, says so, offers Try again (${JSON.stringify(failed)})`);
+
+const big = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const big = 'https://image-cdn.essentiallysports.com/wp-content/uploads/queen-big.jpg';
+  await applySelectedAiImageFromEsStorage({ title: 'Big', sourceUrl: big, proxyUrl: '/api/es-image-search?image=' + encodeURIComponent(big) });
+  await window.__settle();
+  const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+  for (let i = 0; i < 100 && !/too large/.test(box.querySelector('.ig-cutout-status').textContent); i++) await wait(50);
+  return { status: box.querySelector('.ig-cutout-status').textContent, retry: !box.querySelector('.ig-cutout-retry').hidden };
+})()`);
+ok(/too large/.test(big.status) && !big.retry, `a cut-out too large to send is a final answer: no Try again that would pay again (${JSON.stringify(big)})`);
 await shot('cutout-panel-1440.png');
 ok(!errors.length, `no page errors (${errors.slice(0, 3)})`);
 done();

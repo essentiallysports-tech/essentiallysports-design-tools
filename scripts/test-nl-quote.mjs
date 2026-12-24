@@ -199,7 +199,7 @@ ok(html.includes('if (layer.panelOnly) return;'), 'panel-only text not drawn twi
 ok(html.includes("layer.type === 'custom' && typeof layer.draw === 'function'"), 'custom layers drawn');
 ok(html.includes('[data-infographic-brand="off"] #newsletter-brand-card'), 'brand picker hidden for the block');
 // (20261204-nlyt1: the Defending Champion name pill width, template audit.)
-ok(/infographic-templates\.js\?v=(?:20261201-qotd1|20261204-nlyt1|20261219-nlcol1|20261219-nlcol2|20261220-nlcol3|20261224-nflsc1|20261224-nlcut1)/.test(html), 'cache key bumped');
+ok(/infographic-templates\.js\?v=(?:20261201-qotd1|20261204-nlyt1|20261219-nlcol1|20261219-nlcol2|20261220-nlcol3|20261224-nflsc1|20261224-nlcut1|20261224-nlcut2)/.test(html), 'cache key bumped');
 ok(fs.existsSync(path.join(ROOT, 'assets/template-thumbs/newsletter-ig-quote-of-the-day.webp')), 'template picker thumbnail');
 const updates = JSON.parse(read('tours/updates.json'));
 ok(updates.entries.some(e => (e.templates || []).some(([ws, v]) => ws === 'newsletter' && v === 'ig-quote-of-the-day')), "What's new tags it New");

@@ -108,11 +108,19 @@ await check('placeCutout: a whole person stands on the bottom edge; side and top
   assert.equal(whole.cut.bottom, false);
   assert.equal(whole.extended, false);
   assert.ok(Math.abs(whole.box.y + whole.box.h - 663) < 1, 'feet on the bottom edge');
-  const right = F.placeCutout(cutout(400, 300, [200, 40, 400, 300]), { width: 1425, height: 663 });
+  // A wide group cut by one side runs off that edge (it stays near the centre).
+  const right = F.placeCutout(cutout(1000, 600, [50, 100, 1000, 600]), { width: 1425, height: 663 });
   assert.equal(right.cut.right, true);
+  assert.equal(right.fade, '');
   assert.ok(Math.abs(right.box.x + right.box.w - 1425) < 1, 'runs off the right edge');
-  const leftCut = F.placeCutout(cutout(400, 300, [0, 40, 180, 300]), { width: 1425, height: 663 });
-  assert.ok(Math.abs(leftCut.box.x) < 1, 'runs off the left edge');
+  const leftCut = F.placeCutout(cutout(1000, 600, [0, 100, 950, 600]), { width: 1425, height: 663 });
+  assert.ok(Math.abs(leftCut.box.x) < 1 && leftCut.fade === '', 'runs off the left edge');
+  // A narrow one would end up far off the card: centred, the cut side fades out.
+  const narrow = F.placeCutout(cutout(400, 300, [200, 40, 400, 300]), { width: 1425, height: 663 });
+  assert.equal(narrow.fade, 'right');
+  assert.ok(Math.abs(narrow.box.x + narrow.box.w / 2 - 712.5) < 1, `centred (${JSON.stringify(narrow.box)})`);
+  const edgeX = Math.floor(narrow.box.x + narrow.box.w) - 2; const midX = Math.round(narrow.box.x + narrow.box.w / 2);
+  assert.ok(alphaAt(narrow.image, edgeX, 400) < 40 && alphaAt(narrow.image, midX, 400) === 255, 'the cut edge fades, the middle stays solid');
   const both = F.placeCutout(cutout(800, 600, [0, 0, 800, 600]), { width: 1425, height: 663 });
   assert.equal(both.cut.left && both.cut.right && both.cut.top, true);
   assert.ok(both.box.w >= 1424 && Math.abs(both.box.x) < 1 && Math.abs(both.box.y) < 1, `fills the width from the top (${JSON.stringify(both.box)})`);
@@ -125,6 +133,95 @@ await check('placeCutout: enlargement is capped at 2x and flagged soft past 1.6x
   assert.ok(small.scale <= 2 + 1e-9, `scale ${small.scale}`);
   assert.equal(small.upscale, true);
   assert.equal(small.extended, true, 'capped short of the bottom: the row runs on');
+});
+
+// A photo plane with a sharp (checker) or flat (smooth) texture.
+function photo(w, h, sharpBox) {
+  const img = F.makeImage(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const inSharp = sharpBox && x >= sharpBox[0] && x < sharpBox[2] && y >= sharpBox[1] && y < sharpBox[3];
+    const v = inSharp ? (((x >> 1) + (y >> 1)) % 2 ? 230 : 30) : 120 + Math.round(10 * Math.sin(x / 40));
+    img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
+  }
+  return img;
+}
+function paint(img, [x0, y0, x1, y1], a = 255) {
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) img.data[(y * img.width + x) * 4 + 3] = a;
+}
+const countOn = img => { let n = 0; for (let p = 3; p < img.data.length; p += 4) if (img.data[p] >= 128) n++; return n; };
+
+await check('tidyCutout: a big blurred body cut by the photo edge is dropped; the sharp group stays', () => {
+  const W = 400; const H = 300;
+  const src = photo(W, H, [160, 40, 360, 300]);
+  const cut = { width: W, height: H, data: new Uint8ClampedArray(src.data) };
+  for (let p = 3; p < cut.data.length; p += 4) cut.data[p] = 0;
+  paint(cut, [160, 40, 360, 300]); // sharp group
+  paint(cut, [0, 0, 100, 300]); // flat (out of focus), cut by the left and top edges
+  paint(cut, [100, 150, 160, 170]); // the soft arm that joins them
+  const t = F.tidyCutout(cut, { src });
+  assert.ok(t.soft > 0.2, `soft share ${t.soft}`);
+  assert.equal(alphaAt(t.img, 40, 150), 0, 'blurred body gone');
+  assert.equal(alphaAt(t.img, 260, 150), 255, 'sharp group kept');
+  const box = F.maskBox(t.img);
+  assert.ok(box.x >= 150, `cut-out now starts at the group (${box.x})`);
+  // No src: nothing is judged soft.
+  assert.equal(F.tidyCutout(cut).soft, 0);
+});
+
+await check('tidyCutout: specks dropped, thin gaps closed, small holes filled (no background showing through)', () => {
+  const W = 400; const H = 300;
+  const img = F.makeImage(W, H, [90, 90, 90, 0]);
+  paint(img, [100, 50, 300, 300]); // body
+  paint(img, [150, 120, 154, 124], 0); // a 4x4 hole inside
+  paint(img, [300, 100, 340, 104]); paint(img, [342, 100, 380, 104]); // a bar with a 2 px break
+  paint(img, [20, 20, 23, 23]); paint(img, [60, 30, 62, 33]); // specks
+  const t = F.tidyCutout(img);
+  assert.equal(alphaAt(t.img, 21, 21), 0, 'speck dropped');
+  assert.equal(alphaAt(t.img, 61, 31), 0, 'speck dropped');
+  assert.ok(t.specks >= 2, `specks ${t.specks}`);
+  assert.equal(alphaAt(t.img, 151, 121), 255, 'small hole filled');
+  assert.ok(t.holes >= 1);
+  assert.equal(alphaAt(t.img, 341, 101), 255, 'the bar bridges its break');
+  const P = F.pieces(Uint8Array.from({ length: W * H }, (_, p) => (t.img.data[p * 4 + 3] >= 128 ? 1 : 0)), W, H);
+  assert.equal(P.sizes.length - 1, 1, 'one piece, no islands');
+});
+
+await check('placeCutout with the card: a second person mostly behind it is dropped, the main one centred on the card', () => {
+  const card = { x: 152, y: 435, w: 1121, h: 177 };
+  const img = F.makeImage(1200, 800);
+  paint(img, [700, 60, 900, 800]); // main player, bodies off the bottom
+  paint(img, [300, 560, 420, 800]); // a second one, low in the frame
+  const placed = F.placeCutout(img, { width: 1425, height: 663, cover: card });
+  assert.equal(placed.dropped, 1);
+  assert.ok(Math.abs(placed.box.x + placed.box.w / 2 - (card.x + card.w / 2)) < 1, `centred on the card (${JSON.stringify(placed.box)})`);
+  // Without the card both stay.
+  assert.equal(F.placeCutout(img, { width: 1425, height: 663 }).dropped, 0);
+  // Two people both well above the card: both kept.
+  const two = F.makeImage(1200, 800);
+  paint(two, [300, 60, 500, 800]); paint(two, [700, 80, 900, 800]);
+  assert.equal(F.placeCutout(two, { width: 1425, height: 663, cover: card }).dropped, 0);
+  // A group as wide as the slot is flagged (a tighter photo looks better).
+  const wide = F.placeCutout(cutout(1600, 500, [10, 40, 1590, 500]), { width: 1425, height: 663 });
+  assert.equal(wide.wide, true);
+  assert.equal(F.placeCutout(cutout(800, 600, [300, 80, 500, 600]), { width: 1425, height: 663 }).wide, false);
+});
+
+await check('newsletter extras on the real fixture: thin parts kept, decal colour firmed, Hero FI defaults unchanged', () => {
+  const base = F.prepareSubject({ src: queenSrc, ai: queenGpt });
+  const thin = F.prepareSubject({ src: queenSrc, ai: queenGpt, thin: true });
+  let a = 0; let b = 0; let lost = 0;
+  for (let p = 0; p < base.alpha.length; p++) { if (base.alpha[p] >= 128) a++; if (thin.alpha[p] >= 128) b++; if (base.alpha[p] >= 128 && thin.alpha[p] < 128) lost++; }
+  assert.ok(b >= a && lost === 0, `thin only adds (${a} -> ${b})`);
+  // firmKeep: a strong red ring with a grey-kept gap gets filled; skin does not.
+  const W = 60; const H = 40;
+  const src = F.makeImage(W, H, [210, 40, 50, 255]);
+  for (let y = 0; y < H; y++) for (let x = 40; x < W; x++) { const i = (y * W + x) * 4; src.data[i] = 200; src.data[i + 1] = 150; src.data[i + 2] = 120; }
+  const keep = new Uint8ClampedArray(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) keep[y * W + x] = (x < 14 || (x > 16 && x < 30)) ? 255 : 0;
+  F.firmKeep(src, keep, null);
+  assert.equal(keep[20 * W + 15], 255, 'the gap in the red decal is kept');
+  assert.equal(keep[20 * W + 50], 0, 'skin-toned pixels stay grey');
 });
 
 await check('Hero FI (grey Gemini guide) path is unchanged: a fixture still lines up with the flood fill', () => {
@@ -234,6 +331,8 @@ await check('cut-out: one GPT image edit, see-through PNG, high input fidelity, 
   assert.match(body.prompt, /Keep the same people, poses, framing/);
   assert.match(body.prompt, /fully transparent/);
   assert.match(body.prompt, /helmet shells/);
+  assert.match(body.prompt, /blurred or out of focus/, 'v2: blurred people are left out');
+  assert.equal(T.CUTOUT.promptVersion, 'nl-cutout-2');
   assert.equal(T.cutoutSize(0.66), '1024x1536');
   assert.equal(T.cutoutSize(1), '1024x1024');
   assert.equal(T.cutoutSize('x'), '1536x1024');
@@ -324,6 +423,93 @@ await check('cut-out failures: calm JSON, "the plain photo is kept"; a hang ends
   assert.equal(gatewayCalls.length, 1, 'no second model');
 });
 
+// A worst-case RGBA PNG: noisy colour everywhere, clear pixels carrying colour too (GPT
+// sends colour under clear pixels), a round opaque subject in the middle.
+function testPng(w, h) {
+  const rows = Buffer.alloc((w * 4 + 1) * h);
+  let seed = 0x2545F491;
+  const next = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * (w * 4 + 1) + 1 + x * 4;
+    const r = next();
+    const inside = (x - w / 2) ** 2 + (y - h / 2) ** 2 < (h / 3) ** 2;
+    rows[i] = r & 0xFF; rows[i + 1] = (r >>> 8) & 0xFF; rows[i + 2] = (r >>> 16) & 0xFF; rows[i + 3] = inside ? 255 : 0;
+  }
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td) >>> 0); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return { png: Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]), rows };
+}
+function decodePng(buf) {
+  let at = 8; const idat = []; let w = 0; let h = 0;
+  while (at < buf.length) {
+    const len = buf.readUInt32BE(at); const type = buf.toString('latin1', at + 4, at + 8); const data = buf.subarray(at + 8, at + 8 + len);
+    assert.equal(zlib.crc32(buf.subarray(at + 4, at + 8 + len)) >>> 0, buf.readUInt32BE(at + 8 + len), `${type} CRC`);
+    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); }
+    if (type === 'IDAT') idat.push(data);
+    at += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat)); const stride = w * 4; const px = Buffer.alloc(h * stride);
+  const paeth = (a, b, c) => { const p = a + b - c; const pa = Math.abs(p - a); const pb = Math.abs(p - b); const pc = Math.abs(p - c); return pa <= pb && pa <= pc ? a : pb <= pc ? b : c; };
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    for (let i = 0; i < stride; i++) {
+      const a = i >= 4 ? px[y * stride + i - 4] : 0; const b = y ? px[(y - 1) * stride + i] : 0; const c = y && i >= 4 ? px[(y - 1) * stride + i - 4] : 0;
+      px[y * stride + i] = (raw[y * (stride + 1) + 1 + i] + [0, a, b, (a + b) >> 1, paeth(a, b, c)][f]) & 0xFF;
+    }
+  }
+  return { w, h, px };
+}
+
+await check('shrinkPng: a smaller valid PNG, alpha exact, colour within 3 levels, clear pixels zeroed', () => {
+  const { png, rows } = testPng(240, 160);
+  const small = T.shrinkPng(png);
+  assert.ok(small && small.length < png.length * 0.5, `${png.length} -> ${small?.length}`);
+  const out = decodePng(small);
+  assert.deepEqual([out.w, out.h], [240, 160]);
+  let worst = 0;
+  for (let y = 0; y < 160; y++) for (let x = 0; x < 240; x++) {
+    const i = y * (240 * 4 + 1) + 1 + x * 4; const o = (y * 240 + x) * 4;
+    assert.equal(out.px[o + 3], rows[i + 3]);
+    if (rows[i + 3]) for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.abs(out.px[o + k] - rows[i + k]));
+    else assert.equal(out.px[o] + out.px[o + 1] + out.px[o + 2], 0);
+  }
+  assert.ok(worst <= 3, `colour change ${worst}`);
+  assert.equal(T.shrinkPng(Buffer.from('not a png')), null);
+  assert.equal(T.shrinkPng(JPEG), null);
+});
+
+await check('cut-out too big to send: shrunk when it can be; else cached and answered "too-large" (Try again never pays again)', async () => {
+  fresh();
+  const { png } = testPng(240, 160);
+  const small = png.toString('base64');
+  gatewayReply = () => ({ status: 200, body: { data: [{ b64_json: small }], providerMetadata: { gateway: { cost: '0.0436' } } } });
+  const res = await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 1.5 } });
+  assert.equal(res.statusCode, 200, 'a normal-size reply passes as it is');
+  assert.equal(res.json.image, `data:image/png;base64,${small}`, 'under the shrink threshold (3 MB) the guide is untouched');
+  assert.equal(T.SHRINK_FROM_BASE64, 3 * 1024 * 1024);
+  // Over 3 MB as base64: the server sends (and caches) the shrunk PNG.
+  fresh();
+  const large = testPng(1536, 1024).png.toString('base64');
+  assert.ok(large.length > T.SHRINK_FROM_BASE64, `test PNG is ${large.length} as base64`);
+  gatewayReply = () => ({ status: 200, body: { data: [{ b64_json: large }], providerMetadata: { gateway: { cost: '0.0436' } } } });
+  const shrunk = await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 1.5 } });
+  assert.equal(shrunk.statusCode, 200);
+  assert.ok(shrunk.json.image.length < large.length * 0.8 && /^data:image\/png;base64,/.test(shrunk.json.image), 'shrunk PNG sent');
+  assert.equal((await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 1.5 } })).json.image, shrunk.json.image, 'the shrunk copy is the cached one');
+  // Over the reply limit: cached, final answer, no second Gateway call.
+  fresh();
+  const huge = Buffer.alloc(Math.ceil(T.MAX_RESULT_BASE64 * 0.76), 1).toString('base64');
+  gatewayReply = () => ({ status: 200, body: { data: [{ b64_json: huge }], providerMetadata: { gateway: { cost: '0.0436' } } } });
+  const first = await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 1.5 } });
+  assert.equal(first.statusCode, 502);
+  assert.equal(first.json.reason, 'too-large');
+  assert.match(first.json.error, /plain photo is kept/);
+  const again = await call({ body: { op: 'cutout', imageUrl: ES_PHOTO, aspect: 1.5 } });
+  assert.equal(again.json.reason, 'too-large');
+  assert.equal(gatewayCalls.length, 1, 'paid once only');
+  assert.equal(usageRows.filter(r => r.feature === 'fi-cutout' && r.ok).length, 1, 'the paid call is logged once');
+});
+
 await check('routing, price table and feature label for fi-cutout', () => {
   const gw = require(path.join(root, 'netlify/functions/_ai-gateway.js'));
   assert.equal(gw.routeFor({ feature: 'fi-cutout' }).tier, 'image');
@@ -351,19 +537,26 @@ await check('template: the Scorecard photo slot offers the cut-out (on by defaul
   assert.equal(photo.fit, 'auto');
   assert.equal(photo.takesUpload, true);
   assert.deepEqual([photo.w, photo.h], [1425, 663]);
+  assert.deepEqual({ ...photo.cutoutCover }, { x: 152, y: 435, w: 1121, h: 177, r: 28 }, 'the card the cut-out is centred on');
 });
 
 await check('page: nl-cutout.js loaded with a fresh key; Hero FI page takes the new fi-render.js key', () => {
   const html = readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(html, /<script src="nl-cutout\.js\?v=20261224-nlcut1"><\/script>/);
-  assert.match(html, /infographic-templates\.js\?v=20261224-nlcut1/);
+  assert.match(html, /<script src="nl-cutout\.js\?v=20261224-nlcut2"><\/script>/);
+  assert.match(html, /infographic-templates\.js\?v=20261224-nlcut2/);
   assert.match(html, /studio-inspector\.css\?v=20261224-nlcut1/);
   const fi = readFileSync(path.join(root, 'fi-studio.html'), 'utf8');
-  assert.match(fi, /fi-render\.js\?v=20261224-nlcut1/);
+  assert.match(fi, /fi-render\.js\?v=20261224-nlcut2/);
   const tool = readFileSync(path.join(root, 'nl-cutout.js'), 'utf8');
-  assert.match(tool, /fi-render\.js\?v=20261224-nlcut1/, 'the lazy fi-render load uses the same key');
+  assert.match(tool, /fi-render\.js\?v=20261224-nlcut2/, 'the lazy fi-render load uses the same key');
   assert.match(tool, /mode: 'original'/, 'original pixels only');
   assert.match(tool, /op: 'cutout'/);
+  assert.match(tool, /thin: true/);
+  assert.match(tool, /F\.tidyCutout\(/);
+  assert.match(tool, /cover: slot\.cover/);
+  assert.match(html, /cover: layer\.cutoutCover/);
+  assert.match(html, /cut\.reason !== 'too-large'/, 'no Try again for a too-large cut-out');
+  assert.match(html, /function newInfographicCutoutPhoto[\s\S]{0,400}credit: '', rights: false/, 'a new photo clears the credit and rights');
   assert.doesNotMatch(tool, /mode: 'ai'/);
   // The panel: switch, rights for uploads, a status line, retry; plain photo kept.
   for (const text of ['Cut out + ES black & white', 'ES holds the rights to this photo', "setAttribute('aria-live', 'polite')", 'Try again', 'startInfographicCutout(template, layer)']) assert.ok(html.includes(text), text);

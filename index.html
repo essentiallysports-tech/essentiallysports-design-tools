@@ -10114,8 +10114,8 @@ body[data-current-page="faq"] .faq-cta-art img {
 <script src="logo-library.js?v=20261118-rel2"></script>
 <script src="frameup-custom-logos.js?v=20261128-logos1"></script>
 <script src="logo-picker.js?v=20261129-flp2"></script>
-<script src="infographic-templates.js?v=20261224-nlcut1"></script>
-<script src="nl-cutout.js?v=20261224-nlcut1"></script>
+<script src="infographic-templates.js?v=20261224-nlcut2"></script>
+<script src="nl-cutout.js?v=20261224-nlcut2"></script>
 <script>
 
 // â”€â”€â”€ EMBEDDED DATA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -21464,7 +21464,7 @@ function adoptInfographicUpload(template) {
   if (!layer) return;
   getInfographicStore(template).photos[layer.id] = { img: state.photo, url: state.photo.currentSrc || state.photo.src };
   Object.assign(getInfographicAdjust(template, layer), { zoom: 1, dx: 0, dy: 0 });
-  if (layer.aiCutout) Object.assign(getInfographicCutoutState(template, layer), { phase: 'idle', message: '' });
+  if (layer.aiCutout) newInfographicCutoutPhoto(template, layer);
   state.photo = null;
   state.photoName = null;
   saveMediaContext();
@@ -21483,11 +21483,18 @@ function adoptInfographicUpload(template) {
 const infographicCutoutState = {};
 function getInfographicCutoutState(template, layer) {
   const key = `${template.id}:${layer.id}`;
-  return infographicCutoutState[key] || (infographicCutoutState[key] = { on: true, phase: 'idle', message: '', credit: '', rights: false });
+  return infographicCutoutState[key] || (infographicCutoutState[key] = { on: true, phase: 'idle', message: '', reason: '', credit: '', rights: false });
 }
 
-function setInfographicCutoutPhase(template, layer, phase, message = '') {
-  Object.assign(getInfographicCutoutState(template, layer), { phase, message });
+// A new photo in the slot (Replace, Upload Image, ES Image Pool, Reset):
+// the credit and rights confirmation belong to the photo they were given
+// for (as in Hero FI), so they are cleared and an upload asks again.
+function newInfographicCutoutPhoto(template, layer) {
+  Object.assign(getInfographicCutoutState(template, layer), { phase: 'idle', message: '', reason: '', credit: '', rights: false });
+}
+
+function setInfographicCutoutPhase(template, layer, phase, message = '', reason = '') {
+  Object.assign(getInfographicCutoutState(template, layer), { phase, message, reason });
   infographicFieldSyncers[`${template.id}:${layer.id}`]?.();
 }
 
@@ -21515,7 +21522,7 @@ async function startInfographicCutout(template, layer) {
   try {
     const result = await tool.make({
       img: entry.img,
-      slot: { width: layer.w, height: layer.h },
+      slot: { width: layer.w, height: layer.h, cover: layer.cutoutCover || null },
       upload: esPhoto ? null : { credit: cut.credit, rightsConfirmed: cut.rights },
       onStatus: step => { if (step === 'lining-up') setInfographicCutoutPhase(template, layer, 'running', 'Applying the ES black and white look.'); },
     });
@@ -21528,7 +21535,7 @@ async function startInfographicCutout(template, layer) {
     render();
   } catch (error) {
     if (getInfographicPhoto(template, layer) !== entry) return;
-    setInfographicCutoutPhase(template, layer, error?.reason === 'rights' ? 'rights' : 'error', error?.message || 'The photo could not be cut out. The plain photo is kept.');
+    setInfographicCutoutPhase(template, layer, error?.reason === 'rights' ? 'rights' : 'error', error?.message || 'The photo could not be cut out. The plain photo is kept.', error?.reason || '');
   } finally {
     entry.cutting = false;
   }
@@ -21628,7 +21635,8 @@ function buildInfographicCutoutBlock(template, layer) {
     status.textContent = entry ? cut.message : '';
     status.hidden = !status.textContent;
     status.classList.toggle('is-error', cut.phase === 'error');
-    retry.hidden = !(cut.on && cut.phase === 'error' && entry && !entry.cut);
+    // 'too-large' is a final answer for this photo (Try again would fail the same way).
+    retry.hidden = !(cut.on && cut.phase === 'error' && entry && !entry.cut && cut.reason !== 'too-large');
   };
   sync();
   return { box, sync };
@@ -21939,7 +21947,7 @@ function buildInfographicPhotoField(template, layer) {
     img.onload = () => {
       getInfographicStore(template).photos[layer.id] = { img, url };
       Object.assign(adjust(), { zoom: 1, dx: 0, dy: 0 });
-      if (layer.aiCutout) setInfographicCutoutPhase(template, layer, 'idle', '');
+      if (layer.aiCutout) newInfographicCutoutPhoto(template, layer);
       sync();
       render();
       startInfographicCutout(template, layer);
@@ -21953,7 +21961,7 @@ function buildInfographicPhotoField(template, layer) {
   reset.addEventListener('click', () => {
     delete getInfographicStore(template).photos[layer.id];
     Object.assign(adjust(), { zoom: 1, dx: 0, dy: 0 });
-    if (layer.aiCutout) setInfographicCutoutPhase(template, layer, 'idle', '');
+    if (layer.aiCutout) newInfographicCutoutPhoto(template, layer);
     sync();
     render();
   });

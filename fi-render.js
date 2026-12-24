@@ -710,7 +710,10 @@
 
   // The expensive part of a subject (line-up, cut-out, keep mask), done once
   // and reused for every grade and variant.
-  function prepareSubject({ src, ai = null, mask = null }) {
+  // thin: true (newsletter cut-out) keeps thin parts of the AI silhouette
+  // (facemask bars, laces) that the 3 px erode would break into specks;
+  // Hero FI leaves it off, so its output does not change.
+  function prepareSubject({ src, ai = null, mask = null, thin = false }) {
     const w = src.width; const h = src.height;
     const out = { aligned: false, score: null, keep: null, alpha: null, aiAlpha: null, keepShare: 0, reg: null, cutout: mask ? 'model' : 'none' };
     if (ai) {
@@ -757,6 +760,15 @@
         // (the photo's background sits in the AI edge band) and a 1 px
         // feather (renderSubject also pulls edge colour from inside).
         out.alpha = mask || shapeMask(warped, w, h, { erode: 3, feather: 1 });
+        if (thin && !mask) {
+          // Thin parts: in the silhouette but gone after an opening of 3 px
+          // (erode 3, grow 4). They get a 1 px erode instead.
+          const hard = new Float32Array(w * h);
+          for (let p = 0; p < hard.length; p++) hard[p] = warped[p] >= 128 ? 1 : 0;
+          const opened = grow(shrink(hard, w, h, 3), w, h, 4);
+          const light = shapeMask(warped, w, h, { erode: 1, feather: 1 });
+          for (let p = 0; p < hard.length; p++) if (!opened[p] && light[p] > out.alpha[p]) out.alpha[p] = light[p];
+        }
         if (!mask) out.cutout = 'ai';
         // Residue: where the AI drew kit colour but the photo has a grey,
         // textured patch (someone in front of the person, a crowd), the AI
@@ -1172,26 +1184,276 @@
   }
 
   // ─── Newsletter slot cut-out (NFL Scorecard) ────────────────────────────
-  // The rendered cut-out (renderSubject's img), cropped to its people and
-  // placed on a see-through image of the slot's size (the template's fit:
-  // 'auto' then draws it 1:1). Two cases:
+  // Square morphology on a 0/1 plane (any / every pixel within r).
+  function grow(plane, w, h, r) {
+    const b = boxBlur(plane, w, h, r);
+    const out = new Uint8Array(w * h);
+    for (let p = 0; p < out.length; p++) out[p] = b[p] > 1e-4 ? 1 : 0;
+    return out;
+  }
+  function shrink(plane, w, h, r) {
+    const b = boxBlur(plane, w, h, r);
+    const out = new Uint8Array(w * h);
+    for (let p = 0; p < out.length; p++) out[p] = b[p] > 1 - 1e-4 ? 1 : 0;
+    return out;
+  }
+
+  // 4-connected pieces of a 0/1 plane: { label (0 = off), sizes, boxes }
+  // (index 0 unused).
+  function pieces(on, w, h) {
+    const n = w * h;
+    const label = new Int32Array(n);
+    const queue = new Uint32Array(n);
+    const sizes = [0]; const boxes = [null];
+    for (let p = 0; p < n; p++) {
+      if (!on[p] || label[p]) continue;
+      const id = sizes.length;
+      const box = { x0: w, y0: h, x1: -1, y1: -1 };
+      let head = 0; let tail = 0;
+      label[p] = id; queue[tail++] = p;
+      while (head < tail) {
+        const q = queue[head++];
+        const x = q % w; const y = (q - x) / w;
+        if (x < box.x0) box.x0 = x; if (x > box.x1) box.x1 = x;
+        if (y < box.y0) box.y0 = y; if (y > box.y1) box.y1 = y;
+        const visit = r => { if (on[r] && !label[r]) { label[r] = id; queue[tail++] = r; } };
+        if (x > 0) visit(q - 1);
+        if (x < w - 1) visit(q + 1);
+        if (y > 0) visit(q - w);
+        if (y < h - 1) visit(q + w);
+      }
+      sizes.push(tail); boxes.push(box);
+    }
+    return { label, sizes, boxes };
+  }
+
+  // Kit colour made solid: small gaps inside kept colour (a helmet decal the
+  // AI only half kept) are filled where the photo there is strongly coloured
+  // and not skin. In place on keep (photo coords, 0-255).
+  function firmKeep(src, keep, alpha) {
+    const w = src.width; const h = src.height; const n = w * h;
+    const d = src.data;
+    const on = new Uint8Array(n);
+    for (let p = 0; p < n; p++) on[p] = keep[p] > 128 ? 1 : 0;
+    const r = Math.max(2, Math.round(Math.max(w, h) * 0.008));
+    const closed = shrink(grow(on, w, h, r), w, h, r);
+    let filled = 0;
+    for (let p = 0; p < n; p++) {
+      if (!closed[p] || keep[p] > 200 || (alpha && alpha[p] < 128)) continue;
+      const i = p * 4;
+      const max = Math.max(d[i], d[i + 1], d[i + 2]); const c = chromaOf(d[i], d[i + 1], d[i + 2]);
+      if (c < 60) continue;
+      const [hue, sat] = rgbHsl([d[i], d[i + 1], d[i + 2]]);
+      const skinLike = hue >= 10 && hue <= 45 && c / max < 0.65;
+      if (skinLike || sat < 0.35) continue;
+      keep[p] = 255; filled++;
+    }
+    return filled;
+  }
+
+  // Zero the alpha of everything not within 2 px of a kept pixel (the
+  // feather ring of a dropped piece would float). In place.
+  function clearOutside(img, kept) {
+    const w = img.width; const h = img.height;
+    const near = grow(kept, w, h, 2);
+    for (let p = 0; p < near.length; p++) if (!near[p]) img.data[p * 4 + 3] = 0;
+  }
+
+  // Tidies a rendered cut-out (renderSubject's img, photo coords) for a slot:
+  //   - soft: a big out-of-focus body cut by the photo's side or top edge
+  //     (a defocused player in the foreground) is background: dropped, with
+  //     what is left of it; sharpness = local Laplacian of the photo (src),
+  //     a piece counts when its mean is under 0.4x the cut-out's median and
+  //     it holds at least 3% of the cut-out (never more than 45% removed);
+  //   - thin gaps (up to ~5 px at 1600 px) are closed, so facemask bars and
+  //     fingers stay whole;
+  //   - specks: detached pieces under 2% of the largest are dropped;
+  //   - holes: small enclosed gaps (under 0.15% of the cut-out) are filled
+  //     with the photo, so the slot's background never shows through as a
+  //     speck between bodies.
+  // Returns { img, soft (share removed), specks, holes }.
+  function tidyCutout(img, { src = null } = {}) {
+    const w = img.width; const h = img.height; const n = w * h;
+    const out = { width: w, height: h, data: new Uint8ClampedArray(img.data) };
+    const o = out.data;
+    let on = new Uint8Array(n);
+    let total = 0;
+    for (let p = 0; p < n; p++) if (o[p * 4 + 3] >= 128) { on[p] = 1; total++; }
+    const result = { img: out, soft: 0, specks: 0, holes: 0 };
+    if (!total) return result;
+
+    let removed = null;
+    if (src && src.width === w && src.height === h) {
+      const L = lumaArray(src);
+      const lap = new Float32Array(n); const m = new Float32Array(n);
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const p = y * w + x;
+        if (on[p]) lap[p] = Math.abs(4 * L[p] - L[p - 1] - L[p + 1] - L[p - w] - L[p + w]);
+      }
+      for (let p = 0; p < n; p++) m[p] = on[p];
+      const r = Math.max(4, Math.round(Math.max(w, h) * 0.05));
+      const a = boxBlur(lap, w, h, r); const b = boxBlur(m, w, h, r);
+      const S = new Float32Array(n);
+      const sample = [];
+      const step = Math.max(1, Math.floor(total / 20000));
+      for (let p = 0, k = 0; p < n; p++) {
+        if (!on[p]) continue;
+        S[p] = b[p] > 0.05 ? a[p] / b[p] : 0;
+        if (k++ % step === 0) sample.push(S[p]);
+      }
+      sample.sort((u, v) => u - v);
+      const med = sample[sample.length >> 1] || 0;
+      const blur = new Uint8Array(n);
+      for (let p = 0; p < n; p++) blur[p] = on[p] && S[p] < 0.45 * med ? 1 : 0;
+      const P = pieces(blur, w, h);
+      const ex = Math.max(2, Math.round(w * 0.02)); const ey = Math.max(2, Math.round(h * 0.02));
+      const upper = h * 0.7;
+      const sum = new Float64Array(P.sizes.length); const edge = new Uint8Array(P.sizes.length);
+      for (let p = 0; p < n; p++) {
+        const id = P.label[p];
+        if (!id) continue;
+        sum[id] += S[p];
+        const x = p % w; const y = (p - x) / w;
+        if (y <= ey || (y < upper && (x <= ex || x >= w - 1 - ex))) edge[id] = 1;
+      }
+      const drop = new Uint8Array(P.sizes.length);
+      let dropped = 0;
+      for (let id = 1; id < P.sizes.length; id++) {
+        if (!edge[id] || P.sizes[id] < total * 0.03 || sum[id] / P.sizes[id] >= 0.4 * med) continue;
+        drop[id] = 1; dropped += P.sizes[id];
+      }
+      if (dropped && dropped <= total * 0.45) {
+        removed = new Uint8Array(n);
+        for (let p = 0; p < n; p++) if (drop[P.label[p]]) removed[p] = 1;
+        // Its soft rim too (still blurry, next to what was dropped).
+        const rim = grow(removed, w, h, Math.max(2, Math.round(Math.max(w, h) * 0.01)));
+        for (let p = 0; p < n; p++) if (rim[p] && on[p] && S[p] < 0.6 * med) removed[p] = 1;
+        for (let p = 0; p < n; p++) if (removed[p] && on[p]) { on[p] = 0; result.soft++; }
+        result.soft /= total;
+      }
+    }
+
+    // Thin gaps closed first (a facemask bar broken in two joins up again
+    // instead of its loose end being dropped as a speck).
+    const rc = Math.max(1, Math.round(Math.max(w, h) * 0.0016));
+    const closed = shrink(grow(on, w, h, rc), w, h, rc);
+    for (let p = 0; p < n; p++) if (closed[p] && !removed?.[p]) on[p] = 1;
+
+    // Detached pieces: specks, and what is left of a dropped soft body.
+    {
+      const P = pieces(on, w, h);
+      let largest = 0;
+      for (let id = 1; id < P.sizes.length; id++) if (P.sizes[id] > P.sizes[largest] || !largest) largest = id;
+      const nearRemoved = removed ? grow(removed, w, h, 3) : null;
+      const touches = new Uint8Array(P.sizes.length);
+      if (nearRemoved) for (let p = 0; p < n; p++) if (P.label[p] && nearRemoved[p]) touches[P.label[p]] = 1;
+      const drop = new Uint8Array(P.sizes.length);
+      for (let id = 1; id < P.sizes.length; id++) {
+        if (id === largest) continue;
+        const size = P.sizes[id]; const big = P.sizes[largest];
+        if (size < big * 0.02 || (touches[id] && size < big * 0.25)) { drop[id] = 1; result.specks++; }
+      }
+      for (let p = 0; p < n; p++) if (drop[P.label[p]]) on[p] = 0;
+    }
+
+    // Small holes filled.
+    const kept = Uint8Array.from(on);
+    const gaps = new Uint8Array(n);
+    for (let p = 0; p < n; p++) gaps[p] = kept[p] ? 0 : 1;
+    const G = pieces(gaps, w, h);
+    const fill = new Uint8Array(G.sizes.length);
+    for (let id = 1; id < G.sizes.length; id++) {
+      const b = G.boxes[id];
+      if (b.x0 > 0 && b.y0 > 0 && b.x1 < w - 1 && b.y1 < h - 1 && G.sizes[id] < total * 0.0015) { fill[id] = 1; result.holes++; }
+    }
+    for (let p = 0; p < n; p++) {
+      if (fill[G.label[p]]) kept[p] = 1;
+      if (kept[p] && o[p * 4 + 3] < 128) o[p * 4 + 3] = 255;
+      else if (!kept[p] && o[p * 4 + 3] >= 128) o[p * 4 + 3] = 0;
+    }
+    clearOutside(out, kept);
+    return result;
+  }
+
+  // The rendered cut-out (tidied), cropped to its people and placed on a
+  // see-through image of the slot's size (the template's fit: 'auto' then
+  // draws it 1:1). Two cases:
   //   - bodies run off the photo's bottom edge (an upper-body shot): the
   //     heads sit `top` below the top edge and the bodies fill the height;
   //     when the width (or maxScale) stops them short of the bottom edge,
   //     their last rows run on down to it, opaque, as in the scorecard's
   //     sample, so no body floats;
   //   - a whole person (feet inside the photo): stands on the bottom edge.
-  // Bodies cut by the photo's left or right edge run off that side of the
-  // slot. side: clear margin at each uncut side (share of the width).
-  // Returns { image, box, extended, scale, upscale, cut } or null when the
-  // cut-out is empty.
-  function placeCutout(img, { width, height, top = 0.03, side = 0.05, maxScale = 2 } = {}) {
+  // The people are centred on the card (cover: the slot's card rect, else
+  // the slot's centre). Bodies cut by the photo's left or right edge run off
+  // that side of the slot, unless that pulls them far off the card's centre:
+  // then they stay centred and the cut side fades out. With cover, a second
+  // person mostly hidden by the card (under 40% of them above or beside it)
+  // is dropped.
+  // side: clear margin at each uncut side (share of the width).
+  // Returns { image, box, extended, scale, upscale, wide, cut, fade, dropped }
+  // or null when the cut-out is empty.
+  function placeCutout(img, opts = {}) {
+    let cur = img;
+    let dropped = 0;
+    for (let round = 0; round < 3; round++) {
+      const placed = placeOnce(cur, opts);
+      if (!placed || !opts.cover) return placed && { ...placed, dropped };
+      const hidden = hiddenPieces(cur, placed, opts.cover, opts);
+      if (!hidden) return { ...placed, dropped };
+      cur = hidden.img;
+      dropped += hidden.count;
+    }
+    const placed = placeOnce(cur, opts);
+    return placed && { ...placed, dropped };
+  }
+
+  // Pieces other than the largest of which under 40% shows above or beside
+  // the card (the rest sits behind or under it, or off the slot): { img
+  // without them, count } or null.
+  function hiddenPieces(img, placed, cover, { width, height }) {
+    const w = img.width; const h = img.height; const n = w * h;
+    const on = new Uint8Array(n);
+    for (let p = 0; p < n; p++) on[p] = img.data[p * 4 + 3] >= 128 ? 1 : 0;
+    const P = pieces(on, w, h);
+    if (P.sizes.length <= 2) return null;
+    let largest = 1;
+    for (let id = 2; id < P.sizes.length; id++) if (P.sizes[id] > P.sizes[largest]) largest = id;
+    const shown = new Float64Array(P.sizes.length);
+    const { src: b, scale: s, box } = placed;
+    for (let p = 0; p < n; p++) {
+      const id = P.label[p];
+      if (!id || id === largest) continue;
+      const x = p % w; const y = (p - x) / w;
+      const sx = box.x + (x + 0.5 - b.x) * s; const sy = box.y + (y + 0.5 - b.y) * s;
+      // Shown: above the card or beside it (a sliver under the card reads as
+      // a stray fragment, not as the person).
+      if (sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
+      if (sx >= cover.x && sx < cover.x + cover.w && sy >= cover.y) continue;
+      shown[id]++;
+    }
+    const kept = Uint8Array.from(on);
+    let count = 0;
+    for (let id = 1; id < P.sizes.length; id++) {
+      if (id === largest || shown[id] >= P.sizes[id] * 0.4) continue;
+      count++;
+    }
+    if (!count) return null;
+    for (let p = 0; p < n; p++) {
+      const id = P.label[p];
+      if (id && id !== largest && shown[id] < P.sizes[id] * 0.4) kept[p] = 0;
+    }
+    const out = { width: w, height: h, data: new Uint8ClampedArray(img.data) };
+    clearOutside(out, kept);
+    for (let p = 0; p < n; p++) if (on[p] && !kept[p]) out.data[p * 4 + 3] = 0;
+    return { img: out, count };
+  }
+
+  function placeOnce(img, { width, height, top = 0.03, side = 0.05, maxScale = 2, cover = null } = {}) {
     const box = maskBox(img);
     if (!box || !width || !height) return null;
     const edge = n => Math.max(2, Math.round(n * 0.02));
     const open = box.y + box.h >= img.height - edge(img.height);
-    // Bodies cut by the photo's left or right edge run off that side of the
-    // slot (a straight cut in mid-air reads as a mistake).
     const cutL = box.x <= edge(img.width);
     const cutR = box.x + box.w >= img.width - edge(img.width);
     // A head cut by the photo's top edge runs off the slot's top edge too.
@@ -1208,7 +1470,17 @@
     const s = scale * k; // source (possibly halved) px -> slot px
     const bx = box.x / k; const by = box.y / k; const bw = box.w / k; const bh = box.h / k;
     const dw = bw * s; const dh = bh * s;
-    const x0 = cutL && !cutR ? 0 : cutR && !cutL ? width - dw : (width - dw) / 2;
+    const cx = cover ? cover.x + cover.w / 2 : width / 2;
+    const centred = clamp(cx - dw / 2, 0, Math.max(0, width - dw));
+    let x0 = both ? (width - dw) / 2 : cutL ? 0 : cutR ? width - dw : centred;
+    // One side cut, and running it off that edge pulls the people far off
+    // the card's centre: keep them centred, fade the cut side out instead.
+    let fade = '';
+    if (!both && (cutL || cutR) && Math.abs(x0 + dw / 2 - cx) > width * 0.12) {
+      x0 = centred;
+      fade = cutL ? 'left' : 'right';
+    }
+    const fadeW = Math.max(1, dw * 0.16);
     const y0 = cutT ? 0 : open || both ? top * height : height - dh;
     const out = makeImage(width, height);
     const o = out.data;
@@ -1228,6 +1500,10 @@
         sampleInto(src, fx, fy, px, 0);
         let a = hard(px[3]);
         if (below) a = a >= 128 ? 255 : 0;
+        if (fade) {
+          const t = clamp((fade === 'left' ? x + 0.5 - x0 : x0 + dw - x - 0.5) / fadeW, 0, 1);
+          a *= t * t * (3 - 2 * t);
+        }
         if (a <= 0) continue;
         const i = (y * width + x) * 4;
         o[i] = px[0]; o[i + 1] = px[1]; o[i + 2] = px[2]; o[i + 3] = a;
@@ -1236,11 +1512,15 @@
     return {
       image: out,
       box: { x: x0, y: y0, w: dw, h: dh },
+      src: box,
       extended: open && endY < height,
       cut: { left: cutL, right: cutR, top: cutT, bottom: open },
+      fade,
       scale,
       // Enlarged past 1.6x the photo's pixels: may look soft.
       upscale: scale > 1.6,
+      // Spans more than 85% of the slot: a tighter photo would look better.
+      wide: Math.min(dw, width - Math.max(0, x0)) / width > 0.85,
     };
   }
 
@@ -1458,7 +1738,7 @@
     TARGETS, PAPER, FADES, GRADES, VARIANTS, LAYOUTS, ALIGN_MIN,
     makeImage, rng, resize, lumaArray, boxBlur, grain, fadeAt, fade, curve, gradeLuma,
     aiSilhouette, register, mapper, shapeMask, keepFromAi, residueMask, defringe, hueKeepFallback, gradeWithKeep, applyMask,
-    alignScore, prepareSubject, renderSubject, kitColour, hasTransparency, alphaSilhouette, placeCutout, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
+    alignScore, prepareSubject, renderSubject, kitColour, hasTransparency, alphaSilhouette, placeCutout, tidyCutout, firmKeep, pieces, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
     fadeColour, teamColour, kitMerges, deltaE, rgbLab, rgbHsl, hslRgb, hexRgb, drawBackdrop, HARD_SCALE, MAX_SCALE_KIND, bleedEdges, teamPlan, TEAM, PAPERS, FADE_TILT, BLACK_POINT, paperAt, overlay, composeFI,
     fileName, estimateUsd,
   });

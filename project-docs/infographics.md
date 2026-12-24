@@ -127,13 +127,25 @@ Gateway, `background: 'transparent'`, `input_fidelity: 'high'`, ~$0.044,
 ~25 s; logged as `fi-cutout`, inside the weekly caps), then runs the Hero FI
 pipeline in `fi-render.js` on the ORIGINAL photo: the AI image only says where
 the players are and which colours stay (kit), every pixel shown is the photo's
-own, graded B&W with defringed hard edges. `placeCutout` crops to the players
-and places them on a see-through 1425 x 663 PNG: heads near the top, bodies
-filling the height; bodies cut by a photo edge run off that slot edge; a group
-that stops short of the bottom has its last row run on down (the sample's
-streak). Uploads need a credit and "ES holds the rights" first (ES photos are
-fetched by the server from ES hosts only). The plain photo shows meanwhile and
-stays on any failure (AI paused, budget, timeout) with a message and Try again.
+own, graded B&W with defringed hard edges (newsletter extras: `thin: true`
+keeps facemask bars whole, `firmKeep` makes a half-kept decal solid).
+`tidyCutout` then drops a big out-of-focus body cut by the photo's side or top
+edge (a blurred foreground player), specks, and fills tiny holes; the prompt
+(`nl-cutout-2`) also asks the AI to leave blurred people out. `placeCutout`
+crops to the players and places them on a see-through 1425 x 663 PNG: heads
+near the top, bodies filling the height, centred on the card
+(`cutoutCover: SCORE.card`); a second person mostly behind the card is left
+out; a wide group cut by a photo edge runs off that slot edge, a narrow one
+stays centred and its cut side fades out; a group that stops short of the
+bottom has its last row run on down (the sample's streak); a group wider than
+85% of the slot gets a "tighter photo" note. Uploads need a credit and "ES
+holds the rights" first, for each photo (a new photo clears them; ES photos
+are fetched by the server from ES hosts only). The plain photo shows meanwhile
+and stays on any failure (AI paused, budget, timeout) with a message and Try
+again. A reply over 3 MB (base64) is re-encoded smaller on the server
+(`shrinkPng`: clear pixels zeroed, 6-bit colour; alpha exact); one still too big
+to send is cached and answered `reason: 'too-large'` (no Try again, never paid
+twice).
 Results are kept in the browser (IndexedDB `frameup-fi`) and 30 min on the
 server, so the same photo is never paid twice. Off switch: env
 `FRAMEUP_NL_CUTOUT=off`. Tests: `scripts/test-nl-scorecard.mjs` (offline,
