@@ -67,6 +67,10 @@ const IMAGE_PRICES = {
   // in the reply (measured 0.0422 on 2026-12-08: list price plus reasoning tokens).
   'google/gemini-nano-banana-2.1': 0.0336,
   'openai/gpt-image-2': 0.05,
+  // Newsletter cut-out (fi-restyle.js op 'cutout'): token-priced; measured
+  // $0.0434-0.0435 for a 1536x1024 medium edit with a see-through background
+  // (2026-12-24, providerMetadata.gateway.cost).
+  'openai/gpt-image-2.6-sunburst': 0.044,
 };
 // USD per 1M tokens. Unknown models count at main rates (scripts/test-ai-guardrails.mjs
 // fails if a default model has no entry).
@@ -165,6 +169,7 @@ const FEATURE_NAMES = [
   ['newsroom-editor', 'The Newsroom AI editor'],
   ['fi-restyle', 'Hero FI restyle'],
   ['fi-subjects', 'Hero FI subjects'],
+  ['fi-cutout', 'Newsletter photo cut-out'],
   ['video-ads-find-clips', 'Clip search'],
   ['video-ads-moments-with-clips', 'Clip search'],
   ['video-ads-copy', 'AI ad copy'],
@@ -404,6 +409,7 @@ const FEATURE_ROUTES = Object.freeze([
   // Hero FI (fi-restyle.js, admins first)
   { feature: 'fi-restyle', tier: 'image', why: 'Hero FI B&W restyle of one licensed photo (aiImageEdit)' },
   { feature: 'fi-subjects', tier: 'legacy', why: 'Hero FI: the people named in a headline (cheapest light model, JSON)' },
+  { feature: 'fi-cutout', tier: 'image', why: 'Newsletter (NFL Scorecard) cut-out + ES B&W guide of one licensed photo (aiImageEdit, GPT Image)' },
 ]);
 const ROUTE_TIERS = new Set([...TEXT_TIERS, ...OTHER_TIERS, 'legacy']);
 function routeEnvName(name) { return `AI_ROUTE_${String(name || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`; }
@@ -1448,8 +1454,12 @@ async function aiImage({ prompt, model = MODELS.image, size = '1024x1280', timeo
 // google/* answers through /chat/completions with the photo as an image_url
 // content part; openai/* and bfl/* use the JSON /images/edits form. Cost is
 // the Gateway's own usage.cost when the reply has it, else IMAGE_PRICES.
+// openai/* options (OpenAI image edit fields, sent only when given):
+// background ('transparent' | 'opaque' | 'auto'), outputFormat ('png' |
+// 'jpeg' | 'webp'), inputFidelity ('high' keeps faces and framing closer),
+// quality (default 'medium').
 // Returns { dataUrl, model, cost, ms }. Throws on any failure. Logged with images: 1.
-async function aiImageEdit({ prompt, images = [], model = 'google/gemini-nano-banana-2.1', timeoutMs = 45000, size = '1536x1024', track } = {}) {
+async function aiImageEdit({ prompt, images = [], model = 'google/gemini-nano-banana-2.1', timeoutMs = 45000, size = '1536x1024', quality = 'medium', background = '', outputFormat = '', inputFidelity = '', track } = {}) {
   if (!process.env.AI_GATEWAY_API_KEY) throw new Error('AI_GATEWAY_API_KEY is not set.');
   if (trackDisabled(track)) throw featureOffError(track.feature || track.task);
   assertAiMode();
@@ -1474,14 +1484,21 @@ async function aiImageEdit({ prompt, images = [], model = 'google/gemini-nano-ba
     } else {
       const response = await fetch(`${GATEWAY}/images/edits`, {
         method: 'POST', headers,
-        body: JSON.stringify({ model, prompt, images: refs.map(url => ({ image_url: url })), size, quality: 'medium', n: 1 }),
+        body: JSON.stringify({
+          model, prompt, images: refs.map(url => ({ image_url: url })), size, quality, n: 1,
+          ...(background ? { background } : {}),
+          ...(outputFormat ? { output_format: outputFormat } : {}),
+          ...(inputFidelity ? { input_fidelity: inputFidelity } : {}),
+        }),
         signal: AbortSignal.timeout(timeoutMs),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw gatewayError(response.status, data?.error?.message, `Image edit failed: ${response.status}`);
       const b64 = data?.data?.[0]?.b64_json;
-      if (b64) dataUrl = `data:image/${b64.startsWith('/9j/') ? 'jpeg' : 'png'};base64,${b64}`;
-      usageCost = Number(data?.usage?.cost);
+      if (b64) dataUrl = `data:image/${b64.startsWith('/9j/') ? 'jpeg' : b64.startsWith('UklGR') ? 'webp' : 'png'};base64,${b64}`;
+      // OpenAI image models report the Gateway's cost in providerMetadata
+      // (usage holds tokens only).
+      usageCost = Number(data?.usage?.cost ?? data?.providerMetadata?.gateway?.cost);
     }
     if (!/^data:image\/(?:png|jpeg|webp);base64,/.test(dataUrl)) throw new Error('The image model returned no image.');
     const cost = Number.isFinite(usageCost) && usageCost > 0 ? Math.round(usageCost * 1e6) / 1e6 : (IMAGE_PRICES[model] ?? 0.07);

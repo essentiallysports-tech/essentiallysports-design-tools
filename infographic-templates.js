@@ -46,6 +46,8 @@
 //                                  fonts: [{ family, weight }] it draws with, loaded first
 //   photo  takesUpload: true       Upload Image / ES Image Pool under the canvas fill this slot
 //   photo  fit: 'auto'             see-through cut-outs stand whole on the bottom edge; other photos cover
+//   photo  aiCutout: true          "Cut out + ES black & white" (on by default): a new photo is cut
+//                                  out with AI and given the Hero FI grade (nl-cutout.js, fi-render.js)
 (function defineInfographicTemplates() {
   const DIR = 'assets/infographics/';
   // Collage lines and logo rings: white, 6 px in the exported image.
@@ -836,7 +838,7 @@
         { type: 'text', id: 'score1', label: 'Score 1', labelFrom: 'team1', panelOnly: true, default: '27', maxLength: 3, inputMode: 'numeric', font: { ...SCORE_FONT.score, size: 122 } },
         { type: 'text', id: 'score2', label: 'Score 2', labelFrom: 'team2', panelOnly: true, default: '9', maxLength: 3, inputMode: 'numeric', font: { ...SCORE_FONT.score, size: 122 } },
         { type: 'custom', draw: drawScoreBackdrop, fonts: [SCORE_FONT.city, SCORE_FONT.name] },
-        { type: 'photo', id: 'photo', label: 'Photo', takesUpload: true, x: 0, y: 0, w: SCORE.W, h: SCORE.H, fit: 'auto', placeholder: { src: DIR + 'sample-nfl-scorecard.webp', x: 0, y: 0, w: SCORE.W, h: SCORE.H, anchor: 'fill' } },
+        { type: 'photo', id: 'photo', label: 'Photo', takesUpload: true, aiCutout: true, x: 0, y: 0, w: SCORE.W, h: SCORE.H, fit: 'auto', placeholder: { src: DIR + 'sample-nfl-scorecard.webp', x: 0, y: 0, w: SCORE.W, h: SCORE.H, anchor: 'fill' } },
         { type: 'custom', draw: drawScoreCard },
       ],
     },

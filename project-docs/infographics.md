@@ -119,6 +119,26 @@ Upload Image and ES Image Pool under the canvas fill that slot. Type is Roboto /
 Roboto Condensed, as in the reference. Another league = one more entry with its
 own `league`. Check: `scripts/check-nl-scorecard.mjs`.
 
+**Cut out + ES black & white** (`aiCutout: true` on the photo slot, on by
+default). A new photo in the slot (ES Image Pool, Upload Image, or the slot's
+own Replace) is cut out automatically: `nl-cutout.js` sends it once to
+`/api/fi-restyle` `op: 'cutout'` (GPT Image 2.6 Sunburst on the Vercel AI
+Gateway, `background: 'transparent'`, `input_fidelity: 'high'`, ~$0.044,
+~25 s; logged as `fi-cutout`, inside the weekly caps), then runs the Hero FI
+pipeline in `fi-render.js` on the ORIGINAL photo: the AI image only says where
+the players are and which colours stay (kit), every pixel shown is the photo's
+own, graded B&W with defringed hard edges. `placeCutout` crops to the players
+and places them on a see-through 1425 x 663 PNG: heads near the top, bodies
+filling the height; bodies cut by a photo edge run off that slot edge; a group
+that stops short of the bottom has its last row run on down (the sample's
+streak). Uploads need a credit and "ES holds the rights" first (ES photos are
+fetched by the server from ES hosts only). The plain photo shows meanwhile and
+stays on any failure (AI paused, budget, timeout) with a message and Try again.
+Results are kept in the browser (IndexedDB `frameup-fi`) and 30 min on the
+server, so the same photo is never paid twice. Off switch: env
+`FRAMEUP_NL_CUTOUT=off`. Tests: `scripts/test-nl-scorecard.mjs` (offline,
+mocked Gateway) and `scripts/check-nl-scorecard.mjs` (headless editor).
+
 ## Brands
 
 Every infographic FI follows the **Newsletter Brand** picker (shown on all FIs).

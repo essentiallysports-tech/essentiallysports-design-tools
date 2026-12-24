@@ -84,8 +84,8 @@ ok(/if \(layer\.hidden\) return;/.test(html), 'hidden layers are not drawn');
 ok(/getEditableInfographicPhotos\(template\)\.filter\(layer => !layer\.hidden\)/.test(html), 'hidden slots are not clickable');
 ok(/if \(layer\.blend\) ctx\.globalCompositeOperation = layer\.blend;/.test(html), 'photo blend mode');
 ok(/collage: infographicCollageColor\(ink, primary\)/.test(html), 'theme.collage token');
-ok(/infographic-templates\.js\?v=(?:20261220-nlcol3|20261224-nflsc1)/.test(html), 'cache key bumped');
-ok(/studio-inspector\.css\?v=(?:20261219-nlcol2|20261224-nflsc1)/.test(html), 'panel stylesheet key bumped');
+ok(/infographic-templates\.js\?v=(?:20261220-nlcol3|20261224-nflsc1|20261224-nlcut1)/.test(html), 'cache key bumped');
+ok(/studio-inspector\.css\?v=(?:20261219-nlcol2|20261224-nflsc1|20261224-nlcut1)/.test(html), 'panel stylesheet key bumped');
 
 // ── Add photos (several at once) ─────────────────────────────────────────────
 eq(template.multiPhoto, true, 'template asks for the Add photos button');

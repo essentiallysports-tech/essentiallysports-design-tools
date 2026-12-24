@@ -454,6 +454,29 @@
     return { alpha, bg, tolerance: tight, removedShare: removed / n, holes: holes.length, holesRemoved: holeBg.size, specks, label };
   }
 
+  // Does the AI image carry its own cut-out (at least 3% clear pixels)?
+  function hasTransparency(img) {
+    const d = img.data;
+    const n = img.width * img.height;
+    const step = Math.max(1, Math.floor(n / 40000));
+    let clear = 0; let seen = 0;
+    for (let p = 0; p < n; p += step) { seen++; if (d[p * 4 + 3] < 32) clear++; }
+    return seen > 0 && clear / seen >= 0.03;
+  }
+
+  // Silhouette of a see-through AI image: its alpha, made hard (>= 128),
+  // with detached specks (< 3% of the largest piece) dropped. Same shape as
+  // aiSilhouette's result.
+  function alphaSilhouette(ai) {
+    const n = ai.width * ai.height;
+    const alpha = new Uint8ClampedArray(n);
+    for (let p = 0; p < n; p++) alpha[p] = ai.data[p * 4 + 3] >= 128 ? 255 : 0;
+    dropSpecks(alpha, ai.width, ai.height, 0.03);
+    let removed = 0;
+    for (let p = 0; p < n; p++) if (!alpha[p]) removed++;
+    return { alpha, bg: null, tolerance: 0, removedShare: removed / n, holes: 0, holesRemoved: 0, specks: 0, label: null };
+  }
+
   // Lines the AI image up with the photo: ai = c_ai + s * (src - c_src) + d
   // (both measured at the same analysis width). Normalised cross-correlation
   // of luminance over the AI's subject pixels; coarse search, then a fine one.
@@ -708,9 +731,13 @@
         }
         return !n || sum / n > 24;
       };
-      const first = aiSilhouette(ai);
+      // A see-through AI image (GPT image, background: 'transparent') is its
+      // own silhouette; a flat grey one (Gemini) is flood-filled.
+      const seeThrough = hasTransparency(ai);
+      const first = seeThrough ? alphaSilhouette(ai) : aiSilhouette(ai);
       reg = register(src, ai, first.alpha);
-      const sil = first.holes ? aiSilhouette(ai, { holeCheck }) : first;
+      const sil = !seeThrough && first.holes ? aiSilhouette(ai, { holeCheck }) : first;
+      out.guide = seeThrough ? 'alpha' : 'grey';
       out.aiAlpha = sil.alpha;
       out.reg = reg;
       out.score = Math.round(reg.score * 1000) / 1000;
@@ -1144,6 +1171,79 @@
     }
   }
 
+  // ─── Newsletter slot cut-out (NFL Scorecard) ────────────────────────────
+  // The rendered cut-out (renderSubject's img), cropped to its people and
+  // placed on a see-through image of the slot's size (the template's fit:
+  // 'auto' then draws it 1:1). Two cases:
+  //   - bodies run off the photo's bottom edge (an upper-body shot): the
+  //     heads sit `top` below the top edge and the bodies fill the height;
+  //     when the width (or maxScale) stops them short of the bottom edge,
+  //     their last rows run on down to it, opaque, as in the scorecard's
+  //     sample, so no body floats;
+  //   - a whole person (feet inside the photo): stands on the bottom edge.
+  // Bodies cut by the photo's left or right edge run off that side of the
+  // slot. side: clear margin at each uncut side (share of the width).
+  // Returns { image, box, extended, scale, upscale, cut } or null when the
+  // cut-out is empty.
+  function placeCutout(img, { width, height, top = 0.03, side = 0.05, maxScale = 2 } = {}) {
+    const box = maskBox(img);
+    if (!box || !width || !height) return null;
+    const edge = n => Math.max(2, Math.round(n * 0.02));
+    const open = box.y + box.h >= img.height - edge(img.height);
+    // Bodies cut by the photo's left or right edge run off that side of the
+    // slot (a straight cut in mid-air reads as a mistake).
+    const cutL = box.x <= edge(img.width);
+    const cutR = box.x + box.w >= img.width - edge(img.width);
+    // A head cut by the photo's top edge runs off the slot's top edge too.
+    const cutT = box.y <= edge(img.height);
+    const availW = width * (1 - (cutL ? 0 : side) - (cutR ? 0 : side));
+    const availH = Math.max(1, height * (1 - (cutT ? 0 : top)));
+    // Cut on both sides: the people span the slot's whole width, and what
+    // does not fit runs off the bottom edge (heads keep their place).
+    const both = cutL && cutR;
+    const scale = Math.min(maxScale, both ? width / box.w : Math.min(availW / box.w, availH / box.h));
+    // Shrinking by more than half: halve first (bilinear alone would alias).
+    let src = img; let k = 1;
+    while (scale * k <= 0.5 && src.width > 2 && src.height > 2) { src = half(src); k *= 2; }
+    const s = scale * k; // source (possibly halved) px -> slot px
+    const bx = box.x / k; const by = box.y / k; const bw = box.w / k; const bh = box.h / k;
+    const dw = bw * s; const dh = bh * s;
+    const x0 = cutL && !cutR ? 0 : cutR && !cutL ? width - dw : (width - dw) / 2;
+    const y0 = cutT ? 0 : open || both ? top * height : height - dh;
+    const out = makeImage(width, height);
+    const o = out.data;
+    const px = new Float32Array(4);
+    const hard = a => (s > 1 && a > 0 && a < 255 ? clamp((a / 255 - 0.5) * s + 0.5, 0, 1) * 255 : a);
+    // The row the extension repeats: a couple of source rows above the cut,
+    // clear of the edge's feather.
+    const extRow = by + bh - 1 - Math.max(1, Math.round(2 / k));
+    const endY = Math.ceil(y0 + dh);
+    for (let y = Math.max(0, Math.floor(y0)); y < height; y++) {
+      const below = y >= endY;
+      if (below && !open) break;
+      const fy = below ? extRow : by + (y + 0.5 - y0) / s - 0.5;
+      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(width, Math.ceil(x0 + dw)); x++) {
+        const fx = bx + (x + 0.5 - x0) / s - 0.5;
+        if (fx < bx - 0.5 || fx > bx + bw - 0.5) continue;
+        sampleInto(src, fx, fy, px, 0);
+        let a = hard(px[3]);
+        if (below) a = a >= 128 ? 255 : 0;
+        if (a <= 0) continue;
+        const i = (y * width + x) * 4;
+        o[i] = px[0]; o[i + 1] = px[1]; o[i + 2] = px[2]; o[i + 3] = a;
+      }
+    }
+    return {
+      image: out,
+      box: { x: x0, y: y0, w: dw, h: dh },
+      extended: open && endY < height,
+      cut: { left: cutL, right: cutR, top: cutT, bottom: open },
+      scale,
+      // Enlarged past 1.6x the photo's pixels: may look soft.
+      upscale: scale > 1.6,
+    };
+  }
+
   // ─── Team colours ───────────────────────────────────────────────────────
   const hexRgb = hex => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim()); return m ? [0, 2, 4].map(k => parseInt(m[1].slice(k, k + 2), 16)) : null; };
   function rgbHsl([r, g, b]) {
@@ -1358,7 +1458,7 @@
     TARGETS, PAPER, FADES, GRADES, VARIANTS, LAYOUTS, ALIGN_MIN,
     makeImage, rng, resize, lumaArray, boxBlur, grain, fadeAt, fade, curve, gradeLuma,
     aiSilhouette, register, mapper, shapeMask, keepFromAi, residueMask, defringe, hueKeepFallback, gradeWithKeep, applyMask,
-    alignScore, prepareSubject, renderSubject, kitColour, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
+    alignScore, prepareSubject, renderSubject, kitColour, hasTransparency, alphaSilhouette, placeCutout, maskBox, headInfo, PLACES, placementsFor, slotsFor, layout, drawScaled,
     fadeColour, teamColour, kitMerges, deltaE, rgbLab, rgbHsl, hslRgb, hexRgb, drawBackdrop, HARD_SCALE, MAX_SCALE_KIND, bleedEdges, teamPlan, TEAM, PAPERS, FADE_TILT, BLACK_POINT, paperAt, overlay, composeFI,
     fileName, estimateUsd,
   });

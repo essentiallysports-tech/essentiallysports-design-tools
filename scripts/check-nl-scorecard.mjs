@@ -7,11 +7,16 @@
 //   - the underline follows the higher score, none when level;
 //   - a cut-out stands whole on the bottom edge, a normal photo covers the frame;
 //   - export is a 1425 x 663 JPEG; undo brings the last team back;
-//   - no sideways overflow in the panel at 1440 / 1024 / 768 / 375, light + dark.
+//   - no sideways overflow in the panel at 1440 / 1024 / 768 / 375, light + dark;
+//   - "Cut out + ES black & white" (stubbed /api/fi-restyle, a real GPT guide
+//     fixture): an ES Image Pool pick is cut out once and cached, the switch
+//     brings the plain photo back, an upload asks for credit + rights first,
+//     a failure keeps the plain photo with a clear message and Try again.
 // Run: node scripts/check-nl-scorecard.mjs   (skips without Chrome)
 //   NL_SCORE_SHOTS=<dir>  saves renders      NL_SCORE_THUMB=1  writes the picker thumbnail
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { findChrome, startServer, startChrome, sleep, FAKE_SESSION, ROOT } from './_qa-chrome.mjs';
 
 const CHROME = findChrome();
@@ -21,7 +26,32 @@ const SHOTS = process.env.NL_SCORE_SHOTS ? path.resolve(process.env.NL_SCORE_SHO
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 // NL_SCORE_FONTS=<css file>: use these @font-face rules when Google Fonts can't be reached.
 const FONT_CSS = process.env.NL_SCORE_FONTS ? fs.readFileSync(process.env.NL_SCORE_FONTS).toString('base64') : '';
-const { server, base } = await startServer({});
+// The cut-out stub: a licensed ES fixture (Patrick Queen, 240 px) as the ES
+// photo, and its real GPT Image cut-out as the guide. Never calls the Gateway.
+function fixturePng(name) {
+  const buf = zlib.gunzipSync(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/fi', `${name}.rgba.gz`)));
+  const w = buf.readUInt32LE(0); const h = buf.readUInt32LE(4);
+  const rows = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) buf.copy(rows, y * (w * 4 + 1) + 1, 8 + y * w * 4, 8 + (y + 1) * w * 4);
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td) >>> 0); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+const QUEEN_PHOTO = fixturePng('queen-src');
+const QUEEN_GUIDE = `data:image/png;base64,${fixturePng('queen-gpt').toString('base64')}`;
+const ES_QUEEN = 'https://image-cdn.essentiallysports.com/wp-content/uploads/queen-test.jpg';
+const cutoutCalls = [];
+const cutoutReply = () => ({ status: 200, body: { ok: true, image: QUEEN_GUIDE, model: 'openai/gpt-image-2.6-sunburst', costUsd: 0.0434, cached: false, promptVersion: 'nl-cutout-1' } });
+const api = (req, url, body) => {
+  if (url.pathname === '/api/es-image-search' && url.searchParams.get('image')) return { status: 200, type: 'image/png', body: QUEEN_PHOTO };
+  if (url.pathname === '/api/fi-restyle') {
+    cutoutCalls.push({ body, auth: req.headers.authorization || '' });
+    if (String(body?.imageUrl || '').includes('queen-other')) return { status: 503, body: { error: "This week's AI budget is used up, so cut-outs are paused until it resets. The plain photo is kept.", reason: 'budget' } };
+    return { ...cutoutReply(), delay: 150 };
+  }
+  return null;
+};
+const { server, base } = await startServer({ api });
 const chrome = await startChrome(CHROME, { args: process.getuid?.() === 0 ? ['--no-sandbox'] : [] });
 const { send, evaluate: ev } = chrome;
 const errors = [];
@@ -185,5 +215,96 @@ for (const theme of ['light', 'dark']) {
     await shot(`ui-${theme}-${w}.png`);
   }
 }
+// ── Cut out + ES black & white ──────────────────────────────────────────
+await size(1440, 900);
+await ev(`window.FrameUpTheme?.apply('light')`);
+const cutUi = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+  const toggle = box?.querySelector('input[type=checkbox]');
+  return { box: Boolean(box), on: toggle?.checked, label: box?.querySelector('.ig-cutout-toggle')?.textContent, rightsHidden: box?.querySelector('.ig-cutout-rights')?.hidden, live: box?.querySelector('[aria-live]')?.getAttribute('role'), flag: L.aiCutout };
+})()`);
+ok(cutUi.box && cutUi.on === true && cutUi.flag === true, `cut-out switch under the photo, on by default (${JSON.stringify(cutUi)})`);
+ok(/Cut out \+ ES black & white/.test(cutUi.label || '') && cutUi.rightsHidden && cutUi.live === 'status', 'switch label, rights hidden until needed, status line');
+ok(cutoutCalls.length === 0, `no AI call for the sample or for see-through / unconfirmed uploads (${cutoutCalls.length})`);
+
+const esCut = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  await applySelectedAiImageFromEsStorage({ title: 'Patrick Queen', sourceUrl: '${ES_QUEEN}', proxyUrl: '/api/es-image-search?image=' + encodeURIComponent('${ES_QUEEN}') });
+  await window.__settle();
+  const status = () => document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout-status');
+  const plainFirst = !getInfographicPhoto(T, L)?.cut;
+  let running = '';
+  for (let i = 0; i < 200 && !getInfographicPhoto(T, L)?.cut; i++) { if (!running && /Cutting out/.test(status()?.textContent || '')) running = status().textContent; await wait(50); }
+  await window.__settle();
+  const entry = getInfographicPhoto(T, L);
+  const o = window.__out();
+  const px = (x, y) => [...o.canvas.getContext('2d').getImageData(x, y, 1, 1).data];
+  const img = entry?.img;
+  return { plainFirst, running, cut: Boolean(entry?.cut), plain: Boolean(entry?.plain), size: img ? [img.naturalWidth, img.naturalHeight] : null, seeThrough: img ? isInfographicCutout(img) : false,
+    status: status()?.textContent, w: o.canvas.width, h: o.canvas.height, corner: px(5, 5) };
+})()`);
+ok(esCut.plainFirst && /Cutting out/.test(esCut.running), `the plain photo shows while the cut-out runs (${esCut.running})`);
+ok(esCut.cut && esCut.plain && esCut.seeThrough, `ES pick is cut out, see-through, plain photo kept behind it (${JSON.stringify(esCut)})`);
+ok(esCut.size && esCut.size[0] === 1425 && esCut.size[1] === 663, `cut-out is the slot size (${esCut.size})`);
+ok(/ES black and white look \(AI cost about \$0\.04\)/.test(esCut.status || ''), `status names the cost (${esCut.status})`);
+ok(esCut.w === 1425 && esCut.h === 663, `export with the cut-out is 1425 x 663 (${esCut.w} x ${esCut.h})`);
+ok(esCut.corner[0] > 200 && esCut.corner[1] > 200, `backdrop shows around the players (${esCut.corner})`);
+ok(cutoutCalls.length === 1 && cutoutCalls[0].body?.op === 'cutout' && cutoutCalls[0].body?.imageUrl === ES_QUEEN && !cutoutCalls[0].body?.imageDataUrl, `one call, the ES photo sent by link (${JSON.stringify(cutoutCalls.map(c => ({ op: c.body?.op, url: c.body?.imageUrl })))})`);
+ok(/^Bearer /.test(cutoutCalls[0]?.auth || ''), 'the call carries the session');
+await save('cutout-es.png', `window.__out().canvas.toDataURL('image/png')`);
+
+const toggled = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  const toggle = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout-toggle input');
+  toggle.click(); await window.__settle();
+  const off = { cut: Boolean(getInfographicPhoto(T, L)?.cut), checked: toggle.checked };
+  toggle.click();
+  for (let i = 0; i < 200 && !getInfographicPhoto(T, L)?.cut; i++) await wait(50);
+  await window.__settle();
+  return { off, back: Boolean(getInfographicPhoto(T, L)?.cut), status: document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout-status').textContent };
+})()`);
+ok(!toggled.off.cut && !toggled.off.checked, 'switching off brings the plain photo back');
+ok(toggled.back && /no new AI cost/.test(toggled.status) && cutoutCalls.length === 1, `switching on again uses the saved copy, no second call (${cutoutCalls.length}, ${toggled.status})`);
+
+const upload = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  const blob = await (await fetch('/api/es-image-search?image=x')).blob();
+  const dt = new DataTransfer(); dt.items.add(new File([blob], 'mine.png', { type: 'image/png' }));
+  const input = document.querySelector('.ig-photo[data-ig-layer="photo"] input[type=file]'); input.files = dt.files; input.dispatchEvent(new Event('change'));
+  await wait(400); await window.__settle();
+  const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+  const asked = { rightsShown: !box.querySelector('.ig-cutout-rights').hidden, status: box.querySelector('.ig-cutout-status').textContent, cut: Boolean(getInfographicPhoto(T, L)?.cut) };
+  box.querySelector('.ig-cutout-go').click(); await wait(100);
+  const noCredit = box.querySelector('.ig-cutout-status').textContent;
+  const credit = box.querySelector('.ig-cutout-rights input[type=text]'); credit.value = 'Imago / QA'; credit.dispatchEvent(new Event('input'));
+  const rights = box.querySelector('.ig-cutout-rights input[type=checkbox]'); rights.click();
+  box.querySelector('.ig-cutout-go').click();
+  for (let i = 0; i < 200 && !getInfographicPhoto(T, L)?.cut; i++) await wait(50);
+  await window.__settle();
+  return { asked, noCredit, cut: Boolean(getInfographicPhoto(T, L)?.cut) };
+})()`);
+ok(upload.asked.rightsShown && !upload.asked.cut && /credit/.test(upload.asked.status), `an upload asks for credit + rights before any AI call (${JSON.stringify(upload.asked)})`);
+ok(/credit first/.test(upload.noCredit), `Cut out without a credit says so (${upload.noCredit})`);
+const sent = cutoutCalls.at(-1)?.body || {};
+ok(upload.cut && sent.rightsConfirmed === true && sent.credit === 'Imago / QA' && /^data:image\/jpeg;base64,/.test(sent.imageDataUrl || '') && !sent.imageUrl, `the upload is sent with its credit and rights (${JSON.stringify({ credit: sent.credit, rights: sent.rightsConfirmed })})`);
+
+const failed = await ev(`(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const T = getInfographicTemplate(); const L = T.layers.find(l => l.id === 'photo');
+  const other = 'https://image-cdn.essentiallysports.com/wp-content/uploads/queen-other.jpg';
+  await applySelectedAiImageFromEsStorage({ title: 'Other', sourceUrl: other, proxyUrl: '/api/es-image-search?image=' + encodeURIComponent(other) });
+  await window.__settle();
+  const box = document.querySelector('.ig-photo[data-ig-layer="photo"] .ig-cutout');
+  for (let i = 0; i < 100 && !box.querySelector('.ig-cutout-status').classList.contains('is-error'); i++) await wait(50);
+  const entry = getInfographicPhoto(T, L);
+  return { cut: Boolean(entry?.cut), hasPhoto: Boolean(entry?.img), status: box.querySelector('.ig-cutout-status').textContent, retry: !box.querySelector('.ig-cutout-retry').hidden };
+})()`);
+ok(!failed.cut && failed.hasPhoto && /plain photo is kept/.test(failed.status) && failed.retry, `a failed cut-out keeps the plain photo, says so, offers Try again (${JSON.stringify(failed)})`);
+await shot('cutout-panel-1440.png');
 ok(!errors.length, `no page errors (${errors.slice(0, 3)})`);
 done();

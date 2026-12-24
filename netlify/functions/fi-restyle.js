@@ -12,6 +12,12 @@
 //           the AI pixels. Never a person drawn from text.
 //   POST { op: 'subjects', text }  the people named in a headline (or an ES
 //        article link: its og:title is read, never rewritten). Cheapest model.
+//   POST { op: 'cutout', imageUrl | imageDataUrl + credit + rightsConfirmed, aspect }
+//        -> Newsletter (NFL Scorecard photo slot): one GPT image edit of that
+//           photo with a see-through background (players cut out, skin and
+//           helmets B&W, kit colours kept). Open to every ES person. The page
+//           uses it the same way: a guide for the cut-out and kept colours on
+//           the ORIGINAL photo (fi-render.js), never the AI's faces.
 //   GET  -> { configured, access, model, perSubjectUsd, promptVersion }
 //
 // Gates, in order: OPTIONS / method, verifyEsUser (@essentiallysports.com),
@@ -41,6 +47,21 @@ const FI_MODELS = Object.freeze({
   fallback: process.env.AI_FI_RESTYLE_FALLBACK_MODEL || 'google/gemini-3.1-flash-image',
 });
 const PROMPT_VERSION = 'fi-bw-2';
+
+// ─── AI-TOOLS: the newsletter cut-out (op 'cutout') ─────────────────────
+// GPT Image 2.6 Sunburst ("precise editing") with background 'transparent'
+// and input_fidelity 'high': in the 2026-12-24 probe (3 ES NFL photos, group,
+// pair, single) it kept the framing pixel-exact (line-up s = 1, no shift,
+// score 0.94-0.96), cost $0.0434-0.0435 and took 23-29 s. gpt-image-2
+// refuses background 'transparent' (400). No fallback model: a Gemini guide
+// has a grey background, and the page keeps the plain photo on failure.
+const CUTOUT = Object.freeze({
+  model: process.env.AI_NL_CUTOUT_MODEL || 'openai/gpt-image-2.6-sunburst',
+  promptVersion: 'nl-cutout-1',
+  // true = every ES person (Newsletter is open to all); false = off.
+  access: true,
+  timeoutMs: 50000,
+});
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const MAX_FETCH_BYTES = 8 * 1024 * 1024;
 // Vercel caps a function response at about 4.5 MB.
@@ -53,6 +74,7 @@ const HOURLY_LIMIT = Number(process.env.FI_RESTYLE_HOURLY_LIMIT || 40);
 const TIMING = { budgetMs: 55000, primaryMs: 40000, fallbackMinMs: 25000, minStartMs: 5000, marginMs: 2000 };
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const DISCLOSURE = 'AI-restyled from a licensed ES photo. The AI may alter details.';
+const CUTOUT_DISCLOSURE = 'Cut out with AI from a licensed photo; every pixel shown is from the photo.';
 const recent = new Map();
 
 function json(statusCode, body) {
@@ -78,6 +100,33 @@ function restylePrompt(team = '') {
   const hint = cleanName(team);
   if (hint) lines.push(`Team colours to keep: ${hint}.`);
   return lines.join(' ');
+}
+
+// The cut-out edit: same framing rule as the restyle, but the background
+// goes see-through (GPT image), helmets go B&W and their decals keep colour.
+function cutoutPrompt() {
+  return [
+    'Edit this exact photo. Keep the same people, poses, framing, crop, camera angle and image proportions exactly; do not move, zoom, reframe, extend or redraw the composition, and keep every face, hair and feature unchanged.',
+    'Cut out the main players in the foreground and make everything else fully transparent: the crowd, stadium, field, signs and any blurred people in the background.',
+    'Restyle the players as an editorial sports feature image: convert skin, faces, hair, helmet shells and any white, black or grey clothing to high-contrast black-and-white.',
+    'Keep the team colours on the jerseys, numbers, trim, logos, helmet decals and patches in their original full saturated colour.',
+    'No shadow, no outline, no glow, no text, no added logos.',
+  ].join(' ');
+}
+
+// GPT image sizes: the one nearest the photo's shape (a matching shape keeps
+// the framing).
+function cutoutSize(aspect) {
+  const a = Number(aspect);
+  if (!Number.isFinite(a) || a <= 0) return '1536x1024';
+  if (a >= 1.2) return '1536x1024';
+  if (a <= 1 / 1.2) return '1024x1536';
+  return '1024x1024';
+}
+
+function cutoutAccess(env = process.env) {
+  if (String(env.FRAMEUP_NL_CUTOUT || '').toLowerCase() === 'off') return false;
+  return CUTOUT.access;
 }
 
 function cleanName(value) {
@@ -144,8 +193,9 @@ async function fetchEsPhoto(imageUrl) {
 const CACHE_MS = 30 * 60 * 1000;
 const CACHE_MAX = 6;
 const cache = new Map();
-function cacheKey(bytes, team) {
-  return crypto.createHash('sha256').update(bytes).update(`|${PROMPT_VERSION}|${FI_MODELS.primary}|${cleanName(team).toLowerCase()}`).digest('hex');
+function cacheKey(bytes, team, kind = 'restyle', extra = '') {
+  const tag = kind === 'cutout' ? `cutout|${CUTOUT.promptVersion}|${CUTOUT.model}|${extra}` : `${PROMPT_VERSION}|${FI_MODELS.primary}|${cleanName(team).toLowerCase()}`;
+  return crypto.createHash('sha256').update(bytes).update(`|${tag}`).digest('hex');
 }
 function cacheGet(key, now = Date.now()) {
   const hit = cache.get(key);
@@ -323,19 +373,51 @@ function skipFallback(error) {
     || FI_MODELS.fallback === FI_MODELS.primary;
 }
 
-async function handleRestyle(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
+// The photo for an edit: a licensed ES photo (fetched by the server) or an
+// upload with its credit and a rights confirmation. { bytes, mime } or a
+// ready error reply.
+async function readPhoto(body) {
   let photo;
   if (body.imageUrl) {
     photo = await fetchEsPhoto(body.imageUrl);
   } else if (body.imageDataUrl) {
-    if (body.rightsConfirmed !== true) return json(400, { error: 'Confirm that ES holds the rights to this photo.' });
+    if (body.rightsConfirmed !== true) return { reply: json(400, { error: 'Confirm that ES holds the rights to this photo.' }) };
     const credit = String(body.credit || '').trim();
-    if (!credit || credit.length > 160) return json(400, { error: 'Add the photo credit (agency or photographer).' });
+    if (!credit || credit.length > 160) return { reply: json(400, { error: 'Add the photo credit (agency or photographer).' }) };
     photo = parseUpload(body.imageDataUrl);
   } else {
-    return json(400, { error: 'Pick an ES photo first.' });
+    return { reply: json(400, { error: 'Pick an ES photo first.' }) };
   }
-  if (photo.error) return json(photo.status, { error: photo.error });
+  if (photo.error) return { reply: json(photo.status, { error: photo.error }) };
+  return { photo };
+}
+
+async function handleCutout(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
+  const read = await readPhoto(body);
+  if (read.reply) return read.reply;
+  const { photo } = read;
+  const size = cutoutSize(body.aspect);
+  const key = cacheKey(photo.bytes, '', 'cutout', size);
+  const hit = cacheGet(key);
+  if (hit) return json(200, { ok: true, image: hit.image, model: hit.model, costUsd: 0, cached: true, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+  if (!underLimit(email)) return json(429, { error: 'That is a lot of photo cut-outs this hour. Try again later.', reason: 'limit' });
+  const left = deadline - Date.now() - TIMING.marginMs;
+  if (left < TIMING.minStartMs) throw new Error('No time left for the cut-out.');
+  const result = await aiImageEdit({
+    prompt: cutoutPrompt(),
+    images: [`data:${photo.mime};base64,${photo.bytes.toString('base64')}`],
+    model: CUTOUT.model, size, quality: 'medium', background: 'transparent', outputFormat: 'png', inputFidelity: 'high',
+    timeoutMs: Math.min(CUTOUT.timeoutMs, left), track,
+  });
+  if (result.dataUrl.length > MAX_RESULT_BASE64) throw new Error('The cut-out came back too large.');
+  cachePut(key, { image: result.dataUrl, model: result.model });
+  return json(200, { ok: true, image: result.dataUrl, model: result.model, costUsd: result.cost, ms: result.ms, cached: false, promptVersion: CUTOUT.promptVersion, disclosure: CUTOUT_DISCLOSURE });
+}
+
+async function handleRestyle(body, track, { deadline = Date.now() + TIMING.budgetMs, email = 'unknown' } = {}) {
+  const read = await readPhoto(body);
+  if (read.reply) return read.reply;
+  const { photo } = read;
 
   const key = cacheKey(photo.bytes, body.team);
   const hit = cacheGet(key);
@@ -367,10 +449,20 @@ exports.handler = withAiMode(async function handler(event) {
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed.' });
   const auth = await verifyEsUser(event);
   if (!auth.ok) return json(auth.statusCode, { error: auth.error });
-  const mode = access();
-  if (!mode) return json(404, { error: 'Hero FI is switched off.', reason: 'off' });
   const token = String(event.headers?.authorization || event.headers?.Authorization || '').replace(/^Bearer\s+/i, '');
-  if (mode === 'admins' && !await isAdmin(token)) return json(403, { error: 'Hero FI is open to admins only for now.', reason: 'admins' });
+  let body = {};
+  if (event.httpMethod === 'POST') {
+    try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Bad request.' }); }
+  }
+  // The newsletter cut-out has its own switch and is open to every ES person;
+  // Hero FI (restyle, subjects, GET) keeps FI_ACCESS.
+  const mode = access();
+  if (event.httpMethod === 'POST' && body?.op === 'cutout') {
+    if (!cutoutAccess()) return json(404, { error: 'Photo cut-outs are switched off.', reason: 'off' });
+  } else {
+    if (!mode) return json(404, { error: 'Hero FI is switched off.', reason: 'off' });
+    if (mode === 'admins' && !await isAdmin(token)) return json(403, { error: 'Hero FI is open to admins only for now.', reason: 'admins' });
+  }
 
   if (event.httpMethod === 'GET') {
     return json(200, {
@@ -383,11 +475,9 @@ exports.handler = withAiMode(async function handler(event) {
   }
   if (!gatewayConfigured()) return json(503, { error: 'AI is not set up on this server.', reason: 'off' });
 
-  let body = {};
-  try { body = JSON.parse(event.body || '{}'); } catch { return json(400, { error: 'Bad request.' }); }
-  const op = body.op === 'subjects' ? 'subjects' : body.op === 'restyle' ? 'restyle' : '';
+  const op = ['subjects', 'restyle', 'cutout'].includes(body?.op) ? body.op : '';
   if (!op) return json(400, { error: 'Bad request.' });
-  const feature = op === 'subjects' ? 'fi-subjects' : 'fi-restyle';
+  const feature = op === 'subjects' ? 'fi-subjects' : op === 'cutout' ? 'fi-cutout' : 'fi-restyle';
   const email = auth.user?.email || 'unknown';
 
   const gate = await aiSpendGate(token, { feature });
@@ -402,8 +492,18 @@ exports.handler = withAiMode(async function handler(event) {
 
   const track = { feature, email, token };
   try {
-    return op === 'subjects' ? await handleSubjects(body, track) : await handleRestyle(body, track, { deadline, email });
+    if (op === 'subjects') return await handleSubjects(body, track);
+    if (op === 'cutout') return await handleCutout(body, track, { deadline, email });
+    return await handleRestyle(body, track, { deadline, email });
   } catch (error) {
+    if (op === 'cutout') {
+      if (isBudgetError(error)) return json(503, { error: "This week's AI budget is used up, so cut-outs are paused until it resets. The plain photo is kept.", reason: 'budget' });
+      if (error?.code === 'feature-off') return json(503, { error: 'Photo cut-outs are switched off for now. The plain photo is kept.', reason: 'off' });
+      if (error?.code === 'free-mode') throw error;
+      const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      console.error('fi-restyle cutout failed:', String(error?.message || error).slice(0, 160));
+      return json(timeout ? 504 : 502, { error: timeout ? 'The cut-out took too long. The plain photo is kept; try again in a moment.' : 'The photo could not be cut out. The plain photo is kept; try again in a moment.', reason: timeout ? 'timeout' : 'failed' });
+    }
     if (isBudgetError(error)) return json(503, { error: "This week's AI budget is used up, so Hero FI is paused until it resets (the cut-out needs the AI restyle).", reason: 'budget' });
     if (error?.code === 'feature-off') return json(503, { error: 'Hero FI restyles are switched off for now.', reason: 'off' });
     if (error?.code === 'free-mode') throw error;
@@ -413,6 +513,6 @@ exports.handler = withAiMode(async function handler(event) {
 });
 
 exports._test = {
-  FI_ACCESS, FI_MODELS, PROMPT_VERSION, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
+  FI_ACCESS, FI_MODELS, PROMPT_VERSION, CUTOUT, CUTOUT_DISCLOSURE, cutoutPrompt, cutoutSize, cutoutAccess, readPhoto, handleCutout, TIMING, headlineFromHtml, skipFallback, MAX_UPLOAD_BYTES, DISCLOSURE, access, restylePrompt, underLimit, recent, parseUpload, sniff,
   fetchEsPhoto, cacheKey, cacheGet, cachePut, cache, isAdmin, guessSubjects, cleanSubjects, parseJsonList, esArticleUrl, articleHeadline, subjectsPrompt,
 };
